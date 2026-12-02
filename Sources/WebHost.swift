@@ -58,6 +58,15 @@ final class WebHost: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     private func injectStyle() {
+        guard style.readerMode else {
+            clearInjectedStyle()
+            return
+        }
+        // 阅读排版只套在作品 / 章节阅读页；主页、浏览、搜索、标签页保留 AO3 原始样式
+        guard let url = webView.url, Self.isWorkPage(url) else {
+            clearInjectedStyle()
+            return
+        }
         let css = Self.css(for: style)
         let literal = css
             .replacingOccurrences(of: "\\", with: "\\\\")
@@ -72,9 +81,16 @@ final class WebHost: NSObject, ObservableObject, WKNavigationDelegate {
         webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
-    static func css(for style: ReaderStyle) -> String {
-        guard style.readerMode else { return "" }
+    private func clearInjectedStyle() {
+        webView.evaluateJavaScript("var s=document.getElementById('aor-style'); if(s){s.remove();}", completionHandler: nil)
+    }
 
+    private static func isWorkPage(_ url: URL) -> Bool {
+        let path = url.path
+        return path.contains("/works/") || path.contains("/chapters/")
+    }
+
+    static func css(for style: ReaderStyle) -> String {
         var bg = "#121212"
         var fg = "#cfcfcf"
         var accent = "#e6a3a3"
@@ -93,7 +109,7 @@ final class WebHost: NSObject, ObservableObject, WKNavigationDelegate {
         }
 
         var css = "body{background:\(bg)!important;color:\(fg)!important;}"
-        css += "#header,#footer,.region,.splash,#greeting,.landmark,.widget.actions,.module{display:none!important;}"
+        css += "#header,#footer{display:none!important;}"
         css += ".container,.wrapper,#main,.work,.region-inner,.userstuff{max-width:860px!important;width:auto!important;margin:0 auto!important;padding-left:16px!important;padding-right:16px!important;background:transparent!important;}"
         css += "#workskin,.userstuff,.userstuff p,.userstuff li,.userstuff blockquote{font-size:\(style.fontSize)px!important;line-height:\(style.lineHeight)!important;color:\(fg)!important;}"
         css += ".userstuff p{margin:0 0 1.3em 0!important;}"

@@ -107,8 +107,9 @@ struct LocalReaderScreen: View {
 
     private func attachSwipeGestures(to webView: WKWebView) {
         let handler = PageSwipeHandler()
-        handler.onSwipe = { [weak self] dir in
-            self?.goPage(dir)
+        handler.onSwipe = { dir in
+            let js = "window.scrollBy(0, \(dir) * window.innerHeight * 0.92);"
+            webView.evaluateJavaScript(js, completionHandler: nil)
         }
         let left = UISwipeGestureRecognizer(target: handler, action: #selector(PageSwipeHandler.handle(_:)))
         left.direction = .left

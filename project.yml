@@ -1,4 +1,4 @@
-name: AO3Reader
+name: AO3Mirror
 options:
   bundleIdPrefix: io.github.ao3reader
   deploymentTarget:
@@ -10,7 +10,7 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.0"
 targets:
-  AO3Reader:
+  AO3Mirror:
     type: application
     platform: iOS
     sources:
@@ -18,25 +18,18 @@ targets:
       - path: Resources
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: io.github.ao3reader.app
-        PRODUCT_NAME: AO3Reader
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.ao3reader.mirrorprobe
+        PRODUCT_NAME: AO3Mirror
         GENERATE_INFOPLIST_FILE: "YES"
-        INFOPLIST_KEY_CFBundleDisplayName: "AO3 Reader"
+        INFOPLIST_KEY_CFBundleDisplayName: "镜像探测"
         INFOPLIST_KEY_UILaunchScreen_Generation: "YES"
-        INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: "YES"
-        INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
-        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_STYLE: Manual
         CODE_SIGNING_ALLOWED: "NO"
         SUPPORTS_MACCATALYST: "NO"
 schemes:
-  AO3Reader:
-    build:
-      targets:
-        AO3Reader: all
-    run:
-      config: Debug
+  AO3Mirror:
     archive:
       config: Release

@@ -7,7 +7,7 @@ on:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-latest
 
     steps:
       - name: Checkout
@@ -25,8 +25,8 @@ jobs:
       - name: Build (unsigned)
         run: |
           xcodebuild \
-            -project AO3Reader.xcodeproj \
-            -scheme AO3Reader \
+            -project AO3Mirror.xcodeproj \
+            -scheme AO3Mirror \
             -sdk iphoneos \
             -configuration Release \
             -derivedDataPath build \
@@ -42,12 +42,12 @@ jobs:
           echo "Packaging $APP_PATH"
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
-          zip -qr AO3Reader-unsigned.ipa Payload
-          ls -lh AO3Reader-unsigned.ipa
+          zip -qr AO3Mirror-unsigned.ipa Payload
+          ls -lh AO3Mirror-unsigned.ipa
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: AO3Reader-unsigned-ipa
-          path: AO3Reader-unsigned.ipa
+          name: AO3Mirror-unsigned-ipa
+          path: AO3Mirror-unsigned.ipa
           retention-days: 30

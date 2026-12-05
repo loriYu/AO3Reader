@@ -104,6 +104,7 @@ final class WebProbeEngine {
         }
 
         let start = Date()
+
         let config = WKWebViewConfiguration()
         // 探测用非持久存储，不落地缓存/cookie，降低内存占用；阅读页仍用默认持久存储保留登录态。
         config.websiteDataStore = WKWebsiteDataStore.nonPersistent()
@@ -114,6 +115,11 @@ final class WebProbeEngine {
         webView.navigationDelegate = delegate
         active[mirror.id] = webView
         webView.load(URLRequest(url: url))
+
+        // 加载后先点掉站点常见的提示弹窗（Dismiss Notice / 关闭 / ×），
+        // 避免全屏遮罩挡住后续内容渲染。
+        try? await Task.sleep(nanoseconds: tickIntervalNanos)
+        dismissNotice(webView)
 
         var snapshot = Snapshot(workCount: 0, firstTitle: "", resultCount: 0, pageTitle: "", hasChallenge: false, hasVerify: false)
 
@@ -154,19 +160,38 @@ final class WebProbeEngine {
         return ProbeResult(mirrorId: mirror.id, status: .empty, reason: "可达但无结果", latencyMs: latency, pageTitle: snapshot.pageTitle)
     }
 
+    private func dismissNotice(_ webView: WKWebView) {
+        let js = """
+        (function(){
+          var candidates = Array.from(document.querySelectorAll(
+            'button, a, span, .close, .button, [aria-label="Close"], [aria-label="close"]'
+          ));
+          var target = candidates.find(function(el){
+            var t = (el.textContent || '').trim();
+            var tl = t.toLowerCase();
+            return tl === 'dismiss notice' || t === '关闭' || t === '×' || t === '✕'
+              || el.getAttribute('aria-label') === 'Close';
+          });
+          if (target) { target.click(); }
+        })();
+        """
+        webView.evaluateJavaScript(js)
+    }
+
     private func evaluateSnapshot(_ webView: WKWebView) async -> Snapshot {
         let js = """
         (function(){
           var titles = [];
-          var nodes = document.querySelectorAll('li.work.blurb, li.work, h4 a, h3 a');
+          var nodes = document.querySelectorAll('li.work.blurb, li.work, .work a, h4 a, h3 a');
           for (var i = 0; i < nodes.length; i++) {
             var t = (nodes[i].textContent || '').trim();
             if (t) { titles.push(t); }
           }
           var body = document.body ? (document.body.innerText || '') : '';
           var html = document.documentElement ? document.documentElement.innerHTML : '';
-          var found = body.match(/(\\d+)\\s+Found/);
-          var resultCount = found ? parseInt(found[1], 10) : 0;
+          var mEn = body.match(/(\\d+)\\s+Found/);
+          var mZh = body.match(/找到\\s*(\\d+)\\s*个/);
+          var resultCount = mEn ? parseInt(mEn[1], 10) : (mZh ? parseInt(mZh[1], 10) : 0);
           var pageTitle = document.title || '';
           var hasChallenge = /just a moment|overloaded|may be a robot|bot servers|access denied/i.test(body);
           var hasVerify = /访问验证|正在验证您的浏览器|WAIT_MS|crypto\\.subtle/.test(html);

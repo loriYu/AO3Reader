@@ -1,0 +1,119 @@
+import SwiftUI
+import WebKit
+
+private struct ReaderPrefs: Codable {
+    var fontSize: Int = 18
+    var lineHeight: Double = 1.75
+    var theme: String = "light"
+
+    private static let key = "reader.prefs.v1"
+
+    static func load() -> ReaderPrefs {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let prefs = try? JSONDecoder().decode(ReaderPrefs.self, from: data) else {
+            return ReaderPrefs()
+        }
+        return prefs
+    }
+
+    func save() {
+        if let data = try? JSONEncoder().encode(self) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
+    }
+}
+
+struct LocalReaderScreen: View {
+    let work: DownloadedWork
+
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var downloadStore: DownloadStore
+    @State private var prefs = ReaderPrefs.load()
+    @State private var webView: WKWebView?
+
+    var body: some View {
+        NavigationStack {
+            AppWebView(url: downloadStore.fileURL(for: work), isFile: true) { webView in
+                self.webView = webView
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    applyStyle()
+                }
+            }
+            .navigationTitle(work.title)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("完成") { dismiss() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    HStack(spacing: 14) {
+                        Button {
+                            prefs.fontSize = max(13, prefs.fontSize - 1)
+                            commit()
+                        } label: {
+                            Image(systemName: "textformat.size.smaller")
+                        }
+                        Button {
+                            prefs.fontSize = min(28, prefs.fontSize + 1)
+                            commit()
+                        } label: {
+                            Image(systemName: "textformat.size.larger")
+                        }
+                        Button {
+                            prefs.theme = nextTheme(prefs.theme)
+                            commit()
+                        } label: {
+                            Image(systemName: "paintbrush")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func commit() {
+        prefs.save()
+        applyStyle()
+    }
+
+    private func nextTheme(_ theme: String) -> String {
+        switch theme {
+        case "light": return "sepia"
+        case "sepia": return "dark"
+        default: return "light"
+        }
+    }
+
+    private func applyStyle() {
+        guard let webView else { return }
+        let css = Self.css(for: prefs)
+        let literal = css
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        let js = """
+        var s = document.getElementById('local-reader-style');
+        if (!s) { s = document.createElement('style'); s.id = 'local-reader-style'; document.head.appendChild(s); }
+        s.textContent = "\(literal)";
+        """
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    private static func css(for prefs: ReaderPrefs) -> String {
+        var bg = "#ffffff"
+        var fg = "#222222"
+        var accent = "#8c2b21"
+        switch prefs.theme {
+        case "dark":
+            bg = "#121212"; fg = "#d5d5d5"; accent = "#e6a3a3"
+        case "sepia":
+            bg = "#f6ecd6"; fg = "#3b3020"; accent = "#8c2b21"
+        default:
+            break
+        }
+        return "body{background:\(bg)!important;color:\(fg)!important;font-size:\(prefs.fontSize)px!important;line-height:\(prefs.lineHeight)!important;margin:0!important;padding:16px!important;}"
+            + "p{margin:0 0 1em 0!important;}"
+            + "h1,h2,h3,h4{color:\(fg)!important;}"
+            + "a{color:\(accent)!important;}"
+            + "img{max-width:100%!important;height:auto!important;}"
+            + ".toc-heading{display:none!important;}"
+    }
+}

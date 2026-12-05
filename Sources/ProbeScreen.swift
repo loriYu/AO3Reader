@@ -100,7 +100,7 @@ struct ProbeScreen: View {
             Text("\(result.reason) · \(result.latencyMs) ms")
                 .font(.caption)
                 .foregroundColor(.secondary)
-            if let title = result.firstTitle {
+            if let title = result.firstTitle ?? result.pageTitle {
                 Text(title).font(.caption2).lineLimit(1)
             }
             if let mirror, let url, result.status == .good || result.status == .empty || result.status == .verifying {

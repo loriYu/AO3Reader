@@ -15,6 +15,7 @@ struct ProbeResult: Identifiable {
     var reason: String
     var latencyMs: Int
     var firstTitle: String?
+    var pageTitle: String?
 
     var id: String { mirrorId }
 }
@@ -22,6 +23,8 @@ struct ProbeResult: Identifiable {
 private struct Snapshot {
     var workCount: Int
     var firstTitle: String
+    var resultCount: Int
+    var pageTitle: String
     var hasChallenge: Bool
     var hasVerify: Bool
 }
@@ -60,7 +63,7 @@ private final actor Semaphore {
 @MainActor
 final class WebProbeEngine {
     private let maxConcurrent = 2
-    private let probeBudgetTicks = 8
+    private let probeBudgetTicks = 12
     private let tickIntervalNanos: UInt64 = 1_000_000_000
     private var active: [String: WKWebView] = [:]
 
@@ -112,12 +115,12 @@ final class WebProbeEngine {
         active[mirror.id] = webView
         webView.load(URLRequest(url: url))
 
-        var snapshot = Snapshot(workCount: 0, firstTitle: "", hasChallenge: false, hasVerify: false)
+        var snapshot = Snapshot(workCount: 0, firstTitle: "", resultCount: 0, pageTitle: "", hasChallenge: false, hasVerify: false)
 
         for _ in 0..<probeBudgetTicks {
             try? await Task.sleep(nanoseconds: tickIntervalNanos)
             snapshot = await evaluateSnapshot(webView)
-            if snapshot.workCount > 0 || snapshot.hasChallenge {
+            if snapshot.workCount > 0 || snapshot.resultCount > 0 || snapshot.hasChallenge {
                 break
             }
         }
@@ -128,26 +131,27 @@ final class WebProbeEngine {
         webView.removeFromSuperview()
         active.removeValue(forKey: mirror.id)
 
-        if snapshot.workCount > 0 {
+        if snapshot.workCount > 0 || snapshot.resultCount > 0 {
             let hit = snapshot.firstTitle.localizedCaseInsensitiveContains(query)
             return ProbeResult(
                 mirrorId: mirror.id,
                 status: .good,
                 reason: hit ? "命中关键词" : "有结果条目",
                 latencyMs: latency,
-                firstTitle: snapshot.firstTitle
+                firstTitle: snapshot.firstTitle,
+                pageTitle: snapshot.pageTitle
             )
         }
         if snapshot.hasChallenge {
-            return ProbeResult(mirrorId: mirror.id, status: .blocked, reason: "挑战/过载页", latencyMs: latency)
+            return ProbeResult(mirrorId: mirror.id, status: .blocked, reason: "挑战/过载页", latencyMs: latency, pageTitle: snapshot.pageTitle)
         }
         if snapshot.hasVerify {
-            return ProbeResult(mirrorId: mirror.id, status: .verifying, reason: "需过 JS 验证", latencyMs: latency)
+            return ProbeResult(mirrorId: mirror.id, status: .verifying, reason: "需过 JS 验证", latencyMs: latency, pageTitle: snapshot.pageTitle)
         }
         if let err = delegate.loadError {
-            return ProbeResult(mirrorId: mirror.id, status: .failed, reason: err, latencyMs: latency)
+            return ProbeResult(mirrorId: mirror.id, status: .failed, reason: err, latencyMs: latency, pageTitle: snapshot.pageTitle)
         }
-        return ProbeResult(mirrorId: mirror.id, status: .empty, reason: "可达但无结果", latencyMs: latency)
+        return ProbeResult(mirrorId: mirror.id, status: .empty, reason: "可达但无结果", latencyMs: latency, pageTitle: snapshot.pageTitle)
     }
 
     private func evaluateSnapshot(_ webView: WKWebView) async -> Snapshot {
@@ -161,20 +165,25 @@ final class WebProbeEngine {
           }
           var body = document.body ? (document.body.innerText || '') : '';
           var html = document.documentElement ? document.documentElement.innerHTML : '';
+          var found = body.match(/(\d+)\s+Found/);
+          var resultCount = found ? parseInt(found[1], 10) : 0;
+          var pageTitle = document.title || '';
           var hasChallenge = /just a moment|overloaded|may be a robot|bot servers|access denied/i.test(body);
           var hasVerify = /访问验证|正在验证您的浏览器|WAIT_MS|crypto\\.subtle/.test(html);
-          return JSON.stringify({workCount: titles.length, firstTitle: titles[0] || '', hasChallenge: hasChallenge, hasVerify: hasVerify});
+          return JSON.stringify({workCount: titles.length, firstTitle: titles[0] || '', resultCount: resultCount, pageTitle: pageTitle, hasChallenge: hasChallenge, hasVerify: hasVerify});
         })();
         """
 
         return await withCheckedContinuation { cont in
             webView.evaluateJavaScript(js) { result, _ in
-                var snapshot = Snapshot(workCount: 0, firstTitle: "", hasChallenge: false, hasVerify: false)
+                var snapshot = Snapshot(workCount: 0, firstTitle: "", resultCount: 0, pageTitle: "", hasChallenge: false, hasVerify: false)
                 if let str = result as? String,
                    let data = str.data(using: .utf8),
                    let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                     snapshot.workCount = (dict["workCount"] as? Int) ?? 0
                     snapshot.firstTitle = (dict["firstTitle"] as? String) ?? ""
+                    snapshot.resultCount = (dict["resultCount"] as? Int) ?? 0
+                    snapshot.pageTitle = (dict["pageTitle"] as? String) ?? ""
                     snapshot.hasChallenge = (dict["hasChallenge"] as? Bool) ?? false
                     snapshot.hasVerify = (dict["hasVerify"] as? Bool) ?? false
                 }

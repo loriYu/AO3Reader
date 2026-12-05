@@ -24,12 +24,19 @@ struct ReaderScreen: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        saveToLibrary()
-                    } label: {
-                        Image(systemName: "square.and.arrow.down")
+                    HStack(spacing: 16) {
+                        Button {
+                            webView?.reload()
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                        Button {
+                            saveToLibrary()
+                        } label: {
+                            Image(systemName: "square.and.arrow.down")
+                        }
+                        .disabled(saving)
                     }
-                    .disabled(saving)
                 }
             }
         }

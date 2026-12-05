@@ -32,6 +32,7 @@ struct LocalReaderScreen: View {
     @State private var prefs = ReaderPrefs.load()
     @State private var webView: WKWebView?
     @State private var exporting = false
+    @State private var exportError: String?
 
     var body: some View {
         NavigationStack {
@@ -76,6 +77,14 @@ struct LocalReaderScreen: View {
                 }
             }
         }
+        .alert("导出", isPresented: Binding(
+            get: { exportError != nil },
+            set: { if !$0 { exportError = nil } }
+        )) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(exportError ?? "")
+        }
     }
 
     private func commit() {
@@ -87,6 +96,7 @@ struct LocalReaderScreen: View {
     private func exportTXT() {
         let file = downloadStore.fileURL(for: work)
         guard let html = try? String(contentsOf: file, encoding: .utf8), !html.isEmpty else {
+            exportError = "本地文件读取失败"
             return
         }
         exporting = true
@@ -97,17 +107,25 @@ struct LocalReaderScreen: View {
             try text.write(to: tmp, atomically: true, encoding: .utf8)
             presentShare(fileURL: tmp)
         } catch {
-            // 写入失败不弹面板
+            exportError = "导出失败：\(error.localizedDescription)"
         }
         exporting = false
     }
 
     private func presentShare(fileURL: URL) {
-        guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
-              let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController
-                ?? scene.windows.first?.rootViewController else { return }
+        guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene else {
+            return
+        }
+        let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController
+            ?? scene.windows.first?.rootViewController
+        guard var top = root else { return }
+        // 沿 presented 链找到最上层控制器，避免被全屏阅读页挡住。
+        while let presented = top.presentedViewController {
+            top = presented
+        }
         let vc = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
-        root.present(vc, animated: true)
+        vc.popoverPresentationController?.sourceView = top.view
+        top.present(vc, animated: true)
     }
 
     private func nextTheme(_ theme: String) -> String {
@@ -144,7 +162,8 @@ struct LocalReaderScreen: View {
         default:
             break
         }
-        return "body{background:\(bg)!important;color:\(fg)!important;font-size:\(prefs.fontSize)px!important;line-height:\(prefs.lineHeight)!important;margin:0!important;padding:16px!important;}"
+        return "body{background:\(bg)!important;color:\(fg)!important;font-size:\(prefs.fontSize)px!important;line-height:\(prefs.lineHeight)!important;margin:0!important;padding:14px!important;}"
+            + ".userstuff,#chapters{padding:0!important;margin:0!important;}"
             + "p{margin:0 0 1em 0!important;}"
             + "h1,h2,h3,h4{color:\(fg)!important;}"
             + "a{color:\(accent)!important;}"

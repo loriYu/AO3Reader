@@ -54,28 +54,66 @@ struct ReaderScreen: View {
         }
     }
 
-    /// 先在页面里找站点原生的 HTML 导出链接（/downloads/<id>/xxx.html），
-    /// 再去抓那份导出文件入库；不保存当前渲染后的网页 DOM。
+    /// 下载优先级：
+    /// 1. 当前页本身已是导出 HTML（/downloads/xxx.html）→ 直接保存当前页面；
+    /// 2. 作品页找到站点原生 HTML 导出链接 → 抓那份导出文件入库；
+    /// 3. 都识别不到 → 兜底保存当前打开的页面 HTML。
     private func saveToLibrary() {
         guard let webView else { return }
         saving = true
 
         let js = """
         (function(){
-          var a = document.querySelector('a[href*="/downloads/"][href$=".html"]')
-               || document.querySelector('a[href*="format=html"]');
-          return a ? a.href : '';
+          var loc = location.href;
+          if (/\\/downloads\\//.test(loc) && /\\.html(\\?|$)/.test(loc)) {
+            return { mode: 'current', href: '' };
+          }
+          var links = Array.from(document.querySelectorAll('a'));
+          var a = links.find(function(x){
+            return /\\/downloads\\//.test(x.href) && /\\.html(\\?|$)/.test(x.href);
+          }) || links.find(function(x){
+            return x.textContent.trim().toLowerCase() === 'html'
+              && /format=html|download/i.test(x.href);
+          });
+          return a ? { mode: 'export', href: a.href } : { mode: 'none', href: '' };
         })();
         """
 
         webView.evaluateJavaScript(js) { result, _ in
-            guard let href = result as? String, !href.isEmpty,
-                  let exportURL = URL(string: href) else {
-                saving = false
-                errorMessage = "页面里没找到站点的 HTML 下载链接"
+            let dict = result as? [String: String]
+            let mode = dict?["mode"] ?? "none"
+
+            if mode == "export",
+               let href = dict?["href"], !href.isEmpty,
+               let exportURL = URL(string: href) {
+                Task { await downloadExport(url: exportURL) }
+            } else if mode == "current" {
+                fallbackSaveCurrent()
+            } else {
+                // 兜底：识别不到导出链接，保留当前已打开的页面
+                fallbackSaveCurrent()
+            }
+        }
+    }
+
+    /// 兜底：直接取当前页面的 HTML 存进书架。
+    private func fallbackSaveCurrent() {
+        guard let webView else {
+            saving = false
+            return
+        }
+        webView.evaluateJavaScript("document.documentElement.outerHTML") { result, _ in
+            saving = false
+            guard let html = result as? String, !html.isEmpty else {
+                errorMessage = "未能获取页面内容"
                 return
             }
-            Task { await downloadExport(url: exportURL) }
+            let meta = DownloadStore.parseMeta(
+                html: html,
+                sourceURL: webView.url?.absoluteString ?? url.absoluteString
+            )
+            downloadStore.add(html: html, meta: meta)
+            showSavedAlert = true
         }
     }
 

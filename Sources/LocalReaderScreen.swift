@@ -6,6 +6,8 @@ private struct ReaderPrefs: Codable {
     var fontSize: Int = 18
     var lineHeight: Double = 1.75
     var theme: String = "light"
+    /// 翻页方式：tap 点按翻页 / scroll 自然滑动滚动 / horizontal 左右横滑翻页
+    var pageMode: String = "tap"
 
     private static let key = "reader.prefs.v1"
 
@@ -35,21 +37,24 @@ struct LocalReaderScreen: View {
     @State private var exporting = false
     @State private var exportError: String?
     @State private var swipeHandler: PageSwipeHandler?
+    @State private var swipeRecognizers: [UISwipeGestureRecognizer] = []
 
     var body: some View {
         NavigationStack {
             ZStack {
                 AppWebView(url: downloadStore.fileURL(for: work), isFile: true) { webView in
                     self.webView = webView
-                    attachSwipeGestures(to: webView)
+                    updateSwipeGestures()
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
                         applyStyle()
                     }
                 }
-                // 左右点按翻页区：左翻上一屏，右翻下一屏。
-                HStack(spacing: 0) {
-                    zoneButton(-1)
-                    zoneButton(1)
+                // 仅点按模式渲染左右点按区，避免遮住自然滑动。
+                if prefs.pageMode == "tap" {
+                    HStack(spacing: 0) {
+                        zoneButton(-1)
+                        zoneButton(1)
+                    }
                 }
             }
             .navigationTitle(work.title)
@@ -70,6 +75,11 @@ struct LocalReaderScreen: View {
                             commit()
                         } label: {
                             Image(systemName: "textformat.size.larger")
+                        }
+                        Button {
+                            cyclePageMode()
+                        } label: {
+                            Image(systemName: pageModeIcon)
                         }
                         Button {
                             prefs.theme = nextTheme(prefs.theme)
@@ -105,7 +115,16 @@ struct LocalReaderScreen: View {
         }
     }
 
-    private func attachSwipeGestures(to webView: WKWebView) {
+    private func updateSwipeGestures() {
+        guard let webView else { return }
+        for recognizer in swipeRecognizers {
+            webView.scrollView.removeGestureRecognizer(recognizer)
+        }
+        swipeRecognizers.removeAll()
+        swipeHandler = nil
+
+        guard prefs.pageMode == "horizontal" else { return }
+
         let handler = PageSwipeHandler()
         handler.onSwipe = { dir in
             let js = "window.scrollBy(0, \(dir) * window.innerHeight * 0.92);"
@@ -113,11 +132,32 @@ struct LocalReaderScreen: View {
         }
         let left = UISwipeGestureRecognizer(target: handler, action: #selector(PageSwipeHandler.handle(_:)))
         left.direction = .left
+        left.cancelsTouchesInView = false
         let right = UISwipeGestureRecognizer(target: handler, action: #selector(PageSwipeHandler.handle(_:)))
         right.direction = .right
+        right.cancelsTouchesInView = false
         webView.scrollView.addGestureRecognizer(left)
         webView.scrollView.addGestureRecognizer(right)
+        swipeRecognizers = [left, right]
         swipeHandler = handler
+    }
+
+    private func cyclePageMode() {
+        switch prefs.pageMode {
+        case "scroll": prefs.pageMode = "horizontal"
+        case "horizontal": prefs.pageMode = "tap"
+        default: prefs.pageMode = "scroll"
+        }
+        commit()
+        updateSwipeGestures()
+    }
+
+    private var pageModeIcon: String {
+        switch prefs.pageMode {
+        case "scroll": return "hand.draw"
+        case "horizontal": return "arrow.left.arrow.right"
+        default: return "hand.tap"
+        }
     }
 
     private func zoneButton(_ dir: Int) -> some View {

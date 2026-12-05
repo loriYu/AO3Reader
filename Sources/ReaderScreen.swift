@@ -59,7 +59,9 @@ struct ReaderScreen: View {
             Text(errorMessage ?? "")
         }
         .fullScreenCover(isPresented: $showShelf) {
-            DownloadsScreen(onClose: { showShelf = false })
+            NavigationStack {
+                DownloadsScreen(onClose: { showShelf = false })
+            }
         }
     }
 

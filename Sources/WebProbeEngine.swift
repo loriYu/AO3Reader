@@ -59,9 +59,19 @@ private final actor Semaphore {
 
 @MainActor
 final class WebProbeEngine {
-    private let maxConcurrent = 3
-    private let probeBudgetTicks = 10
+    private let maxConcurrent = 2
+    private let probeBudgetTicks = 8
     private let tickIntervalNanos: UInt64 = 1_000_000_000
+    private var active: [String: WKWebView] = [:]
+
+    /// 后台/页面消失时主动释放所有后台探测 WebView，降低内存压力。
+    func clear() {
+        for (_, webView) in active {
+            webView.stopLoading()
+            webView.removeFromSuperview()
+        }
+        active.removeAll()
+    }
 
     func probeAll(_ mirrors: [Mirror], query: String) async -> [ProbeResult] {
         let semaphore = Semaphore(maxConcurrent)
@@ -92,12 +102,14 @@ final class WebProbeEngine {
 
         let start = Date()
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = WKWebsiteDataStore.default()
+        // 探测用非持久存储，不落地缓存/cookie，降低内存占用；阅读页仍用默认持久存储保留登录态。
+        config.websiteDataStore = WKWebsiteDataStore.nonPersistent()
         config.defaultWebpagePreferences.allowsContentJavaScript = true
 
         let webView = WKWebView(frame: .zero, configuration: config)
         let delegate = ProbeNavDelegate()
         webView.navigationDelegate = delegate
+        active[mirror.id] = webView
         webView.load(URLRequest(url: url))
 
         var snapshot = Snapshot(workCount: 0, firstTitle: "", hasChallenge: false, hasVerify: false)
@@ -114,6 +126,7 @@ final class WebProbeEngine {
 
         webView.stopLoading()
         webView.removeFromSuperview()
+        active.removeValue(forKey: mirror.id)
 
         if snapshot.workCount > 0 {
             let hit = snapshot.firstTitle.localizedCaseInsensitiveContains(query)

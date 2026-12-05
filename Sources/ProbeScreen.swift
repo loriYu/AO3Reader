@@ -8,10 +8,12 @@ private struct OpenTarget: Identifiable {
 
 struct ProbeScreen: View {
     @ObservedObject var store: MirrorStore
+    @Environment(\.scenePhase) private var scenePhase
     @State private var query = ""
     @State private var results: [ProbeResult] = []
     @State private var probing = false
     @State private var openTarget: OpenTarget?
+    @State private var engine: WebProbeEngine?
 
     var body: some View {
         List {
@@ -35,22 +37,25 @@ struct ProbeScreen: View {
             }
         }
         .navigationTitle("镜像探测")
-        .sheet(item: $openTarget) { target in
-            NavigationStack {
-                ReaderView(url: target.url)
-                    .navigationTitle(target.title)
-                    .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button("完成") { openTarget = nil }
-                        }
-                    }
+        .fullScreenCover(item: $openTarget) { target in
+            ReaderScreen(url: target.url, title: target.title) {
+                openTarget = nil
             }
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .background {
+                engine?.clear()
+            }
+        }
+        .onDisappear {
+            engine?.clear()
         }
     }
 
     private func runProbe() async {
         probing = true
         let engine = WebProbeEngine()
+        self.engine = engine
         let trimmed = query.trimmingCharacters(in: .whitespaces)
         let res = await engine.probeAll(store.mirrors, query: trimmed)
         results = res

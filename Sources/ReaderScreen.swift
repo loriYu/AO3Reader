@@ -18,6 +18,11 @@ struct ReaderScreen: View {
             }
             .navigationTitle(title)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("完成") {
+                        onClose()
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         saveToLibrary()

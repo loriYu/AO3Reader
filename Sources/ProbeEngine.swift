@@ -2,6 +2,7 @@ import Foundation
 
 enum ProbeStatus: String {
     case good
+    case verifying
     case empty
     case blocked
     case failed
@@ -46,11 +47,17 @@ final class ProbeEngine {
 
             let body = String(data: data, encoding: .utf8) ?? ""
 
-            if http.statusCode == 503 || http.statusCode == 502 || http.statusCode == 429 || Self.blockedMarker(body) {
+            // 强拦截信号：Cloudflare 挑战、过载、机器人拦截页
+            if http.statusCode == 403 || http.statusCode == 429 || http.statusCode == 502 || http.statusCode == 503 || Self.strongBlocked(body) {
                 return ProbeResult(mirrorId: mirror.id, status: .blocked, reason: "挑战/过载页", latencyMs: latency)
             }
             if http.statusCode >= 400 {
                 return ProbeResult(mirrorId: mirror.id, status: .failed, reason: "HTTP \(http.statusCode)", latencyMs: latency)
+            }
+
+            // 可达但卡在 JS 工作量证明 / 人机验证页（浏览器内等待后可进入）
+            if Self.isVerificationInterstitial(body) {
+                return ProbeResult(mirrorId: mirror.id, status: .verifying, reason: "需过 JS 验证", latencyMs: latency)
             }
 
             let titles = Self.extractTitles(body: body)
@@ -93,10 +100,19 @@ final class ProbeEngine {
             .replacingOccurrences(of: "{q}", with: q)
     }
 
-    private static func blockedMarker(_ body: String) -> Bool {
+    // 只认强拦截信号；不再用裸 "challenge"/"captcha"，避免命中 Cloudflare 的 /cdn-cgi/challenge-platform 脚本路径
+    private static func strongBlocked(_ body: String) -> Bool {
         let lower = body.lowercased()
-        let markers = ["overloaded", "may be a robot", "challenge", "captcha", "bot servers", "access denied"]
+        let markers = ["just a moment", "overloaded", "may be a robot", "bot servers", "access denied"]
         return markers.contains { lower.contains($0) }
+    }
+
+    // 自建 JS 验证 / 工作量证明过渡页
+    private static func isVerificationInterstitial(_ body: String) -> Bool {
+        if body.contains("访问验证") || body.contains("正在验证您的浏览器") || body.contains("WAIT_MS") {
+            return true
+        }
+        return body.contains("noscript") && body.contains("crypto.subtle")
     }
 
     private static func extractTitles(body: String) -> [String] {

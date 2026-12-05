@@ -63,9 +63,10 @@ struct ProbeScreen: View {
             if result.status == .good {
                 m.successCount += 1
                 m.lastSuccessAt = Date()
-            } else {
+            } else if result.status == .blocked || result.status == .failed {
                 m.failCount += 1
             }
+            // .verifying 为过渡验证页，不计成功也不计失败
             store.mirrors[i] = m
         }
         store.save()
@@ -97,7 +98,7 @@ struct ProbeScreen: View {
             if let title = result.firstTitle {
                 Text(title).font(.caption2).lineLimit(1)
             }
-            if let mirror, let url, result.status == .good || result.status == .empty {
+            if let mirror, let url, result.status == .good || result.status == .empty || result.status == .verifying {
                 Button("在 App 内打开") {
                     openTarget = OpenTarget(id: mirror.id, url: url, title: mirror.name)
                 }
@@ -116,15 +117,17 @@ struct ProbeScreen: View {
     private static func rank(_ status: ProbeStatus) -> Int {
         switch status {
         case .good: 0
-        case .empty: 1
-        case .blocked: 2
-        case .failed: 3
+        case .verifying: 1
+        case .empty: 2
+        case .blocked: 3
+        case .failed: 4
         }
     }
 
     private func statusText(_ status: ProbeStatus) -> String {
         switch status {
         case .good: "有结果"
+        case .verifying: "需过 JS 验证"
         case .empty: "可达无结果"
         case .blocked: "被挑战拦截"
         case .failed: "失败"
@@ -134,6 +137,7 @@ struct ProbeScreen: View {
     private func statusColor(_ status: ProbeStatus) -> Color {
         switch status {
         case .good: .green
+        case .verifying: .blue
         case .empty: .orange
         case .blocked: .red
         case .failed: .red

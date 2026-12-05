@@ -43,11 +43,12 @@ enum TXTExporter {
 
     private static func removeTagBlock(_ tag: String, in s: String) -> String {
         let pattern = "<\(tag)[^>]*>.*?</\(tag)>"
-        return s.replacingOccurrences(
-            of: pattern,
-            with: "",
-            options: [.regularExpression, .dotMatchesLineSeparators]
-        )
+        guard let regex = try? NSRegularExpression(
+            pattern: pattern,
+            options: .dotMatchesLineSeparators
+        ) else { return s }
+        let range = NSRange(s.startIndex..., in: s)
+        return regex.stringByReplacingMatches(in: s, range: range, withTemplate: "")
     }
 
     private static func decodeEntities(_ s: String) -> String {

@@ -126,48 +126,55 @@ struct ReaderScreen: View {
             return
         }
 
-        let outcome = await withCheckedContinuation { cont in
-            let js = """
-            try {
-              const r = await fetch(exportURL, { credentials: 'include' });
-              if (!r.ok) { return { ok: false, status: r.status, html: '' }; }
-              const html = await r.text();
-              return { ok: true, status: r.status, html: html };
-            } catch (e) {
-              return { ok: false, status: 0, html: '' };
-            }
-            """
-            webView.callAsyncJavaScript(
+        let js = """
+        try {
+          const r = await fetch(exportURL, { credentials: 'include' });
+          if (!r.ok) { return { ok: false, status: r.status, html: '' }; }
+          const html = await r.text();
+          return { ok: true, status: r.status, html: html };
+        } catch (e) {
+          return { ok: false, status: 0, html: '' };
+        }
+        """
+
+        var ok = false
+        var status = 0
+        var html = ""
+
+        do {
+            let value = try await webView.callAsyncJavaScript(
                 js,
                 arguments: ["exportURL": url.absoluteString],
-                in: nil
-            ) { res in
-                var ok = false
-                var status = 0
-                var html = ""
-                if case .success(let value) = res,
-                   let dict = value as? [String: Any] {
-                    ok = (dict["ok"] as? Bool) ?? false
-                    status = (dict["status"] as? Int) ?? 0
-                    html = (dict["html"] as? String) ?? ""
-                }
-                cont.resume(returning: (ok: ok, status: status, html: html))
+                in: nil,
+                contentWorld: .pageWorld
+            )
+            if let dict = value as? [String: Any] {
+                ok = (dict["ok"] as? Bool) ?? false
+                status = (dict["status"] as? Int) ?? 0
+                html = (dict["html"] as? String) ?? ""
             }
-        }
-
-        guard outcome.ok, !outcome.html.isEmpty else {
+        } catch {
             await MainActor.run {
                 saving = false
-                errorMessage = "导出链接被拦截（HTTP \(outcome.status)）"
+                errorMessage = "导出请求失败：\(error.localizedDescription)"
+            }
+            fallbackSaveCurrent()
+            return
+        }
+
+        guard ok, !html.isEmpty else {
+            await MainActor.run {
+                saving = false
+                errorMessage = "导出链接被拦截（HTTP \(status)）"
             }
             // 指纹级挑战仍过不去时，兜底保留当前已打开页面
             fallbackSaveCurrent()
             return
         }
 
-        let meta = DownloadStore.parseMeta(html: outcome.html, sourceURL: url.absoluteString)
+        let meta = DownloadStore.parseMeta(html: html, sourceURL: url.absoluteString)
         await MainActor.run {
-            downloadStore.add(html: outcome.html, meta: meta)
+            downloadStore.add(html: html, meta: meta)
             saving = false
             showSavedAlert = true
         }

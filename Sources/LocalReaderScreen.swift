@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import UIKit
 
 private struct ReaderPrefs: Codable {
     var fontSize: Int = 18
@@ -30,6 +31,7 @@ struct LocalReaderScreen: View {
     @EnvironmentObject private var downloadStore: DownloadStore
     @State private var prefs = ReaderPrefs.load()
     @State private var webView: WKWebView?
+    @State private var exporting = false
 
     var body: some View {
         NavigationStack {
@@ -53,7 +55,7 @@ struct LocalReaderScreen: View {
                             Image(systemName: "textformat.size.smaller")
                         }
                         Button {
-                            prefs.fontSize = min(28, prefs.fontSize + 1)
+                            prefs.fontSize = min(44, prefs.fontSize + 1)
                             commit()
                         } label: {
                             Image(systemName: "textformat.size.larger")
@@ -64,6 +66,12 @@ struct LocalReaderScreen: View {
                         } label: {
                             Image(systemName: "paintbrush")
                         }
+                        Button {
+                            exportTXT()
+                        } label: {
+                            Image(systemName: "square.and.arrow.up")
+                        }
+                        .disabled(exporting)
                     }
                 }
             }
@@ -73,6 +81,33 @@ struct LocalReaderScreen: View {
     private func commit() {
         prefs.save()
         applyStyle()
+    }
+
+    /// 把当前作品抽成纯文本，生成 `书名-作者.txt`，弹系统分享/保存面板。
+    private func exportTXT() {
+        let file = downloadStore.fileURL(for: work)
+        guard let html = try? String(contentsOf: file, encoding: .utf8), !html.isEmpty else {
+            return
+        }
+        exporting = true
+        let text = TXTExporter.plainText(from: html)
+        let name = TXTExporter.safeFileName(title: work.title, author: work.author)
+        let tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(name)
+        do {
+            try text.write(to: tmp, atomically: true, encoding: .utf8)
+            presentShare(fileURL: tmp)
+        } catch {
+            // 写入失败不弹面板
+        }
+        exporting = false
+    }
+
+    private func presentShare(fileURL: URL) {
+        guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
+              let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController
+                ?? scene.windows.first?.rootViewController else { return }
+        let vc = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
+        root.present(vc, animated: true)
     }
 
     private func nextTheme(_ theme: String) -> String {

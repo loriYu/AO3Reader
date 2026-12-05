@@ -57,9 +57,9 @@ private final actor Semaphore {
 
 @MainActor
 final class WebProbeEngine {
-    private let maxConcurrent = 2
-    private let probeBudgetTicks = 10
-    private let tickIntervalNanos: UInt64 = 1_000_000_000
+    private let maxConcurrent = 3
+    private let probeBudgetTicks = 6
+    private let tickIntervalNanos: UInt64 = 500_000_000
     private var active: [String: WKWebView] = [:]
 
     /// 后台/页面消失时主动释放所有后台探测 WebView，降低内存压力。
@@ -110,11 +110,17 @@ final class WebProbeEngine {
         webView.load(URLRequest(url: url))
 
         var snapshot = Snapshot(pageTitle: "", hasChallenge: false, hasVerify: false)
+        var cleanTicks = 0
 
         for _ in 0..<probeBudgetTicks {
             try? await Task.sleep(nanoseconds: tickIntervalNanos)
             snapshot = await evaluateSnapshot(webView)
-            if snapshot.hasChallenge || snapshot.hasVerify {
+            if snapshot.hasChallenge || snapshot.hasVerify || delegate.loadError != nil {
+                break
+            }
+            cleanTicks += 1
+            // 连续两个节拍无挑战/无验证/无错误，即判可连接，提前退出不空等。
+            if cleanTicks >= 2 {
                 break
             }
         }

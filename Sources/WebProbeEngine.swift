@@ -1,0 +1,172 @@
+import SwiftUI
+import WebKit
+
+enum ProbeStatus: String {
+    case good
+    case verifying
+    case empty
+    case blocked
+    case failed
+}
+
+struct ProbeResult: Identifiable {
+    let mirrorId: String
+    var status: ProbeStatus
+    var reason: String
+    var latencyMs: Int
+    var firstTitle: String?
+
+    var id: String { mirrorId }
+}
+
+private struct Snapshot {
+    var workCount: Int
+    var firstTitle: String
+    var hasChallenge: Bool
+    var hasVerify: Bool
+}
+
+private final class ProbeNavDelegate: NSObject, WKNavigationDelegate {
+    var loadError: String?
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        loadError = error.localizedDescription
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        loadError = error.localizedDescription
+    }
+}
+
+private final actor Semaphore {
+    private var slots: Int
+
+    init(_ slots: Int) {
+        self.slots = slots
+    }
+
+    func wait() async {
+        while slots <= 0 {
+            await Task.yield()
+        }
+        slots -= 1
+    }
+
+    func signal() {
+        slots += 1
+    }
+}
+
+@MainActor
+final class WebProbeEngine {
+    private let maxConcurrent = 3
+    private let probeBudgetTicks = 10
+    private let tickIntervalNanos: UInt64 = 1_000_000_000
+
+    func probeAll(_ mirrors: [Mirror], query: String) async -> [ProbeResult] {
+        let semaphore = Semaphore(maxConcurrent)
+        return await withTaskGroup(of: ProbeResult.self) { group in
+            for mirror in mirrors where mirror.enabled {
+                await semaphore.wait()
+                group.addTask { [weak self] in
+                    defer { Task { await semaphore.signal() } }
+                    guard let self else {
+                        return ProbeResult(mirrorId: mirror.id, status: .failed, reason: "引擎已释放", latencyMs: 0)
+                    }
+                    return await self.probe(mirror: mirror, query: query)
+                }
+            }
+            var out: [ProbeResult] = []
+            for await result in group {
+                out.append(result)
+            }
+            return out
+        }
+    }
+
+    private func probe(mirror: Mirror, query: String) async -> ProbeResult {
+        let urlString = URLBuilder.searchURL(mirror: mirror, query: query)
+        guard let url = URL(string: urlString) else {
+            return ProbeResult(mirrorId: mirror.id, status: .failed, reason: "地址无效", latencyMs: 0)
+        }
+
+        let start = Date()
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = WKWebsiteDataStore.default()
+        config.defaultWebpagePreferences.allowsContentJavaScript = true
+
+        let webView = WKWebView(frame: .zero, configuration: config)
+        let delegate = ProbeNavDelegate()
+        webView.navigationDelegate = delegate
+        webView.load(URLRequest(url: url))
+
+        var snapshot = Snapshot(workCount: 0, firstTitle: "", hasChallenge: false, hasVerify: false)
+
+        for _ in 0..<probeBudgetTicks {
+            try? await Task.sleep(nanoseconds: tickIntervalNanos)
+            snapshot = await evaluateSnapshot(webView)
+            if snapshot.workCount > 0 || snapshot.hasChallenge {
+                break
+            }
+        }
+
+        let latency = Int(Date().timeIntervalSince(start) * 1000)
+
+        webView.stopLoading()
+        webView.removeFromSuperview()
+
+        if snapshot.workCount > 0 {
+            let hit = snapshot.firstTitle.localizedCaseInsensitiveContains(query)
+            return ProbeResult(
+                mirrorId: mirror.id,
+                status: .good,
+                reason: hit ? "命中关键词" : "有结果条目",
+                latencyMs: latency,
+                firstTitle: snapshot.firstTitle
+            )
+        }
+        if snapshot.hasChallenge {
+            return ProbeResult(mirrorId: mirror.id, status: .blocked, reason: "挑战/过载页", latencyMs: latency)
+        }
+        if snapshot.hasVerify {
+            return ProbeResult(mirrorId: mirror.id, status: .verifying, reason: "需过 JS 验证", latencyMs: latency)
+        }
+        if let err = delegate.loadError {
+            return ProbeResult(mirrorId: mirror.id, status: .failed, reason: err, latencyMs: latency)
+        }
+        return ProbeResult(mirrorId: mirror.id, status: .empty, reason: "可达但无结果", latencyMs: latency)
+    }
+
+    private func evaluateSnapshot(_ webView: WKWebView) async -> Snapshot {
+        let js = """
+        (function(){
+          var titles = [];
+          var nodes = document.querySelectorAll('li.work.blurb, li.work, h4 a, h3 a');
+          for (var i = 0; i < nodes.length; i++) {
+            var t = (nodes[i].textContent || '').trim();
+            if (t) { titles.push(t); }
+          }
+          var body = document.body ? (document.body.innerText || '') : '';
+          var html = document.documentElement ? document.documentElement.innerHTML : '';
+          var hasChallenge = /just a moment|overloaded|may be a robot|bot servers|access denied/i.test(body);
+          var hasVerify = /访问验证|正在验证您的浏览器|WAIT_MS|crypto\\.subtle/.test(html);
+          return JSON.stringify({workCount: titles.length, firstTitle: titles[0] || '', hasChallenge: hasChallenge, hasVerify: hasVerify});
+        })();
+        """
+
+        return await withCheckedContinuation { cont in
+            webView.evaluateJavaScript(js) { result, _ in
+                var snapshot = Snapshot(workCount: 0, firstTitle: "", hasChallenge: false, hasVerify: false)
+                if let str = result as? String,
+                   let data = str.data(using: .utf8),
+                   let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    snapshot.workCount = (dict["workCount"] as? Int) ?? 0
+                    snapshot.firstTitle = (dict["firstTitle"] as? String) ?? ""
+                    snapshot.hasChallenge = (dict["hasChallenge"] as? Bool) ?? false
+                    snapshot.hasVerify = (dict["hasVerify"] as? Bool) ?? false
+                }
+                cont.resume(returning: snapshot)
+            }
+        }
+    }
+}

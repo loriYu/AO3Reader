@@ -50,7 +50,7 @@ struct ProbeScreen: View {
 
     private func runProbe() async {
         probing = true
-        let engine = ProbeEngine()
+        let engine = WebProbeEngine()
         let trimmed = query.trimmingCharacters(in: .whitespaces)
         let res = await engine.probeAll(store.mirrors, query: trimmed)
         results = res
@@ -80,7 +80,7 @@ struct ProbeScreen: View {
 
     private func row(for result: ProbeResult) -> some View {
         let mirror = store.mirrors.first(where: { $0.id == result.mirrorId })
-        let urlString = ProbeEngine.searchURL(mirror: mirror ?? Self.placeholder, query: query)
+        let urlString = URLBuilder.searchURL(mirror: mirror ?? Self.placeholder, query: query)
         let url = URL(string: urlString)
 
         return VStack(alignment: .leading, spacing: 4) {

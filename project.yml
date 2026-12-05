@@ -31,5 +31,10 @@ targets:
         SUPPORTS_MACCATALYST: "NO"
 schemes:
   AO3Mirror:
+    build:
+      targets:
+        AO3Mirror: all
+    run:
+      config: Debug
     archive:
       config: Release

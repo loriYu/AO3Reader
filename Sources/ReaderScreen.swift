@@ -146,7 +146,7 @@ struct ReaderScreen: View {
                 js,
                 arguments: ["exportURL": url.absoluteString],
                 in: nil,
-                contentWorld: .pageWorld
+                contentWorld: .page
             )
             if let dict = value as? [String: Any] {
                 ok = (dict["ok"] as? Bool) ?? false

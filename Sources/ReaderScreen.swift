@@ -86,7 +86,8 @@ struct ReaderScreen: View {
             if mode == "export",
                let href = dict?["href"], !href.isEmpty,
                let exportURL = URL(string: href) {
-                Task { await downloadExport(url: exportURL) }
+                let referer = webView.url?.absoluteString
+                Task { await downloadExport(url: exportURL, referer: referer) }
             } else if mode == "current" {
                 fallbackSaveCurrent()
             } else {
@@ -117,7 +118,7 @@ struct ReaderScreen: View {
         }
     }
 
-    private func downloadExport(url: URL) async {
+    private func downloadExport(url: URL, referer: String?) async {
         var cookies: [HTTPCookie] = []
         await withCheckedContinuation { cont in
             WKWebsiteDataStore.default().httpCookieStore.getAllCookies { all in
@@ -127,6 +128,18 @@ struct ReaderScreen: View {
         }
 
         var request = URLRequest(url: url)
+        // 镜像/CDN 会拦非浏览器 UA（默认 URLSession UA 直接 403），补浏览器头与来源页。
+        request.setValue(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+            forHTTPHeaderField: "User-Agent"
+        )
+        request.setValue(
+            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            forHTTPHeaderField: "Accept"
+        )
+        if let referer, !referer.isEmpty {
+            request.setValue(referer, forHTTPHeaderField: "Referer")
+        }
         let cookieHeader = cookies.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
         if !cookieHeader.isEmpty {
             request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")

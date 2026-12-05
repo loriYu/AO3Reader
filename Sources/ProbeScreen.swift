@@ -9,7 +9,6 @@ private struct OpenTarget: Identifiable {
 struct ProbeScreen: View {
     @ObservedObject var store: MirrorStore
     @Environment(\.scenePhase) private var scenePhase
-    @State private var query = ""
     @State private var results: [ProbeResult] = []
     @State private var probing = false
     @State private var openTarget: OpenTarget?
@@ -17,19 +16,19 @@ struct ProbeScreen: View {
 
     var body: some View {
         List {
-            Section("搜索关键词") {
-                TextField("书名 / CP / 关键词", text: $query)
-                    .autocorrectionDisabled(true)
-                    .textInputAutocapitalization(.never)
-                Button(probing ? "探测中…" : "探测全部可用镜像") {
+            Section("镜像可用性") {
+                Button(probing ? "检测中…" : "检测全部镜像") {
                     Task { await runProbe() }
                 }
-                .disabled(query.trimmingCharacters(in: .whitespaces).isEmpty || probing)
+                .disabled(probing)
+                Text("只检测镜像能否连上；进入站点后在站内自行搜索。")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
             }
 
             Section("探测结果（按可用性排序）") {
                 if results.isEmpty && !probing {
-                    Text("输入关键词后开始探测；启用的镜像才会被检测。").foregroundColor(.secondary)
+                    Text("点「检测全部镜像」；启用的镜像才会被检测。").foregroundColor(.secondary)
                 }
                 ForEach(results.sorted(by: Self.sort)) { result in
                     row(for: result)
@@ -56,8 +55,7 @@ struct ProbeScreen: View {
         probing = true
         let engine = WebProbeEngine()
         self.engine = engine
-        let trimmed = query.trimmingCharacters(in: .whitespaces)
-        let res = await engine.probeAll(store.mirrors, query: trimmed)
+        let res = await engine.probeAll(store.mirrors)
         results = res
 
         for result in res {
@@ -85,8 +83,7 @@ struct ProbeScreen: View {
 
     private func row(for result: ProbeResult) -> some View {
         let mirror = store.mirrors.first(where: { $0.id == result.mirrorId })
-        let urlString = URLBuilder.searchURL(mirror: mirror ?? Self.placeholder, query: query)
-        let url = URL(string: urlString)
+        let url = URL(string: mirror?.baseUrl ?? "")
 
         return VStack(alignment: .leading, spacing: 4) {
             HStack {
@@ -100,10 +97,7 @@ struct ProbeScreen: View {
             Text("\(result.reason) · \(result.latencyMs) ms")
                 .font(.caption)
                 .foregroundColor(.secondary)
-            if let title = result.firstTitle ?? result.pageTitle {
-                Text(title).font(.caption2).lineLimit(1)
-            }
-            if let mirror, let url, result.status == .good || result.status == .empty || result.status == .verifying {
+            if let mirror, let url, result.status == .good || result.status == .verifying {
                 Button("在 App 内打开") {
                     openTarget = OpenTarget(id: mirror.id, url: url, title: mirror.name)
                 }
@@ -113,8 +107,6 @@ struct ProbeScreen: View {
         .padding(.vertical, 2)
     }
 
-    private static let placeholder = Mirror.make(name: "-", baseUrl: "")
-
     private static func sort(_ a: ProbeResult, _ b: ProbeResult) -> Bool {
         rank(a.status) < rank(b.status)
     }
@@ -123,19 +115,17 @@ struct ProbeScreen: View {
         switch status {
         case .good: 0
         case .verifying: 1
-        case .empty: 2
-        case .blocked: 3
-        case .failed: 4
+        case .blocked: 2
+        case .failed: 3
         }
     }
 
     private func statusText(_ status: ProbeStatus) -> String {
         switch status {
-        case .good: "有结果"
+        case .good: "可连接"
         case .verifying: "需过 JS 验证"
-        case .empty: "可达无结果"
         case .blocked: "被挑战拦截"
-        case .failed: "失败"
+        case .failed: "连接失败"
         }
     }
 
@@ -143,7 +133,6 @@ struct ProbeScreen: View {
         switch status {
         case .good: .green
         case .verifying: .blue
-        case .empty: .orange
         case .blocked: .red
         case .failed: .red
         }

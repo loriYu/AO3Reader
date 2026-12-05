@@ -11,6 +11,7 @@ struct ReaderScreen: View {
     @State private var saving = false
     @State private var showSavedAlert = false
     @State private var errorMessage: String?
+    @State private var showShelf = false
 
     var body: some View {
         NavigationStack {
@@ -26,6 +27,11 @@ struct ReaderScreen: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 16) {
+                        Button {
+                            showShelf = true
+                        } label: {
+                            Image(systemName: "bookmark")
+                        }
                         Button {
                             webView?.reload()
                         } label: {
@@ -51,6 +57,9 @@ struct ReaderScreen: View {
             Button("好", role: .cancel) {}
         } message: {
             Text(errorMessage ?? "")
+        }
+        .fullScreenCover(isPresented: $showShelf) {
+            DownloadsScreen()
         }
     }
 

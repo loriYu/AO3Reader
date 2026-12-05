@@ -9,7 +9,8 @@ struct AppWebView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> WKWebView {
         let cfg = WKWebViewConfiguration()
-        cfg.websiteDataStore = isFile ? WKWebsiteDataStore.nonPersistent() : WKWebsiteDataStore.default()
+        // 保留持久存储，避免后台被清理后切回重新解析整页。
+        cfg.websiteDataStore = .default()
         cfg.defaultWebpagePreferences.allowsContentJavaScript = true
 
         let webView = WKWebView(frame: .zero, configuration: cfg)

@@ -28,6 +28,7 @@ struct LocalReaderScreen: View {
     let work: DownloadedWork
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var downloadStore: DownloadStore
     @State private var prefs = ReaderPrefs.load()
     @State private var webView: WKWebView?
@@ -36,10 +37,17 @@ struct LocalReaderScreen: View {
 
     var body: some View {
         NavigationStack {
-            AppWebView(url: downloadStore.fileURL(for: work), isFile: true) { webView in
-                self.webView = webView
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                    applyStyle()
+            ZStack {
+                AppWebView(url: downloadStore.fileURL(for: work), isFile: true) { webView in
+                    self.webView = webView
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                        applyStyle()
+                    }
+                }
+                // 左右点按翻页区：左翻上一屏，右翻下一屏。
+                HStack(spacing: 0) {
+                    zoneButton(-1)
+                    zoneButton(1)
                 }
             }
             .navigationTitle(work.title)
@@ -85,6 +93,30 @@ struct LocalReaderScreen: View {
         } message: {
             Text(exportError ?? "")
         }
+        .onChange(of: scenePhase) { phase in
+            // 从后台切回时重新套一次排版，尽量避免长时间空白。
+            if phase == .active {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                    applyStyle()
+                }
+            }
+        }
+    }
+
+    private func zoneButton(_ dir: Int) -> some View {
+        Button {
+            goPage(dir)
+        } label: {
+            Color.clear
+        }
+        .frame(maxWidth: .infinity)
+        .contentShape(Rectangle())
+    }
+
+    private func goPage(_ dir: Int) {
+        guard let webView else { return }
+        let js = "window.scrollBy(0, \(dir) * window.innerHeight * 0.92);"
+        webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
     private func commit() {

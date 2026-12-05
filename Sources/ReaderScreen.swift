@@ -59,7 +59,7 @@ struct ReaderScreen: View {
             Text(errorMessage ?? "")
         }
         .fullScreenCover(isPresented: $showShelf) {
-            DownloadsScreen()
+            DownloadsScreen(onClose: { showShelf = false })
         }
     }
 

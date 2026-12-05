@@ -2,6 +2,7 @@ import SwiftUI
 
 struct DownloadsScreen: View {
     @EnvironmentObject private var store: DownloadStore
+    var onClose: (() -> Void)?
     @State private var selected: DownloadedWork?
 
     private static let dateFormatter: DateFormatter = {
@@ -35,6 +36,13 @@ struct DownloadsScreen: View {
             }
         }
         .navigationTitle("下载书架")
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                if let onClose {
+                    Button("完成") { onClose() }
+                }
+            }
+        }
         .overlay {
             if store.works.isEmpty {
                 Text("还没有下载作品\n在镜像作品页点下载按钮存入书架")

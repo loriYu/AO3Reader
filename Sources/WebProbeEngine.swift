@@ -165,7 +165,7 @@ final class WebProbeEngine {
           }
           var body = document.body ? (document.body.innerText || '') : '';
           var html = document.documentElement ? document.documentElement.innerHTML : '';
-          var found = body.match(/(\d+)\s+Found/);
+          var found = body.match(/(\\d+)\\s+Found/);
           var resultCount = found ? parseInt(found[1], 10) : 0;
           var pageTitle = document.title || '';
           var hasChallenge = /just a moment|overloaded|may be a robot|bot servers|access denied/i.test(body);

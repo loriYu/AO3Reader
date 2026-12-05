@@ -34,12 +34,14 @@ struct LocalReaderScreen: View {
     @State private var webView: WKWebView?
     @State private var exporting = false
     @State private var exportError: String?
+    @State private var swipeHandler: PageSwipeHandler?
 
     var body: some View {
         NavigationStack {
             ZStack {
                 AppWebView(url: downloadStore.fileURL(for: work), isFile: true) { webView in
                     self.webView = webView
+                    attachSwipeGestures(to: webView)
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
                         applyStyle()
                     }
@@ -101,6 +103,20 @@ struct LocalReaderScreen: View {
                 }
             }
         }
+    }
+
+    private func attachSwipeGestures(to webView: WKWebView) {
+        let handler = PageSwipeHandler()
+        handler.onSwipe = { [weak self] dir in
+            self?.goPage(dir)
+        }
+        let left = UISwipeGestureRecognizer(target: handler, action: #selector(PageSwipeHandler.handle(_:)))
+        left.direction = .left
+        let right = UISwipeGestureRecognizer(target: handler, action: #selector(PageSwipeHandler.handle(_:)))
+        right.direction = .right
+        webView.scrollView.addGestureRecognizer(left)
+        webView.scrollView.addGestureRecognizer(right)
+        swipeHandler = handler
     }
 
     private func zoneButton(_ dir: Int) -> some View {
@@ -201,5 +217,14 @@ struct LocalReaderScreen: View {
             + "a{color:\(accent)!important;}"
             + "img{max-width:100%!important;height:auto!important;}"
             + ".toc-heading{display:none!important;}"
+    }
+}
+
+/// 横向滑动翻页手势：左滑（右→左）下一屏，右滑（左→右）上一屏。
+private final class PageSwipeHandler: NSObject {
+    var onSwipe: ((Int) -> Void)?
+
+    @objc func handle(_ gesture: UISwipeGestureRecognizer) {
+        onSwipe?(gesture.direction == .left ? 1 : -1)
     }
 }

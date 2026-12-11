@@ -43,7 +43,7 @@ struct FicArchiveScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                Button("重载") { webView?.reload() }
+                Button("重载") { reloadLibrary() }
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -242,6 +242,17 @@ struct FicArchiveScreen: View {
         injectedFiles.formUnion(downloadStore.activeWorks.map { $0.fileName })
     }
 
+    /// 重载页面：复位已灌记录，等桥接注入完成后重新把全部作品灌入。
+    private func reloadLibrary() {
+        injectedFiles.removeAll()
+        webView?.reload()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+            injectAll()
+            pushProgress()
+            applySkin()
+        }
+    }
+
     /// 读取本地 HTML，构造 File 列表一次性导入。
     /// 注意：importFiles 要求每项是 {file, path} 结构，path 用于扩展名识别。
     private func importWorks(_ works: [DownloadedWork], announce: Bool) {
@@ -428,7 +439,6 @@ private struct FAWebView: UIViewRepresentable {
         var onDelete: ((DownloadedWork) -> Void)?
         var onBulkDelete: (([String]) -> Void)?
         var onError: ((String) -> Void)?
-        private var injected = false
 
         // 拦截 target=_blank，避免在 WKWebView 里开新窗口。
         func webView(_ webView: WKWebView,
@@ -471,8 +481,8 @@ private struct FAWebView: UIViewRepresentable {
         }
 
         /// 注入：读原文按钮、卡片进度条、隐藏用不到的管理类导航。
+        /// 每次页面加载（含重载）都执行；JS 侧用 __faNativeInjected 防重复。
         private func injectNativeBridge(into webView: WKWebView) {
-            guard !injected else { return }
             let js = """
             (function(){
               if (window.__faNativeInjected) return;
@@ -681,7 +691,6 @@ private struct FAWebView: UIViewRepresentable {
             })();
             """
         webView.evaluateJavaScript(js)
-        injected = true
         }
     }
 }

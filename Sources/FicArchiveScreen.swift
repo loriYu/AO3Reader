@@ -72,6 +72,7 @@ struct FicArchiveScreen: View {
                 Menu {
                     Button("全部作品") { showLibrary() }
                     Button("诊断状态") { readStatus(); showAlert = true }
+                    Button("壁纸诊断") { diagnoseBg() }
                     Button("注入全部下载") { injectAll() }
                 } label: {
                     Image(systemName: "ellipsis.circle")
@@ -322,6 +323,11 @@ struct FicArchiveScreen: View {
         webView?.evaluateJavaScript(js)
     }
 
+    /// 触发前端上报带背景图的元素定位。
+    private func diagnoseBg() {
+        webView?.evaluateJavaScript("window.__faReportBg && window.__faReportBg()")
+    }
+
     /// 切回「全部作品」视图，卡片只在该视图渲染。
     private func showLibrary() {
         let js = """
@@ -469,6 +475,14 @@ private struct FAWebView: UIViewRepresentable {
                 DispatchQueue.main.async { self.onBulkDelete?(files) }
                 return
             }
+            if action == "diag" {
+                let text = body["message"] as? String ?? "（无诊断内容）"
+                DispatchQueue.main.async {
+                    message = text
+                    showAlert = true
+                }
+                return
+            }
             guard action == "open" || action == "delete" else { return }
             let file = body["file"] as? String ?? ""
             guard let work = store?.works.first(where: { $0.fileName == file }) else {
@@ -543,8 +557,9 @@ private struct FAWebView: UIViewRepresentable {
                 return v.filename || v.path || '';
               }
 
-              // 把背景图搬到一个真实的 fixed 全屏层（WebKit 下 ::before 伪元素的 fixed 会跟着滚），壁纸不再随内容滚动。
+              // 把背景图搬到一个真实的 fixed 全屏层（WebKit 下伪元素/滚动层的背景会跟着滚），壁纸不再随内容滚动。
               var __faBgImg = '', __faBgProps = null;
+              function __faValid(im){ return im && im !== 'none'; }
               function pinBackground(){
                 var body = document.body;
                 if (!__faBgImg) {
@@ -553,7 +568,16 @@ private struct FAWebView: UIViewRepresentable {
                   var img = (v && v !== 'none' && v !== '') ? v : '';
                   if (!img) {
                     var bi = cs.backgroundImage;
-                    if (bi && bi !== 'none') img = bi;
+                    if (__faValid(bi)) img = bi;
+                  }
+                  // 兜底：扫一遍顶层容器，找第一个带背景图的。
+                  if (!img) {
+                    var tops = [document.querySelector('.shell'), document.querySelector('#view'), document.querySelector('main'), document.getElementById('app')];
+                    for (var i = 0; i < tops.length; i++) {
+                      if (!tops[i]) continue;
+                      var t = getComputedStyle(tops[i]).backgroundImage;
+                      if (__faValid(t)) { img = t; break; }
+                    }
                   }
                   if (img) {
                     __faBgImg = img;
@@ -563,6 +587,7 @@ private struct FAWebView: UIViewRepresentable {
                       repeat: cs.getPropertyValue('--a69-bg-system-repeat').trim() || 'no-repeat',
                       alpha: cs.getPropertyValue('--a69-bg-system-alpha').trim() || '1'
                     };
+                    body.style.backgroundImage = 'none';
                   }
                 }
                 if (!__faBgImg) return;
@@ -579,6 +604,22 @@ private struct FAWebView: UIViewRepresentable {
                 old.style.backgroundRepeat = __faBgProps.repeat;
                 old.style.opacity = __faBgProps.alpha;
               }
+
+              // 诊断：列出当前带背景图的元素，便于定位壁纸挂在哪一层。
+              window.__faReportBg = function(){
+                var out = [];
+                var all = document.querySelectorAll('body,.shell,#view,main,#app,div,article,section');
+                all.forEach(function(el){
+                  var im = getComputedStyle(el).backgroundImage;
+                  if (__faValid(im)) {
+                    var cls = (el.className && el.className.toString) ? el.className.toString().slice(0, 18) : '';
+                    out.push(el.tagName + '.' + cls + ' ' + im.slice(0, 16));
+                  }
+                });
+                window.webkit.messageHandlers.faBridge.postMessage({
+                  action: 'diag', message: out.slice(0, 15).join(' | ') || '未找到背景图'
+                });
+              };
 
               // 精简卡片：去掉用不到的原作/语言/章节/译本库存信息，长度条只留字数。
               var invLabels = { '待核对':1, '尚无中文译本':1, '仅有中文版':1, '已翻译':1, '中文原作':1, '未翻译':1 };

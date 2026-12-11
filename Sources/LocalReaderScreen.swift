@@ -48,6 +48,8 @@ struct LocalReaderScreen: View {
     @State private var timer: Timer?
     @State private var showPanel = false
     @State private var diagText: String?
+    /// 由本地 HTML 抽出的纯文本打包成的临时阅读页（阅读源用 TXT，HTML 留底不删）。
+    @State private var readerURL: URL?
 
     /// 九格点按区：1247 上一页，3689 下一页，5 呼出/收起底部导航。
     private enum Zone: Hashable { case prev, next, toggle }
@@ -85,21 +87,25 @@ struct LocalReaderScreen: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                AppWebView(url: downloadStore.fileURL(for: work), isFile: true) { webView in
-                    self.webView = webView
-                    updateSwipeGestures()
-                    applySafeInset(webView)
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                        applyStyle()
+                if let readerURL {
+                    AppWebView(url: readerURL, isFile: true) { webView in
+                        self.webView = webView
+                        updateSwipeGestures()
                         applySafeInset(webView)
-                        updateSwipeGestures()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                            applyStyle()
+                            applySafeInset(webView)
+                            updateSwipeGestures()
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) {
+                            restoreProgress()
+                            loadChapters()
+                            readProgress()
+                            updateSwipeGestures()
+                        }
                     }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) {
-                        restoreProgress()
-                        loadChapters()
-                        readProgress()
-                        updateSwipeGestures()
-                    }
+                } else {
+                    themeColor
                 }
                 // 只保留自然上下滚动；居中一小块轻触区用于呼出/收起底栏，不遮挡滑动。
                 centerToggle
@@ -140,6 +146,7 @@ struct LocalReaderScreen: View {
             }
         }
         .onAppear {
+            prepareReader()
             downloadStore.markReading(id: work.id)
             startProgressTimer()
         }
@@ -448,6 +455,42 @@ struct LocalReaderScreen: View {
     private func stopProgressTimer() {
         timer?.invalidate()
         timer = nil
+    }
+
+    /// 把本地 HTML 抽成纯文本，打包成极简 TXT 阅读页（临时文件），供 WebView 加载。
+    private func prepareReader() {
+        let file = downloadStore.fileURL(for: work)
+        guard let html = try? String(contentsOf: file, encoding: .utf8), !html.isEmpty else {
+            exportError = "本地文件读取失败"
+            return
+        }
+        let text = TXTExporter.plainText(from: html)
+        let page = Self.txtPageHTML(text: text)
+        let tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("\(work.id)-reader.html")
+        do {
+            try page.write(to: tmp, atomically: true, encoding: .utf8)
+            readerURL = tmp
+        } catch {
+            exportError = "阅读页生成失败：\(error.localizedDescription)"
+        }
+    }
+
+    private static func escapeText(_ s: String) -> String {
+        s.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+    }
+
+    /// 纯文本 → 单段落一个 <p> 的极简阅读页；不保留源站标签/嵌套样式。
+    private static func txtPageHTML(text: String) -> String {
+        let paras = text.components(separatedBy: "\n").map { line -> String in
+            let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.isEmpty ? "" : "<p>\(escapeText(t))</p>"
+        }.filter { !$0.isEmpty }.joined(separator: "\n")
+        return "<!doctype html><html><head><meta charset=\"utf-8\">"
+            + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no\">"
+            + "</head><body>\(paras)</body></html>"
     }
 
     /// 把当前作品抽成纯文本，生成 `书名-作者.txt`，弹系统分享/保存面板。

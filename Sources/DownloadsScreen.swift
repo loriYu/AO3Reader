@@ -65,6 +65,23 @@ struct DownloadsScreen: View {
 
     var body: some View {
         List {
+            // 常驻顶部搜索框，不收起进导航栏。
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundColor(.secondary)
+                TextField("书名 / 作者 / CP / 圈子 / 标签", text: $query)
+                    .textInputAutocapitalization(.never)
+                if !query.isEmpty {
+                    Button { query = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundColor(.secondary)
+                    }
+                }
+            }
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14))
+
             ForEach(filtered) { work in
                 Button {
                     selected = work
@@ -78,7 +95,6 @@ struct DownloadsScreen: View {
                 }
             }
         }
-        .searchable(text: $query, prompt: "书名 / 作者 / CP / 圈子 / 标签")
         .navigationTitle("下载书架")
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {

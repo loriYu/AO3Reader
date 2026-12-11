@@ -558,19 +558,41 @@ private struct FAWebView: UIViewRepresentable {
                 return v.filename || v.path || '';
               }
 
-              // 诊断：列出当前带背景图的元素，便于定位壁纸挂在哪一层。
+              // 诊断：输出壁纸层几何/定位/变换与背景来源，定位 fixed 为何失效。
               window.__faReportBg = function(){
                 var out = [];
-                var all = document.querySelectorAll('body,.shell,#view,main,#app,div,article,section');
+                function chain(el){
+                  var n = el, hits = [];
+                  while (n && n !== document.documentElement) {
+                    var cs = getComputedStyle(n);
+                    var bad = (cs.transform && cs.transform !== 'none') ||
+                              (cs.filter && cs.filter !== 'none') ||
+                              (cs.backdropFilter && cs.backdropFilter !== 'none') ||
+                              (cs.perspective && cs.perspective !== 'none');
+                    if (bad) hits.push(n.tagName + '.' + (n.className || '').toString().slice(0, 12));
+                    n = n.parentElement;
+                  }
+                  return hits.join('>') || '-';
+                }
+                // body::before 系统背景层（伪元素单独取）
+                var bb = getComputedStyle(document.body, '::before');
+                var bbImg = bb.backgroundImage;
+                out.push('body::before pos=' + bb.position + ' :: ' + (bbImg && bbImg !== 'none' ? bbImg.slice(0, 14) : 'none'));
+                var all = document.querySelectorAll('body,.shell,#view,main,#app,.fic-wallpaper,.fic-wallpaper-fill,.fic-wallpaper-layer,div,article,section');
                 all.forEach(function(el){
-                  var im = getComputedStyle(el).backgroundImage;
+                  var cs = getComputedStyle(el);
+                  var im = cs.backgroundImage;
                   if (im && im !== 'none') {
-                    var cls = (el.className && el.className.toString) ? el.className.toString().slice(0, 18) : '';
-                    out.push(el.tagName + '.' + cls + ' ' + im.slice(0, 16));
+                    var cls = (el.className || '').toString().slice(0, 16);
+                    out.push(el.tagName + '.' + cls + ' pos=' + cs.position +
+                             ' tr=' + (cs.transform || '').slice(0, 8) + ' anc=' + chain(el) +
+                             ' :: ' + im.slice(0, 14));
                   }
                 });
+                var sc = document.scrollingElement || document.documentElement;
+                out.push('scroll=' + sc.tagName + ' bodyOH=' + getComputedStyle(document.body).overflow);
                 window.webkit.messageHandlers.faBridge.postMessage({
-                  action: 'diag', message: out.slice(0, 15).join(' | ') || '未找到背景图'
+                  action: 'diag', message: out.slice(0, 18).join(' || ') || '未找到背景图'
                 });
               };
 

@@ -361,7 +361,11 @@ struct FicArchiveScreen: View {
         })();
         """
         webView?.evaluateJavaScript(js) { value, _ in
-            message = "状态：\(value ?? "无返回")"
+            let frame = self.webView?.frame ?? .zero
+            let win = UIApplication.shared.connectedScenes
+                .compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+            let m = " frameX=\(Int(frame.origin.x)) frameY=\(Int(frame.origin.y)) frameW=\(Int(frame.width)) frameH=\(Int(frame.height)) winH=\(Int(win?.bounds.height ?? 0)) safeTop=\(Int(win?.safeAreaInsets.top ?? 0)) safeBot=\(Int(win?.safeAreaInsets.bottom ?? 0))"
+            message = "状态：\(value ?? "无返回")\(m)"
         }
     }
 }

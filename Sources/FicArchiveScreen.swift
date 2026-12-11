@@ -24,6 +24,21 @@ struct FicArchiveScreen: View {
     private var navBarScheme: ColorScheme { colorScheme == .dark ? .dark : .light }
     private var navBarBg: Color { colorScheme == .dark ? Color(red: 30/255, green: 32/255, blue: 31/255) : Color(red: 246/255, green: 243/255, blue: 237/255) }
 
+    /// 用 UIKit 外观直接给导航栏刷不透明底色（SwiftUI 的 toolbarBackground 在
+    /// 内嵌 WebView 的滚动容器里常被透明 scrollEdgeAppearance 盖掉，不生效）。
+    private func styleNavBar() {
+        let appear = UINavigationBarAppearance()
+        appear.configureWithOpaqueBackground()
+        appear.backgroundColor = UIColor(navBarBg)
+        let fg: UIColor = navBarScheme == .dark ? .white : UIColor(red: 28/255, green: 28/255, blue: 28/255, alpha: 1)
+        appear.titleTextAttributes = [.foregroundColor: fg]
+        appear.shadowColor = .clear
+        UINavigationBar.standardAppearance = appear
+        UINavigationBar.scrollEdgeAppearance = appear
+        UINavigationBar.compactAppearance = appear
+    }
+
+
     var body: some View {
         FAWebView(webView: $webView,
                   store: downloadStore,
@@ -88,6 +103,8 @@ struct FicArchiveScreen: View {
         }
         .toolbarColorScheme(navBarScheme, for: .navigationBar)
         .toolbarBackground(navBarBg, for: .navigationBar)
+        .onAppear { styleNavBar() }
+        .onChange(of: colorScheme) { _ in styleNavBar() }
         .fullScreenCover(item: $readerWork) { work in
             LocalReaderScreen(work: work)
         }

@@ -506,6 +506,11 @@ struct LocalReaderScreen: View {
               }
             });
           });
+          // 隐藏源站遗留的侧边浮动挂件（fixed/absolute），避免压住右侧阅读区。
+          document.querySelectorAll('body *').forEach(function(e){
+            var pos = getComputedStyle(e).position;
+            if(pos === 'fixed' || pos === 'absolute'){ e.style.display = 'none'; }
+          });
           var s = document.getElementById('local-reader-style');
           if (!s) { s = document.createElement('style'); s.id = 'local-reader-style'; document.head.appendChild(s); }
           s.textContent = "\(literal)";

@@ -9,7 +9,7 @@ struct AO3MirrorApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ZStack {
+            VStack(spacing: 0) {
                 Group {
                     switch selected {
                     case 0: NavigationStack { ProbeScreen(store: mirrorStore) }
@@ -20,10 +20,7 @@ struct AO3MirrorApp: App {
                 }
                 .background(.clear)
 
-                VStack {
-                    Spacer()
-                    customBar
-                }
+                customBar
             }
             .environmentObject(downloadStore)
         }

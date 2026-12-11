@@ -88,7 +88,6 @@ struct FicArchiveScreen: View {
         }
         .toolbarColorScheme(navBarScheme, for: .navigationBar)
         .toolbarBackground(navBarBg, for: .navigationBar)
-        .toolbarBackgroundVisibility(.visible, for: .navigationBar)
         .fullScreenCover(item: $readerWork) { work in
             LocalReaderScreen(work: work)
         }

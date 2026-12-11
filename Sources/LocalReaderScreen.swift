@@ -506,7 +506,7 @@ struct LocalReaderScreen: View {
         default:
             break
         }
-        return "html,body{width:100%!important;max-width:100%!important;overflow-x:hidden!important;}"
+        return "html,body{width:100%!important;max-width:100%!important;box-sizing:border-box!important;overflow-x:hidden!important;}"
             + "body{background:\(bg)!important;color:\(fg)!important;font-size:\(prefs.fontSize)px!important;line-height:\(prefs.lineHeight)!important;margin:0!important;padding:14px!important;word-break:break-word!important;overflow-wrap:break-word!important;}"
             + "body *{max-width:100%!important;min-width:0!important;box-sizing:border-box!important;white-space:normal!important;overflow-wrap:break-word!important;word-break:break-word!important;}"
             + "div,section,article,blockquote,ul,ol,td,th,label,span,.userstuff,#chapters{width:auto!important;}"

@@ -10,9 +10,13 @@ struct AO3MirrorApp: App {
         let appearance = UITabBarAppearance()
         appearance.configureWithTransparentBackground()
         appearance.backgroundColor = .clear
+        appearance.backgroundEffect = nil
+        appearance.backgroundImage = UIImage()
+        appearance.shadowImage = UIImage()
         appearance.shadowColor = .clear
         UITabBar.appearance().standardAppearance = appearance
         UITabBar.appearance().scrollEdgeAppearance = appearance
+        UITabBar.appearance().backgroundColor = .clear
     }
 
     var body: some Scene {

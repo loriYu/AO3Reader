@@ -55,7 +55,7 @@ struct AO3MirrorApp: App {
                 Image(systemName: icon)
                 Text(title).font(.caption)
             }
-            .foregroundColor(selected == index ? .blue : .secondary)
+            .foregroundColor(selected == index ? .blue : Color(red: 50/255, green: 50/255, blue: 50/255))
             .frame(maxWidth: .infinity)
         }
     }

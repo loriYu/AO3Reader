@@ -7,6 +7,7 @@ import UIKit
 /// FA 只存元数据不落正文，正文仍在我方沙盒；新下载自动入库，卡片带阅读进度条。
 struct FicArchiveScreen: View {
     @EnvironmentObject private var downloadStore: DownloadStore
+    @Environment(\.colorScheme) private var colorScheme
     @State private var webView: WKWebView?
     @State private var message: String = "尚未加载"
     @State private var showAlert = false
@@ -83,6 +84,8 @@ struct FicArchiveScreen: View {
                 }
             }
         }
+        .toolbarColorScheme(colorScheme == .dark ? .dark : .light, for: .navigationBar)
+        .toolbarBackground(colorScheme == .dark ? .dark : .bar, for: .navigationBar)
         .fullScreenCover(item: $readerWork) { work in
             LocalReaderScreen(work: work)
         }

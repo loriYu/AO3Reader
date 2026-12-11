@@ -391,6 +391,8 @@ struct LocalReaderScreen: View {
           return JSON.stringify({
             innerW: window.innerWidth, clientW: document.documentElement.clientWidth,
             bodyW: document.body.scrollWidth, screenW: window.screen.width,
+            innerH: window.innerHeight, clientH: document.documentElement.clientHeight,
+            bodyH: document.body.scrollHeight, scrollY: Math.round(window.scrollY),
             pW: getComputedStyle(e).width,
             pLeft: Math.round(r.left), pRight: Math.round(window.innerWidth - r.right),
             pPadL: cs.paddingLeft, pPadR: cs.paddingRight, pMarL: cs.marginLeft, pMarR: cs.marginRight,
@@ -402,7 +404,11 @@ struct LocalReaderScreen: View {
         })();
         """
         webView.evaluateJavaScript(js) { value, _ in
-            self.diagText = value as? String ?? "无返回"
+            let frame = webView.frame
+            let win = UIApplication.shared.connectedScenes
+                .compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+            let extra = " frameH=\(Int(frame.height)) safeTop=\(Int(win?.safeAreaInsets.top ?? 0)) safeBot=\(Int(win?.safeAreaInsets.bottom ?? 0))"
+            self.diagText = (value as? String ?? "无返回") + extra
         }
     }
 

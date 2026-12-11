@@ -39,6 +39,39 @@ struct FicArchiveScreen: View {
         proxy.compactAppearance = appear
     }
 
+    /// 把本地 HTML 转成 TXT，经系统分享面板投递到外部阅读器（Reeden 等）。
+    /// 沙盒隔离下无法静默写入外部 App 容器，必须由系统面板选择目标 App。
+    private func deliverToReeden(_ work: DownloadedWork) {
+        let file = downloadStore.fileURL(for: work)
+        guard let html = try? String(contentsOf: file, encoding: .utf8), !html.isEmpty else {
+            message = "本地文件读取失败：\(work.title)"
+            showAlert = true
+            return
+        }
+        let text = TXTExporter.plainText(from: html)
+        let name = TXTExporter.safeFileName(title: work.title, author: work.author)
+        let tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(name)
+        do {
+            try text.write(to: tmp, atomically: true, encoding: .utf8)
+            downloadStore.markDelivered(work)
+            presentShare(fileURL: tmp)
+        } catch {
+            message = "投递失败：\(error.localizedDescription)"
+            showAlert = true
+        }
+    }
+
+    private func presentShare(fileURL: URL) {
+        guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene else { return }
+        let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController
+            ?? scene.windows.first?.rootViewController
+        guard var top = root else { return }
+        while let presented = top.presentedViewController { top = presented }
+        let vc = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
+        vc.popoverPresentationController?.sourceView = top.view
+        top.present(vc, animated: true)
+    }
+
 
     var body: some View {
         FAWebView(webView: $webView,
@@ -49,7 +82,8 @@ struct FicArchiveScreen: View {
                   onBulkDelete: { files in bulkDeleteFiles = files },
                   onError: { text in message = text },
                   onDiag: { text in message = text; showAlert = true },
-                  onBgImage: { img in bgImage = img }) { wv in
+                  onBgImage: { img in bgImage = img },
+                  onDeliver: { work in deliverToReeden(work) }) { wv in
             self.webView = wv
             self.webReady = true
             // 首启：现有作品视为已在书库（FA 按哈希去重），只补进度与精简导航。
@@ -425,6 +459,7 @@ private struct FAWebView: UIViewRepresentable {
     var onError: ((String) -> Void)?
     var onDiag: ((String) -> Void)?
     var onBgImage: ((UIImage?) -> Void)?
+    var onDeliver: ((DownloadedWork) -> Void)?
     var onReady: ((WKWebView) -> Void)?
 
     func makeUIView(context: Context) -> UIView {
@@ -466,6 +501,7 @@ private struct FAWebView: UIViewRepresentable {
         context.coordinator.onError = onError
         context.coordinator.onDiag = onDiag
         context.coordinator.onBgImage = onBgImage
+        context.coordinator.onDeliver = onDeliver
 
         let url = Bundle.main.url(forResource: "fa", withExtension: "html")
             ?? Bundle.main.url(forResource: "fa", withExtension: "html", subdirectory: "FicArchive")
@@ -493,6 +529,7 @@ private struct FAWebView: UIViewRepresentable {
         var onError: ((String) -> Void)?
         var onDiag: ((String) -> Void)?
         var onBgImage: ((UIImage?) -> Void)?
+        var onDeliver: ((DownloadedWork) -> Void)?
         weak var bgImageView: UIImageView?
         weak var webViewRef: WKWebView?
 
@@ -543,6 +580,15 @@ private struct FAWebView: UIViewRepresentable {
                 DispatchQueue.main.async { self.onBgImage?(img) }
                 return
             }
+            if action == "deliver" {
+                let file = body["file"] as? String ?? ""
+                guard let work = store?.works.first(where: { $0.fileName == file }) else {
+                    DispatchQueue.main.async { self.onError?("未匹配到本地文件：\(file)") }
+                    return
+                }
+                DispatchQueue.main.async { self.onDeliver?(work) }
+                return
+            }
             guard action == "open" || action == "delete" else { return }
             let file = body["file"] as? String ?? ""
             guard let work = store?.works.first(where: { $0.fileName == file }) else {
@@ -578,6 +624,7 @@ private struct FAWebView: UIViewRepresentable {
                 '.fa-progress-fill{height:100%;background:var(--accent,#657b70);border-radius:3px}' +
                 '.fa-meta{font-size:12px;color:var(--muted,#77776f);margin:2px 0 4px}' +
                 '.fa-del{color:#b3403a;border:0;background:none;font-size:13px;padding:4px 8px;cursor:pointer}' +
+                '.fa-deliver{color:#3f6f5f;border:0;background:none;font-size:13px;padding:4px 8px;cursor:pointer}' +
                 'body{background:transparent !important}' +
                 '.shell,main,#view{background:transparent !important}' +
                 // 夜间模式保留 FA 深色底：透明底会透出浅色原生壁纸，导致白字看不清。
@@ -743,6 +790,12 @@ private struct FAWebView: UIViewRepresentable {
                   del.className = 'fa-del';
                   del.textContent = '删除';
                   foot.append(del);
+                  var send = document.createElement('button');
+                  send.setAttribute('data-deliver-native', '1');
+                  send.setAttribute('data-fa-id', id);
+                  send.className = 'fa-deliver';
+                  send.textContent = '投递';
+                  foot.append(send);
                 });
                 hideNav();
                 hookBulkDelete();
@@ -813,13 +866,14 @@ private struct FAWebView: UIViewRepresentable {
               document.addEventListener('click', function(e){
                 var openBtn = e.target.closest('[data-read-native]');
                 var delBtn = e.target.closest('[data-del-native]');
+                var deliverBtn = e.target.closest('[data-deliver-native]');
                 var titleEl = e.target.closest('.workhead h3, .workhead h2, .workhead .title');
                 var art = e.target.closest('article.work');
-                var titleClick = !openBtn && !delBtn && titleEl && art;
-                if (!openBtn && !delBtn && !titleClick) return;
+                var titleClick = !openBtn && !delBtn && !deliverBtn && titleEl && art;
+                if (!openBtn && !delBtn && !deliverBtn && !titleClick) return;
                 e.preventDefault(); e.stopPropagation();
-                var id = (openBtn || delBtn)
-                    ? (openBtn || delBtn).getAttribute('data-fa-id')
+                var id = (openBtn || delBtn || deliverBtn)
+                    ? (openBtn || delBtn || deliverBtn).getAttribute('data-fa-id')
                     : (art ? art.getAttribute('data-a65-work') : '');
                 var arr = (typeof state !== 'undefined' && state.works) || [];
                 var w = arr.find(function(x){ return x.id === id; });
@@ -830,8 +884,9 @@ private struct FAWebView: UIViewRepresentable {
                     meta = FicArchiveDomain.workMeta(w);
                   }
                 } catch (_) {}
+                var action = deliverBtn ? 'deliver' : ((openBtn || titleClick) ? 'open' : 'delete');
                 window.webkit.messageHandlers.faBridge.postMessage({
-                  action: (openBtn || titleClick) ? 'open' : 'delete',
+                  action: action,
                   file: cardFile(w),
                   title: meta.title || ''
                 });

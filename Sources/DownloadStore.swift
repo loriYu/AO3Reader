@@ -34,6 +34,8 @@ struct DownloadedWork: Identifiable, Codable, Equatable {
     var lastReadAt: Date?
     /// 软删除时间；非 nil 表示在回收站，正文 HTML 保留，可恢复。
     var trashedAt: Date?
+    /// 已投递到外部阅读器（Reeden 等）的时间；仅记录我方是否投递过，深链直达取决于外部 App。
+    var deliveredAt: Date?
 
     // MARK: 便捷取值
     var fandomsSafe: [String] { fandoms ?? [] }
@@ -50,6 +52,7 @@ struct DownloadedWork: Identifiable, Codable, Equatable {
     var readingStatusSafe: String { readingStatus ?? "unread" }
     var progressRatioSafe: Double { progressRatio ?? 0 }
     var isTrashed: Bool { trashedAt != nil }
+    var isDelivered: Bool { deliveredAt != nil }
 
     /// 展示用阅读状态：有进度但状态仍记未读时，按进度推导为在读/已读。
     var effectiveStatus: String {
@@ -195,6 +198,13 @@ final class DownloadStore: ObservableObject {
     func moveToTrash(_ work: DownloadedWork) {
         guard let i = works.firstIndex(where: { $0.id == work.id }) else { return }
         works[i].trashedAt = Date()
+        save()
+    }
+
+    /// 记录已投递到外部阅读器（由我方触发投递时调用；外部 App 是否真正收录不在我方回执范围）。
+    func markDelivered(_ work: DownloadedWork) {
+        guard let i = works.firstIndex(where: { $0.id == work.id }) else { return }
+        works[i].deliveredAt = Date()
         save()
     }
 

@@ -21,28 +21,21 @@ struct FicArchiveScreen: View {
     @AppStorage("fa.skin.v1") private var skinKey: String = "default"
 
     var body: some View {
-        VStack(spacing: 0) {
-            FAWebView(webView: $webView,
-                      store: downloadStore,
-                      onOpen: { work in readerWork = work },
-                      onDelete: { work in deleteWork = work },
-                      onBulkDelete: { files in bulkDeleteFiles = files },
-                      onError: { text in message = text }) { wv in
-                self.webView = wv
-                self.webReady = true
-                // 首启：现有作品视为已在书库（FA 按哈希去重），只补进度与精简导航。
-                self.injectedFiles = Set(downloadStore.activeWorks.map { $0.fileName })
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-                    self.readStatus()
-                    self.pushProgress()
-                    self.applySkin()
-                }
+        FAWebView(webView: $webView,
+                  store: downloadStore,
+                  onOpen: { work in readerWork = work },
+                  onDelete: { work in deleteWork = work },
+                  onBulkDelete: { files in bulkDeleteFiles = files },
+                  onError: { text in message = text }) { wv in
+            self.webView = wv
+            self.webReady = true
+            // 首启：现有作品视为已在书库（FA 按哈希去重），只补进度与精简导航。
+            self.injectedFiles = Set(downloadStore.activeWorks.map { $0.fileName })
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                self.readStatus()
+                self.pushProgress()
+                self.applySkin()
             }
-            Text(message)
-                .font(.caption)
-                .padding(6)
-                .foregroundColor(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .navigationTitle("书库")
         .navigationBarTitleDisplayMode(.inline)
@@ -76,7 +69,7 @@ struct FicArchiveScreen: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button("全部作品") { showLibrary() }
-                    Button("诊断状态") { readStatus() }
+                    Button("诊断状态") { readStatus(); showAlert = true }
                     Button("注入全部下载") { injectAll() }
                 } label: {
                     Image(systemName: "ellipsis.circle")

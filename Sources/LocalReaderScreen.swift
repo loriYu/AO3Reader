@@ -439,9 +439,16 @@ struct LocalReaderScreen: View {
           if (!m) { m = document.createElement('meta'); m.name = 'viewport'; document.head.appendChild(m); }
           m.setAttribute('content', 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no');
           var fs = '\(fs)px';
+          var vw = window.innerWidth || document.documentElement.clientWidth || 390;
           document.body.style.setProperty('font-size', fs, 'important');
+          document.body.style.setProperty('max-width', vw + 'px', 'important');
+          document.body.style.setProperty('width', '100%', 'important');
+          document.body.style.setProperty('white-space', 'normal', 'important');
           document.querySelectorAll('body *').forEach(function(e){
             e.style.setProperty('font-size', fs, 'important');
+            e.style.setProperty('max-width', vw + 'px', 'important');
+            e.style.setProperty('width', 'auto', 'important');
+            e.style.setProperty('white-space', 'normal', 'important');
           });
           var s = document.getElementById('local-reader-style');
           if (!s) { s = document.createElement('style'); s.id = 'local-reader-style'; document.head.appendChild(s); }
@@ -475,7 +482,8 @@ struct LocalReaderScreen: View {
         }
         return "html,body{width:100%!important;max-width:100%!important;overflow-x:hidden!important;}"
             + "body{background:\(bg)!important;color:\(fg)!important;font-size:\(prefs.fontSize)px!important;line-height:\(prefs.lineHeight)!important;margin:0!important;padding:14px!important;word-break:break-word!important;overflow-wrap:break-word!important;}"
-            + "body *{max-width:100%!important;box-sizing:border-box!important;white-space:normal!important;overflow-wrap:break-word!important;word-break:break-word!important;}"
+            + "body *{max-width:100%!important;min-width:0!important;box-sizing:border-box!important;white-space:normal!important;overflow-wrap:break-word!important;word-break:break-word!important;}"
+            + "div,section,article,blockquote,ul,ol,td,th,label,span,.userstuff,#chapters{width:auto!important;}"
             + "img,table,pre{max-width:100%!important;}"
             + ".userstuff,#chapters{padding:0!important;margin:0!important;}"
             + "p{margin:0 0 1em 0!important;}"

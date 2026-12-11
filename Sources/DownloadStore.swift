@@ -32,6 +32,8 @@ struct DownloadedWork: Identifiable, Codable, Equatable {
     /// 0...1，相对滚动位置，字号变化后仍可大致还原
     var progressRatio: Double?
     var lastReadAt: Date?
+    /// 软删除时间；非 nil 表示在回收站，正文 HTML 保留，可恢复。
+    var trashedAt: Date?
 
     // MARK: 便捷取值
     var fandomsSafe: [String] { fandoms ?? [] }
@@ -47,6 +49,15 @@ struct DownloadedWork: Identifiable, Codable, Equatable {
     var statusSafe: String { status ?? "" }
     var readingStatusSafe: String { readingStatus ?? "unread" }
     var progressRatioSafe: Double { progressRatio ?? 0 }
+    var isTrashed: Bool { trashedAt != nil }
+
+    /// 展示用阅读状态：有进度但状态仍记未读时，按进度推导为在读/已读。
+    var effectiveStatus: String {
+        let ratio = progressRatioSafe
+        if ratio > 0.97 { return "finished" }
+        if ratio > 0.01 && readingStatusSafe == "unread" { return "reading" }
+        return readingStatusSafe
+    }
 
     /// 参与书架检索的全部文本
     var searchableText: String {
@@ -172,12 +183,38 @@ final class DownloadStore: ObservableObject {
         return work
     }
 
-    func delete(_ work: DownloadedWork) {
+    /// 在架作品（回收站之外）。
+    var activeWorks: [DownloadedWork] { works.filter { $0.trashedAt == nil } }
+    /// 回收站作品，按删除时间倒序。
+    var trashedWorks: [DownloadedWork] {
+        works.filter { $0.trashedAt != nil }
+            .sorted { ($0.trashedAt ?? .distantPast) > ($1.trashedAt ?? .distantPast) }
+    }
+
+    /// 软删除：移入回收站，保留本地 HTML，可恢复。
+    func moveToTrash(_ work: DownloadedWork) {
+        guard let i = works.firstIndex(where: { $0.id == work.id }) else { return }
+        works[i].trashedAt = Date()
+        save()
+    }
+
+    /// 从回收站恢复到书架。
+    func restore(_ work: DownloadedWork) {
+        guard let i = works.firstIndex(where: { $0.id == work.id }) else { return }
+        works[i].trashedAt = nil
+        save()
+    }
+
+    /// 彻底删除：清掉本地 HTML 并移除记录，不可恢复。
+    func purge(_ work: DownloadedWork) {
         let fileURL = dirURL.appendingPathComponent(work.fileName)
         try? FileManager.default.removeItem(at: fileURL)
         works.removeAll { $0.id == work.id }
         save()
     }
+
+    /// 兼容旧调用：等价于彻底删除。
+    func delete(_ work: DownloadedWork) { purge(work) }
 
     // MARK: - 阅读进度
 

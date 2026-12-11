@@ -26,7 +26,7 @@ struct FicArchiveScreen: View {
                 self.webView = wv
                 self.webReady = true
                 // 首启：现有作品视为已在书库（FA 按哈希去重），只补进度与精简导航。
-                self.injectedFiles = Set(downloadStore.works.map { $0.fileName })
+                self.injectedFiles = Set(downloadStore.activeWorks.map { $0.fileName })
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                     self.readStatus()
                     self.pushProgress()
@@ -82,16 +82,16 @@ struct FicArchiveScreen: View {
 
     /// 只把我方书架里 FA 还没见过的新作品送进去。
     private func syncNew() {
-        let pending = downloadStore.works.filter { !injectedFiles.contains($0.fileName) }
+        let pending = downloadStore.activeWorks.filter { !injectedFiles.contains($0.fileName) }
         guard !pending.isEmpty else { return }
         importWorks(pending, announce: false)
         injectedFiles.formUnion(pending.map { $0.fileName })
     }
 
-    /// 删除本地作品（HTML + 元数据），并把 FA 侧对应记录一并移除。
+    /// 移入回收站（保留本地 HTML），并把 FA 侧对应记录一并移除。
     private func deleteLocal(_ work: DownloadedWork) {
         let file = work.fileName
-        downloadStore.delete(work)
+        downloadStore.moveToTrash(work)
         injectedFiles.remove(file)
         let js = """
         (function(){
@@ -122,9 +122,9 @@ struct FicArchiveScreen: View {
         return "\"\(esc)\""
     }
 
-    /// 书架侧被删的书，同步从 FA 卡片里移除（下载页删除也走这条）。
+    /// 书架侧被删/回收的书，同步从 FA 卡片里移除（下载页删除、回收也走这条）。
     private func pruneMissing() {
-        let files = downloadStore.works.map { JSString($0.fileName) }.joined(separator: ",")
+        let files = downloadStore.activeWorks.map { JSString($0.fileName) }.joined(separator: ",")
         let js = """
         (function(){
           try {
@@ -146,8 +146,8 @@ struct FicArchiveScreen: View {
 
     /// 手动把书架全部作品重新灌入（FA 按哈希去重，不会重复占卡）。
     private func injectAll() {
-        importWorks(downloadStore.works, announce: true)
-        injectedFiles.formUnion(downloadStore.works.map { $0.fileName })
+        importWorks(downloadStore.activeWorks, announce: true)
+        injectedFiles.formUnion(downloadStore.activeWorks.map { $0.fileName })
     }
 
     /// 读取本地 HTML，构造 File 列表一次性导入。
@@ -209,8 +209,8 @@ struct FicArchiveScreen: View {
 
     /// 把我方书架的阅读进度/状态/章节/字数推到页面，由注入脚本画到对应卡片上。
     private func pushProgress() {
-        let arr = downloadStore.works.map { w -> String in
-            "{f:\"\(w.fileName)\",r:\(w.progressRatioSafe),s:\"\(w.readingStatusSafe)\",c:\(w.chapterCount ?? 0),w:\(w.wordCount ?? 0)}"
+        let arr = downloadStore.activeWorks.map { w -> String in
+            "{f:\"\(w.fileName)\",r:\(w.progressRatioSafe),s:\"\(w.effectiveStatus)\",c:\(w.chapterCount ?? 0),w:\(w.wordCount ?? 0)}"
         }
         let js = """
         window.__faProgress = [\(arr.joined(separator: ","))];
@@ -381,9 +381,22 @@ private struct FAWebView: UIViewRepresentable {
                 '.fa-del{color:#b3403a;border:0;background:none;font-size:13px;padding:4px 8px;cursor:pointer}';
               document.head.appendChild(style);
 
-              // 隐藏用不到的管理类导航；CP/原作/角色/标签/系列等筛选目录保留。
-              var hiddenNav = { translationLinks:1, duplicates:1, aliases:1, health:1 };
+              // 隐藏用不到的导航：译文管理整组、管理工具整组；CP/原作/角色/标签/系列等筛选目录保留。
+              var hiddenNav = { translationLinks:1, translationCenter:1, duplicates:1, aliases:1, health:1, missing:1, import:1, beauty:1, settings:1, backup:1, hidden:1, localSource:1, formats:1, originalLanguages:1 };
+              var hiddenGroupLabels = ['译文', '管理工具'];
               function hideNav(){
+                document.querySelectorAll('#nav details.a51-nav-group').forEach(function(d){
+                  var label = (d.querySelector('summary') || {}).textContent || '';
+                  var groupHidden = hiddenGroupLabels.some(function(g){ return label.indexOf(g) >= 0; });
+                  if (groupHidden) { d.style.display = 'none'; return; }
+                  d.querySelectorAll('button[data-nav]').forEach(function(b){
+                    if (hiddenNav[b.dataset.nav]) b.style.display = 'none';
+                  });
+                  d.querySelectorAll('button[data-facet="translationInventory"]').forEach(function(b){ b.style.display = 'none'; });
+                  var visible = d.querySelectorAll('button:not([style*="none"])').length;
+                  if (visible === 0) d.style.display = 'none';
+                });
+                // 旧版平铺导航兜底
                 document.querySelectorAll('#nav button[data-nav]').forEach(function(b){
                   if (hiddenNav[b.dataset.nav]) b.style.display = 'none';
                 });

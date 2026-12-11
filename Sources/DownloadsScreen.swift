@@ -7,6 +7,7 @@ struct DownloadsScreen: View {
     @State private var query = ""
     @State private var statusFilter: StatusFilter = .all
     @State private var sortOrder: SortOrder = .recentDownload
+    @State private var showTrash = false
 
     static let dateFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -41,9 +42,9 @@ struct DownloadsScreen: View {
     }
 
     private var filtered: [DownloadedWork] {
-        var result = store.works
+        var result = store.activeWorks
         if statusFilter != .all {
-            result = result.filter { $0.readingStatusSafe == statusFilter.rawValue }
+            result = result.filter { $0.effectiveStatus == statusFilter.rawValue }
         }
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if !q.isEmpty {
@@ -71,8 +72,8 @@ struct DownloadsScreen: View {
                     WorkRow(work: work)
                 }
                 .swipeActions {
-                    Button("删除", role: .destructive) {
-                        store.delete(work)
+                    Button("移除", role: .destructive) {
+                        store.moveToTrash(work)
                     }
                 }
             }
@@ -87,6 +88,11 @@ struct DownloadsScreen: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    Button {
+                        showTrash = true
+                    } label: {
+                        Label("回收站（\(store.trashedWorks.count)）", systemImage: "trash")
+                    }
                     Menu("筛选") {
                         ForEach(StatusFilter.allCases) { f in
                             Button {
@@ -113,7 +119,7 @@ struct DownloadsScreen: View {
             }
         }
         .overlay {
-            if store.works.isEmpty {
+            if store.activeWorks.isEmpty {
                 Text("还没有下载作品\n在镜像作品页点下载按钮存入书架")
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)
@@ -124,6 +130,9 @@ struct DownloadsScreen: View {
         }
         .fullScreenCover(item: $selected) { work in
             LocalReaderScreen(work: work)
+        }
+        .sheet(isPresented: $showTrash) {
+            TrashSheet(store: store)
         }
     }
 }
@@ -158,7 +167,7 @@ private struct WorkRow: View {
                     .foregroundColor(.secondary)
             }
 
-            if work.readingStatusSafe == "reading" && work.progressRatioSafe > 0.01 {
+            if work.effectiveStatus == "reading" && work.progressRatioSafe > 0.01 {
                 ProgressView(value: min(1, max(0, work.progressRatioSafe)))
                     .padding(.top, 2)
             }
@@ -168,7 +177,7 @@ private struct WorkRow: View {
 
     private var statusBadge: some View {
         let (text, color): (String, Color) = {
-            switch work.readingStatusSafe {
+            switch work.effectiveStatus {
             case "reading": return ("在读", .accentColor)
             case "finished": return ("已读", .green)
             default: return ("未读", .secondary)
@@ -205,5 +214,51 @@ private struct WorkRow: View {
         let formatter = NumberFormatter()
         formatter.numberStyle = .decimal
         return formatter.string(from: NSNumber(value: n)) ?? "\(n)"
+    }
+}
+
+/// 回收站：恢复或彻底删除已移入回收站的作品。
+private struct TrashSheet: View {
+    @ObservedObject var store: DownloadStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var purgeTarget: DownloadedWork?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if store.trashedWorks.isEmpty {
+                    Text("回收站是空的").foregroundColor(.secondary)
+                } else {
+                    ForEach(store.trashedWorks) { work in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(work.title).fontWeight(.semibold).lineLimit(2)
+                            Text(work.author).font(.caption).foregroundColor(.secondary)
+                            if let at = work.trashedAt {
+                                Text("移除于 \(DownloadsScreen.dateFormatter.string(from: at))")
+                                    .font(.caption2).foregroundColor(.secondary)
+                            }
+                            HStack(spacing: 12) {
+                                Button("恢复") { store.restore(work) }
+                                Button("彻底删除", role: .destructive) { purgeTarget = work }
+                            }
+                            .padding(.top, 2)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("回收站")
+            .toolbar {
+                Button("完成") { dismiss() }
+            }
+            .alert("彻底删除？", isPresented: Binding(get: { purgeTarget != nil }, set: { if !$0 { purgeTarget = nil } })) {
+                Button("彻底删除", role: .destructive) {
+                    if let work = purgeTarget { store.purge(work) }
+                    purgeTarget = nil
+                }
+                Button("取消", role: .cancel) { purgeTarget = nil }
+            } message: {
+                Text("将永久删除《\(purgeTarget?.title ?? "")》的本地文件，不可恢复。")
+            }
+        }
     }
 }

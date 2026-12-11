@@ -7,22 +7,22 @@ enum ReaderTheme {
     static func colors(_ name: String) -> (bg: UIColor, fg: UIColor) {
         switch name {
         case "dark":
-            return (UIColor(red: 0.07, green: 0.07, blue: 0.07),
-                    UIColor(red: 0.835, green: 0.835, blue: 0.835))
+            return (UIColor(red: 0.07, green: 0.07, blue: 0.07, alpha: 1),
+                    UIColor(red: 0.835, green: 0.835, blue: 0.835, alpha: 1))
         case "sepia":
-            return (UIColor(red: 0.965, green: 0.925, blue: 0.839),
-                    UIColor(red: 0.231, green: 0.188, blue: 0.125))
+            return (UIColor(red: 0.965, green: 0.925, blue: 0.839, alpha: 1),
+                    UIColor(red: 0.231, green: 0.188, blue: 0.125, alpha: 1))
         case "sage":
-            return (UIColor(red: 1.0, green: 0.99, blue: 0.97),
-                    UIColor(red: 0.188, green: 0.18, blue: 0.165))
+            return (UIColor(red: 1.0, green: 0.99, blue: 0.97, alpha: 1),
+                    UIColor(red: 0.188, green: 0.18, blue: 0.165, alpha: 1))
         case "forest":
-            return (UIColor(red: 0.16, green: 0.18, blue: 0.16),
-                    UIColor(red: 0.91, green: 0.91, blue: 0.875))
+            return (UIColor(red: 0.16, green: 0.18, blue: 0.16, alpha: 1),
+                    UIColor(red: 0.91, green: 0.91, blue: 0.875, alpha: 1))
         case "receipt":
-            return (UIColor(red: 0.984, green: 0.98, blue: 0.961),
-                    UIColor(red: 0.106, green: 0.106, blue: 0.106))
+            return (UIColor(red: 0.984, green: 0.98, blue: 0.961, alpha: 1),
+                    UIColor(red: 0.106, green: 0.106, blue: 0.106, alpha: 1))
         default:
-            return (UIColor.white, UIColor(red: 0.133, green: 0.133, blue: 0.133))
+            return (UIColor.white, UIColor(red: 0.133, green: 0.133, blue: 0.133, alpha: 1))
         }
     }
 }
@@ -158,6 +158,7 @@ final class PagedReaderVC: UIPageViewController, UIPageViewControllerDataSource,
     private var fontSize: Int = 18
     private var lineHeight: Double = 1.75
     private var foreground: UIColor = .darkText
+    private var background: UIColor = .white
     private var startRatio: Double = 0
     private var didFirstLayout = false
     private var lastRect: CGRect = .zero
@@ -210,6 +211,7 @@ final class PagedReaderVC: UIPageViewController, UIPageViewControllerDataSource,
         self.fontSize = fontSize
         self.lineHeight = lineHeight
         self.foreground = foreground
+        self.background = background
         self.startRatio = startRatio
         view.backgroundColor = background
 

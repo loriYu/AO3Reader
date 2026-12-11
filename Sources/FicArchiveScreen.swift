@@ -566,7 +566,7 @@ private struct FAWebView: UIViewRepresentable {
               var __faBgSent = false;
               function __faExtractBg(im){
                 if (!im || im.indexOf('data:image') < 0) return null;
-                var m = im.match(/url\("?(data:[^")]+)"?\)/);
+                var m = im.match(/url\\("?(data:[^")]+)"?\\)/);
                 return m ? m[1] : null;
               }
               function sendBgImage(){

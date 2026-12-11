@@ -15,6 +15,7 @@ struct FicArchiveScreen: View {
     @State private var bulkDeleteFiles: [String] = []
     @State private var showTrash = false
     @State private var webReady = false
+    @State private var bgImage: UIImage?
     /// 本次会话已送入 FA 的文件名（FA 侧按哈希去重，重启后以我方书架为准重建）。
     @State private var injectedFiles: Set<String> = []
     /// 预置皮肤：default / frosted / receipt。
@@ -23,11 +24,13 @@ struct FicArchiveScreen: View {
     var body: some View {
         FAWebView(webView: $webView,
                   store: downloadStore,
+                  bgImage: bgImage,
                   onOpen: { work in readerWork = work },
                   onDelete: { work in deleteWork = work },
                   onBulkDelete: { files in bulkDeleteFiles = files },
                   onError: { text in message = text },
-                  onDiag: { text in message = text; showAlert = true }) { wv in
+                  onDiag: { text in message = text; showAlert = true },
+                  onBgImage: { img in bgImage = img }) { wv in
             self.webView = wv
             self.webReady = true
             // 首启：现有作品视为已在书库（FA 按哈希去重），只补进度与精简导航。
@@ -392,39 +395,54 @@ struct FicArchiveScreen: View {
 private struct FAWebView: UIViewRepresentable {
     @Binding var webView: WKWebView?
     let store: DownloadStore
+    var bgImage: UIImage?
     var onOpen: ((DownloadedWork) -> Void)?
     var onDelete: ((DownloadedWork) -> Void)?
     var onBulkDelete: (([String]) -> Void)?
     var onError: ((String) -> Void)?
     var onDiag: ((String) -> Void)?
+    var onBgImage: ((UIImage?) -> Void)?
     var onReady: ((WKWebView) -> Void)?
 
-    func makeUIView(context: Context) -> WKWebView {
+    func makeUIView(context: Context) -> UIView {
         let cfg = WKWebViewConfiguration()
         // 默认持久存储，用于验证 IndexedDB 跨重启是否保留。
         cfg.websiteDataStore = .default()
         cfg.userContentController.add(context.coordinator, name: "faBridge")
+
+        let container = UIView()
+        // 原生固定壁纸层：放在 WebView 后方，WebKit 内 fixed 壁纸在滚动容器里会跟随内容滚，故用原生层钉死。
+        let bgImageView = UIImageView()
+        bgImageView.contentMode = .scaleAspectFill
+        bgImageView.clipsToBounds = true
+        bgImageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        container.addSubview(bgImageView)
+
         let wv = WKWebView(frame: .zero, configuration: cfg)
         wv.navigationDelegate = context.coordinator
         wv.uiDelegate = context.coordinator
-        // 关闭导航栏自动顶部滚动 inset，避免标题下出现一条空白白条；背景透明贴合页面底色。
+        // WebView 透明，透出后方原生壁纸；关闭导航栏自动顶部滚动 inset，避免标题下出现白条。
+        wv.isOpaque = false
+        wv.backgroundColor = .clear
+        wv.scrollView.backgroundColor = .clear
+        wv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         wv.scrollView.contentInsetAdjustmentBehavior = .never
         wv.scrollView.contentInset = .zero
         wv.scrollView.verticalScrollIndicatorInsets = .zero
-        // 底部悬浮胶囊约 76pt：给列表底部留内边距，避免最后一张卡片被胶囊压住，同时不堆过大空白。
+        // 底部悬浮胶囊约 76pt：给列表底部留内边距，避免最后一张卡片被胶囊压住。
         wv.scrollView.contentInset.bottom = 76
         wv.scrollView.scrollIndicatorInsets.bottom = 76
-        // 底色垫 FA 基础暖米色：滚动末尾预留区不再透出窗口白底。
-        let base = UIColor(red: 246/255, green: 243/255, blue: 237/255, alpha: 1)
-        wv.backgroundColor = base
-        wv.scrollView.backgroundColor = base
+        container.addSubview(wv)
 
+        context.coordinator.bgImageView = bgImageView
+        context.coordinator.webViewRef = wv
         context.coordinator.store = store
         context.coordinator.onOpen = onOpen
         context.coordinator.onDelete = onDelete
         context.coordinator.onBulkDelete = onBulkDelete
         context.coordinator.onError = onError
         context.coordinator.onDiag = onDiag
+        context.coordinator.onBgImage = onBgImage
 
         let url = Bundle.main.url(forResource: "fa", withExtension: "html")
             ?? Bundle.main.url(forResource: "fa", withExtension: "html", subdirectory: "FicArchive")
@@ -435,10 +453,12 @@ private struct FAWebView: UIViewRepresentable {
             self.onReady?(wv)
             self.webView = wv
         }
-        return wv
+        return container
     }
 
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.bgImageView?.image = bgImage
+    }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -449,6 +469,16 @@ private struct FAWebView: UIViewRepresentable {
         var onBulkDelete: (([String]) -> Void)?
         var onError: ((String) -> Void)?
         var onDiag: ((String) -> Void)?
+        var onBgImage: ((UIImage?) -> Void)?
+        weak var bgImageView: UIImageView?
+        weak var webViewRef: WKWebView?
+
+        static func decodeDataURL(_ s: String) -> UIImage? {
+            guard let comma = s.firstIndex(of: ",") else { return nil }
+            let b64 = String(s[comma...].dropFirst())
+            guard let d = Data(base64Encoded: b64) else { return nil }
+            return UIImage(data: d)
+        }
 
         // 拦截 target=_blank，避免在 WKWebView 里开新窗口。
         func webView(_ webView: WKWebView,
@@ -482,6 +512,12 @@ private struct FAWebView: UIViewRepresentable {
             if action == "diag" {
                 let text = body["message"] as? String ?? "（无诊断内容）"
                 DispatchQueue.main.async { self.onDiag?(text) }
+                return
+            }
+            if action == "bgImage" {
+                let dataUrl = body["data"] as? String ?? ""
+                let img = Self.decodeDataURL(dataUrl)
+                DispatchQueue.main.async { self.onBgImage?(img) }
                 return
             }
             guard action == "open" || action == "delete" else { return }
@@ -521,10 +557,30 @@ private struct FAWebView: UIViewRepresentable {
                 '.fa-del{color:#b3403a;border:0;background:none;font-size:13px;padding:4px 8px;cursor:pointer}' +
                 'body{background:transparent !important}' +
                 '.shell,main,#view{background:transparent !important}' +
-                '.fic-wallpaper{position:fixed !important;left:0;top:0;right:0;bottom:0;z-index:-1 !important}' +
-                '.fic-wallpaper-layer{position:fixed !important;left:0;top:0;right:0;bottom:0;z-index:-1 !important;pointer-events:none !important}' +
-                '.fic-wallpaper-fill{position:absolute !important;inset:0 !important;background-size:cover !important}';
+                // WebKit 内 fixed 壁纸会跟随内容滚动，整体隐藏，改由 WebView 后方原生固定层铺壁纸。
+                '.fic-wallpaper,.fic-wallpaper-layer,.fic-wallpaper-fill{display:none !important}' +
+                'body[data-a69-bg-system]::before{background-image:none !important}';
               document.head.appendChild(style);
+
+              // 把当前壁纸 data URL 提给 Swift，铺到 WebView 后方的原生固定层（只发一次）。
+              var __faBgSent = false;
+              function __faExtractBg(im){
+                if (!im || im.indexOf('data:image') < 0) return null;
+                var m = im.match(/url\("?(data:[^")]+)"?\)/);
+                return m ? m[1] : null;
+              }
+              function sendBgImage(){
+                if (__faBgSent) return;
+                var nodes = document.querySelectorAll('.fic-wallpaper-layer,.fic-wallpaper-fill,#fic-system-background,body');
+                for (var i = 0; i < nodes.length; i++) {
+                  var d = __faExtractBg(getComputedStyle(nodes[i]).backgroundImage);
+                  if (d) { __faBgSent = true; window.webkit.messageHandlers.faBridge.postMessage({ action: 'bgImage', data: d }); return; }
+                }
+                var d2 = __faExtractBg(getComputedStyle(document.body, '::before').backgroundImage);
+                if (d2) { __faBgSent = true; window.webkit.messageHandlers.faBridge.postMessage({ action: 'bgImage', data: d2 }); }
+              }
+              setTimeout(sendBgImage, 600);
+              setInterval(sendBgImage, 1500);
 
               // 隐藏用不到的导航：译文管理整组；CP/原作/角色/标签/系列等筛选目录保留。
               // 「管理工具」组不整组隐藏，只按按钮隐藏，保留其中的「设置」入口（主题切换 + 界面美化链接）。

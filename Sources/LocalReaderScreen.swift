@@ -302,22 +302,13 @@ struct LocalReaderScreen: View {
 
     private func goPage(_ dir: Int) {
         guard let webView else { return }
-        // 按整行步进翻页，再把顶部可见段落吸附到视口顶，避免落点压在一行中间。
+        // 按整行翻页，行数向上取整到盖满整屏，避免末行残留到下一页造成重复；
+        // 不再做段落吸附，防止把位置往回拉导致上下页重复同一行。
         let js = """
         (function(){
           var lh = parseFloat(getComputedStyle(document.body).lineHeight) || 31.5;
-          var rows = Math.max(1, Math.floor((window.innerHeight - 16) / lh));
+          var rows = Math.max(1, Math.ceil(window.innerHeight / lh));
           window.scrollBy(0, \(dir) * rows * lh);
-          var nodes = Array.prototype.slice.call(document.querySelectorAll('p, h2, h3, .chapter-title, .heading'));
-          var best = null, bestTop = Infinity;
-          nodes.forEach(function(n){
-            var t = n.getBoundingClientRect().top;
-            if (t >= -8 && t < bestTop) { best = n; bestTop = t; }
-          });
-          if (best) {
-            var y = best.getBoundingClientRect().top + window.scrollY - 16;
-            window.scrollTo(0, Math.max(0, y));
-          }
         })();
         """
         webView.evaluateJavaScript(js, completionHandler: nil)

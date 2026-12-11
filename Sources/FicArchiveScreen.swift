@@ -421,6 +421,7 @@ private struct FAWebView: UIViewRepresentable {
 
               // 精简卡片：去掉用不到的原作/语言/章节/译本库存信息，长度条只留字数。
               var invLabels = { '待核对':1, '尚无中文译本':1, '仅有中文版':1, '已翻译':1, '中文原作':1, '未翻译':1 };
+              var statusLabels = { '未读':1, '想读':1, '在读':1, '已读':1, '弃文':1 };
               function decorateCard(art){
                 var strip = art.querySelector('.length-strip');
                 if (strip) {
@@ -437,7 +438,7 @@ private struct FAWebView: UIViewRepresentable {
                   var t = (ch.textContent || '').trim();
                   if (t.indexOf('原作：') === 0 || t.indexOf('可用：') === 0) { ch.style.display = 'none'; return; }
                   if (t.indexOf('章') >= 0) { ch.style.display = 'none'; return; }
-                  if (invLabels[t]) { ch.style.display = 'none'; return; }
+                  if (invLabels[t] || statusLabels[t]) { ch.style.display = 'none'; return; }
                 });
               }
 

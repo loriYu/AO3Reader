@@ -44,6 +44,15 @@ struct LocalReaderScreen: View {
     @State private var progress: Double = 0
     @State private var scrubbing = false
     @State private var timer: Timer?
+    @State private var showPanel = false
+
+    /// 九格点按区：1247 上一页，3689 下一页，5 呼出/收起底部导航。
+    private enum Zone: Hashable { case prev, next, toggle }
+    private let zoneRows: [[Zone]] = [
+        [.prev, .prev, .next],
+        [.prev, .toggle, .next],
+        [.prev, .next, .next]
+    ]
 
     var body: some View {
         NavigationStack {
@@ -60,70 +69,27 @@ struct LocalReaderScreen: View {
                         readProgress()
                     }
                 }
-                // 仅点按模式渲染左右点按区，避免遮住自然滑动。
+                // 点按模式下铺 3×3 点按区；自然滚动/横滑模式不遮挡手势。
                 if prefs.pageMode == "tap" {
-                    HStack(spacing: 0) {
-                        zoneButton(-1)
-                        zoneButton(1)
-                    }
+                    zoneGrid
                 }
                 VStack {
                     Spacer()
-                    progressBar
-                        .padding(.horizontal, 14)
-                        .padding(.bottom, 10)
+                    if showPanel {
+                        bottomPanel
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
                 }
             }
             .navigationTitle(work.title)
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("完成") { dismiss() }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: 14) {
-                        Button {
-                            prefs.fontSize = max(13, prefs.fontSize - 1)
-                            commit()
-                        } label: {
-                            Image(systemName: "textformat.size.smaller")
-                        }
-                        Button {
-                            prefs.fontSize = min(44, prefs.fontSize + 1)
-                            commit()
-                        } label: {
-                            Image(systemName: "textformat.size.larger")
-                        }
-                        Button {
-                            cyclePageMode()
-                        } label: {
-                            Image(systemName: pageModeIcon)
-                        }
-                        Button {
-                            prefs.theme = nextTheme(prefs.theme)
-                            commit()
-                        } label: {
-                            Image(systemName: "paintbrush")
-                        }
-                        Button {
-                            showToc = true
-                        } label: {
-                            Image(systemName: "list.bullet")
-                        }
-                        Button {
-                            showMeta = true
-                        } label: {
-                            Image(systemName: "info.circle")
-                        }
-                        Button {
-                            exportTXT()
-                        } label: {
-                            Image(systemName: "square.and.arrow.up")
-                        }
-                        .disabled(exporting)
-                    }
-                }
             }
         }
+        .animation(.easeInOut(duration: 0.2), value: showPanel)
         .alert("导出", isPresented: Binding(
             get: { exportError != nil },
             set: { if !$0 { exportError = nil } }
@@ -206,14 +172,88 @@ struct LocalReaderScreen: View {
         }
     }
 
-    private func zoneButton(_ dir: Int) -> some View {
+    private var zoneGrid: some View {
+        VStack(spacing: 0) {
+            ForEach(zoneRows, id: \.self) { row in
+                HStack(spacing: 0) {
+                    ForEach(row, id: \.self) { zone in
+                        zoneCell(zone)
+                    }
+                }
+            }
+        }
+    }
+
+    private func zoneCell(_ zone: Zone) -> some View {
         Button {
-            goPage(dir)
+            handleZone(zone)
         } label: {
             Color.clear
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
+    }
+
+    private func handleZone(_ zone: Zone) {
+        // 面板已展开时，点导航栏外任何区域先收回面板。
+        if showPanel {
+            showPanel = false
+            return
+        }
+        switch zone {
+        case .prev: goPage(-1)
+        case .next: goPage(1)
+        case .toggle: showPanel = true
+        }
+    }
+
+    private var bottomPanel: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                Text("\(Int(progress * 100))%")
+                    .font(.caption)
+                    .monospacedDigit()
+                    .frame(width: 44)
+                Slider(
+                    value: Binding(get: { progress }, set: { progress = $0 }),
+                    in: 0...1,
+                    onEditingChanged: { editing in
+                        scrubbing = editing
+                        if !editing { jumpToRatio(progress) }
+                    }
+                )
+            }
+            HStack(spacing: 4) {
+                panelButton(icon: "textformat.size.smaller") {
+                    prefs.fontSize = max(13, prefs.fontSize - 1)
+                    commit()
+                }
+                panelButton(icon: "textformat.size.larger") {
+                    prefs.fontSize = min(44, prefs.fontSize + 1)
+                    commit()
+                }
+                panelButton(icon: pageModeIcon) { cyclePageMode() }
+                panelButton(icon: "paintbrush") {
+                    prefs.theme = nextTheme(prefs.theme)
+                    commit()
+                }
+                panelButton(icon: "list.bullet") { showToc = true }
+                panelButton(icon: "info.circle") { showMeta = true }
+                panelButton(icon: "square.and.arrow.up", disabled: exporting) { exportTXT() }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.ultraThinMaterial)
+    }
+
+    private func panelButton(icon: String, disabled: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 18))
+                .frame(maxWidth: .infinity, minHeight: 38)
+        }
+        .disabled(disabled)
     }
 
     private func goPage(_ dir: Int) {
@@ -322,26 +362,6 @@ struct LocalReaderScreen: View {
     private func stopProgressTimer() {
         timer?.invalidate()
         timer = nil
-    }
-
-    private var progressBar: some View {
-        HStack(spacing: 10) {
-            Text("\(Int(progress * 100))%")
-                .font(.caption)
-                .monospacedDigit()
-                .frame(width: 44)
-            Slider(
-                value: Binding(get: { progress }, set: { progress = $0 }),
-                in: 0...1,
-                onEditingChanged: { editing in
-                    scrubbing = editing
-                    if !editing { jumpToRatio(progress) }
-                }
-            )
-        }
-        .padding(10)
-        .background(.ultraThinMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 
     /// 把当前作品抽成纯文本，生成 `书名-作者.txt`，弹系统分享/保存面板。

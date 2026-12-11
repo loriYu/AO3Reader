@@ -392,9 +392,9 @@ private struct FAWebView: UIViewRepresentable {
         wv.scrollView.contentInsetAdjustmentBehavior = .never
         wv.scrollView.contentInset = .zero
         wv.scrollView.verticalScrollIndicatorInsets = .zero
-        // 底部悬浮栏约 84pt：给列表底部留出内边距，避免最后一张卡片被栏压住。
-        wv.scrollView.contentInset.bottom = 84
-        wv.scrollView.scrollIndicatorInsets.bottom = 84
+        // 底部悬浮栏约 96pt：给列表底部留出内边距，避免最后一张卡片被胶囊压住。
+        wv.scrollView.contentInset.bottom = 96
+        wv.scrollView.scrollIndicatorInsets.bottom = 96
         wv.backgroundColor = .clear
         wv.scrollView.backgroundColor = .clear
 
@@ -486,6 +486,7 @@ private struct FAWebView: UIViewRepresentable {
 
               var style = document.createElement('style');
               style.textContent =
+                'html,body{min-height:100%!important;background-attachment:fixed!important;}' +
                 '.fa-progress{margin:8px 0 2px}' +
                 '.fa-progress-row{font-size:12px;color:var(--muted,#77776f);margin-bottom:3px}' +
                 '.fa-progress-track{height:5px;border-radius:3px;background:var(--line,#e9e4da);overflow:hidden}' +

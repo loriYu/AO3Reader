@@ -407,7 +407,8 @@ struct LocalReaderScreen: View {
             let frame = webView.frame
             let win = UIApplication.shared.connectedScenes
                 .compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
-            let extra = " frameH=\(Int(frame.height)) safeTop=\(Int(win?.safeAreaInsets.top ?? 0)) safeBot=\(Int(win?.safeAreaInsets.bottom ?? 0))"
+            let wb = win?.bounds ?? .zero
+            let extra = " frameX=\(Int(frame.origin.x)) frameY=\(Int(frame.origin.y)) frameW=\(Int(frame.width)) frameH=\(Int(frame.height)) winW=\(Int(wb.width)) winH=\(Int(wb.height)) safeTop=\(Int(win?.safeAreaInsets.top ?? 0)) safeBot=\(Int(win?.safeAreaInsets.bottom ?? 0))"
             self.diagText = (value as? String ?? "无返回") + extra
         }
     }

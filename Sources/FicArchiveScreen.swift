@@ -22,6 +22,7 @@ struct FicArchiveScreen: View {
     /// 预置皮肤：default / frosted / receipt。
     @AppStorage("fa.skin.v1") private var skinKey: String = "default"
     private var navBarScheme: ColorScheme { colorScheme == .dark ? .dark : .light }
+    private var navBarBg: Color { colorScheme == .dark ? Color(red: 30/255, green: 32/255, blue: 31/255) : Color(red: 246/255, green: 243/255, blue: 237/255) }
 
     var body: some View {
         FAWebView(webView: $webView,
@@ -86,6 +87,8 @@ struct FicArchiveScreen: View {
             }
         }
         .toolbarColorScheme(navBarScheme, for: .navigationBar)
+        .toolbarBackground(navBarBg, for: .navigationBar)
+        .toolbarBackgroundVisibility(.visible, for: .navigationBar)
         .fullScreenCover(item: $readerWork) { work in
             LocalReaderScreen(work: work)
         }

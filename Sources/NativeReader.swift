@@ -42,10 +42,11 @@ enum ReaderEngine {
         let paragraphStyle = NSMutableParagraphStyle()
         paragraphStyle.lineHeightMultiple = CGFloat(lineHeight)
         paragraphStyle.lineSpacing = 0
-        paragraphStyle.paragraphSpacing = ceil(fontSize * 0.6)
+        paragraphStyle.paragraphSpacing = ceil(fontSize * 0.5)
         paragraphStyle.alignment = .justified
         paragraphStyle.lineBreakMode = .byCharWrapping
-        paragraphStyle.firstLineHeadIndent = 0
+        // 中文小说惯例：首行缩进 2 个字。
+        paragraphStyle.firstLineHeadIndent = ceil(fontSize * 2)
 
         let font = UIFont.systemFont(ofSize: fontSize)
         let base: [NSAttributedString.Key: Any] = [
@@ -59,7 +60,7 @@ enum ReaderEngine {
             let run = NSAttributedString(string: para, attributes: base)
             result.append(run)
             if i < paragraphs.count - 1 {
-                result.append(NSAttributedString(string: "\n\n", attributes: base))
+                result.append(NSAttributedString(string: "\n", attributes: base))
             }
         }
         if result.length == 0 {
@@ -216,7 +217,9 @@ final class PagedReaderVC: UIPageViewController, UIPageViewControllerDataSource,
         view.backgroundColor = background
 
         guard didFirstLayout else { return }
-        rebuild(preserveRatio: !changed)
+        // 文本 / 排版 / 配色都没变时，不重新分页，避免底栏开关等重绘造成闪页。
+        guard changed else { return }
+        rebuild(preserveRatio: true)
     }
 
     // MARK: - 分页与导航

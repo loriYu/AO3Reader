@@ -103,7 +103,9 @@ private struct FAWebView: UIViewRepresentable {
         wv.navigationDelegate = context.coordinator
         wv.uiDelegate = context.coordinator
 
-        if let url = Bundle.main.url(forResource: "fa", withExtension: "html", subdirectory: "FicArchive") {
+        let url = Bundle.main.url(forResource: "fa", withExtension: "html")
+            ?? Bundle.main.url(forResource: "fa", withExtension: "html", subdirectory: "FicArchive")
+        if let url {
             wv.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
         } else {
             DispatchQueue.main.async {

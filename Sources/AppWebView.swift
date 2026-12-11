@@ -17,6 +17,8 @@ struct AppWebView: UIViewRepresentable {
         webView.allowsBackForwardNavigationGestures = true
         webView.scrollView.alwaysBounceHorizontal = false
         webView.scrollView.showsHorizontalScrollIndicator = false
+        // 不自动调整安全区内边距，保留我们在阅读页设置的底部内边距，避免末行被切。
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
         // 去白底：WebView 与滚动视图都透明，透出外层主题底色，避免底部安全区垫白。
         webView.isOpaque = false
         webView.backgroundColor = .clear

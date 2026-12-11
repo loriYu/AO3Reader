@@ -26,7 +26,8 @@ struct FicArchiveScreen: View {
                   onOpen: { work in readerWork = work },
                   onDelete: { work in deleteWork = work },
                   onBulkDelete: { files in bulkDeleteFiles = files },
-                  onError: { text in message = text }) { wv in
+                  onError: { text in message = text },
+                  onDiag: { text in message = text; showAlert = true }) { wv in
             self.webView = wv
             self.webReady = true
             // 首启：现有作品视为已在书库（FA 按哈希去重），只补进度与精简导航。
@@ -395,6 +396,7 @@ private struct FAWebView: UIViewRepresentable {
     var onDelete: ((DownloadedWork) -> Void)?
     var onBulkDelete: (([String]) -> Void)?
     var onError: ((String) -> Void)?
+    var onDiag: ((String) -> Void)?
     var onReady: ((WKWebView) -> Void)?
 
     func makeUIView(context: Context) -> WKWebView {
@@ -422,6 +424,7 @@ private struct FAWebView: UIViewRepresentable {
         context.coordinator.onDelete = onDelete
         context.coordinator.onBulkDelete = onBulkDelete
         context.coordinator.onError = onError
+        context.coordinator.onDiag = onDiag
 
         let url = Bundle.main.url(forResource: "fa", withExtension: "html")
             ?? Bundle.main.url(forResource: "fa", withExtension: "html", subdirectory: "FicArchive")
@@ -445,6 +448,7 @@ private struct FAWebView: UIViewRepresentable {
         var onDelete: ((DownloadedWork) -> Void)?
         var onBulkDelete: (([String]) -> Void)?
         var onError: ((String) -> Void)?
+        var onDiag: ((String) -> Void)?
 
         // 拦截 target=_blank，避免在 WKWebView 里开新窗口。
         func webView(_ webView: WKWebView,
@@ -477,10 +481,7 @@ private struct FAWebView: UIViewRepresentable {
             }
             if action == "diag" {
                 let text = body["message"] as? String ?? "（无诊断内容）"
-                DispatchQueue.main.async {
-                    message = text
-                    showAlert = true
-                }
+                DispatchQueue.main.async { self.onDiag?(text) }
                 return
             }
             guard action == "open" || action == "delete" else { return }

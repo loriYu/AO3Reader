@@ -21,7 +21,7 @@ struct FicArchiveScreen: View {
     @State private var injectedFiles: Set<String> = []
     /// 预置皮肤：default / frosted / receipt。
     @AppStorage("fa.skin.v1") private var skinKey: String = "default"
-    private var navBarScheme: ToolbarColorScheme { colorScheme == .dark ? .dark : .light }
+    private var navBarScheme: ColorScheme { colorScheme == .dark ? .dark : .light }
 
     var body: some View {
         FAWebView(webView: $webView,

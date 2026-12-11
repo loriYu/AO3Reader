@@ -38,6 +38,7 @@ struct LocalReaderScreen: View {
     @State private var exportError: String?
     @State private var swipeHandler: PageSwipeHandler?
     @State private var swipeRecognizers: [UISwipeGestureRecognizer] = []
+    @State private var showMeta = false
 
     var body: some View {
         NavigationStack {
@@ -47,6 +48,9 @@ struct LocalReaderScreen: View {
                     updateSwipeGestures()
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
                         applyStyle()
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) {
+                        restoreProgress()
                     }
                 }
                 // 仅点按模式渲染左右点按区，避免遮住自然滑动。
@@ -88,6 +92,11 @@ struct LocalReaderScreen: View {
                             Image(systemName: "paintbrush")
                         }
                         Button {
+                            showMeta = true
+                        } label: {
+                            Image(systemName: "info.circle")
+                        }
+                        Button {
                             exportTXT()
                         } label: {
                             Image(systemName: "square.and.arrow.up")
@@ -105,12 +114,23 @@ struct LocalReaderScreen: View {
         } message: {
             Text(exportError ?? "")
         }
+        .sheet(isPresented: $showMeta) {
+            MetaSheet(work: work)
+        }
+        .onAppear {
+            downloadStore.markReading(id: work.id)
+        }
+        .onDisappear {
+            persistProgress()
+        }
         .onChange(of: scenePhase) { phase in
             // 从后台切回时重新套一次排版，尽量避免长时间空白。
             if phase == .active {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
                     applyStyle()
                 }
+            } else {
+                persistProgress()
             }
         }
     }
@@ -179,6 +199,27 @@ struct LocalReaderScreen: View {
     private func commit() {
         prefs.save()
         applyStyle()
+    }
+
+    // MARK: - 进度记忆
+
+    /// 按保存的相对位置还原滚动。
+    private func restoreProgress() {
+        guard let webView else { return }
+        let ratio = work.progressRatioSafe
+        guard ratio > 0.01 else { return }
+        let js = "window.scrollTo(0, \(ratio) * Math.max(1, document.body.scrollHeight - window.innerHeight));"
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    /// 读取当前滚动比例并写回书架。
+    private func persistProgress() {
+        guard let webView else { return }
+        let js = "Math.round((window.scrollY / Math.max(1, document.body.scrollHeight - window.innerHeight)) * 10000) / 10000"
+        webView.evaluateJavaScript(js) { value, _ in
+            let ratio = (value as? NSNumber)?.doubleValue ?? 0
+            self.downloadStore.updateProgress(id: self.work.id, ratio: ratio)
+        }
     }
 
     /// 把当前作品抽成纯文本，生成 `书名-作者.txt`，弹系统分享/保存面板。
@@ -258,6 +299,93 @@ struct LocalReaderScreen: View {
             + "a{color:\(accent)!important;}"
             + "img{max-width:100%!important;height:auto!important;}"
             + ".toc-heading{display:none!important;}"
+    }
+}
+
+/// 作品元数据详情弹层。
+private struct MetaSheet: View {
+    let work: DownloadedWork
+    @Environment(\.dismiss) private var dismiss
+
+    private static let dateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("作品") {
+                    row("标题", work.title)
+                    row("作者", work.author)
+                    if !work.statusSafe.isEmpty { row("状态", work.statusSafe) }
+                    if let words = work.wordCount { row("字数", Self.formatWords(words)) }
+                    if let chapters = work.chapterCount { row("章节", "\(chapters)") }
+                    if !work.languageSafe.isEmpty { row("语言", work.languageSafe) }
+                    if !work.seriesSafe.isEmpty { row("系列", work.seriesSafe) }
+                }
+                if !work.fandomsSafe.isEmpty {
+                    rowSection("圈子", work.fandomsSafe)
+                }
+                if !work.relationshipsSafe.isEmpty {
+                    rowSection("CP", work.relationshipsSafe)
+                }
+                if !work.charactersSafe.isEmpty {
+                    rowSection("角色", work.charactersSafe)
+                }
+                if !work.categorySafe.isEmpty {
+                    rowSection("分类", work.categorySafe)
+                }
+                if !work.ratingSafe.isEmpty {
+                    row("评级", work.ratingSafe)
+                }
+                if !work.warningsSafe.isEmpty {
+                    rowSection("警告", work.warningsSafe)
+                }
+                if !work.generalTagsSafe.isEmpty {
+                    rowSection("标签", work.generalTagsSafe)
+                }
+                if !work.summarySafe.isEmpty {
+                    Section("简介") {
+                        Text(work.summarySafe)
+                            .font(.body)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Section("来源") {
+                    row("镜像", work.sourceMirror)
+                    row("入库", Self.dateFormatter.string(from: work.downloadedAt))
+                }
+            }
+            .navigationTitle("作品信息")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func row(_ label: String, _ value: String) -> some View {
+        HStack(alignment: .top) {
+            Text(label).foregroundColor(.secondary)
+            Spacer(minLength: 12)
+            Text(value).multilineTextAlignment(.trailing)
+        }
+    }
+
+    private func rowSection(_ label: String, _ items: [String]) -> some View {
+        Section(label) {
+            Text(items.joined(separator: "、"))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private static func formatWords(_ n: Int) -> String {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        return formatter.string(from: NSNumber(value: n)) ?? "\(n)"
     }
 }
 

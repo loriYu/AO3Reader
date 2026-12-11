@@ -11,6 +11,53 @@ struct DownloadedWork: Identifiable, Codable, Equatable {
     var downloadedAt: Date
     var wordCount: Int?
     var chapterCount: Int?
+
+    // MARK: 补充元数据（可选字段，兼容旧 v1 存档）
+    var fandoms: [String]?
+    var relationships: [String]?
+    var characters: [String]?
+    var generalTags: [String]?
+    var rating: String?
+    var warnings: [String]?
+    var category: [String]?
+    var language: String?
+    var summary: String?
+    var series: String?
+    /// 完结 / 连载
+    var status: String?
+
+    // MARK: 阅读进度
+    /// unread / reading / finished
+    var readingStatus: String?
+    /// 0...1，相对滚动位置，字号变化后仍可大致还原
+    var progressRatio: Double?
+    var lastReadAt: Date?
+
+    // MARK: 便捷取值
+    var fandomsSafe: [String] { fandoms ?? [] }
+    var relationshipsSafe: [String] { relationships ?? [] }
+    var charactersSafe: [String] { characters ?? [] }
+    var generalTagsSafe: [String] { generalTags ?? [] }
+    var warningsSafe: [String] { warnings ?? [] }
+    var categorySafe: [String] { category ?? [] }
+    var ratingSafe: String { rating ?? "" }
+    var languageSafe: String { language ?? "" }
+    var summarySafe: String { summary ?? "" }
+    var seriesSafe: String { series ?? "" }
+    var statusSafe: String { status ?? "" }
+    var readingStatusSafe: String { readingStatus ?? "unread" }
+    var progressRatioSafe: Double { progressRatio ?? 0 }
+
+    /// 参与书架检索的全部文本
+    var searchableText: String {
+        [title, author, fandomsSafe.joined(separator: " "),
+         relationshipsSafe.joined(separator: " "),
+         charactersSafe.joined(separator: " "),
+         generalTagsSafe.joined(separator: " "),
+         summarySafe]
+            .joined(separator: " ")
+            .lowercased()
+    }
 }
 
 struct WorkMeta {
@@ -20,6 +67,17 @@ struct WorkMeta {
     var sourceURL: String
     var wordCount: Int?
     var chapterCount: Int?
+    var fandoms: [String]
+    var relationships: [String]
+    var characters: [String]
+    var generalTags: [String]
+    var rating: String
+    var warnings: [String]
+    var category: [String]
+    var language: String
+    var summary: String
+    var series: String
+    var status: String
 }
 
 final class DownloadStore: ObservableObject {
@@ -59,7 +117,21 @@ final class DownloadStore: ObservableObject {
             fileName: fileName,
             downloadedAt: Date(),
             wordCount: meta.wordCount,
-            chapterCount: meta.chapterCount
+            chapterCount: meta.chapterCount,
+            fandoms: meta.fandoms,
+            relationships: meta.relationships,
+            characters: meta.characters,
+            generalTags: meta.generalTags,
+            rating: meta.rating,
+            warnings: meta.warnings,
+            category: meta.category,
+            language: meta.language,
+            summary: meta.summary,
+            series: meta.series,
+            status: meta.status,
+            readingStatus: "unread",
+            progressRatio: nil,
+            lastReadAt: nil
         )
         works.insert(work, at: 0)
         save()
@@ -70,6 +142,33 @@ final class DownloadStore: ObservableObject {
         let fileURL = dirURL.appendingPathComponent(work.fileName)
         try? FileManager.default.removeItem(at: fileURL)
         works.removeAll { $0.id == work.id }
+        save()
+    }
+
+    // MARK: - 阅读进度
+
+    /// 打开作品时：未读 → 在读。
+    func markReading(id: String) {
+        guard let i = works.firstIndex(where: { $0.id == id }) else { return }
+        if works[i].readingStatusSafe == "unread" {
+            works[i].readingStatus = "reading"
+            works[i].lastReadAt = Date()
+            save()
+        }
+    }
+
+    /// 记录滚动进度；ratio > 0.97 视为读完。
+    func updateProgress(id: String, ratio: Double) {
+        guard let i = works.firstIndex(where: { $0.id == id }) else { return }
+        let clamped = min(1, max(0, ratio))
+        works[i].progressRatio = clamped
+        works[i].lastReadAt = Date()
+        let current = works[i].readingStatusSafe
+        if clamped > 0.97 {
+            works[i].readingStatus = "finished"
+        } else if current == "unread" {
+            works[i].readingStatus = "reading"
+        }
         save()
     }
 
@@ -103,10 +202,89 @@ final class DownloadStore: ObservableObject {
             return Int(w.replacingOccurrences(of: ",", with: ""))
         }()
 
-        let chapterCount: Int? = {
-            guard let c = firstMatch(pattern: #"Chapters:\s*([\d/]+)"#, in: html) else { return nil }
-            return Int(c.split(separator: "/").first ?? "")
-        }()
+        var chapterCount: Int?
+        var chapterTotal: Int?
+        if let regex = try? NSRegularExpression(pattern: #"Chapters:\s*(\d+)\s*/\s*(\d+)"#),
+           let match = regex.firstMatch(in: html, range: NSRange(location: 0, length: html.utf16.count)),
+           let r1 = Range(match.range(at: 1), in: html),
+           let r2 = Range(match.range(at: 2), in: html) {
+            chapterCount = Int(html[r1])
+            chapterTotal = Int(html[r2])
+        } else if let c = firstMatch(pattern: #"Chapters:\s*([\d/]+)"#, in: html) {
+            chapterCount = Int(c.split(separator: "/").first ?? "")
+        }
+
+        // ---- 标签 dl ----
+        var fandoms: [String] = []
+        var relationships: [String] = []
+        var characters: [String] = []
+        var generalTags: [String] = []
+        var rating = ""
+        var warnings: [String] = []
+        var category: [String] = []
+        var language = ""
+        var series = ""
+        var completedDate: String?
+
+        if let block = firstMatch(pattern: #"<dl class="tags">(.*?)</dl>"#, in: html) {
+            let pairRegex = try? NSRegularExpression(
+                pattern: #"<dt>\s*([^:]+):\s*</dt>\s*<dd>(.*?)</dd>"#,
+                options: [.dotMatchesLineSeparators]
+            )
+            let range = NSRange(location: 0, length: block.utf16.count)
+            pairRegex?.enumerateMatches(in: block, range: range) { match, _, _ in
+                guard let match,
+                      let labelR = Range(match.range(at: 1), in: block),
+                      let ddR = Range(match.range(at: 2), in: block) else { return }
+                let label = block[labelR].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let dd = String(block[ddR])
+                let items = ddItems(dd)
+                switch label {
+                case "rating":
+                    rating = items.first ?? ""
+                case "archive warning", "warnings", "warning":
+                    warnings = items
+                case "category", "categories":
+                    category = items
+                case "fandom", "fandoms":
+                    fandoms = items.map { $0.replacingOccurrences(of: #"\s*-\s*Fandom$"#, with: "", options: .regularExpression) }
+                case "relationships", "relationship":
+                    relationships = items
+                case "characters", "character":
+                    characters = items
+                case "tags":
+                    generalTags = items
+                case "language":
+                    language = stripTags(dd)
+                case "series":
+                    series = items.first ?? stripTags(dd)
+                case "stats":
+                    completedDate = firstMatch(pattern: #"Completed:\s*([^\n<]+)"#, in: dd)
+                default:
+                    break
+                }
+            }
+        }
+
+        // ---- 简介：#chapters 之前的第一个 blockquote.userstuff ----
+        var summary = ""
+        if let chapterIdx = html.range(of: #"id="chapters""#, options: .regularExpression) {
+            let prefix = String(html[..<chapterIdx.lowerBound])
+            summary = stripTags(firstMatch(pattern: #"<blockquote class="userstuff">(.*?)</blockquote>"#, in: prefix) ?? "")
+        }
+        if summary.isEmpty {
+            summary = stripTags(firstMatch(pattern: #"<blockquote class="userstuff">(.*?)</blockquote>"#, in: html) ?? "")
+        }
+
+        // ---- 完结状态 ----
+        var status = "连载"
+        if completedDate != nil {
+            status = "完结"
+        } else if let cur = chapterCount, let total = chapterTotal, cur >= total {
+            status = "完结"
+        } else if stripTags(title).contains("完结") {
+            status = "完结"
+        }
 
         let mirror = URL(string: sourceURL)?.host ?? sourceURL
 
@@ -116,8 +294,39 @@ final class DownloadStore: ObservableObject {
             sourceMirror: mirror,
             sourceURL: sourceURL,
             wordCount: wordCount,
-            chapterCount: chapterCount
+            chapterCount: chapterCount,
+            fandoms: fandoms,
+            relationships: relationships,
+            characters: characters,
+            generalTags: generalTags,
+            rating: rating,
+            warnings: warnings,
+            category: category,
+            language: language,
+            summary: summary,
+            series: series,
+            status: status
         )
+    }
+
+    /// 从一个 dd 块里取出链接文字列表；无链接时退回整段纯文本。
+    private static func ddItems(_ dd: String) -> [String] {
+        var items: [String] = []
+        let linkRegex = try? NSRegularExpression(
+            pattern: #"<a[^>]*>(.*?)</a>"#,
+            options: [.dotMatchesLineSeparators]
+        )
+        let range = NSRange(location: 0, length: dd.utf16.count)
+        linkRegex?.enumerateMatches(in: dd, range: range) { match, _, _ in
+            guard let match, let r = Range(match.range(at: 1), in: dd) else { return }
+            let text = stripTags(String(dd[r]))
+            if !text.isEmpty { items.append(text) }
+        }
+        if items.isEmpty {
+            let text = stripTags(dd)
+            if !text.isEmpty { items.append(text) }
+        }
+        return items
     }
 
     private static func firstMatch(pattern: String, in html: String) -> String? {
@@ -132,6 +341,10 @@ final class DownloadStore: ObservableObject {
 
     private static func stripTags(_ s: String) -> String {
         s.replacingOccurrences(of: #"<[^>]*>"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: "&amp;", with: "&")
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&nbsp;", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

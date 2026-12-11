@@ -433,9 +433,12 @@ struct LocalReaderScreen: View {
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
         let js = """
-        var s = document.getElementById('local-reader-style');
-        if (!s) { s = document.createElement('style'); s.id = 'local-reader-style'; document.head.appendChild(s); }
-        s.textContent = "\(literal)";
+        (function(){
+          document.querySelectorAll('body *').forEach(function(e){ e.style.fontSize = ''; });
+          var s = document.getElementById('local-reader-style');
+          if (!s) { s = document.createElement('style'); s.id = 'local-reader-style'; document.head.appendChild(s); }
+          s.textContent = "\(literal)";
+        })();
         """
         webView.evaluateJavaScript(js, completionHandler: nil)
     }
@@ -462,8 +465,8 @@ struct LocalReaderScreen: View {
         default:
             break
         }
-        return "body{background:\(bg)!important;color:\(fg)!important;font-size:\(prefs.fontSize)px!important;line-height:\(prefs.lineHeight)!important;margin:0!important;padding:14px!important;}"
-            + "p,div,span,li,blockquote,td,th,label,.userstuff,#chapters{font-size:inherit!important;}"
+        return "body *{font-size:inherit!important;}"
+            + "body{background:\(bg)!important;color:\(fg)!important;font-size:\(prefs.fontSize)px!important;line-height:\(prefs.lineHeight)!important;margin:0!important;padding:14px!important;}"
             + ".userstuff,#chapters{padding:0!important;margin:0!important;}"
             + "p{margin:0 0 1em 0!important;}"
             + "h1,h2,h3,h4{color:\(fg)!important;}"

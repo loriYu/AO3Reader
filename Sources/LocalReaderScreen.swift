@@ -39,6 +39,11 @@ struct LocalReaderScreen: View {
     @State private var swipeHandler: PageSwipeHandler?
     @State private var swipeRecognizers: [UISwipeGestureRecognizer] = []
     @State private var showMeta = false
+    @State private var chapters: [TocChapter] = []
+    @State private var showToc = false
+    @State private var progress: Double = 0
+    @State private var scrubbing = false
+    @State private var timer: Timer?
 
     var body: some View {
         NavigationStack {
@@ -51,6 +56,8 @@ struct LocalReaderScreen: View {
                     }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) {
                         restoreProgress()
+                        loadChapters()
+                        readProgress()
                     }
                 }
                 // 仅点按模式渲染左右点按区，避免遮住自然滑动。
@@ -59,6 +66,12 @@ struct LocalReaderScreen: View {
                         zoneButton(-1)
                         zoneButton(1)
                     }
+                }
+                VStack {
+                    Spacer()
+                    progressBar
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 10)
                 }
             }
             .navigationTitle(work.title)
@@ -92,6 +105,11 @@ struct LocalReaderScreen: View {
                             Image(systemName: "paintbrush")
                         }
                         Button {
+                            showToc = true
+                        } label: {
+                            Image(systemName: "list.bullet")
+                        }
+                        Button {
                             showMeta = true
                         } label: {
                             Image(systemName: "info.circle")
@@ -117,11 +135,19 @@ struct LocalReaderScreen: View {
         .sheet(isPresented: $showMeta) {
             MetaSheet(work: work)
         }
+        .sheet(isPresented: $showToc) {
+            TocSheet(chapters: chapters) { index in
+                showToc = false
+                jumpToChapter(index)
+            }
+        }
         .onAppear {
             downloadStore.markReading(id: work.id)
+            startProgressTimer()
         }
         .onDisappear {
             persistProgress()
+            stopProgressTimer()
         }
         .onChange(of: scenePhase) { phase in
             // 从后台切回时重新套一次排版，尽量避免长时间空白。
@@ -222,6 +248,102 @@ struct LocalReaderScreen: View {
         }
     }
 
+    // MARK: - 目录与进度跳转
+
+    private var chapterSelector: String {
+        "#chapters h2.heading, #chapters h2, #chapters h3.heading, .chapter-title"
+    }
+
+    /// 抽取章节标题，生成目录。
+    private func loadChapters() {
+        guard let webView else { return }
+        let js = """
+        (function(){
+          var heads = [...document.querySelectorAll("\(chapterSelector)")];
+          return JSON.stringify(heads.map(function(h,i){
+            return { i:i, t:(h.textContent||'').trim().replace(/\s+/g,' ').slice(0,80) };
+          }));
+        })();
+        """
+        webView.evaluateJavaScript(js) { value, _ in
+            guard let s = value as? String,
+                  let data = s.data(using: .utf8),
+                  let arr = try? JSONDecoder().decode([TocChapter].self, from: data) else { return }
+            self.chapters = arr
+        }
+    }
+
+    /// 定位到指定章节。
+    private func jumpToChapter(_ index: Int) {
+        guard let webView else { return }
+        let js = """
+        (function(){
+          var heads = [...document.querySelectorAll("\(chapterSelector)")];
+          var h = heads[\(index)];
+          if (!h) return;
+          var top = h.getBoundingClientRect().top + window.scrollY;
+          window.scrollTo(0, Math.max(0, top - 12));
+        })();
+        """
+        webView.evaluateJavaScript(js) { _, _ in
+            self.persistProgress()
+            self.readProgress()
+        }
+    }
+
+    /// 读取当前滚动比例到进度条（拖动期间不覆盖）。
+    private func readProgress() {
+        guard let webView, !scrubbing else { return }
+        let js = "Math.round((window.scrollY / Math.max(1, document.body.scrollHeight - window.innerHeight))*10000)/10000"
+        webView.evaluateJavaScript(js) { value, _ in
+            let r = min(1, max(0, (value as? NSNumber)?.doubleValue ?? 0))
+            self.progress = r
+        }
+    }
+
+    /// 拖动进度条跳转到指定比例。
+    private func jumpToRatio(_ ratio: Double) {
+        guard let webView else { return }
+        let clamped = min(1, max(0, ratio))
+        let js = "window.scrollTo(0, \(clamped) * Math.max(1, document.body.scrollHeight - window.innerHeight));"
+        webView.evaluateJavaScript(js) { _, _ in
+            self.persistProgress()
+            self.readProgress()
+        }
+    }
+
+    private func startProgressTimer() {
+        stopProgressTimer()
+        timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { _ in
+            readProgress()
+        }
+    }
+
+    private func stopProgressTimer() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    private var progressBar: some View {
+        HStack(spacing: 10) {
+            Text("\(Int(progress * 100))%")
+                .font(.caption)
+                .monospacedDigit()
+                .frame(width: 44)
+            Slider(
+                value: Binding(get: { progress }, set: { progress = $0 }),
+                in: 0...1,
+                onEditingChanged: { editing in
+                    scrubbing = editing
+                    if !editing { jumpToRatio(progress) }
+                }
+            )
+        }
+        .padding(10)
+        .background(.ultraThinMaterial)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
     /// 把当前作品抽成纯文本，生成 `书名-作者.txt`，弹系统分享/保存面板。
     private func exportTXT() {
         let file = downloadStore.fileURL(for: work)
@@ -316,6 +438,36 @@ struct LocalReaderScreen: View {
     }
 }
 
+/// 章节目录弹层。
+private struct TocSheet: View {
+    let chapters: [TocChapter]
+    let onPick: (Int) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if chapters.isEmpty {
+                    Text("未识别到章节标题").foregroundColor(.secondary)
+                } else {
+                    ForEach(chapters) { c in
+                        Button {
+                            onPick(c.i)
+                        } label: {
+                            Text(c.t.isEmpty ? "第 \(c.i + 1) 章" : c.t)
+                                .multilineTextAlignment(.leading)
+                        }
+                    }
+                }
+            }
+            .navigationTitle(chapters.isEmpty ? "目录" : "目录 · \(chapters.count)")
+            .toolbar {
+                Button("完成") { dismiss() }
+            }
+        }
+    }
+}
+
 /// 作品元数据详情弹层。
 private struct MetaSheet: View {
     let work: DownloadedWork
@@ -401,6 +553,13 @@ private struct MetaSheet: View {
         formatter.numberStyle = .decimal
         return formatter.string(from: NSNumber(value: n)) ?? "\(n)"
     }
+}
+
+/// 目录章节项。
+private struct TocChapter: Identifiable, Codable {
+    let i: Int
+    let t: String
+    var id: Int { i }
 }
 
 /// 横向滑动翻页手势：左滑（右→左）下一屏，右滑（左→右）上一屏。

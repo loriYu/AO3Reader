@@ -51,6 +51,7 @@ struct AO3MirrorApp: App {
                 .tag(3)
             }
             .environmentObject(downloadStore)
+            .toolbarBackground(.hidden, for: .tabBar)
         }
     }
 }

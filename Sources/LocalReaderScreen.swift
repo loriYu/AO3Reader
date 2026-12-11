@@ -45,6 +45,7 @@ struct LocalReaderScreen: View {
     @State private var scrubbing = false
     @State private var timer: Timer?
     @State private var showPanel = false
+    @State private var diagText: String?
 
     /// 九格点按区：1247 上一页，3689 下一页，5 呼出/收起底部导航。
     private enum Zone: Hashable { case prev, next, toggle }
@@ -100,7 +101,7 @@ struct LocalReaderScreen: View {
             Text(exportError ?? "")
         }
         .sheet(isPresented: $showMeta) {
-            MetaSheet(work: work)
+            MetaSheet(work: work, diagnostic: diagText)
         }
         .sheet(isPresented: $showToc) {
             TocSheet(chapters: chapters) { index in
@@ -246,7 +247,7 @@ struct LocalReaderScreen: View {
                     commit()
                 }
                 panelButton(icon: "list.bullet") { showToc = true }
-                panelButton(icon: "info.circle") { showMeta = true }
+                panelButton(icon: "info.circle") { readDiagnostic(); showMeta = true }
                 panelButton(icon: "square.and.arrow.up", disabled: exporting) { exportTXT() }
             }
         }
@@ -343,6 +344,29 @@ struct LocalReaderScreen: View {
         webView.evaluateJavaScript(js) { _, _ in
             self.persistProgress()
             self.readProgress()
+        }
+    }
+
+    /// 读取布局诊断值，定位右侧溢出是哪一层撑宽。
+    private func readDiagnostic() {
+        guard let webView else { return }
+        let js = """
+        (function(){
+          var widest = null, ww = 0;
+          document.querySelectorAll('body *').forEach(function(n){
+            if (n.scrollWidth > ww) { ww = n.scrollWidth; widest = n; }
+          });
+          var e = document.querySelector('p') || document.body;
+          var info = widest ? (widest.tagName + '.' + (widest.className || '') + ' cssW=' + getComputedStyle(widest).width + ' sw=' + widest.scrollWidth) : '';
+          return JSON.stringify({
+            innerW: window.innerWidth, clientW: document.documentElement.clientWidth,
+            bodyW: document.body.scrollWidth, screenW: window.screen.width,
+            pW: getComputedStyle(e).width, widest: info
+          });
+        })();
+        """
+        webView.evaluateJavaScript(js) { value, _ in
+            self.diagText = value as? String ?? "无返回"
         }
     }
 
@@ -530,6 +554,7 @@ private struct TocSheet: View {
 /// 作品元数据详情弹层。
 private struct MetaSheet: View {
     let work: DownloadedWork
+    var diagnostic: String?
     @Environment(\.dismiss) private var dismiss
 
     private static let dateFormatter: DateFormatter = {
@@ -541,6 +566,11 @@ private struct MetaSheet: View {
     var body: some View {
         NavigationStack {
             List {
+                if let diagnostic {
+                    Section("布局诊断") {
+                        Text(diagnostic).font(.caption).monospaced()
+                    }
+                }
                 Section("作品") {
                     row("标题", work.title)
                     row("作者", work.author)

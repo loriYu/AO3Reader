@@ -97,9 +97,12 @@ struct LocalReaderScreen: View {
                         readProgress()
                     }
                 }
-                // 点按模式下铺 3×3 点按区；自然滚动/横滑模式不遮挡手势。
+                // 点按模式铺 3×3 点按区；自然滚动/横滑模式只保留居中的轻触切换区，
+                // 不遮挡上下滑动与左右手势。
                 if prefs.pageMode == "tap" {
                     zoneGrid
+                } else {
+                    centerToggle
                 }
                 VStack {
                     Spacer()
@@ -212,6 +215,14 @@ struct LocalReaderScreen: View {
                 }
             }
         }
+    }
+
+    /// 非点按模式下，居中一小块轻触区域用于呼出/收起底栏；只识别轻触，不拦截滑动手势。
+    private var centerToggle: some View {
+        Color.clear
+            .frame(width: 160, height: 160)
+            .contentShape(Rectangle())
+            .onTapGesture { showPanel.toggle() }
     }
 
     private func zoneCell(_ zone: Zone) -> some View {

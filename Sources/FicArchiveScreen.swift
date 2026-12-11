@@ -7,7 +7,6 @@ import UIKit
 /// FA 只存元数据不落正文，正文仍在我方沙盒；新下载自动入库，卡片带阅读进度条。
 struct FicArchiveScreen: View {
     @EnvironmentObject private var downloadStore: DownloadStore
-    @Environment(\.scenePhase) private var scenePhase
     @State private var webView: WKWebView?
     @State private var message: String = "尚未加载"
     @State private var showAlert = false
@@ -89,14 +88,6 @@ struct FicArchiveScreen: View {
             pushProgress()
         }
         .onChange(of: skinKey) { _ in applySkin() }
-        .onChange(of: scenePhase) { phase in
-            // 从后台切回时 FA 视图可能被回收/清空；静默回填全部作品，不弹导入提示。
-            if phase == .active {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                    refillQuiet()
-                }
-            }
-        }
         .alert("原型", isPresented: $showAlert) {
             Button("好", role: .cancel) {}
         } message: {
@@ -262,14 +253,6 @@ struct FicArchiveScreen: View {
         }
     }
 
-    /// 切回前台的静默回填：不弹导入提示，复位已灌记录后把作品补进 FA 并刷新进度。
-    private func refillQuiet() {
-        injectedFiles.removeAll()
-        importWorks(downloadStore.activeWorks, announce: false)
-        injectedFiles.formUnion(downloadStore.activeWorks.map { $0.fileName })
-        pushProgress()
-    }
-
     /// 读取本地 HTML，构造 File 列表一次性导入。
     /// 注意：importFiles 要求每项是 {file, path} 结构，path 用于扩展名识别。
     private func importWorks(_ works: [DownloadedWork], announce: Bool) {
@@ -420,9 +403,9 @@ private struct FAWebView: UIViewRepresentable {
         wv.scrollView.contentInsetAdjustmentBehavior = .never
         wv.scrollView.contentInset = .zero
         wv.scrollView.verticalScrollIndicatorInsets = .zero
-        // 底部悬浮栏约 96pt：给列表底部留出内边距，避免最后一张卡片被胶囊压住。
-        wv.scrollView.contentInset.bottom = 96
-        wv.scrollView.scrollIndicatorInsets.bottom = 96
+        // 底部悬浮胶囊约 76pt：给列表底部留内边距，避免最后一张卡片被胶囊压住，同时不堆过大空白。
+        wv.scrollView.contentInset.bottom = 76
+        wv.scrollView.scrollIndicatorInsets.bottom = 76
         // 底色垫 FA 基础暖米色：滚动末尾预留区不再透出窗口白底。
         let base = UIColor(red: 246/255, green: 243/255, blue: 237/255, alpha: 1)
         wv.backgroundColor = base

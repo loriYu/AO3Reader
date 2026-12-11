@@ -505,6 +505,7 @@ private struct FAWebView: UIViewRepresentable {
                 '.fa-meta{font-size:12px;color:var(--muted,#77776f);margin:2px 0 4px}' +
                 '.fa-del{color:#b3403a;border:0;background:none;font-size:13px;padding:4px 8px;cursor:pointer}' +
                 'html,body{background-attachment:fixed !important;background-position:center center !important;background-size:cover !important}' +
+                'body{background:transparent !important}' +
                 '.shell,main,#view{background:transparent !important}' +
                 '#fa-fixed-bg{position:fixed;left:0;right:0;top:0;bottom:0;z-index:-1;background-size:cover;background-position:center;background-repeat:no-repeat;pointer-events:none}';
               document.head.appendChild(style);
@@ -541,25 +542,40 @@ private struct FAWebView: UIViewRepresentable {
                 return v.filename || v.path || '';
               }
 
-              // 把滚动容器上的背景图搬到一个 fixed 全屏层，壁纸不再跟着内容上下滚。
+              // 把背景图搬到一个真实的 fixed 全屏层（WebKit 下 ::before 伪元素的 fixed 会跟着滚），壁纸不再随内容滚动。
+              var __faBgImg = '', __faBgCs = null;
               function pinBackground(){
-                var pick = [document.body, document.querySelector('.shell'), document.querySelector('#view'), document.querySelector('main')];
-                var img = '', src = null;
-                for (var i = 0; i < pick.length; i++) {
-                  var el = pick[i];
-                  if (!el) continue;
-                  var im = getComputedStyle(el).backgroundImage;
-                  if (im && im !== 'none') { img = im; src = el; break; }
+                var body = document.body;
+                if (!__faBgImg) {
+                  var chains = [
+                    { el: body, pseudo: '::before' },
+                    { el: body, pseudo: null },
+                    { el: document.querySelector('.shell'), pseudo: null },
+                    { el: document.querySelector('#view'), pseudo: null },
+                    { el: document.querySelector('main'), pseudo: null }
+                  ];
+                  for (var i = 0; i < chains.length; i++) {
+                    var c = chains[i];
+                    if (!c.el) continue;
+                    var s = c.pseudo ? getComputedStyle(c.el, c.pseudo) : getComputedStyle(c.el);
+                    var im = s.backgroundImage;
+                    if (im && im !== 'none') { __faBgImg = im; __faBgCs = s; break; }
+                  }
+                  if (__faBgImg) { body.style.setProperty('--a69-bg-system-image', 'none'); }
                 }
+                if (!__faBgImg) return;
                 var old = document.getElementById('fa-fixed-bg');
-                if (!img) { if (old) old.remove(); return; }
-                if (old) { old.style.backgroundImage = img; return; }
-                var fix = document.createElement('div');
-                fix.id = 'fa-fixed-bg';
-                fix.setAttribute('aria-hidden', 'true');
-                fix.style.backgroundImage = img;
-                document.documentElement.appendChild(fix);
-                if (src) src.style.backgroundImage = 'none';
+                if (!old) {
+                  old = document.createElement('div');
+                  old.id = 'fa-fixed-bg';
+                  old.setAttribute('aria-hidden', 'true');
+                  document.documentElement.appendChild(old);
+                }
+                old.style.backgroundImage = __faBgImg;
+                old.style.backgroundSize = (__faBgCs && __faBgCs.backgroundSize) || 'cover';
+                old.style.backgroundPosition = (__faBgCs && __faBgCs.backgroundPosition) || 'center';
+                old.style.backgroundRepeat = (__faBgCs && __faBgCs.backgroundRepeat) || 'no-repeat';
+                old.style.opacity = (__faBgCs && __faBgCs.opacity) || '1';
               }
 
               // 精简卡片：去掉用不到的原作/语言/章节/译本库存信息，长度条只留字数。

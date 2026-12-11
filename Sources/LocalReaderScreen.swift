@@ -90,11 +90,13 @@ struct LocalReaderScreen: View {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
                         applyStyle()
                         applySafeInset(webView)
+                        updateSwipeGestures()
                     }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) {
                         restoreProgress()
                         loadChapters()
                         readProgress()
+                        updateSwipeGestures()
                     }
                 }
                 // 点按模式铺 3×3 点按区；自然滚动/横滑模式只保留居中的轻触切换区，

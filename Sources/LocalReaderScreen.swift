@@ -433,13 +433,15 @@ struct LocalReaderScreen: View {
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
         let fs = prefs.fontSize
+        // 用屏幕真实点宽做宽度上限；无 viewport 元数据时 innerWidth 可能是 980 布局宽，不能拿来用。
+        let vwScreen = UIScreen.main.bounds.width
         let js = """
         (function(){
           var m = document.querySelector('meta[name="viewport"]');
           if (!m) { m = document.createElement('meta'); m.name = 'viewport'; document.head.appendChild(m); }
           m.setAttribute('content', 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no');
           var fs = '\(fs)px';
-          var vw = window.innerWidth || document.documentElement.clientWidth || 390;
+          var vw = \(vwScreen);
           document.body.style.setProperty('font-size', fs, 'important');
           document.body.style.setProperty('max-width', vw + 'px', 'important');
           document.body.style.setProperty('width', '100%', 'important');

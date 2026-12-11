@@ -15,6 +15,8 @@ struct AppWebView: UIViewRepresentable {
 
         let webView = WKWebView(frame: .zero, configuration: cfg)
         webView.allowsBackForwardNavigationGestures = true
+        webView.scrollView.alwaysBounceHorizontal = false
+        webView.scrollView.showsHorizontalScrollIndicator = false
 
         if isFile {
             webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())

@@ -5,6 +5,16 @@ struct AO3MirrorApp: App {
     @StateObject private var mirrorStore = MirrorStore()
     @StateObject private var downloadStore = DownloadStore()
 
+    init() {
+        // 底部标签栏透明，去掉悬浮栏下方的白色背景，透出页面底色。
+        let appearance = UITabBarAppearance()
+        appearance.configureWithTransparentBackground()
+        appearance.backgroundColor = .clear
+        appearance.shadowColor = .clear
+        UITabBar.appearance().standardAppearance = appearance
+        UITabBar.appearance().scrollEdgeAppearance = appearance
+    }
+
     var body: some Scene {
         WindowGroup {
             TabView {

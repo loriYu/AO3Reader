@@ -90,11 +90,10 @@ struct FicArchiveScreen: View {
         }
         .onChange(of: skinKey) { _ in applySkin() }
         .onChange(of: scenePhase) { phase in
-            // 从后台切回时 FA 视图可能被回收/清空，延后把全部作品重新灌入，避免长时间空白。
+            // 从后台切回时 FA 视图可能被回收/清空；静默回填全部作品，不弹导入提示。
             if phase == .active {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                    injectAll()
-                    pushProgress()
+                    refillQuiet()
                 }
             }
         }
@@ -261,6 +260,14 @@ struct FicArchiveScreen: View {
             pushProgress()
             applySkin()
         }
+    }
+
+    /// 切回前台的静默回填：不弹导入提示，复位已灌记录后把作品补进 FA 并刷新进度。
+    private func refillQuiet() {
+        injectedFiles.removeAll()
+        importWorks(downloadStore.activeWorks, announce: false)
+        injectedFiles.formUnion(downloadStore.activeWorks.map { $0.fileName })
+        pushProgress()
     }
 
     /// 读取本地 HTML，构造 File 列表一次性导入。

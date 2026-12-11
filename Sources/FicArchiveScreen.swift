@@ -519,11 +519,11 @@ private struct FAWebView: UIViewRepresentable {
                 '.fa-progress-fill{height:100%;background:var(--accent,#657b70);border-radius:3px}' +
                 '.fa-meta{font-size:12px;color:var(--muted,#77776f);margin:2px 0 4px}' +
                 '.fa-del{color:#b3403a;border:0;background:none;font-size:13px;padding:4px 8px;cursor:pointer}' +
-                'html,body{background-attachment:fixed !important;background-position:center center !important;background-size:cover !important}' +
                 'body{background:transparent !important}' +
-                'body::before{content:none !important;background-image:none !important}' +
                 '.shell,main,#view{background:transparent !important}' +
-                '#fa-fixed-bg{position:fixed;left:0;right:0;top:0;bottom:0;z-index:-1;background-size:cover;background-position:center;background-repeat:no-repeat;pointer-events:none}';
+                '.fic-wallpaper{position:fixed !important;left:0;top:0;right:0;bottom:0;z-index:-1 !important}' +
+                '.fic-wallpaper-layer{position:fixed !important;left:0;top:0;right:0;bottom:0;z-index:-1 !important;pointer-events:none !important}' +
+                '.fic-wallpaper-fill{position:absolute !important;inset:0 !important;background-size:cover !important}';
               document.head.appendChild(style);
 
               // 隐藏用不到的导航：译文管理整组；CP/原作/角色/标签/系列等筛选目录保留。
@@ -558,61 +558,13 @@ private struct FAWebView: UIViewRepresentable {
                 return v.filename || v.path || '';
               }
 
-              // 把背景图搬到一个真实的 fixed 全屏层（WebKit 下伪元素/滚动层的背景会跟着滚），壁纸不再随内容滚动。
-              var __faBgImg = '', __faBgProps = null;
-              function __faValid(im){ return im && im !== 'none'; }
-              function pinBackground(){
-                var body = document.body;
-                if (!__faBgImg) {
-                  var cs = getComputedStyle(body);
-                  var v = cs.getPropertyValue('--a69-bg-system-image').trim();
-                  var img = (v && v !== 'none' && v !== '') ? v : '';
-                  if (!img) {
-                    var bi = cs.backgroundImage;
-                    if (__faValid(bi)) img = bi;
-                  }
-                  // 兜底：扫一遍顶层容器，找第一个带背景图的。
-                  if (!img) {
-                    var tops = [document.querySelector('.shell'), document.querySelector('#view'), document.querySelector('main'), document.getElementById('app')];
-                    for (var i = 0; i < tops.length; i++) {
-                      if (!tops[i]) continue;
-                      var t = getComputedStyle(tops[i]).backgroundImage;
-                      if (__faValid(t)) { img = t; break; }
-                    }
-                  }
-                  if (img) {
-                    __faBgImg = img;
-                    __faBgProps = {
-                      size: cs.getPropertyValue('--a69-bg-system-size').trim() || 'cover',
-                      position: cs.getPropertyValue('--a69-bg-system-position').trim() || 'center',
-                      repeat: cs.getPropertyValue('--a69-bg-system-repeat').trim() || 'no-repeat',
-                      alpha: cs.getPropertyValue('--a69-bg-system-alpha').trim() || '1'
-                    };
-                    body.style.backgroundImage = 'none';
-                  }
-                }
-                if (!__faBgImg) return;
-                var old = document.getElementById('fa-fixed-bg');
-                if (!old) {
-                  old = document.createElement('div');
-                  old.id = 'fa-fixed-bg';
-                  old.setAttribute('aria-hidden', 'true');
-                  document.documentElement.appendChild(old);
-                }
-                old.style.backgroundImage = __faBgImg;
-                old.style.backgroundSize = __faBgProps.size;
-                old.style.backgroundPosition = __faBgProps.position;
-                old.style.backgroundRepeat = __faBgProps.repeat;
-                old.style.opacity = __faBgProps.alpha;
-              }
-
               // 诊断：列出当前带背景图的元素，便于定位壁纸挂在哪一层。
               window.__faReportBg = function(){
                 var out = [];
                 var all = document.querySelectorAll('body,.shell,#view,main,#app,div,article,section');
                 all.forEach(function(el){
                   var im = getComputedStyle(el).backgroundImage;
-                  if (__faValid(im)) {
+                  if (im && im !== 'none') {
                     var cls = (el.className && el.className.toString) ? el.className.toString().slice(0, 18) : '';
                     out.push(el.tagName + '.' + cls + ' ' + im.slice(0, 16));
                   }
@@ -667,7 +619,6 @@ private struct FAWebView: UIViewRepresentable {
               }
 
               function scan(){
-                pinBackground();
                 document.querySelectorAll('article.work').forEach(function(art){
                   if (art.querySelector('[data-read-native]')) return;
                   var id = art.getAttribute('data-a65-work') || '';

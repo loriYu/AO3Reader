@@ -25,6 +25,7 @@ struct AO3MirrorApp: App {
                     capsuleBar
                 }
             }
+            .background(Color(red: 246/255, green: 243/255, blue: 237/255))
             .environmentObject(downloadStore)
         }
     }

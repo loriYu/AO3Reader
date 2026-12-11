@@ -55,14 +55,13 @@ struct LocalReaderScreen: View {
         [.prev, .next, .next]
     ]
 
+    /// 实测 WebView 框已由 NavigationStack 预留导航栏与上下安全区
+    /// （frameH≈winH−safeTop−导航栏−safeBot），这里不再叠加双重 contentInset，
+    /// 仅把背景填成主题色，避免未铺到的区域露白。
     private func applySafeInset(_ webView: WKWebView) {
-        let win = UIApplication.shared.connectedScenes
-            .compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
-        let topInset = (win?.safeAreaInsets.top ?? 0) + 44
-        let bottomInset = (win?.safeAreaInsets.bottom ?? 0) + 12
         webView.scrollView.contentInsetAdjustmentBehavior = .never
-        webView.scrollView.contentInset = UIEdgeInsets(top: topInset, left: 0, bottom: bottomInset, right: 0)
-        webView.scrollView.scrollIndicatorInsets = webView.scrollView.contentInset
+        webView.scrollView.contentInset = .zero
+        webView.scrollView.scrollIndicatorInsets = .zero
         webView.backgroundColor = UIColor(themeColor)
         webView.scrollView.backgroundColor = .clear
     }
@@ -563,7 +562,7 @@ struct LocalReaderScreen: View {
             break
         }
         return "html,body{width:100%!important;max-width:100%!important;box-sizing:border-box!important;overflow-x:hidden!important;}"
-            + "body{background:\(bg)!important;color:\(fg)!important;font-size:\(prefs.fontSize)px!important;line-height:\(prefs.lineHeight)!important;margin:0!important;padding:14px 14px 28px 14px!important;word-break:break-word!important;overflow-wrap:break-word!important;text-align:justify!important;text-justify:inter-ideograph!important;}"
+            + "body{background:\(bg)!important;color:\(fg)!important;font-size:\(prefs.fontSize)px!important;line-height:\(prefs.lineHeight)!important;margin:0!important;padding:16px 14px 44px 14px!important;word-break:break-word!important;overflow-wrap:break-word!important;text-align:justify!important;text-justify:inter-ideograph!important;}"
             + "body *{max-width:100%!important;min-width:0!important;box-sizing:border-box!important;white-space:normal!important;overflow-wrap:break-word!important;word-break:break-word!important;padding-left:0!important;padding-right:0!important;margin-left:0!important;margin-right:0!important;text-indent:0!important;}"
             + "div,section,article,blockquote,ul,ol,td,th,label,span,.userstuff,#chapters{width:auto!important;}"
             + "img,table,pre{max-width:100%!important;}"

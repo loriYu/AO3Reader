@@ -38,6 +38,7 @@ struct FicArchiveScreen: View {
             }
         }
         .background(Color(red: 246/255, green: 243/255, blue: 237/255))
+        .ignoresSafeArea(.container, edges: .bottom)
         .navigationTitle("书库")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

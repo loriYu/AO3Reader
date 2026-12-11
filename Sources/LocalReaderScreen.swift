@@ -301,12 +301,22 @@ struct LocalReaderScreen: View {
 
     private func goPage(_ dir: Int) {
         guard let webView else { return }
-        // 按整行步进：行高 × 整行数翻页，避免落点压在某一行中间造成半行被切。
+        // 按整行步进翻页，再把顶部可见段落吸附到视口顶，避免落点压在一行中间。
         let js = """
         (function(){
           var lh = parseFloat(getComputedStyle(document.body).lineHeight) || 31.5;
           var rows = Math.max(1, Math.floor((window.innerHeight - 16) / lh));
           window.scrollBy(0, \(dir) * rows * lh);
+          var nodes = Array.prototype.slice.call(document.querySelectorAll('p, h2, h3, .chapter-title, .heading'));
+          var best = null, bestTop = Infinity;
+          nodes.forEach(function(n){
+            var t = n.getBoundingClientRect().top;
+            if (t >= -8 && t < bestTop) { best = n; bestTop = t; }
+          });
+          if (best) {
+            var y = best.getBoundingClientRect().top + window.scrollY - 16;
+            window.scrollTo(0, Math.max(0, y));
+          }
         })();
         """
         webView.evaluateJavaScript(js, completionHandler: nil)

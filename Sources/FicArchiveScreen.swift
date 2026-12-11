@@ -19,7 +19,8 @@ struct FicArchiveScreen: View {
         VStack(spacing: 0) {
             FAWebView(webView: $webView,
                       store: downloadStore,
-                      onOpen: { work in readerWork = work }) { wv in
+                      onOpen: { work in readerWork = work },
+                      onError: { text in message = text }) { wv in
                 self.webView = wv
                 self.webReady = true
                 // 首启：现有作品视为已在书库（FA 按哈希去重），只补进度与精简导航。
@@ -210,6 +211,7 @@ private struct FAWebView: UIViewRepresentable {
     @Binding var webView: WKWebView?
     let store: DownloadStore
     var onOpen: ((DownloadedWork) -> Void)?
+    var onError: ((String) -> Void)?
     var onReady: ((WKWebView) -> Void)?
 
     func makeUIView(context: Context) -> WKWebView {
@@ -223,6 +225,7 @@ private struct FAWebView: UIViewRepresentable {
 
         context.coordinator.store = store
         context.coordinator.onOpen = onOpen
+        context.coordinator.onError = onError
 
         let url = Bundle.main.url(forResource: "fa", withExtension: "html")
             ?? Bundle.main.url(forResource: "fa", withExtension: "html", subdirectory: "FicArchive")
@@ -243,6 +246,7 @@ private struct FAWebView: UIViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         var store: DownloadStore?
         var onOpen: ((DownloadedWork) -> Void)?
+        var onError: ((String) -> Void)?
         private var injected = false
 
         // 拦截 target=_blank，避免在 WKWebView 里开新窗口。
@@ -261,9 +265,18 @@ private struct FAWebView: UIViewRepresentable {
                                    didReceive message: WKScriptMessage) {
             guard message.name == "faBridge",
                   let body = message.body as? [String: Any],
-                  (body["action"] as? String) == "open" else { return }
+                  let action = body["action"] as? String else { return }
+            if action == "error" {
+                let text = body["message"] as? String ?? "未知错误"
+                DispatchQueue.main.async {
+                    self.onError?("JS 错误：\(text)")
+                }
+                return
+            }
+            guard action == "open" else { return }
             let file = body["file"] as? String ?? ""
             guard let work = store?.works.first(where: { $0.fileName == file }) else {
+                DispatchQueue.main.async { self.onError?("未匹配到本地文件：\(file)") }
                 return
             }
             DispatchQueue.main.async { self.onOpen?(work) }
@@ -276,6 +289,14 @@ private struct FAWebView: UIViewRepresentable {
             (function(){
               if (window.__faNativeInjected) return;
               window.__faNativeInjected = true;
+
+              window.addEventListener('error', function(ev){
+                try {
+                  window.webkit.messageHandlers.faBridge.postMessage({
+                    action: 'error', message: String(ev.message || ev.error || 'error')
+                  });
+                } catch (_) {}
+              });
 
               var style = document.createElement('style');
               style.textContent =
@@ -333,17 +354,27 @@ private struct FAWebView: UIViewRepresentable {
                   }
                   var pct = Math.round(p.r * 100);
                   var label = p.s === 'finished' ? '已读完' : (p.s === 'reading' ? '在读' : '未读');
-                  old.innerHTML =
-                    '<div class="fa-progress-row"><span>' + label + ' ' + pct + '%</span></div>' +
-                    '<div class="fa-progress-track"><div class="fa-progress-fill" style="width:' +
-                    (p.r * 100) + '%"></div></div>';
+                  var sig = label + '|' + pct;
+                  if (old.dataset.sig !== sig) {
+                    old.dataset.sig = sig;
+                    old.innerHTML =
+                      '<div class="fa-progress-row"><span>' + label + ' ' + pct + '%</span></div>' +
+                      '<div class="fa-progress-track"><div class="fa-progress-fill" style="width:' +
+                      (p.r * 100) + '%"></div></div>';
+                  }
                 });
               };
 
               var host = document.getElementById('view') || document.body;
-              var obs = new MutationObserver(scan);
+              var raf = 0;
+              function schedule(){
+                cancelAnimationFrame(raf);
+                raf = requestAnimationFrame(scan);
+              }
+              var obs = new MutationObserver(schedule);
               obs.observe(host, { childList: true, subtree: true });
               scan();
+              window.scrollTo(0, 0);
 
               document.addEventListener('click', function(e){
                 var b = e.target.closest('[data-read-native]');

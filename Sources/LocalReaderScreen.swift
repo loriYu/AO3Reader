@@ -223,15 +223,22 @@ struct LocalReaderScreen: View {
                     }
                 )
             }
-            HStack(spacing: 4) {
-                panelButton(icon: "textformat.size.smaller") {
+            HStack(spacing: 8) {
+                Button {
                     prefs.fontSize = max(13, prefs.fontSize - 1)
                     commit()
+                } label: {
+                    Image(systemName: "textformat.size.smaller")
                 }
-                panelButton(icon: "textformat.size.larger") {
+                Slider(value: fontSizeBinding, in: 13...44, step: 1)
+                Button {
                     prefs.fontSize = min(44, prefs.fontSize + 1)
                     commit()
+                } label: {
+                    Image(systemName: "textformat.size.larger")
                 }
+            }
+            HStack(spacing: 4) {
                 panelButton(icon: pageModeIcon) { cyclePageMode() }
                 panelButton(icon: "paintbrush") {
                     prefs.theme = nextTheme(prefs.theme)
@@ -245,6 +252,13 @@ struct LocalReaderScreen: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(.ultraThinMaterial)
+    }
+
+    private var fontSizeBinding: Binding<Double> {
+        Binding(
+            get: { Double(prefs.fontSize) },
+            set: { prefs.fontSize = Int($0); commit() }
+        )
     }
 
     private func panelButton(icon: String, disabled: Bool = false, action: @escaping () -> Void) -> some View {

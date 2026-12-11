@@ -42,6 +42,11 @@ struct FicArchiveScreen: View {
     /// 把本地 HTML 转成 TXT，经系统分享面板投递到外部阅读器（Reeden 等）。
     /// 沙盒隔离下无法静默写入外部 App 容器，必须由系统面板选择目标 App。
     private func deliverToReeden(_ work: DownloadedWork) {
+        // 已投递过：直接拉起 Reeden（暂到书架；按书直达的深链参数待外部 App 探明）。
+        if work.isDelivered {
+            openReeden()
+            return
+        }
         let file = downloadStore.fileURL(for: work)
         guard let html = try? String(contentsOf: file, encoding: .utf8), !html.isEmpty else {
             message = "本地文件读取失败：\(work.title)"
@@ -70,6 +75,13 @@ struct FicArchiveScreen: View {
         let vc = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
         vc.popoverPresentationController?.sourceView = top.view
         top.present(vc, animated: true)
+    }
+
+    /// 拉起 Reeden（scheme: reeden://）。已投递过的书点投递按钮走这里。
+    /// 注：未列入 LSApplicationQueriesSchemes 时 canOpenURL 恒为 false，故直接 open，失败由系统兜底。
+    private func openReeden() {
+        guard let url = URL(string: "reeden://") else { return }
+        UIApplication.shared.open(url)
     }
 
 

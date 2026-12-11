@@ -3,17 +3,20 @@ import WebKit
 import UIKit
 
 /// 最小嵌入原型：把 FicArchive 单文件加载进 WKWebView，
-/// 用于真机验证：渲染 / CSP 是否放行脚本 / IndexedDB 重启后是否持久。
-/// 现有探测、下载、阅读流程不受影响。
+/// 用于真机验证：渲染 / CSP 是否放行脚本 / IndexedDB 跨重启是否持久。
+/// FA 只存元数据不落正文，正文仍在我方沙盒，卡片「读原文」桥接到本地阅读器。
 struct FicArchiveScreen: View {
     @EnvironmentObject private var downloadStore: DownloadStore
     @State private var webView: WKWebView?
     @State private var message: String = "尚未加载"
     @State private var showAlert = false
+    @State private var readerWork: DownloadedWork?
 
     var body: some View {
         VStack(spacing: 0) {
-            FAWebView(webView: $webView) { wv in
+            FAWebView(webView: $webView,
+                      store: downloadStore,
+                      onOpen: { work in readerWork = work }) { wv in
                 self.webView = wv
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { readStatus() }
             }
@@ -37,6 +40,9 @@ struct FicArchiveScreen: View {
                     Image(systemName: "ellipsis.circle")
                 }
             }
+        }
+        .fullScreenCover(item: $readerWork) { work in
+            LocalReaderScreen(work: work)
         }
         .alert("原型", isPresented: $showAlert) {
             Button("好", role: .cancel) {}
@@ -161,26 +167,26 @@ struct FicArchiveScreen: View {
 
 private struct FAWebView: UIViewRepresentable {
     @Binding var webView: WKWebView?
+    let store: DownloadStore
+    var onOpen: ((DownloadedWork) -> Void)?
     var onReady: ((WKWebView) -> Void)?
 
     func makeUIView(context: Context) -> WKWebView {
         let cfg = WKWebViewConfiguration()
         // 默认持久存储，用于验证 IndexedDB 跨重启是否保留。
         cfg.websiteDataStore = .default()
+        cfg.userContentController.add(context.coordinator, name: "faBridge")
         let wv = WKWebView(frame: .zero, configuration: cfg)
         wv.navigationDelegate = context.coordinator
         wv.uiDelegate = context.coordinator
+
+        context.coordinator.store = store
+        context.coordinator.onOpen = onOpen
 
         let url = Bundle.main.url(forResource: "fa", withExtension: "html")
             ?? Bundle.main.url(forResource: "fa", withExtension: "html", subdirectory: "FicArchive")
         if let url {
             wv.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
-        } else {
-            DispatchQueue.main.async {
-                self.onReady?(wv)
-                self.webView = wv
-            }
-            return wv
         }
         DispatchQueue.main.async {
             self.onReady?(wv)
@@ -193,13 +199,86 @@ private struct FAWebView: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+        var store: DownloadStore?
+        var onOpen: ((DownloadedWork) -> Void)?
+        private var injected = false
+
         // 拦截 target=_blank，避免在 WKWebView 里开新窗口。
         func webView(_ webView: WKWebView,
                      createWebViewWith configuration: WKWebViewConfiguration,
                      for navigationAction: WKNavigationAction,
                      windowFeatures: WKWindowFeatures) -> WKWebView? {
             return nil
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            injectNativeBridge(into: webView)
+        }
+
+        func userContentController(_ userContentController: WKUserContentController,
+                                   didReceive message: WKScriptMessage) {
+            guard message.name == "faBridge",
+                  let body = message.body as? [String: Any],
+                  (body["action"] as? String) == "open" else { return }
+            let file = body["file"] as? String ?? ""
+            let title = body["title"] as? String ?? ""
+            guard let work = store?.works.first(where: { $0.fileName == file }) else {
+                return
+            }
+            DispatchQueue.main.async { self.onOpen?(work) }
+            _ = title
+        }
+
+        /// 给每张卡片注入「读原文」按钮，点击把文件名回传原生打开本地阅读器。
+        private func injectNativeBridge(into webView: WKWebView) {
+            guard !injected else { return }
+            let js = """
+            (function(){
+              if (window.__faNativeInjected) return;
+              window.__faNativeInjected = true;
+              function scan(){
+                document.querySelectorAll('article.work').forEach(function(art){
+                  if (art.querySelector('[data-read-native]')) return;
+                  var id = art.getAttribute('data-a65-work') || '';
+                  var foot = art.querySelector('.workfooter');
+                  if (!foot) return;
+                  var btn = document.createElement('button');
+                  btn.setAttribute('data-read-native', '1');
+                  btn.setAttribute('data-fa-id', id);
+                  btn.textContent = '读原文';
+                  foot.prepend(btn);
+                });
+              }
+              var host = document.getElementById('view') || document.body;
+              var obs = new MutationObserver(scan);
+              obs.observe(host, { childList: true, subtree: true });
+              scan();
+              document.addEventListener('click', function(e){
+                var b = e.target.closest('[data-read-native]');
+                if (!b) return;
+                e.preventDefault(); e.stopPropagation();
+                var id = b.getAttribute('data-fa-id');
+                var arr = (typeof state !== 'undefined' && state.works) || [];
+                var w = arr.find(function(x){ return x.id === id; });
+                if (!w) return;
+                var v = (w.versions || [])[0] || {};
+                var meta = {};
+                try {
+                  if (typeof FicArchiveDomain !== 'undefined' && FicArchiveDomain.workMeta) {
+                    meta = FicArchiveDomain.workMeta(w);
+                  }
+                } catch (_) {}
+                window.webkit.messageHandlers.faBridge.postMessage({
+                  action: 'open',
+                  file: v.filename || v.path || '',
+                  title: meta.title || ''
+                });
+              }, true);
+            })();
+            """
+            webView.evaluateJavaScript(js)
+            injected = true
         }
     }
 }

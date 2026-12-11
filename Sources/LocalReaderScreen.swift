@@ -435,6 +435,9 @@ struct LocalReaderScreen: View {
         let fs = prefs.fontSize
         let js = """
         (function(){
+          var m = document.querySelector('meta[name="viewport"]');
+          if (!m) { m = document.createElement('meta'); m.name = 'viewport'; document.head.appendChild(m); }
+          m.setAttribute('content', 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no');
           var fs = '\(fs)px';
           document.body.style.setProperty('font-size', fs, 'important');
           document.querySelectorAll('body *').forEach(function(e){
@@ -470,7 +473,8 @@ struct LocalReaderScreen: View {
         default:
             break
         }
-        return "body{background:\(bg)!important;color:\(fg)!important;font-size:\(prefs.fontSize)px!important;line-height:\(prefs.lineHeight)!important;margin:0!important;padding:14px!important;}"
+        return "html,body{width:100%!important;max-width:100%!important;}"
+            + "body{background:\(bg)!important;color:\(fg)!important;font-size:\(prefs.fontSize)px!important;line-height:\(prefs.lineHeight)!important;margin:0!important;padding:14px!important;word-break:break-word!important;overflow-wrap:break-word!important;}"
             + ".userstuff,#chapters{padding:0!important;margin:0!important;}"
             + "p{margin:0 0 1em 0!important;}"
             + "h1,h2,h3,h4{color:\(fg)!important;}"

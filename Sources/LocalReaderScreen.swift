@@ -498,6 +498,14 @@ struct LocalReaderScreen: View {
             e.style.setProperty('width', 'auto', 'important');
             e.style.setProperty('white-space', 'normal', 'important');
           });
+          // 清理段落首尾空白（含全角空格），避免首行被额外顶出一块、看起来左右不对称。
+          document.querySelectorAll('p,li,blockquote,h1,h2,h3,h4').forEach(function(e){
+            e.childNodes.forEach(function(n){
+              if(n.nodeType === 3){
+                n.textContent = n.textContent.replace(/^[\\s\\u3000]+|[\\s\\u3000]+$/g, '');
+              }
+            });
+          });
           var s = document.getElementById('local-reader-style');
           if (!s) { s = document.createElement('style'); s.id = 'local-reader-style'; document.head.appendChild(s); }
           s.textContent = "\(literal)";

@@ -72,6 +72,14 @@ struct LocalReaderScreen: View {
                 AppWebView(url: downloadStore.fileURL(for: work), isFile: true) { webView in
                     self.webView = webView
                     updateSwipeGestures()
+                    // 手动预留导航栏(44)+状态栏 与底部安全区，避免正文钻到栏下/屏底被切。
+                    let win = UIApplication.shared.connectedScenes
+                        .compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+                    let topInset = (win?.safeAreaInsets.top ?? 0) + 44
+                    let bottomInset = (win?.safeAreaInsets.bottom ?? 0) + 12
+                    webView.scrollView.contentInsetAdjustmentBehavior = .never
+                    webView.scrollView.contentInset = UIEdgeInsets(top: topInset, left: 0, bottom: bottomInset, right: 0)
+                    webView.scrollView.scrollIndicatorInsets = webView.scrollView.contentInset
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
                         applyStyle()
                     }

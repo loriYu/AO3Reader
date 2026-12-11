@@ -37,6 +37,7 @@ struct FicArchiveScreen: View {
                 self.applySkin()
             }
         }
+        .background(.clear)
         .navigationTitle("书库")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

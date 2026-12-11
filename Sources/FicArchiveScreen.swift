@@ -30,6 +30,7 @@ struct FicArchiveScreen: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 HStack(spacing: 14) {
+                    Button("全部作品") { showLibrary() }
                     Button("诊断状态") { readStatus() }
                     Button("注入最近一本") { injectLatest() }
                 }
@@ -84,19 +85,52 @@ struct FicArchiveScreen: View {
         }
     }
 
+    /// 切回「全部作品」视图，卡片只在该视图渲染。
+    private func showLibrary() {
+        let js = """
+        (function(){
+          var b = document.querySelector('button[data-nav="all"]');
+          if (b) b.click();
+          return 'OK';
+        })();
+        """
+        webView?.evaluateJavaScript(js) { _, _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.readStatus() }
+        }
+    }
+
     /// 读取页面卡片数、内部 works 数与导入队列状态，便于定位问题。
     private func readStatus() {
         let js = """
         (function(){
           try {
-            var cards = document.querySelectorAll('.blurb.work, .work.blurb').length;
+            var nav = document.querySelector('button[data-nav="all"]');
+            if (nav) nav.click();
+            var cards = document.querySelectorAll('#view .cards .work, #view .work').length;
+            var heading = (document.getElementById('heading') || {}).textContent || '';
+            var count = (document.getElementById('work-count') || {}).textContent || '';
             var works = (typeof state !== 'undefined' && state.works) ? state.works.length : -1;
+            var first = null;
+            var w = (typeof state !== 'undefined' && state.works && state.works[0]) || null;
+            if (w) {
+              var meta = w;
+              try {
+                if (typeof FicArchiveDomain !== 'undefined' && FicArchiveDomain.workMeta) {
+                  meta = FicArchiveDomain.workMeta(w);
+                }
+              } catch (e) { meta = w; }
+              var vers = w.versions || [];
+              first = { title: meta.title, authors: meta.authors,
+                        versions: vers.length, hidden: !!w.hidden,
+                        files: vers.map(function(v){ return v.filename || v.path || ''; }) };
+            }
             var q = null;
             if (typeof queue !== 'undefined' && queue) {
               q = { ok: queue.ok, total: queue.total, done: queue.done,
                      errs: (queue.errors || []).slice(0, 3) };
             }
-            return JSON.stringify({ cards: cards, works: works, queue: q,
+            return JSON.stringify({ cards: cards, heading: heading, count: count,
+                                   works: works, first: first, queue: q,
                                    hasImport: typeof importFiles, ready: typeof ficArchiveReady });
           } catch (e) { return 'STAT_ERR:' + e.message; }
         })();

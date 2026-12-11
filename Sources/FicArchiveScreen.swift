@@ -7,6 +7,7 @@ import UIKit
 /// FA 只存元数据不落正文，正文仍在我方沙盒；新下载自动入库，卡片带阅读进度条。
 struct FicArchiveScreen: View {
     @EnvironmentObject private var downloadStore: DownloadStore
+    @Environment(\.scenePhase) private var scenePhase
     @State private var webView: WKWebView?
     @State private var message: String = "尚未加载"
     @State private var showAlert = false
@@ -88,6 +89,15 @@ struct FicArchiveScreen: View {
             pushProgress()
         }
         .onChange(of: skinKey) { _ in applySkin() }
+        .onChange(of: scenePhase) { phase in
+            // 从后台切回时 FA 视图可能被回收/清空，延后把全部作品重新灌入，避免长时间空白。
+            if phase == .active {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    injectAll()
+                    pushProgress()
+                }
+            }
+        }
         .alert("原型", isPresented: $showAlert) {
             Button("好", role: .cancel) {}
         } message: {

@@ -12,6 +12,7 @@ struct FicArchiveScreen: View {
     @State private var showAlert = false
     @State private var readerWork: DownloadedWork?
     @State private var deleteWork: DownloadedWork?
+    @State private var bulkDeleteFiles: [String] = []
     @State private var showTrash = false
     @State private var webReady = false
     /// 本次会话已送入 FA 的文件名（FA 侧按哈希去重，重启后以我方书架为准重建）。
@@ -23,6 +24,7 @@ struct FicArchiveScreen: View {
                       store: downloadStore,
                       onOpen: { work in readerWork = work },
                       onDelete: { work in deleteWork = work },
+                      onBulkDelete: { files in bulkDeleteFiles = files },
                       onError: { text in message = text }) { wv in
                 self.webView = wv
                 self.webReady = true
@@ -88,6 +90,14 @@ struct FicArchiveScreen: View {
         .sheet(isPresented: $showTrash) {
             RecycleBinSheet(store: downloadStore)
         }
+        .alert("批量移入回收站？", isPresented: Binding(get: { !bulkDeleteFiles.isEmpty }, set: { if !$0 { bulkDeleteFiles = [] } })) {
+            Button("删除", role: .destructive) {
+                bulkDeleteLocal()
+            }
+            Button("取消", role: .cancel) { bulkDeleteFiles = [] }
+        } message: {
+            Text("将选中的 \(bulkDeleteFiles.count) 部作品移入回收站，正文文件保留；可在回收站恢复或彻底删除。")
+        }
     }
 
     // MARK: - 入库桥接
@@ -123,6 +133,19 @@ struct FicArchiveScreen: View {
         webView?.evaluateJavaScript(js)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.pushProgress() }
         deleteWork = nil
+    }
+
+    /// 批量移入回收站，并把 FA 侧对应记录一并移除。
+    private func bulkDeleteLocal() {
+        let files = bulkDeleteFiles
+        let works = downloadStore.works.filter { files.contains($0.fileName) }
+        works.forEach {
+            downloadStore.moveToTrash($0)
+            injectedFiles.remove($0.fileName)
+        }
+        pruneMissing()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.pushProgress() }
+        bulkDeleteFiles = []
     }
 
     /// 把 Swift 字符串安全转成 JS 字符串字面量。
@@ -292,6 +315,7 @@ private struct FAWebView: UIViewRepresentable {
     let store: DownloadStore
     var onOpen: ((DownloadedWork) -> Void)?
     var onDelete: ((DownloadedWork) -> Void)?
+    var onBulkDelete: (([String]) -> Void)?
     var onError: ((String) -> Void)?
     var onReady: ((WKWebView) -> Void)?
 
@@ -307,6 +331,7 @@ private struct FAWebView: UIViewRepresentable {
         context.coordinator.store = store
         context.coordinator.onOpen = onOpen
         context.coordinator.onDelete = onDelete
+        context.coordinator.onBulkDelete = onBulkDelete
         context.coordinator.onError = onError
 
         let url = Bundle.main.url(forResource: "fa", withExtension: "html")
@@ -329,6 +354,7 @@ private struct FAWebView: UIViewRepresentable {
         var store: DownloadStore?
         var onOpen: ((DownloadedWork) -> Void)?
         var onDelete: ((DownloadedWork) -> Void)?
+        var onBulkDelete: (([String]) -> Void)?
         var onError: ((String) -> Void)?
         private var injected = false
 
@@ -354,6 +380,11 @@ private struct FAWebView: UIViewRepresentable {
                 DispatchQueue.main.async {
                     self.onError?("JS 错误：\(text)")
                 }
+                return
+            }
+            if action == "bulkDelete" {
+                let files = body["files"] as? [String] ?? []
+                DispatchQueue.main.async { self.onBulkDelete?(files) }
                 return
             }
             guard action == "open" || action == "delete" else { return }
@@ -442,6 +473,27 @@ private struct FAWebView: UIViewRepresentable {
                 });
               }
 
+              // 把 FA 批量管理里的「删除作品」接管到我方回收站链条。
+              function hookBulkDelete(){
+                document.querySelectorAll('button').forEach(function(b){
+                  if (b.dataset.bulkHooked) return;
+                  if (b.hasAttribute('data-del-native')) return;
+                  if (!/删除所选作品|删除作品/.test(b.textContent || '')) return;
+                  b.dataset.bulkHooked = '1';
+                  b.onclick = null;
+                  b.addEventListener('click', function(ev){
+                    ev.preventDefault(); ev.stopPropagation();
+                    var ids = [];
+                    try { if (typeof bulkSelected !== 'undefined' && bulkSelected) ids = Array.from(bulkSelected); } catch (_) {}
+                    var arr = (typeof state !== 'undefined' && state.works) || [];
+                    var files = arr.filter(function(w){ return ids.indexOf(w.id) >= 0; }).map(cardFile).filter(Boolean);
+                    if (files.length) {
+                      window.webkit.messageHandlers.faBridge.postMessage({ action: 'bulkDelete', files: files });
+                    }
+                  }, true);
+                });
+              }
+
               function scan(){
                 document.querySelectorAll('article.work').forEach(function(art){
                   if (art.querySelector('[data-read-native]')) return;
@@ -462,6 +514,7 @@ private struct FAWebView: UIViewRepresentable {
                   foot.append(del);
                 });
                 hideNav();
+                hookBulkDelete();
                 window.__faRenderProgress && window.__faRenderProgress();
               }
 

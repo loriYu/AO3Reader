@@ -8,7 +8,7 @@ struct DownloadsScreen: View {
     @State private var statusFilter: StatusFilter = .all
     @State private var sortOrder: SortOrder = .recentDownload
 
-    private static let dateFormatter: DateFormatter = {
+    static let dateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd HH:mm"
         return formatter

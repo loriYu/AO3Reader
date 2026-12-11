@@ -43,7 +43,7 @@ struct AO3MirrorApp: App {
         .background(Color.white.opacity(0.55), in: Capsule())
         .overlay(Capsule().stroke(Color.secondary.opacity(0.3), lineWidth: 1))
         .padding(.horizontal, 16)
-        .padding(.bottom, 10)
+        .padding(.bottom, 18)
     }
 
     private func barButton(index: Int, title: String, icon: String) -> some View {

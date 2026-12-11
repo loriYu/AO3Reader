@@ -55,13 +55,15 @@ struct LocalReaderScreen: View {
         [.prev, .next, .next]
     ]
 
-    /// 实测 WebView 框已由 NavigationStack 预留导航栏与上下安全区
-    /// （frameH≈winH−safeTop−导航栏−safeBot），这里不再叠加双重 contentInset，
-    /// 仅把背景填成主题色，避免未铺到的区域露白。
+    /// 框顶部已由 NavigationStack 预留导航栏；底部再留一段 Home 指示条高度，
+    /// 避免末行压到屏幕圆角/指示条区域。
     private func applySafeInset(_ webView: WKWebView) {
+        let win = UIApplication.shared.connectedScenes
+            .compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+        let bottomInset = (win?.safeAreaInsets.bottom ?? 0) + 10
         webView.scrollView.contentInsetAdjustmentBehavior = .never
-        webView.scrollView.contentInset = .zero
-        webView.scrollView.scrollIndicatorInsets = .zero
+        webView.scrollView.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: bottomInset, right: 0)
+        webView.scrollView.scrollIndicatorInsets = webView.scrollView.contentInset
         webView.backgroundColor = UIColor(themeColor)
         webView.scrollView.backgroundColor = .clear
     }
@@ -299,7 +301,14 @@ struct LocalReaderScreen: View {
 
     private func goPage(_ dir: Int) {
         guard let webView else { return }
-        let js = "window.scrollBy(0, \(dir) * window.innerHeight * 0.92);"
+        // 按整行步进：行高 × 整行数翻页，避免落点压在某一行中间造成半行被切。
+        let js = """
+        (function(){
+          var lh = parseFloat(getComputedStyle(document.body).lineHeight) || 31.5;
+          var rows = Math.max(1, Math.floor((window.innerHeight - 16) / lh));
+          window.scrollBy(0, \(dir) * rows * lh);
+        })();
+        """
         webView.evaluateJavaScript(js, completionHandler: nil)
     }
 

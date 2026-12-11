@@ -388,6 +388,12 @@ private struct FAWebView: UIViewRepresentable {
         let wv = WKWebView(frame: .zero, configuration: cfg)
         wv.navigationDelegate = context.coordinator
         wv.uiDelegate = context.coordinator
+        // 关闭导航栏自动顶部滚动 inset，避免标题下出现一条空白白条；背景透明贴合页面底色。
+        wv.scrollView.contentInsetAdjustmentBehavior = .never
+        wv.scrollView.contentInset = .zero
+        wv.scrollView.verticalScrollIndicatorInsets = .zero
+        wv.backgroundColor = .clear
+        wv.scrollView.backgroundColor = .clear
 
         context.coordinator.store = store
         context.coordinator.onOpen = onOpen

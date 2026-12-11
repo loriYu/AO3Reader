@@ -55,14 +55,15 @@ struct LocalReaderScreen: View {
         [.prev, .next, .next]
     ]
 
-    /// 框顶部已由 NavigationStack 预留导航栏；底部再留一段 Home 指示条高度，
-    /// 避免末行压到屏幕圆角/指示条区域。
+    /// 实测 WebView 框顶到屏幕上沿（压在导航栏/状态栏下）、底到屏幕边缘，
+    /// 这里按安全区 + 导航栏高度补上下内边距，把正文抬离状态栏/导航栏与 Home 指示条。
     private func applySafeInset(_ webView: WKWebView) {
         let win = UIApplication.shared.connectedScenes
             .compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
-        let bottomInset = (win?.safeAreaInsets.bottom ?? 0) + 10
+        let topInset = (win?.safeAreaInsets.top ?? 0) + 44
+        let bottomInset = (win?.safeAreaInsets.bottom ?? 0) + 12
         webView.scrollView.contentInsetAdjustmentBehavior = .never
-        webView.scrollView.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: bottomInset, right: 0)
+        webView.scrollView.contentInset = UIEdgeInsets(top: topInset, left: 0, bottom: bottomInset, right: 0)
         webView.scrollView.scrollIndicatorInsets = webView.scrollView.contentInset
         webView.backgroundColor = UIColor(themeColor)
         webView.scrollView.backgroundColor = .clear

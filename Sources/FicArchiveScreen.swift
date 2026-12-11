@@ -33,9 +33,10 @@ struct FicArchiveScreen: View {
         let fg: UIColor = navBarScheme == .dark ? .white : UIColor(red: 28/255, green: 28/255, blue: 28/255, alpha: 1)
         appear.titleTextAttributes = [.foregroundColor: fg]
         appear.shadowColor = .clear
-        UINavigationBar.standardAppearance = appear
-        UINavigationBar.scrollEdgeAppearance = appear
-        UINavigationBar.compactAppearance = appear
+        let proxy = UINavigationBar.appearance()
+        proxy.standardAppearance = appear
+        proxy.scrollEdgeAppearance = appear
+        proxy.compactAppearance = appear
     }
 
 

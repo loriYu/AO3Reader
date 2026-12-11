@@ -261,7 +261,7 @@ struct LocalReaderScreen: View {
         (function(){
           var heads = [...document.querySelectorAll("\(chapterSelector)")];
           return JSON.stringify(heads.map(function(h,i){
-            return { i:i, t:(h.textContent||'').trim().replace(/\s+/g,' ').slice(0,80) };
+            return { i:i, t:(h.textContent||'').trim().replace(/\\s+/g,' ').slice(0,80) };
           }));
         })();
         """

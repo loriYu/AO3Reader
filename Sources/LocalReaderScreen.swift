@@ -542,13 +542,13 @@ struct LocalReaderScreen: View {
             break
         }
         return "html,body{width:100%!important;max-width:100%!important;box-sizing:border-box!important;overflow-x:hidden!important;}"
-            + "body{background:\(bg)!important;color:\(fg)!important;font-size:\(prefs.fontSize)px!important;line-height:\(prefs.lineHeight)!important;margin:0!important;padding:14px!important;word-break:break-word!important;overflow-wrap:break-word!important;}"
-            + "body *{max-width:100%!important;min-width:0!important;box-sizing:border-box!important;white-space:normal!important;overflow-wrap:break-word!important;word-break:break-word!important;padding-left:0!important;padding-right:0!important;margin-left:0!important;margin-right:0!important;}"
+            + "body{background:\(bg)!important;color:\(fg)!important;font-size:\(prefs.fontSize)px!important;line-height:\(prefs.lineHeight)!important;margin:0!important;padding:14px!important;word-break:break-word!important;overflow-wrap:break-word!important;text-align:justify!important;text-justify:inter-ideograph!important;}"
+            + "body *{max-width:100%!important;min-width:0!important;box-sizing:border-box!important;white-space:normal!important;overflow-wrap:break-word!important;word-break:break-word!important;padding-left:0!important;padding-right:0!important;margin-left:0!important;margin-right:0!important;text-indent:0!important;}"
             + "div,section,article,blockquote,ul,ol,td,th,label,span,.userstuff,#chapters{width:auto!important;}"
             + "img,table,pre{max-width:100%!important;}"
             + ".userstuff,#chapters{padding:0!important;margin:0!important;}"
             + "p{margin:0 0 1em 0!important;}"
-            + "h1,h2,h3,h4{color:\(fg)!important;}"
+            + "h1,h2,h3,h4{color:\(fg)!important;text-align:center!important;text-indent:0!important;}"
             + "a{color:\(accent)!important;}"
             + "img{max-width:100%!important;height:auto!important;}"
             + ".toc-heading{display:none!important;}"

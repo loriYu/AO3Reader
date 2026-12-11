@@ -31,6 +31,14 @@ struct AO3MirrorApp: App {
                     Label("下载", systemImage: "bookmark")
                 }
                 .tag(2)
+
+                NavigationStack {
+                    FicArchiveScreen()
+                }
+                .tabItem {
+                    Label("书库", systemImage: "bookshelf")
+                }
+                .tag(3)
             }
             .environmentObject(downloadStore)
         }

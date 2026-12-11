@@ -432,9 +432,16 @@ struct LocalReaderScreen: View {
         let literal = css
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
+        let fs = prefs.fontSize
         let js = """
         (function(){
+          var fs = '\(fs)px';
           document.querySelectorAll('body *').forEach(function(e){ e.style.fontSize = ''; });
+          // 各书样式表常带 !important 字号，普通内联/继承压不住；用内联 important 直接写死。
+          document.body.style.setProperty('font-size', fs, 'important');
+          document.querySelectorAll('p,div,span,li,blockquote,td,th,section,article,.userstuff,#chapters').forEach(function(e){
+            e.style.setProperty('font-size', fs, 'important');
+          });
           var s = document.getElementById('local-reader-style');
           if (!s) { s = document.createElement('style'); s.id = 'local-reader-style'; document.head.appendChild(s); }
           s.textContent = "\(literal)";
@@ -465,8 +472,7 @@ struct LocalReaderScreen: View {
         default:
             break
         }
-        return "body *{font-size:inherit!important;}"
-            + "body{background:\(bg)!important;color:\(fg)!important;font-size:\(prefs.fontSize)px!important;line-height:\(prefs.lineHeight)!important;margin:0!important;padding:14px!important;}"
+        return "body{background:\(bg)!important;color:\(fg)!important;font-size:\(prefs.fontSize)px!important;line-height:\(prefs.lineHeight)!important;margin:0!important;padding:14px!important;}"
             + ".userstuff,#chapters{padding:0!important;margin:0!important;}"
             + "p{margin:0 0 1em 0!important;}"
             + "h1,h2,h3,h4{color:\(fg)!important;}"

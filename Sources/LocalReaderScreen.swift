@@ -6,18 +6,16 @@ private struct ReaderPrefs: Codable {
     var fontSize: Int = 18
     var lineHeight: Double = 1.75
     var theme: String = "light"
-    /// 翻页方式：tap 点按翻页 / scroll 自然滑动滚动 / horizontal 左右横滑翻页
-    var pageMode: String = "tap"
+    /// 翻页方式：scroll 自然上下滚动 / horizontal 左右横滑翻页 / tap 点按分区翻页
+    var pageMode: String = "scroll"
 
     private static let key = "reader.prefs.v1"
 
     static func load() -> ReaderPrefs {
         guard let data = UserDefaults.standard.data(forKey: key),
-              var prefs = try? JSONDecoder().decode(ReaderPrefs.self, from: data) else {
+              let prefs = try? JSONDecoder().decode(ReaderPrefs.self, from: data) else {
             return ReaderPrefs()
         }
-        // 只保留自然上下滚动，旧存档里的点按/横滑模式一律复位。
-        prefs.pageMode = "scroll"
         return prefs
     }
 
@@ -107,8 +105,13 @@ struct LocalReaderScreen: View {
                 } else {
                     themeColor
                 }
-                // 只保留自然上下滚动；居中一小块轻触区用于呼出/收起底栏，不遮挡滑动。
-                centerToggle
+                // 点按模式铺 3×3 点按区；自然滚动/横滑模式只保留居中的轻触切换区，
+                // 不遮挡上下滑动与左右手势。
+                if prefs.pageMode == "tap" {
+                    zoneGrid
+                } else {
+                    centerToggle
+                }
                 VStack {
                     Spacer()
                     if showPanel {
@@ -167,13 +170,30 @@ struct LocalReaderScreen: View {
     }
 
     private func updateSwipeGestures() {
-        // 已去掉点按/横滑翻页，仅清理可能残留的滑动识别器。
         guard let webView else { return }
         for recognizer in swipeRecognizers {
             webView.scrollView.removeGestureRecognizer(recognizer)
         }
         swipeRecognizers.removeAll()
         swipeHandler = nil
+
+        guard prefs.pageMode == "horizontal" else { return }
+
+        let handler = PageSwipeHandler()
+        handler.onSwipe = { dir in
+            let js = "window.scrollBy(0, \(dir) * window.innerHeight * 0.92);"
+            webView.evaluateJavaScript(js, completionHandler: nil)
+        }
+        let left = UISwipeGestureRecognizer(target: handler, action: #selector(PageSwipeHandler.handle(_:)))
+        left.direction = .left
+        left.cancelsTouchesInView = false
+        let right = UISwipeGestureRecognizer(target: handler, action: #selector(PageSwipeHandler.handle(_:)))
+        right.direction = .right
+        right.cancelsTouchesInView = false
+        webView.scrollView.addGestureRecognizer(left)
+        webView.scrollView.addGestureRecognizer(right)
+        swipeRecognizers = [left, right]
+        swipeHandler = handler
     }
 
     private func cyclePageMode() {
@@ -269,6 +289,7 @@ struct LocalReaderScreen: View {
                 }
             }
             HStack(spacing: 4) {
+                panelButton(icon: pageModeIcon) { cyclePageMode() }
                 panelButton(icon: "paintbrush") {
                     prefs.theme = nextTheme(prefs.theme)
                     commit()

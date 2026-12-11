@@ -45,6 +45,7 @@ struct FicArchiveScreen: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .navigationTitle("书库")
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 Button("重载") { webView?.reload() }

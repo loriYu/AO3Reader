@@ -36,7 +36,7 @@ struct AO3MirrorApp: App {
                     FicArchiveScreen()
                 }
                 .tabItem {
-                    Label("书库", systemImage: "bookshelf")
+                    Label("书库", systemImage: "books.vertical")
                 }
                 .tag(3)
             }

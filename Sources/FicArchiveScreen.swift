@@ -503,7 +503,10 @@ private struct FAWebView: UIViewRepresentable {
                 '.fa-progress-track{height:5px;border-radius:3px;background:var(--line,#e9e4da);overflow:hidden}' +
                 '.fa-progress-fill{height:100%;background:var(--accent,#657b70);border-radius:3px}' +
                 '.fa-meta{font-size:12px;color:var(--muted,#77776f);margin:2px 0 4px}' +
-                '.fa-del{color:#b3403a;border:0;background:none;font-size:13px;padding:4px 8px;cursor:pointer}';
+                '.fa-del{color:#b3403a;border:0;background:none;font-size:13px;padding:4px 8px;cursor:pointer}' +
+                'html,body{background-attachment:fixed !important;background-position:center center !important;background-size:cover !important}' +
+                '.shell,main,#view{background:transparent !important}' +
+                '#fa-fixed-bg{position:fixed;left:0;right:0;top:0;bottom:0;z-index:-1;background-size:cover;background-position:center;background-repeat:no-repeat;pointer-events:none}';
               document.head.appendChild(style);
 
               // 隐藏用不到的导航：译文管理整组；CP/原作/角色/标签/系列等筛选目录保留。
@@ -536,6 +539,27 @@ private struct FAWebView: UIViewRepresentable {
               function cardFile(w){
                 var v = (w.versions || [])[0] || {};
                 return v.filename || v.path || '';
+              }
+
+              // 把滚动容器上的背景图搬到一个 fixed 全屏层，壁纸不再跟着内容上下滚。
+              function pinBackground(){
+                var pick = [document.body, document.querySelector('.shell'), document.querySelector('#view'), document.querySelector('main')];
+                var img = '', src = null;
+                for (var i = 0; i < pick.length; i++) {
+                  var el = pick[i];
+                  if (!el) continue;
+                  var im = getComputedStyle(el).backgroundImage;
+                  if (im && im !== 'none') { img = im; src = el; break; }
+                }
+                var old = document.getElementById('fa-fixed-bg');
+                if (!img) { if (old) old.remove(); return; }
+                if (old) { old.style.backgroundImage = img; return; }
+                var fix = document.createElement('div');
+                fix.id = 'fa-fixed-bg';
+                fix.setAttribute('aria-hidden', 'true');
+                fix.style.backgroundImage = img;
+                document.documentElement.appendChild(fix);
+                if (src) src.style.backgroundImage = 'none';
               }
 
               // 精简卡片：去掉用不到的原作/语言/章节/译本库存信息，长度条只留字数。
@@ -583,6 +607,7 @@ private struct FAWebView: UIViewRepresentable {
               }
 
               function scan(){
+                pinBackground();
                 document.querySelectorAll('article.work').forEach(function(art){
                   if (art.querySelector('[data-read-native]')) return;
                   var id = art.getAttribute('data-a65-work') || '';
@@ -670,9 +695,14 @@ private struct FAWebView: UIViewRepresentable {
               document.addEventListener('click', function(e){
                 var openBtn = e.target.closest('[data-read-native]');
                 var delBtn = e.target.closest('[data-del-native]');
-                if (!openBtn && !delBtn) return;
+                var titleEl = e.target.closest('.workhead h3, .workhead h2, .workhead .title');
+                var art = e.target.closest('article.work');
+                var titleClick = !openBtn && !delBtn && titleEl && art;
+                if (!openBtn && !delBtn && !titleClick) return;
                 e.preventDefault(); e.stopPropagation();
-                var id = (openBtn || delBtn).getAttribute('data-fa-id');
+                var id = (openBtn || delBtn)
+                    ? (openBtn || delBtn).getAttribute('data-fa-id')
+                    : (art ? art.getAttribute('data-a65-work') : '');
                 var arr = (typeof state !== 'undefined' && state.works) || [];
                 var w = arr.find(function(x){ return x.id === id; });
                 if (!w) return;
@@ -683,7 +713,7 @@ private struct FAWebView: UIViewRepresentable {
                   }
                 } catch (_) {}
                 window.webkit.messageHandlers.faBridge.postMessage({
-                  action: openBtn ? 'open' : 'delete',
+                  action: (openBtn || titleClick) ? 'open' : 'delete',
                   file: cardFile(w),
                   title: meta.title || ''
                 });

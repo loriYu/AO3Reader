@@ -261,7 +261,10 @@ struct LocalReaderScreen: View {
     private func nextTheme(_ theme: String) -> String {
         switch theme {
         case "light": return "sepia"
-        case "sepia": return "dark"
+        case "sepia": return "sage"
+        case "sage": return "receipt"
+        case "receipt": return "forest"
+        case "forest": return "dark"
         default: return "light"
         }
     }
@@ -284,11 +287,21 @@ struct LocalReaderScreen: View {
         var bg = "#ffffff"
         var fg = "#222222"
         var accent = "#8c2b21"
+        var extra = ""
         switch prefs.theme {
         case "dark":
             bg = "#121212"; fg = "#d5d5d5"; accent = "#e6a3a3"
         case "sepia":
             bg = "#f6ecd6"; fg = "#3b3020"; accent = "#8c2b21"
+        // 配色借鉴 FicArchive 基础主题（PolyForm Noncommercial 1.0.0）
+        case "sage":
+            bg = "#fffdf8"; fg = "#302e2a"; accent = "#657b70"
+        case "forest":
+            bg = "#292e2a"; fg = "#e8e8df"; accent = "#a3c4af"
+        case "receipt":
+            bg = "#fbfaf5"; fg = "#1b1b1b"; accent = "#1b1b1b"
+            extra = "h2{border-bottom:1px dashed #999!important;padding-bottom:4px!important;}"
+                + "body{font-variant-numeric:tabular-nums!important;}"
         default:
             break
         }
@@ -299,6 +312,7 @@ struct LocalReaderScreen: View {
             + "a{color:\(accent)!important;}"
             + "img{max-width:100%!important;height:auto!important;}"
             + ".toc-heading{display:none!important;}"
+            + extra
     }
 }
 

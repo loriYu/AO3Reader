@@ -88,6 +88,40 @@ final class DownloadStore: ObservableObject {
 
     init() {
         load()
+        backfillMissingMeta()
+    }
+
+    /// 旧版入库的作品只存了标题/作者/字数；启动时扫本地 HTML 重新解析，
+    /// 补齐圈子/CP/标签/简介等元数据，不覆盖已有阅读进度与状态。
+    private func backfillMissingMeta() {
+        var changed = false
+        for i in works.indices {
+            let w = works[i]
+            // 已有任一新增元数据字段就视为回填过，跳过。
+            guard w.fandomsSafe.isEmpty && w.relationshipsSafe.isEmpty && w.summarySafe.isEmpty else {
+                continue
+            }
+            let url = dirURL.appendingPathComponent(w.fileName)
+            guard let html = try? String(contentsOf: url, encoding: .utf8), !html.isEmpty else {
+                continue
+            }
+            let meta = DownloadStore.parseMeta(html: html, sourceURL: w.sourceURL)
+            works[i].fandoms = meta.fandoms
+            works[i].relationships = meta.relationships
+            works[i].characters = meta.characters
+            works[i].generalTags = meta.generalTags
+            works[i].rating = meta.rating
+            works[i].warnings = meta.warnings
+            works[i].category = meta.category
+            works[i].language = meta.language
+            works[i].summary = meta.summary
+            works[i].series = meta.series
+            if works[i].statusSafe.isEmpty { works[i].status = meta.status }
+            if works[i].wordCount == nil { works[i].wordCount = meta.wordCount }
+            if works[i].chapterCount == nil { works[i].chapterCount = meta.chapterCount }
+            changed = true
+        }
+        if changed { save() }
     }
 
     private var dirURL: URL {

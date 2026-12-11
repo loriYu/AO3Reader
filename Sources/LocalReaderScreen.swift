@@ -102,9 +102,11 @@ struct LocalReaderScreen: View {
         .onAppear {
             prepareText()
             downloadStore.markReading(id: work.id)
+            UIApplication.shared.isIdleTimerDisabled = true
         }
         .onDisappear {
             persistProgress()
+            UIApplication.shared.isIdleTimerDisabled = false
         }
     }
 
@@ -133,10 +135,10 @@ struct LocalReaderScreen: View {
     private var bottomPanel: some View {
         VStack(spacing: 10) {
             HStack(spacing: 10) {
-                Text("\(Int(progress * 100))%")
+                Text("\(pageIndex + 1)/\(pageCount)")
                     .font(.caption)
                     .monospacedDigit()
-                    .frame(width: 44)
+                    .frame(width: 52)
                 Slider(
                     value: Binding(get: { progress }, set: { progress = $0 }),
                     in: 0...1,
@@ -149,6 +151,10 @@ struct LocalReaderScreen: View {
                         }
                     }
                 )
+                Text("\(Int(progress * 100))%")
+                    .font(.caption)
+                    .monospacedDigit()
+                    .frame(width: 40)
             }
             HStack(spacing: 8) {
                 Button {

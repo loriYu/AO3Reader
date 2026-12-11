@@ -485,14 +485,16 @@ private struct FAWebView: UIViewRepresentable {
                 '.fa-del{color:#b3403a;border:0;background:none;font-size:13px;padding:4px 8px;cursor:pointer}';
               document.head.appendChild(style);
 
-              // 隐藏用不到的导航：译文管理整组、管理工具整组；CP/原作/角色/标签/系列等筛选目录保留。
-              // 保留「设置」入口：内含浅色/深色主题切换与界面美化（Beauty）链接。
+              // 隐藏用不到的导航：译文管理整组；CP/原作/角色/标签/系列等筛选目录保留。
+              // 「管理工具」组不整组隐藏，只按按钮隐藏，保留其中的「设置」入口（主题切换 + 界面美化链接）。
               var hiddenNav = { translationLinks:1, translationCenter:1, duplicates:1, aliases:1, health:1, missing:1, import:1, beauty:1, backup:1, hidden:1, localSource:1, formats:1, originalLanguages:1 };
-              var hiddenGroupLabels = ['译文', '管理工具'];
+              var hiddenGroupLabels = ['译文'];
               function hideNav(){
                 // 头部「＋ 导入」按钮（导入已走我方桥接，不需要）。
                 var gi = document.querySelector('.global-import');
                 if (gi) gi.style.display = 'none';
+                // 书库工具栏的在线翻译紧凑条（「查看原文/显示译文」），我方不走 FA 翻译，无实际作用。
+                document.querySelectorAll('.a51-compact-translation').forEach(function(t){ t.style.display = 'none'; });
                 document.querySelectorAll('#nav details.a51-nav-group').forEach(function(d){
                   var label = (d.querySelector('summary') || {}).textContent || '';
                   var groupHidden = hiddenGroupLabels.some(function(g){ return label.indexOf(g) >= 0; });

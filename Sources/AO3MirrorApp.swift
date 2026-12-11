@@ -39,8 +39,8 @@ struct AO3MirrorApp: App {
             barButton(index: 3, title: "书库", icon: "books.vertical")
         }
         .padding(.vertical, 10)
-        .background(.clear)
-        .overlay(Capsule().stroke(Color.secondary.opacity(0.25), lineWidth: 1))
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().stroke(Color.secondary.opacity(0.35), lineWidth: 1))
         .padding(.horizontal, 16)
         .padding(.bottom, 10)
     }

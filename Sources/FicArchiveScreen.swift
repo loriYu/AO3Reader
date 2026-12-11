@@ -4,13 +4,16 @@ import UIKit
 
 /// 最小嵌入原型：把 FicArchive 单文件加载进 WKWebView，
 /// 用于真机验证：渲染 / CSP 是否放行脚本 / IndexedDB 跨重启是否持久。
-/// FA 只存元数据不落正文，正文仍在我方沙盒，卡片「读原文」桥接到本地阅读器。
+/// FA 只存元数据不落正文，正文仍在我方沙盒；新下载自动入库，卡片带阅读进度条。
 struct FicArchiveScreen: View {
     @EnvironmentObject private var downloadStore: DownloadStore
     @State private var webView: WKWebView?
     @State private var message: String = "尚未加载"
     @State private var showAlert = false
     @State private var readerWork: DownloadedWork?
+    @State private var webReady = false
+    /// 本次会话已送入 FA 的文件名（FA 侧按哈希去重，重启后以我方书架为准重建）。
+    @State private var injectedFiles: Set<String> = []
 
     var body: some View {
         VStack(spacing: 0) {
@@ -18,7 +21,13 @@ struct FicArchiveScreen: View {
                       store: downloadStore,
                       onOpen: { work in readerWork = work }) { wv in
                 self.webView = wv
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { readStatus() }
+                self.webReady = true
+                // 首启：现有作品视为已在书库（FA 按哈希去重），只补进度与精简导航。
+                self.injectedFiles = Set(downloadStore.works.map { $0.fileName })
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                    self.readStatus()
+                    self.pushProgress()
+                }
             }
             Text(message)
                 .font(.caption)
@@ -26,7 +35,7 @@ struct FicArchiveScreen: View {
                 .foregroundColor(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .navigationTitle("书库原型")
+        .navigationTitle("书库")
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 Button("重载") { webView?.reload() }
@@ -44,6 +53,11 @@ struct FicArchiveScreen: View {
         .fullScreenCover(item: $readerWork) { work in
             LocalReaderScreen(work: work)
         }
+        .onChange(of: downloadStore.works) { _ in
+            guard webReady else { return }
+            syncNew()
+            pushProgress()
+        }
         .alert("原型", isPresented: $showAlert) {
             Button("好", role: .cancel) {}
         } message: {
@@ -51,13 +65,27 @@ struct FicArchiveScreen: View {
         }
     }
 
-    /// 把下载书架里的全部本地 HTML 批量读出，在网页侧构造 File 列表一次性导入。
-    /// 注意：importFiles 要求每项是 {file, path} 结构，path 用于扩展名识别。
+    // MARK: - 入库桥接
+
+    /// 只把我方书架里 FA 还没见过的新作品送进去。
+    private func syncNew() {
+        let pending = downloadStore.works.filter { !injectedFiles.contains($0.fileName) }
+        guard !pending.isEmpty else { return }
+        importWorks(pending, announce: false)
+        injectedFiles.formUnion(pending.map { $0.fileName })
+    }
+
+    /// 手动把书架全部作品重新灌入（FA 按哈希去重，不会重复占卡）。
     private func injectAll() {
-        let works = downloadStore.works
-        guard !works.isEmpty else {
-            message = "书架为空，先在探测页下载作品"
-            showAlert = true
+        importWorks(downloadStore.works, announce: true)
+        injectedFiles.formUnion(downloadStore.works.map { $0.fileName })
+    }
+
+    /// 读取本地 HTML，构造 File 列表一次性导入。
+    /// 注意：importFiles 要求每项是 {file, path} 结构，path 用于扩展名识别。
+    private func importWorks(_ works: [DownloadedWork], announce: Bool) {
+        guard let wv = webView, !works.isEmpty else {
+            if announce { message = "书架为空，先在探测页下载作品"; showAlert = true }
             return
         }
         var entries: [String] = []
@@ -69,12 +97,10 @@ struct FicArchiveScreen: View {
                 continue
             }
             let b64 = Data(html.utf8).base64EncodedString()
-            let name = w.fileName
-            entries.append("{n:\"\(name)\",b:\"\(b64)\"}")
+            entries.append("{n:\"\(w.fileName)\",b:\"\(b64)\"}")
         }
         guard !entries.isEmpty else {
-            message = "本地文件读取失败"
-            showAlert = true
+            if announce { message = "本地文件读取失败"; showAlert = true }
             return
         }
         let list = entries.joined(separator: ",")
@@ -96,17 +122,32 @@ struct FicArchiveScreen: View {
           } catch (e) { return 'ERR:' + e.message; }
         })();
         """
-        webView?.evaluateJavaScript(js) { result, err in
-            if let err = err {
-                message = "注入失败：\(err.localizedDescription)"
-            } else {
-                message = "注入结果：\(result ?? "")"
+        wv.evaluateJavaScript(js) { result, err in
+            if announce {
+                if let err = err {
+                    message = "注入失败：\(err.localizedDescription)"
+                } else {
+                    message = "注入结果：\(result ?? "")"
+                }
+                showAlert = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.readStatus() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { self.readStatus() }
             }
-            showAlert = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.readStatus() }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { self.readStatus() }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 7.0) { self.readStatus() }
         }
+    }
+
+    // MARK: - 进度同步
+
+    /// 把我方书架的阅读进度/状态推到页面，由注入脚本画到对应卡片上。
+    private func pushProgress() {
+        let arr = downloadStore.works.map { w -> String in
+            "{f:\"\(w.fileName)\",r:\(w.progressRatioSafe),s:\"\(w.readingStatusSafe)\"}"
+        }
+        let js = """
+        window.__faProgress = [\(arr.joined(separator: ","))];
+        if (window.__faRenderProgress) window.__faRenderProgress();
+        """
+        webView?.evaluateJavaScript(js)
     }
 
     /// 切回「全部作品」视图，卡片只在该视图渲染。
@@ -222,21 +263,41 @@ private struct FAWebView: UIViewRepresentable {
                   let body = message.body as? [String: Any],
                   (body["action"] as? String) == "open" else { return }
             let file = body["file"] as? String ?? ""
-            let title = body["title"] as? String ?? ""
             guard let work = store?.works.first(where: { $0.fileName == file }) else {
                 return
             }
             DispatchQueue.main.async { self.onOpen?(work) }
-            _ = title
         }
 
-        /// 给每张卡片注入「读原文」按钮，点击把文件名回传原生打开本地阅读器。
+        /// 注入：读原文按钮、卡片进度条、隐藏用不到的管理类导航。
         private func injectNativeBridge(into webView: WKWebView) {
             guard !injected else { return }
             let js = """
             (function(){
               if (window.__faNativeInjected) return;
               window.__faNativeInjected = true;
+
+              var style = document.createElement('style');
+              style.textContent =
+                '.fa-progress{margin:8px 0 2px}' +
+                '.fa-progress-row{font-size:12px;color:var(--muted,#77776f);margin-bottom:3px}' +
+                '.fa-progress-track{height:5px;border-radius:3px;background:var(--line,#e9e4da);overflow:hidden}' +
+                '.fa-progress-fill{height:100%;background:var(--accent,#657b70);border-radius:3px}';
+              document.head.appendChild(style);
+
+              // 隐藏用不到的管理类导航；CP/原作/角色/标签/系列等筛选目录保留。
+              var hiddenNav = { translationLinks:1, duplicates:1, aliases:1, health:1 };
+              function hideNav(){
+                document.querySelectorAll('#nav button[data-nav]').forEach(function(b){
+                  if (hiddenNav[b.dataset.nav]) b.style.display = 'none';
+                });
+              }
+
+              function cardFile(w){
+                var v = (w.versions || [])[0] || {};
+                return v.filename || v.path || '';
+              }
+
               function scan(){
                 document.querySelectorAll('article.work').forEach(function(art){
                   if (art.querySelector('[data-read-native]')) return;
@@ -249,11 +310,41 @@ private struct FAWebView: UIViewRepresentable {
                   btn.textContent = '读原文';
                   foot.prepend(btn);
                 });
+                hideNav();
+                window.__faRenderProgress && window.__faRenderProgress();
               }
+
+              window.__faRenderProgress = function(){
+                var map = {};
+                (window.__faProgress || []).forEach(function(p){ map[p.f] = p; });
+                var works = (typeof state !== 'undefined' && state.works) || [];
+                document.querySelectorAll('article.work').forEach(function(art){
+                  var id = art.getAttribute('data-a65-work') || '';
+                  var w = works.find(function(x){ return x.id === id; });
+                  var old = art.querySelector('.fa-progress');
+                  if (!w) { if (old) old.remove(); return; }
+                  var p = map[cardFile(w)];
+                  if (!p || !(p.r > 0.005)) { if (old) old.remove(); return; }
+                  if (!old) {
+                    old = document.createElement('div');
+                    old.className = 'fa-progress';
+                    var foot = art.querySelector('.workfooter');
+                    if (foot) foot.before(old); else art.appendChild(old);
+                  }
+                  var pct = Math.round(p.r * 100);
+                  var label = p.s === 'finished' ? '已读完' : (p.s === 'reading' ? '在读' : '未读');
+                  old.innerHTML =
+                    '<div class="fa-progress-row"><span>' + label + ' ' + pct + '%</span></div>' +
+                    '<div class="fa-progress-track"><div class="fa-progress-fill" style="width:' +
+                    (p.r * 100) + '%"></div></div>';
+                });
+              };
+
               var host = document.getElementById('view') || document.body;
               var obs = new MutationObserver(scan);
               obs.observe(host, { childList: true, subtree: true });
               scan();
+
               document.addEventListener('click', function(e){
                 var b = e.target.closest('[data-read-native]');
                 if (!b) return;
@@ -262,7 +353,6 @@ private struct FAWebView: UIViewRepresentable {
                 var arr = (typeof state !== 'undefined' && state.works) || [];
                 var w = arr.find(function(x){ return x.id === id; });
                 if (!w) return;
-                var v = (w.versions || [])[0] || {};
                 var meta = {};
                 try {
                   if (typeof FicArchiveDomain !== 'undefined' && FicArchiveDomain.workMeta) {
@@ -271,14 +361,14 @@ private struct FAWebView: UIViewRepresentable {
                 } catch (_) {}
                 window.webkit.messageHandlers.faBridge.postMessage({
                   action: 'open',
-                  file: v.filename || v.path || '',
+                  file: cardFile(w),
                   title: meta.title || ''
                 });
               }, true);
             })();
             """
-            webView.evaluateJavaScript(js)
-            injected = true
+        webView.evaluateJavaScript(js)
+        injected = true
         }
     }
 }

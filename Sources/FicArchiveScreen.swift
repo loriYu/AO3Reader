@@ -486,9 +486,13 @@ private struct FAWebView: UIViewRepresentable {
               document.head.appendChild(style);
 
               // 隐藏用不到的导航：译文管理整组、管理工具整组；CP/原作/角色/标签/系列等筛选目录保留。
-              var hiddenNav = { translationLinks:1, translationCenter:1, duplicates:1, aliases:1, health:1, missing:1, import:1, beauty:1, settings:1, backup:1, hidden:1, localSource:1, formats:1, originalLanguages:1 };
+              // 保留「设置」入口：内含浅色/深色主题切换与界面美化（Beauty）链接。
+              var hiddenNav = { translationLinks:1, translationCenter:1, duplicates:1, aliases:1, health:1, missing:1, import:1, beauty:1, backup:1, hidden:1, localSource:1, formats:1, originalLanguages:1 };
               var hiddenGroupLabels = ['译文', '管理工具'];
               function hideNav(){
+                // 头部「＋ 导入」按钮（导入已走我方桥接，不需要）。
+                var gi = document.querySelector('.global-import');
+                if (gi) gi.style.display = 'none';
                 document.querySelectorAll('#nav details.a51-nav-group').forEach(function(d){
                   var label = (d.querySelector('summary') || {}).textContent || '';
                   var groupHidden = hiddenGroupLabels.some(function(g){ return label.indexOf(g) >= 0; });

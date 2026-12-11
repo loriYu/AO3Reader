@@ -11,6 +11,7 @@ struct FicArchiveScreen: View {
     @State private var message: String = "尚未加载"
     @State private var showAlert = false
     @State private var readerWork: DownloadedWork?
+    @State private var deleteWork: DownloadedWork?
     @State private var webReady = false
     /// 本次会话已送入 FA 的文件名（FA 侧按哈希去重，重启后以我方书架为准重建）。
     @State private var injectedFiles: Set<String> = []
@@ -20,6 +21,7 @@ struct FicArchiveScreen: View {
             FAWebView(webView: $webView,
                       store: downloadStore,
                       onOpen: { work in readerWork = work },
+                      onDelete: { work in deleteWork = work },
                       onError: { text in message = text }) { wv in
                 self.webView = wv
                 self.webReady = true
@@ -57,12 +59,22 @@ struct FicArchiveScreen: View {
         .onChange(of: downloadStore.works) { _ in
             guard webReady else { return }
             syncNew()
+            pruneMissing()
             pushProgress()
         }
         .alert("原型", isPresented: $showAlert) {
             Button("好", role: .cancel) {}
         } message: {
             Text(message)
+        }
+        .alert("删除这本书？", isPresented: Binding(get: { deleteWork != nil }, set: { if !$0 { deleteWork = nil } })) {
+            Button("删除", role: .destructive) {
+                guard let work = deleteWork else { return }
+                deleteLocal(work)
+            }
+            Button("取消", role: .cancel) { deleteWork = nil }
+        } message: {
+            Text("将从书架和书库移除《\(deleteWork?.title ?? "")》，本地 HTML 一并删除，不可恢复。")
         }
     }
 
@@ -74,6 +86,62 @@ struct FicArchiveScreen: View {
         guard !pending.isEmpty else { return }
         importWorks(pending, announce: false)
         injectedFiles.formUnion(pending.map { $0.fileName })
+    }
+
+    /// 删除本地作品（HTML + 元数据），并把 FA 侧对应记录一并移除。
+    private func deleteLocal(_ work: DownloadedWork) {
+        let file = work.fileName
+        downloadStore.delete(work)
+        injectedFiles.remove(file)
+        let js = """
+        (function(){
+          try {
+            var pred = function(w){ return !(w.versions||[]).some(function(v){ return (v.filename||v.path||'') === \(JSString(file)); }); };
+            if (typeof localStateEdit === 'function') {
+              localStateEdit(function(next){ next.works = next.works.filter(pred); })
+                .then(function(){ if (typeof render === 'function') render(); })
+                .catch(function(){ if (typeof render === 'function') render(); });
+            } else if (typeof state !== 'undefined') {
+              state.works = state.works.filter(pred);
+              if (typeof render === 'function') render();
+            }
+          } catch (e) {}
+        })();
+        """
+        webView?.evaluateJavaScript(js)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.pushProgress() }
+        deleteWork = nil
+    }
+
+    /// 把 Swift 字符串安全转成 JS 字符串字面量。
+    private func JSString(_ s: String) -> String {
+        let esc = s.replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "\n", with: "\\n")
+            .replacingOccurrences(of: "\r", with: "\\r")
+        return "\"\(esc)\""
+    }
+
+    /// 书架侧被删的书，同步从 FA 卡片里移除（下载页删除也走这条）。
+    private func pruneMissing() {
+        let files = downloadStore.works.map { JSString($0.fileName) }.joined(separator: ",")
+        let js = """
+        (function(){
+          try {
+            var keep = [\(files)];
+            var pred = function(w){ return (w.versions||[]).some(function(v){ return keep.indexOf(v.filename||v.path||'') >= 0; }); };
+            if (typeof localStateEdit === 'function') {
+              localStateEdit(function(next){ next.works = next.works.filter(pred); })
+                .then(function(){ if (typeof render === 'function') render(); })
+                .catch(function(){});
+            } else if (typeof state !== 'undefined') {
+              state.works = state.works.filter(pred);
+              if (typeof render === 'function') render();
+            }
+          } catch (e) {}
+        })();
+        """
+        webView?.evaluateJavaScript(js)
     }
 
     /// 手动把书架全部作品重新灌入（FA 按哈希去重，不会重复占卡）。
@@ -139,10 +207,10 @@ struct FicArchiveScreen: View {
 
     // MARK: - 进度同步
 
-    /// 把我方书架的阅读进度/状态推到页面，由注入脚本画到对应卡片上。
+    /// 把我方书架的阅读进度/状态/章节/字数推到页面，由注入脚本画到对应卡片上。
     private func pushProgress() {
         let arr = downloadStore.works.map { w -> String in
-            "{f:\"\(w.fileName)\",r:\(w.progressRatioSafe),s:\"\(w.readingStatusSafe)\"}"
+            "{f:\"\(w.fileName)\",r:\(w.progressRatioSafe),s:\"\(w.readingStatusSafe)\",c:\(w.chapterCount ?? 0),w:\(w.wordCount ?? 0)}"
         }
         let js = """
         window.__faProgress = [\(arr.joined(separator: ","))];
@@ -211,6 +279,7 @@ private struct FAWebView: UIViewRepresentable {
     @Binding var webView: WKWebView?
     let store: DownloadStore
     var onOpen: ((DownloadedWork) -> Void)?
+    var onDelete: ((DownloadedWork) -> Void)?
     var onError: ((String) -> Void)?
     var onReady: ((WKWebView) -> Void)?
 
@@ -225,6 +294,7 @@ private struct FAWebView: UIViewRepresentable {
 
         context.coordinator.store = store
         context.coordinator.onOpen = onOpen
+        context.coordinator.onDelete = onDelete
         context.coordinator.onError = onError
 
         let url = Bundle.main.url(forResource: "fa", withExtension: "html")
@@ -246,6 +316,7 @@ private struct FAWebView: UIViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         var store: DownloadStore?
         var onOpen: ((DownloadedWork) -> Void)?
+        var onDelete: ((DownloadedWork) -> Void)?
         var onError: ((String) -> Void)?
         private var injected = false
 
@@ -273,13 +344,15 @@ private struct FAWebView: UIViewRepresentable {
                 }
                 return
             }
-            guard action == "open" else { return }
+            guard action == "open" || action == "delete" else { return }
             let file = body["file"] as? String ?? ""
             guard let work = store?.works.first(where: { $0.fileName == file }) else {
                 DispatchQueue.main.async { self.onError?("未匹配到本地文件：\(file)") }
                 return
             }
-            DispatchQueue.main.async { self.onOpen?(work) }
+            DispatchQueue.main.async {
+                if action == "delete" { self.onDelete?(work) } else { self.onOpen?(work) }
+            }
         }
 
         /// 注入：读原文按钮、卡片进度条、隐藏用不到的管理类导航。
@@ -303,7 +376,9 @@ private struct FAWebView: UIViewRepresentable {
                 '.fa-progress{margin:8px 0 2px}' +
                 '.fa-progress-row{font-size:12px;color:var(--muted,#77776f);margin-bottom:3px}' +
                 '.fa-progress-track{height:5px;border-radius:3px;background:var(--line,#e9e4da);overflow:hidden}' +
-                '.fa-progress-fill{height:100%;background:var(--accent,#657b70);border-radius:3px}';
+                '.fa-progress-fill{height:100%;background:var(--accent,#657b70);border-radius:3px}' +
+                '.fa-meta{font-size:12px;color:var(--muted,#77776f);margin:2px 0 4px}' +
+                '.fa-del{color:#b3403a;border:0;background:none;font-size:13px;padding:4px 8px;cursor:pointer}';
               document.head.appendChild(style);
 
               // 隐藏用不到的管理类导航；CP/原作/角色/标签/系列等筛选目录保留。
@@ -319,17 +394,46 @@ private struct FAWebView: UIViewRepresentable {
                 return v.filename || v.path || '';
               }
 
+              // 精简卡片：去掉用不到的原作/语言/章节/译本库存信息，长度条只留字数。
+              var invLabels = { '待核对':1, '尚无中文译本':1, '仅有中文版':1, '已翻译':1, '中文原作':1, '未翻译':1 };
+              function decorateCard(art){
+                var strip = art.querySelector('.length-strip');
+                if (strip) {
+                  var main = strip.querySelector('.length-main');
+                  if (main) main.style.display = 'none';
+                  strip.querySelectorAll('span').forEach(function(sp){
+                    var t = sp.textContent || '';
+                    var idx = t.indexOf('：');
+                    if (idx >= 0) sp.textContent = t.slice(idx + 1);
+                  });
+                  if (!(strip.textContent || '').replace(/\\s/g, '')) strip.style.display = 'none';
+                }
+                art.querySelectorAll('.a69-status .chip').forEach(function(ch){
+                  var t = (ch.textContent || '').trim();
+                  if (t.indexOf('原作：') === 0 || t.indexOf('可用：') === 0) { ch.style.display = 'none'; return; }
+                  if (t.indexOf('章') >= 0) { ch.style.display = 'none'; return; }
+                  if (invLabels[t]) { ch.style.display = 'none'; return; }
+                });
+              }
+
               function scan(){
                 document.querySelectorAll('article.work').forEach(function(art){
                   if (art.querySelector('[data-read-native]')) return;
                   var id = art.getAttribute('data-a65-work') || '';
                   var foot = art.querySelector('.workfooter');
                   if (!foot) return;
+                  decorateCard(art);
                   var btn = document.createElement('button');
                   btn.setAttribute('data-read-native', '1');
                   btn.setAttribute('data-fa-id', id);
                   btn.textContent = '读原文';
                   foot.prepend(btn);
+                  var del = document.createElement('button');
+                  del.setAttribute('data-del-native', '1');
+                  del.setAttribute('data-fa-id', id);
+                  del.className = 'fa-del';
+                  del.textContent = '删除';
+                  foot.append(del);
                 });
                 hideNav();
                 window.__faRenderProgress && window.__faRenderProgress();
@@ -343,8 +447,28 @@ private struct FAWebView: UIViewRepresentable {
                   var id = art.getAttribute('data-a65-work') || '';
                   var w = works.find(function(x){ return x.id === id; });
                   var old = art.querySelector('.fa-progress');
-                  if (!w) { if (old) old.remove(); return; }
+                  var oldMeta = art.querySelector('.fa-meta');
+                  if (!w) { if (old) old.remove(); if (oldMeta) oldMeta.remove(); return; }
                   var p = map[cardFile(w)];
+
+                  // 我方真实章节数 / 字数
+                  var metaParts = [];
+                  if (p && p.c > 0) metaParts.push(p.c + ' 章');
+                  if (p && p.w > 0) metaParts.push(p.w.toLocaleString() + ' 字');
+                  if (metaParts.length) {
+                    if (!oldMeta) {
+                      oldMeta = document.createElement('div');
+                      oldMeta.className = 'fa-meta';
+                      var mFoot = art.querySelector('.workfooter');
+                      if (mFoot) mFoot.before(oldMeta); else art.appendChild(oldMeta);
+                    }
+                    var metaSig = metaParts.join(' · ');
+                    if (oldMeta.dataset.sig !== metaSig) {
+                      oldMeta.dataset.sig = metaSig;
+                      oldMeta.textContent = metaSig;
+                    }
+                  } else if (oldMeta) { oldMeta.remove(); }
+
                   if (!p || !(p.r > 0.005)) { if (old) old.remove(); return; }
                   if (!old) {
                     old = document.createElement('div');
@@ -377,10 +501,11 @@ private struct FAWebView: UIViewRepresentable {
               window.scrollTo(0, 0);
 
               document.addEventListener('click', function(e){
-                var b = e.target.closest('[data-read-native]');
-                if (!b) return;
+                var openBtn = e.target.closest('[data-read-native]');
+                var delBtn = e.target.closest('[data-del-native]');
+                if (!openBtn && !delBtn) return;
                 e.preventDefault(); e.stopPropagation();
-                var id = b.getAttribute('data-fa-id');
+                var id = (openBtn || delBtn).getAttribute('data-fa-id');
                 var arr = (typeof state !== 'undefined' && state.works) || [];
                 var w = arr.find(function(x){ return x.id === id; });
                 if (!w) return;
@@ -391,7 +516,7 @@ private struct FAWebView: UIViewRepresentable {
                   }
                 } catch (_) {}
                 window.webkit.messageHandlers.faBridge.postMessage({
-                  action: 'open',
+                  action: openBtn ? 'open' : 'delete',
                   file: cardFile(w),
                   title: meta.title || ''
                 });

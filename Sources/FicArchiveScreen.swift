@@ -21,6 +21,7 @@ struct FicArchiveScreen: View {
     @State private var injectedFiles: Set<String> = []
     /// 预置皮肤：default / frosted / receipt。
     @AppStorage("fa.skin.v1") private var skinKey: String = "default"
+    private var navBarScheme: ToolbarColorScheme { colorScheme == .dark ? .dark : .light }
 
     var body: some View {
         FAWebView(webView: $webView,
@@ -84,8 +85,7 @@ struct FicArchiveScreen: View {
                 }
             }
         }
-        .toolbarColorScheme(colorScheme == .dark ? .dark : .light, for: .navigationBar)
-        .toolbarBackground(colorScheme == .dark ? .dark : .bar, for: .navigationBar)
+        .toolbarColorScheme(navBarScheme, for: .navigationBar)
         .fullScreenCover(item: $readerWork) { work in
             LocalReaderScreen(work: work)
         }

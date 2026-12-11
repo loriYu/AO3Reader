@@ -557,6 +557,9 @@ private struct FAWebView: UIViewRepresentable {
                 '.fa-del{color:#b3403a;border:0;background:none;font-size:13px;padding:4px 8px;cursor:pointer}' +
                 'body{background:transparent !important}' +
                 '.shell,main,#view{background:transparent !important}' +
+                // 夜间模式保留 FA 深色底：透明底会透出浅色原生壁纸，导致白字看不清。
+                'body.dark{background:#202421 !important}' +
+                'body.dark .shell,body.dark main,body.dark #view{background:#202421 !important}' +
                 // WebKit 内 fixed 壁纸会跟随内容滚动，整体隐藏，改由 WebView 后方原生固定层铺壁纸。
                 '.fic-wallpaper,.fic-wallpaper-layer,.fic-wallpaper-fill{display:none !important}' +
                 'body[data-a69-bg-system]::before{background-image:none !important}';

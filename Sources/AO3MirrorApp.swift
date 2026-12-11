@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @main
 struct AO3MirrorApp: App {
@@ -56,6 +57,7 @@ struct AO3MirrorApp: App {
             }
             .environmentObject(downloadStore)
             .toolbarBackground(.hidden, for: .tabBar)
+            .background(.clear)
         }
     }
 }

@@ -386,6 +386,9 @@ private struct FAWebView: UIViewRepresentable {
         wv.scrollView.contentInsetAdjustmentBehavior = .never
         wv.scrollView.contentInset = .zero
         wv.scrollView.verticalScrollIndicatorInsets = .zero
+        // 底部悬浮栏约 84pt：给列表底部留出内边距，避免最后一张卡片被栏压住。
+        wv.scrollView.contentInset.bottom = 84
+        wv.scrollView.scrollIndicatorInsets.bottom = 84
         wv.backgroundColor = .clear
         wv.scrollView.backgroundColor = .clear
 

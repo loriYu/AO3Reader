@@ -72,6 +72,12 @@ struct LocalReaderScreen: View {
                 AppWebView(url: downloadStore.fileURL(for: work), isFile: true) { webView in
                     self.webView = webView
                     updateSwipeGestures()
+                    // 底部留出安全区+一段内边距，避免末行被 home 指示条/屏幕底切到。
+                    let safeBottom = UIApplication.shared.connectedScenes
+                        .compactMap { ($0 as? UIWindowScene)?.keyWindow }
+                        .first?.safeAreaInsets.bottom ?? 0
+                    webView.scrollView.contentInset.bottom = safeBottom + 16
+                    webView.scrollView.scrollIndicatorInsets.bottom = safeBottom + 16
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
                         applyStyle()
                     }
@@ -542,7 +548,7 @@ struct LocalReaderScreen: View {
             break
         }
         return "html,body{width:100%!important;max-width:100%!important;box-sizing:border-box!important;overflow-x:hidden!important;}"
-            + "body{background:\(bg)!important;color:\(fg)!important;font-size:\(prefs.fontSize)px!important;line-height:\(prefs.lineHeight)!important;margin:0!important;padding:14px!important;word-break:break-word!important;overflow-wrap:break-word!important;text-align:justify!important;text-justify:inter-ideograph!important;}"
+            + "body{background:\(bg)!important;color:\(fg)!important;font-size:\(prefs.fontSize)px!important;line-height:\(prefs.lineHeight)!important;margin:0!important;padding:14px 14px 24px 14px!important;word-break:break-word!important;overflow-wrap:break-word!important;text-align:justify!important;text-justify:inter-ideograph!important;}"
             + "body *{max-width:100%!important;min-width:0!important;box-sizing:border-box!important;white-space:normal!important;overflow-wrap:break-word!important;word-break:break-word!important;padding-left:0!important;padding-right:0!important;margin-left:0!important;margin-right:0!important;text-indent:0!important;}"
             + "div,section,article,blockquote,ul,ol,td,th,label,span,.userstuff,#chapters{width:auto!important;}"
             + "img,table,pre{max-width:100%!important;}"

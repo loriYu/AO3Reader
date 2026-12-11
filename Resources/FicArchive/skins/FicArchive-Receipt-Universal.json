@@ -1,0 +1,50 @@
+{
+  "schema": "FicArchiveSkinStudio",
+  "version": 1,
+  "root": "10955c36-af97-42e4-b221-2b40fd9834ff",
+  "skins": [
+    {
+      "name": "超市小票 · Receipt（通用模板）",
+      "theme": "light",
+      "display": {
+        "badgeLayout": "horizontal",
+        "tagSize": null,
+        "summarySize": null
+      },
+      "appearance": {
+        "states": {},
+        "groupDecorations": {},
+        "cornerStyles": {},
+        "skinExtras": {
+          "globalUi": {
+            "enabled": true,
+            "source": "/* Receipt · 通用小票模板\n   只控制轮廓与排版；颜色、图片、透明度由可视化美化控制。\n   请启用本皮肤 CSS，并保留旧卡片 CSS 的启用状态。\n   推荐四格样式：横排 1×4；卡片底色不透明度：100%。 */\n\n/* 01 · 小票轮廓 */\n.cards { gap: 18px; }\n#view .fa-card {\n    display: block;\n    border-width: 0;\n    border-radius: 0;\n    box-shadow: none;\n    padding: 20px 16px;\n    clip-path: polygon(\n        0% 0, 2% 5px, 4% 0, 6% 5px,\n        8% 0, 10% 5px, 12% 0, 14% 5px,\n        16% 0, 18% 5px, 20% 0, 22% 5px,\n        24% 0, 26% 5px, 28% 0, 30% 5px,\n        32% 0, 34% 5px, 36% 0, 38% 5px,\n        40% 0, 42% 5px, 44% 0, 46% 5px,\n        48% 0, 50% 5px, 52% 0, 54% 5px,\n        56% 0, 58% 5px, 60% 0, 62% 5px,\n        64% 0, 66% 5px, 68% 0, 70% 5px,\n        72% 0, 74% 5px, 76% 0, 78% 5px,\n        80% 0, 82% 5px, 84% 0, 86% 5px,\n        88% 0, 90% 5px, 92% 0, 94% 5px,\n        96% 0, 98% 5px, 100% 0, 100% 100%,\n        98% calc(100% - 5px), 96% 100%, 94% calc(100% - 5px), 92% 100%,\n        90% calc(100% - 5px), 88% 100%, 86% calc(100% - 5px), 84% 100%,\n        82% calc(100% - 5px), 80% 100%, 78% calc(100% - 5px), 76% 100%,\n        74% calc(100% - 5px), 72% 100%, 70% calc(100% - 5px), 68% 100%,\n        66% calc(100% - 5px), 64% 100%, 62% calc(100% - 5px), 60% 100%,\n        58% calc(100% - 5px), 56% 100%, 54% calc(100% - 5px), 52% 100%,\n        50% calc(100% - 5px), 48% 100%, 46% calc(100% - 5px), 44% 100%,\n        42% calc(100% - 5px), 40% 100%, 38% calc(100% - 5px), 36% 100%,\n        34% calc(100% - 5px), 32% 100%, 30% calc(100% - 5px), 28% 100%,\n        26% calc(100% - 5px), 24% 100%, 22% calc(100% - 5px), 20% 100%,\n        18% calc(100% - 5px), 16% 100%, 14% calc(100% - 5px), 12% 100%,\n        10% calc(100% - 5px), 8% 100%, 6% calc(100% - 5px), 4% 100%,\n        2% calc(100% - 5px), 0% 100%\n    );\n}\n\n/* 02 · 居中标题、作者、Fandom 与横排四格 */\n#view .fa-card .workhead {\n    flex-direction: column;\n    align-items: center;\n    text-align: center;\n    border-bottom: 3px double currentColor;\n    padding-bottom: 8px;\n    margin-bottom: 6px;\n}\n#view .fa-card .workhead h3,\n#view .fa-card .workhead h3 button,\n#view .fa-card .workhead .grow,\n#view .fa-card .workhead .grow > p { text-align: center; }\n#view .fa-card .workhead .a69-author,\n#view .fa-card .workhead .fandoms,\n#view .fa-card .workhead .a68-fandom {\n    justify-content: center;\n    text-align: center;\n}\n#view .fa-card .a67-square,\n#view .fa-card .a67-horizontal {\n    grid-template-columns: repeat(4, max-content);\n    justify-content: center;\n}\n#view .fa-card .a67-badge {\n    align-self: center;\n    justify-content: center;\n    margin: 4px auto 10px;\n}\n#view .fa-card > .a67-badge { display: flex; width: max-content; }\n#view .fa-card .workhead .a67-badge { order: 1; }\n\n/* 03 · 字数与日期左右并排；旧卡片分区负责宽度 */\n#view .fa-card > .length-strip,\n#view .fa-card > .work-dates {\n    align-items: center;\n    margin: 0 0 5px;\n    padding: 8px 0;\n    border-bottom-width: 0;\n    border-top-width: 0;\n}\n#view .fa-card > .length-strip {\n    justify-content: flex-start;\n    text-align: left;\n    padding-right: 5px;\n    font-variant-numeric: tabular-nums;\n}\n#view .fa-card > .work-dates {\n    justify-content: flex-end;\n    text-align: right;\n    padding-left: 5px;\n    font-variant-numeric: tabular-nums;\n}\n#view .fa-card > .work-dates + div,\n#view .fa-card > .length-strip + div:not(.work-dates) {\n    border-top: 1px dashed color-mix(in srgb, currentColor 45%, transparent);\n    padding-top: 8px;\n}\n\n/* 04 · 标签、简介与笔记 */\n.fa-card .work-tags, .fa-card .summary { text-align: left; }\n.fa-card .tag-group { margin-bottom: 5px; text-align: left; }\n.fa-card .tag-group > small { font-weight: 600; letter-spacing: 0.5px; }\n.fa-card .summary {\n    border-top: 1px dashed color-mix(in srgb, currentColor 45%, transparent);\n    padding-top: 10px;\n}\n.fa-card .a67-note { border-style: dashed; border-radius: 2px; }\n\n/* 05 · 撕线与装饰条码；随文字颜色改变，不可扫码 */\n.fa-card .workfooter {\n    border-top: 1px dashed color-mix(in srgb, currentColor 45%, transparent);\n    padding-top: 10px;\n    margin-top: 12px;\n}\n.fa-card .workfooter::after {\n    content: \"\";\n    display: block;\n    flex-basis: 100%;\n    height: 24px;\n    margin: 8px 0 2px;\n    background-image: repeating-linear-gradient(\n        90deg, currentColor 0px, currentColor 1px,\n        transparent 1px, transparent 3px,\n        currentColor 3px, currentColor 6px,\n        transparent 6px, transparent 8px,\n        currentColor 8px, currentColor 9px,\n        transparent 9px, transparent 12px,\n        currentColor 12px, currentColor 14px,\n        transparent 14px, transparent 16px\n    );\n    background-size: 55% 100%;\n    background-position: center;\n    background-repeat: no-repeat;\n}\n\n/* 06 · 配套控件轮廓，保留系统及菜单配色 */\n.panel, .modal, .fic-menu-dialog, .library-search {\n    border-radius: 5px;\n    box-shadow: none;\n}\nbutton:where(:not(.a68-tile):not(.a67-tile):not(.a68-badge-cell):not(.tag):not(.facet-tag):not(.chip):not(.brand):not(.quiet)) {\n    border-radius: 3px;\n}\ninput, select, textarea, .fic-search-composite { border-radius: 3px; }\n/* End · Receipt */\n",
+            "mode": "native",
+            "advanced": true,
+            "selectors": [
+              ".library-toolbar"
+            ],
+            "gifs": {}
+          },
+          "opacity": {},
+          "selectedOverride": {
+            "light": false,
+            "dark": false
+          },
+          "selectedOverrideConfirmed": {
+            "light": true,
+            "dark": true
+          },
+          "assets": {},
+          "backgrounds": {}
+        },
+        "gap": 2,
+        "css": "/* 字数与日期同排：必须勾选「保留旧卡片 CSS 的启用状态」 */\n.blurb > .length-strip,\n.blurb > .work-dates {\n    display: inline-flex;\n    width: 49%;\n    min-width: 0;\n    vertical-align: top;\n    flex-wrap: wrap;\n    align-items: center;\n}\n",
+        "enabled": true
+      },
+      "studioId": "10955c36-af97-42e4-b221-2b40fd9834ff",
+      "parents": [],
+      "kind": "full"
+    }
+  ]
+}

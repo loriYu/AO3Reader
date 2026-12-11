@@ -17,6 +17,8 @@ struct FicArchiveScreen: View {
     @State private var webReady = false
     /// 本次会话已送入 FA 的文件名（FA 侧按哈希去重，重启后以我方书架为准重建）。
     @State private var injectedFiles: Set<String> = []
+    /// 预置皮肤：default / frosted / receipt。
+    @AppStorage("fa.skin.v1") private var skinKey: String = "default"
 
     var body: some View {
         VStack(spacing: 0) {
@@ -33,6 +35,7 @@ struct FicArchiveScreen: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                     self.readStatus()
                     self.pushProgress()
+                    self.applySkin()
                 }
             }
             Text(message)
@@ -56,6 +59,21 @@ struct FicArchiveScreen: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    Button { skinKey = "default" } label: {
+                        Label("默认外观", systemImage: skinKey == "default" ? "checkmark" : "")
+                    }
+                    Button { skinKey = "frosted" } label: {
+                        Label("磨砂玻璃", systemImage: skinKey == "frosted" ? "checkmark" : "")
+                    }
+                    Button { skinKey = "receipt" } label: {
+                        Label("超市小票", systemImage: skinKey == "receipt" ? "checkmark" : "")
+                    }
+                } label: {
+                    Image(systemName: "paintbrush")
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
                     Button("全部作品") { showLibrary() }
                     Button("诊断状态") { readStatus() }
                     Button("注入全部下载") { injectAll() }
@@ -73,6 +91,7 @@ struct FicArchiveScreen: View {
             pruneMissing()
             pushProgress()
         }
+        .onChange(of: skinKey) { _ in applySkin() }
         .alert("原型", isPresented: $showAlert) {
             Button("好", role: .cancel) {}
         } message: {
@@ -146,6 +165,48 @@ struct FicArchiveScreen: View {
         pruneMissing()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.pushProgress() }
         bulkDeleteFiles = []
+    }
+
+    /// 读取预置皮肤 JSON 中的 globalUi CSS（纯模板，无图片/字体素材）。
+    private func loadSkinCSS(_ resource: String) -> String? {
+        let candidates = [
+            Bundle.main.url(forResource: resource, withExtension: "json", subdirectory: "FicArchive/skins"),
+            Bundle.main.url(forResource: resource, withExtension: "json")
+        ]
+        guard let url = candidates.compactMap({ $0 }).first,
+              let data = try? Data(contentsOf: url),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let skins = root["skins"] as? [[String: Any]],
+              let skin = skins.first,
+              let appearance = skin["appearance"] as? [String: Any],
+              let extras = appearance["skinExtras"] as? [String: Any],
+              let globalUi = extras["globalUi"] as? [String: Any],
+              let css = globalUi["source"] as? String else { return nil }
+        return css
+    }
+
+    /// 把选定皮肤的 CSS 注入页面（FA 的 `.fa-card` 别名映射到真实卡片节点）。
+    private func applySkin() {
+        guard let wv = webView else { return }
+        let css: String?
+        switch skinKey {
+        case "frosted": css = loadSkinCSS("FicArchive-Frosted-Glass")
+        case "receipt": css = loadSkinCSS("FicArchive-Receipt-Universal")
+        default: css = nil
+        }
+        let js: String
+        if let css {
+            // FA 选择器别名：.fa-card -> .a68-skin-target（见 fa.html 别名表）。
+            let mapped = css.replacingOccurrences(of: ".fa-card", with: ".a68-skin-target")
+            js = """
+            var s = document.getElementById('fa-native-skin');
+            if (!s) { s = document.createElement('style'); s.id = 'fa-native-skin'; document.head.appendChild(s); }
+            s.textContent = \(JSString(mapped));
+            """
+        } else {
+            js = "var s = document.getElementById('fa-native-skin'); if (s) s.remove();"
+        }
+        wv.evaluateJavaScript(js)
     }
 
     /// 把 Swift 字符串安全转成 JS 字符串字面量。

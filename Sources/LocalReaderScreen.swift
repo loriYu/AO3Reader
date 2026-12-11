@@ -55,6 +55,17 @@ struct LocalReaderScreen: View {
         [.prev, .next, .next]
     ]
 
+    var themeColor: Color {
+        switch prefs.theme {
+        case "dark": return Color(red: 0.07, green: 0.07, blue: 0.07)
+        case "sepia": return Color(red: 0.965, green: 0.925, blue: 0.839)
+        case "sage": return Color(red: 1.0, green: 0.99, blue: 0.97)
+        case "forest": return Color(red: 0.16, green: 0.18, blue: 0.16)
+        case "receipt": return Color(red: 0.984, green: 0.98, blue: 0.961)
+        default: return Color.white
+        }
+    }
+
     var body: some View {
         NavigationStack {
             ZStack {
@@ -82,6 +93,7 @@ struct LocalReaderScreen: View {
                     }
                 }
             }
+            .background(themeColor)
             .navigationTitle(work.title)
             .navigationBarTitleDisplayMode(.inline)
             .tint(Color(uiColor: .secondaryLabel))
@@ -357,11 +369,21 @@ struct LocalReaderScreen: View {
             if (n.scrollWidth > ww) { ww = n.scrollWidth; widest = n; }
           });
           var e = document.querySelector('p') || document.body;
+          var r = e.getBoundingClientRect();
+          var cs = getComputedStyle(e);
+          var par = e.parentElement;
+          var pcs = par ? getComputedStyle(par) : null;
           var info = widest ? (widest.tagName + '.' + (widest.className || '') + ' cssW=' + getComputedStyle(widest).width + ' sw=' + widest.scrollWidth) : '';
           return JSON.stringify({
             innerW: window.innerWidth, clientW: document.documentElement.clientWidth,
             bodyW: document.body.scrollWidth, screenW: window.screen.width,
-            pW: getComputedStyle(e).width, widest: info
+            pW: getComputedStyle(e).width,
+            pLeft: Math.round(r.left), pRight: Math.round(window.innerWidth - r.right),
+            pPadL: cs.paddingLeft, pPadR: cs.paddingRight, pMarL: cs.marginLeft, pMarR: cs.marginRight,
+            par: par ? (par.tagName + '.' + (par.className || '')) : '',
+            parPadL: pcs ? pcs.paddingLeft : '', parPadR: pcs ? pcs.paddingRight : '',
+            parMarL: pcs ? pcs.marginLeft : '', parMarR: pcs ? pcs.marginRight : '',
+            widest: info
           });
         })();
         """

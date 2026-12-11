@@ -30,6 +30,8 @@ struct AO3MirrorApp: App {
                     Label("探测", systemImage: "magnifyingglass")
                 }
                 .tag(0)
+                .toolbarBackground(.hidden, for: .tabBar)
+                .background(.clear)
 
                 NavigationStack {
                     MirrorManageView(store: mirrorStore)
@@ -38,6 +40,8 @@ struct AO3MirrorApp: App {
                     Label("镜像", systemImage: "list.bullet")
                 }
                 .tag(1)
+                .toolbarBackground(.hidden, for: .tabBar)
+                .background(.clear)
 
                 NavigationStack {
                     DownloadsScreen()
@@ -46,6 +50,8 @@ struct AO3MirrorApp: App {
                     Label("下载", systemImage: "bookmark")
                 }
                 .tag(2)
+                .toolbarBackground(.hidden, for: .tabBar)
+                .background(.clear)
 
                 NavigationStack {
                     FicArchiveScreen()
@@ -54,6 +60,8 @@ struct AO3MirrorApp: App {
                     Label("书库", systemImage: "books.vertical")
                 }
                 .tag(3)
+                .toolbarBackground(.hidden, for: .tabBar)
+                .background(.clear)
             }
             .environmentObject(downloadStore)
             .toolbarBackground(.hidden, for: .tabBar)

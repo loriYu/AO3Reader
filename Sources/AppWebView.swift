@@ -17,6 +17,10 @@ struct AppWebView: UIViewRepresentable {
         webView.allowsBackForwardNavigationGestures = true
         webView.scrollView.alwaysBounceHorizontal = false
         webView.scrollView.showsHorizontalScrollIndicator = false
+        // 去白底：WebView 与滚动视图都透明，透出外层主题底色，避免底部安全区垫白。
+        webView.isOpaque = false
+        webView.backgroundColor = .clear
+        webView.scrollView.backgroundColor = .clear
 
         if isFile {
             webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())

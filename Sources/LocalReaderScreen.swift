@@ -83,6 +83,7 @@ struct LocalReaderScreen: View {
             }
             .navigationTitle(work.title)
             .navigationBarTitleDisplayMode(.inline)
+            .tint(Color(uiColor: .secondaryLabel))
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("完成") { dismiss() }
@@ -462,6 +463,7 @@ struct LocalReaderScreen: View {
             break
         }
         return "body{background:\(bg)!important;color:\(fg)!important;font-size:\(prefs.fontSize)px!important;line-height:\(prefs.lineHeight)!important;margin:0!important;padding:14px!important;}"
+            + "p,div,span,li,blockquote,td,th,label,.userstuff,#chapters{font-size:inherit!important;}"
             + ".userstuff,#chapters{padding:0!important;margin:0!important;}"
             + "p{margin:0 0 1em 0!important;}"
             + "h1,h2,h3,h4{color:\(fg)!important;}"

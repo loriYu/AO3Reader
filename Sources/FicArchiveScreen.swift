@@ -12,6 +12,7 @@ struct FicArchiveScreen: View {
     @State private var showAlert = false
     @State private var readerWork: DownloadedWork?
     @State private var deleteWork: DownloadedWork?
+    @State private var showTrash = false
     @State private var webReady = false
     /// 本次会话已送入 FA 的文件名（FA 侧按哈希去重，重启后以我方书架为准重建）。
     @State private var injectedFiles: Set<String> = []
@@ -44,6 +45,14 @@ struct FicArchiveScreen: View {
                 Button("重载") { webView?.reload() }
             }
             ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    showTrash = true
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .badge(downloadStore.trashedWorks.count)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button("全部作品") { showLibrary() }
                     Button("诊断状态") { readStatus() }
@@ -74,7 +83,10 @@ struct FicArchiveScreen: View {
             }
             Button("取消", role: .cancel) { deleteWork = nil }
         } message: {
-            Text("将从书架和书库移除《\(deleteWork?.title ?? "")》，本地 HTML 一并删除，不可恢复。")
+            Text("将《\(deleteWork?.title ?? "")》移入回收站，正文文件保留；可在回收站恢复或彻底删除。")
+        }
+        .sheet(isPresented: $showTrash) {
+            RecycleBinSheet(store: downloadStore)
         }
     }
 

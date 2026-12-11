@@ -132,7 +132,7 @@ struct DownloadsScreen: View {
             LocalReaderScreen(work: work)
         }
         .sheet(isPresented: $showTrash) {
-            TrashSheet(store: store)
+            RecycleBinSheet(store: store)
         }
     }
 }
@@ -218,7 +218,7 @@ private struct WorkRow: View {
 }
 
 /// 回收站：恢复或彻底删除已移入回收站的作品。
-private struct TrashSheet: View {
+struct RecycleBinSheet: View {
     @ObservedObject var store: DownloadStore
     @Environment(\.dismiss) private var dismiss
     @State private var purgeTarget: DownloadedWork?

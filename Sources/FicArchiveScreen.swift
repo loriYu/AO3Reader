@@ -37,7 +37,7 @@ struct FicArchiveScreen: View {
                 self.applySkin()
             }
         }
-        .background(.clear)
+        .background(Color(red: 246/255, green: 243/255, blue: 237/255))
         .navigationTitle("书库")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

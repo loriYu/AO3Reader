@@ -506,6 +506,7 @@ private struct FAWebView: UIViewRepresentable {
                 '.fa-del{color:#b3403a;border:0;background:none;font-size:13px;padding:4px 8px;cursor:pointer}' +
                 'html,body{background-attachment:fixed !important;background-position:center center !important;background-size:cover !important}' +
                 'body{background:transparent !important}' +
+                'body::before{content:none !important;background-image:none !important}' +
                 '.shell,main,#view{background:transparent !important}' +
                 '#fa-fixed-bg{position:fixed;left:0;right:0;top:0;bottom:0;z-index:-1;background-size:cover;background-position:center;background-repeat:no-repeat;pointer-events:none}';
               document.head.appendChild(style);
@@ -543,25 +544,26 @@ private struct FAWebView: UIViewRepresentable {
               }
 
               // 把背景图搬到一个真实的 fixed 全屏层（WebKit 下 ::before 伪元素的 fixed 会跟着滚），壁纸不再随内容滚动。
-              var __faBgImg = '', __faBgCs = null;
+              var __faBgImg = '', __faBgProps = null;
               function pinBackground(){
                 var body = document.body;
                 if (!__faBgImg) {
-                  var chains = [
-                    { el: body, pseudo: '::before' },
-                    { el: body, pseudo: null },
-                    { el: document.querySelector('.shell'), pseudo: null },
-                    { el: document.querySelector('#view'), pseudo: null },
-                    { el: document.querySelector('main'), pseudo: null }
-                  ];
-                  for (var i = 0; i < chains.length; i++) {
-                    var c = chains[i];
-                    if (!c.el) continue;
-                    var s = c.pseudo ? getComputedStyle(c.el, c.pseudo) : getComputedStyle(c.el);
-                    var im = s.backgroundImage;
-                    if (im && im !== 'none') { __faBgImg = im; __faBgCs = s; break; }
+                  var cs = getComputedStyle(body);
+                  var v = cs.getPropertyValue('--a69-bg-system-image').trim();
+                  var img = (v && v !== 'none' && v !== '') ? v : '';
+                  if (!img) {
+                    var bi = cs.backgroundImage;
+                    if (bi && bi !== 'none') img = bi;
                   }
-                  if (__faBgImg) { body.style.setProperty('--a69-bg-system-image', 'none'); }
+                  if (img) {
+                    __faBgImg = img;
+                    __faBgProps = {
+                      size: cs.getPropertyValue('--a69-bg-system-size').trim() || 'cover',
+                      position: cs.getPropertyValue('--a69-bg-system-position').trim() || 'center',
+                      repeat: cs.getPropertyValue('--a69-bg-system-repeat').trim() || 'no-repeat',
+                      alpha: cs.getPropertyValue('--a69-bg-system-alpha').trim() || '1'
+                    };
+                  }
                 }
                 if (!__faBgImg) return;
                 var old = document.getElementById('fa-fixed-bg');
@@ -572,10 +574,10 @@ private struct FAWebView: UIViewRepresentable {
                   document.documentElement.appendChild(old);
                 }
                 old.style.backgroundImage = __faBgImg;
-                old.style.backgroundSize = (__faBgCs && __faBgCs.backgroundSize) || 'cover';
-                old.style.backgroundPosition = (__faBgCs && __faBgCs.backgroundPosition) || 'center';
-                old.style.backgroundRepeat = (__faBgCs && __faBgCs.backgroundRepeat) || 'no-repeat';
-                old.style.opacity = (__faBgCs && __faBgCs.opacity) || '1';
+                old.style.backgroundSize = __faBgProps.size;
+                old.style.backgroundPosition = __faBgProps.position;
+                old.style.backgroundRepeat = __faBgProps.repeat;
+                old.style.opacity = __faBgProps.alpha;
               }
 
               // 精简卡片：去掉用不到的原作/语言/章节/译本库存信息，长度条只留字数。

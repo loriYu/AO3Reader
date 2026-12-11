@@ -473,8 +473,10 @@ struct LocalReaderScreen: View {
         default:
             break
         }
-        return "html,body{width:100%!important;max-width:100%!important;}"
+        return "html,body{width:100%!important;max-width:100%!important;overflow-x:hidden!important;}"
             + "body{background:\(bg)!important;color:\(fg)!important;font-size:\(prefs.fontSize)px!important;line-height:\(prefs.lineHeight)!important;margin:0!important;padding:14px!important;word-break:break-word!important;overflow-wrap:break-word!important;}"
+            + "body *{max-width:100%!important;box-sizing:border-box!important;white-space:normal!important;overflow-wrap:break-word!important;word-break:break-word!important;}"
+            + "img,table,pre{max-width:100%!important;}"
             + ".userstuff,#chapters{padding:0!important;margin:0!important;}"
             + "p{margin:0 0 1em 0!important;}"
             + "h1,h2,h3,h4{color:\(fg)!important;}"

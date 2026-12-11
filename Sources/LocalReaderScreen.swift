@@ -313,15 +313,8 @@ struct LocalReaderScreen: View {
 
     private func goPage(_ dir: Int) {
         guard let webView else { return }
-        // 按整行翻页，行数向上取整到盖满整屏，避免末行残留到下一页造成重复；
-        // 不再做段落吸附，防止把位置往回拉导致上下页重复同一行。
-        let js = """
-        (function(){
-          var lh = parseFloat(getComputedStyle(document.body).lineHeight) || 31.5;
-          var rows = Math.max(1, Math.ceil(window.innerHeight / lh));
-          window.scrollBy(0, \(dir) * rows * lh);
-        })();
-        """
+        // 按接近一屏的比例翻页：既不整行上取整推过一行造成漏行，也不做段落回拉吸附造成重复。
+        let js = "window.scrollBy(0, \(dir) * window.innerHeight * 0.95);"
         webView.evaluateJavaScript(js, completionHandler: nil)
     }
 

@@ -29,10 +29,12 @@ struct FicArchiveScreen: View {
                 Button("重载") { webView?.reload() }
             }
             ToolbarItem(placement: .topBarTrailing) {
-                HStack(spacing: 14) {
+                Menu {
                     Button("全部作品") { showLibrary() }
                     Button("诊断状态") { readStatus() }
-                    Button("注入最近一本") { injectLatest() }
+                    Button("注入全部下载") { injectAll() }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
                 }
             }
         }
@@ -43,33 +45,48 @@ struct FicArchiveScreen: View {
         }
     }
 
-    /// 把书架里最近一本的本地 HTML 读出来，在网页侧构造 File 调它的 importFiles。
+    /// 把下载书架里的全部本地 HTML 批量读出，在网页侧构造 File 列表一次性导入。
     /// 注意：importFiles 要求每项是 {file, path} 结构，path 用于扩展名识别。
-    private func injectLatest() {
-        guard let work = downloadStore.works.first else {
-            message = "书架为空，先在探测页下载一本作品"
+    private func injectAll() {
+        let works = downloadStore.works
+        guard !works.isEmpty else {
+            message = "书架为空，先在探测页下载作品"
             showAlert = true
             return
         }
-        let url = downloadStore.fileURL(for: work)
-        guard let html = try? String(contentsOf: url, encoding: .utf8), !html.isEmpty else {
-            message = "读取本地文件失败"
+        var entries: [String] = []
+        var skipped = 0
+        for w in works {
+            guard let html = try? String(contentsOf: downloadStore.fileURL(for: w), encoding: .utf8),
+                  !html.isEmpty else {
+                skipped += 1
+                continue
+            }
+            let b64 = Data(html.utf8).base64EncodedString()
+            let name = w.fileName
+            entries.append("{n:\"\(name)\",b:\"\(b64)\"}")
+        }
+        guard !entries.isEmpty else {
+            message = "本地文件读取失败"
             showAlert = true
             return
         }
-        let b64 = Data(html.utf8).base64EncodedString()
-        let name = work.fileName
+        let list = entries.joined(separator: ",")
         let js = """
         (function(){
           try {
             if (typeof importFiles !== 'function') return 'NO_IMPORT_FN';
-            var bin = atob("\(b64)");
-            var bytes = new Uint8Array(bin.length);
-            for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-            var file = new File([bytes], "\(name)", {type: "text/html"});
-            var item = { file: file, path: file.name };
-            importFiles([item]);
-            return 'OK size=' + file.size;
+            var entries = [\(list)];
+            var items = [];
+            entries.forEach(function(f){
+              var bin = atob(f.b);
+              var bytes = new Uint8Array(bin.length);
+              for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+              var file = new File([bytes], f.n, {type: "text/html"});
+              items.push({file: file, path: f.n});
+            });
+            importFiles(items);
+            return 'OK count=' + items.length + ' skipped=' + \(skipped);
           } catch (e) { return 'ERR:' + e.message; }
         })();
         """
@@ -80,8 +97,9 @@ struct FicArchiveScreen: View {
                 message = "注入结果：\(result ?? "")"
             }
             showAlert = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { readStatus() }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { readStatus() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.readStatus() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { self.readStatus() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 7.0) { self.readStatus() }
         }
     }
 

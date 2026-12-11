@@ -15,7 +15,7 @@ struct FicArchiveScreen: View {
         VStack(spacing: 0) {
             FAWebView(webView: $webView) { wv in
                 self.webView = wv
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { refreshCount() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { readStatus() }
             }
             Text(message)
                 .font(.caption)
@@ -30,7 +30,7 @@ struct FicArchiveScreen: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 HStack(spacing: 14) {
-                    Button("刷新计数") { refreshCount() }
+                    Button("诊断状态") { readStatus() }
                     Button("注入最近一本") { injectLatest() }
                 }
             }
@@ -43,6 +43,7 @@ struct FicArchiveScreen: View {
     }
 
     /// 把书架里最近一本的本地 HTML 读出来，在网页侧构造 File 调它的 importFiles。
+    /// 注意：importFiles 要求每项是 {file, path} 结构，path 用于扩展名识别。
     private func injectLatest() {
         guard let work = downloadStore.works.first else {
             message = "书架为空，先在探测页下载一本作品"
@@ -60,13 +61,14 @@ struct FicArchiveScreen: View {
         let js = """
         (function(){
           try {
+            if (typeof importFiles !== 'function') return 'NO_IMPORT_FN';
             var bin = atob("\(b64)");
             var bytes = new Uint8Array(bin.length);
             for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
             var file = new File([bytes], "\(name)", {type: "text/html"});
-            if (typeof importFiles !== 'function') return 'NO_IMPORT_FN';
-            importFiles([file]);
-            return 'OK';
+            var item = { file: file, path: file.name };
+            importFiles([item]);
+            return 'OK size=' + file.size;
           } catch (e) { return 'ERR:' + e.message; }
         })();
         """
@@ -77,16 +79,30 @@ struct FicArchiveScreen: View {
                 message = "注入结果：\(result ?? "")"
             }
             showAlert = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { refreshCount() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { readStatus() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { readStatus() }
         }
     }
 
-    private func refreshCount() {
-        webView?.evaluateJavaScript(
-            "document.querySelectorAll('.blurb.work, .work.blurb').length"
-        ) { value, _ in
-            let n = (value as? NSNumber)?.intValue ?? 0
-            message = "当前书库记录：\(n) 本"
+    /// 读取页面卡片数、内部 works 数与导入队列状态，便于定位问题。
+    private func readStatus() {
+        let js = """
+        (function(){
+          try {
+            var cards = document.querySelectorAll('.blurb.work, .work.blurb').length;
+            var works = (typeof state !== 'undefined' && state.works) ? state.works.length : -1;
+            var q = null;
+            if (typeof queue !== 'undefined' && queue) {
+              q = { ok: queue.ok, total: queue.total, done: queue.done,
+                     errs: (queue.errors || []).slice(0, 3) };
+            }
+            return JSON.stringify({ cards: cards, works: works, queue: q,
+                                   hasImport: typeof importFiles, ready: typeof ficArchiveReady });
+          } catch (e) { return 'STAT_ERR:' + e.message; }
+        })();
+        """
+        webView?.evaluateJavaScript(js) { value, _ in
+            message = "状态：\(value ?? "无返回")"
         }
     }
 }

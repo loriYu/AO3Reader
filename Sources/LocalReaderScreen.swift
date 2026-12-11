@@ -72,13 +72,6 @@ struct LocalReaderScreen: View {
                 AppWebView(url: downloadStore.fileURL(for: work), isFile: true) { webView in
                     self.webView = webView
                     updateSwipeGestures()
-                    // 底部留出安全区+一段内边距，避免末行被 home 指示条/屏幕底切到。
-                    let safeBottom = UIApplication.shared.connectedScenes
-                        .compactMap { ($0 as? UIWindowScene)?.keyWindow }
-                        .first?.safeAreaInsets.bottom ?? 0
-                    let bottomInset = max(safeBottom, 34) + 18
-                    webView.scrollView.contentInset.bottom = bottomInset
-                    webView.scrollView.scrollIndicatorInsets.bottom = bottomInset
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
                         applyStyle()
                     }

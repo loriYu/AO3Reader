@@ -71,6 +71,8 @@ enum ReaderEngine {
     static func build(text: String,
                       fontSize: CGFloat,
                       lineHeight: Double,
+                      paragraphSpacing: CGFloat,
+                      margin: CGFloat,
                       foreground: UIColor) -> BuiltDoc {
         let paragraphs = text.components(separatedBy: "\n")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -79,18 +81,22 @@ enum ReaderEngine {
         let baseStyle = NSMutableParagraphStyle()
         baseStyle.lineHeightMultiple = CGFloat(lineHeight)
         baseStyle.lineSpacing = 0
-        baseStyle.paragraphSpacing = ceil(fontSize * 0.5)
+        baseStyle.paragraphSpacing = paragraphSpacing
         baseStyle.alignment = .justified
         baseStyle.lineBreakMode = .byCharWrapping
-        baseStyle.firstLineHeadIndent = ceil(fontSize * 2)
+        baseStyle.headIndent = margin
+        baseStyle.tailIndent = -margin
+        baseStyle.firstLineHeadIndent = margin + ceil(fontSize * 2)
 
         let headingStyle = NSMutableParagraphStyle()
         headingStyle.lineHeightMultiple = CGFloat(lineHeight)
         headingStyle.alignment = .center
         headingStyle.lineBreakMode = .byCharWrapping
+        headingStyle.headIndent = margin
+        headingStyle.tailIndent = -margin
         headingStyle.firstLineHeadIndent = 0
         headingStyle.paragraphSpacingBefore = ceil(fontSize * 0.8)
-        headingStyle.paragraphSpacing = ceil(fontSize * 0.6)
+        headingStyle.paragraphSpacing = paragraphSpacing + ceil(fontSize * 0.6)
 
         let bodyFont = UIFont.systemFont(ofSize: fontSize)
         let headingFont = UIFont.boldSystemFont(ofSize: fontSize)
@@ -227,6 +233,8 @@ final class PagedReaderVC: UIPageViewController, UIPageViewControllerDataSource,
     private var plainText = ""
     private var fontSize: Int = 18
     private var lineHeight: Double = 1.75
+    private var paragraphSpacing: CGFloat = 10
+    private var margin: CGFloat = 16
     private var foreground: UIColor = .darkText
     private var background: UIColor = .white
     private var startRatio: Double = 0
@@ -251,7 +259,9 @@ final class PagedReaderVC: UIPageViewController, UIPageViewControllerDataSource,
         super.viewDidLoad()
         dataSource = self
         delegate = self
-        view.backgroundColor = .clear
+        edgesForExtendedLayout = .all
+        extendedLayoutIncludesOpaqueBars = true
+        view.backgroundColor = background
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         tap.cancelsTouchesInView = false
@@ -273,18 +283,25 @@ final class PagedReaderVC: UIPageViewController, UIPageViewControllerDataSource,
 
     /// 外部更新文本 / 排版；首次按 startRatio 定位，之后保持当前比例。
     func update(text: String, fontSize: Int, lineHeight: Double,
+                paragraphSpacing: CGFloat, margin: CGFloat,
                 foreground: UIColor, background: UIColor, startRatio: Double) {
         let changed = plainText != text || fontSize != self.fontSize
             || abs(lineHeight - self.lineHeight) > 0.001
+            || abs(paragraphSpacing - self.paragraphSpacing) > 0.001
+            || abs(margin - self.margin) > 0.001
             || !foreground.isEqual(self.foreground)
             || !background.isEqual(self.background)
         self.plainText = text
         self.fontSize = fontSize
         self.lineHeight = lineHeight
+        self.paragraphSpacing = paragraphSpacing
+        self.margin = margin
         self.foreground = foreground
         self.background = background
         self.startRatio = startRatio
         view.backgroundColor = background
+        // 铺底到所有子视图，杜绝底部/侧边透出系统白。
+        view.subviews.forEach { $0.backgroundColor = background }
 
         guard didFirstLayout else { return }
         // 文本 / 排版 / 配色都没变时，不重新分页，避免底栏开关等重绘造成闪页。
@@ -295,8 +312,8 @@ final class PagedReaderVC: UIPageViewController, UIPageViewControllerDataSource,
     // MARK: - 分页与导航
 
     private var contentInset: UIEdgeInsets {
-        UIEdgeInsets(top: 16, left: 14,
-                     bottom: 12 + view.safeAreaInsets.bottom, right: 14)
+        UIEdgeInsets(top: 16, left: margin,
+                     bottom: 12 + view.safeAreaInsets.bottom, right: margin)
     }
 
     private func contentRect() -> CGRect {
@@ -316,6 +333,8 @@ final class PagedReaderVC: UIPageViewController, UIPageViewControllerDataSource,
             text: plainText,
             fontSize: CGFloat(fontSize),
             lineHeight: lineHeight,
+            paragraphSpacing: paragraphSpacing,
+            margin: margin,
             foreground: foreground
         )
         let breakOffsets = doc.chapters.map { $0.location }
@@ -343,6 +362,7 @@ final class PagedReaderVC: UIPageViewController, UIPageViewControllerDataSource,
         vc.attributed = pages[index]
         vc.pageIndex = index
         vc.contentInset = contentInset
+        vc.view.backgroundColor = background
         return vc
     }
 
@@ -424,6 +444,8 @@ struct NativeReader: UIViewControllerRepresentable {
     let text: String
     let fontSize: Int
     let lineHeight: Double
+    let paragraphSpacing: CGFloat
+    let margin: CGFloat
     let foreground: UIColor
     let background: UIColor
     let startRatio: Double
@@ -446,6 +468,7 @@ struct NativeReader: UIViewControllerRepresentable {
         uiViewController.onTogglePanel = onTogglePanel
         uiViewController.onChapters = onChapters
         uiViewController.update(text: text, fontSize: fontSize, lineHeight: lineHeight,
+                                paragraphSpacing: paragraphSpacing, margin: margin,
                                 foreground: foreground, background: background, startRatio: startRatio)
     }
 }

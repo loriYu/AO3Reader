@@ -4,6 +4,8 @@ import UIKit
 private struct ReaderPrefs: Codable {
     var fontSize: Int = 18
     var lineHeight: Double = 1.75
+    var paragraphSpacing: Double = 10
+    var margin: Int = 16
     var theme: String = "light"
 
     private static let key = "reader.prefs.v1"
@@ -60,6 +62,8 @@ struct LocalReaderScreen: View {
                         text: plainText,
                         fontSize: prefs.fontSize,
                         lineHeight: prefs.lineHeight,
+                        paragraphSpacing: prefs.paragraphSpacing,
+                        margin: CGFloat(prefs.margin),
                         foreground: themeColors.fg,
                         background: themeColors.bg,
                         startRatio: work.progressRatioSafe,
@@ -180,6 +184,14 @@ struct LocalReaderScreen: View {
                     Image(systemName: "textformat.size.larger")
                 }
             }
+            HStack(spacing: 12) {
+                Text("行距").font(.caption).frame(width: 28)
+                Slider(value: lineHeightBinding, in: 1.2...2.4, step: 0.05)
+                Text("段距").font(.caption).frame(width: 28)
+                Slider(value: paraBinding, in: 4...28, step: 1)
+                Text("边距").font(.caption).frame(width: 28)
+                Slider(value: marginBinding, in: 10...36, step: 1)
+            }
             HStack(spacing: 4) {
                 panelButton(icon: "list.bullet", disabled: chapters.isEmpty) { showToc = true }
                 panelButton(icon: "paintbrush") {
@@ -199,6 +211,27 @@ struct LocalReaderScreen: View {
         Binding(
             get: { Double(prefs.fontSize) },
             set: { prefs.fontSize = Int($0); commit() }
+        )
+    }
+
+    private var lineHeightBinding: Binding<Double> {
+        Binding(
+            get: { prefs.lineHeight },
+            set: { prefs.lineHeight = $0; commit() }
+        )
+    }
+
+    private var paraBinding: Binding<Double> {
+        Binding(
+            get: { prefs.paragraphSpacing },
+            set: { prefs.paragraphSpacing = $0; commit() }
+        )
+    }
+
+    private var marginBinding: Binding<Double> {
+        Binding(
+            get: { Double(prefs.margin) },
+            set: { prefs.margin = Int($0); commit() }
         )
     }
 

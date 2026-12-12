@@ -417,7 +417,10 @@ struct FicArchiveScreen: View {
         // 顶栏配色只走 UIKit 外观直写；不再叠加 SwiftUI 的 toolbarBackground/
         // toolbarColorScheme/tint——它们用环境快照在 WebView 容器里会另铺一层背景，
         // 和 UIKit 外观互相覆盖，导致存值正确、渲染却是浅底浅字。
-        .onAppear { styleNavBar(); consumePendingImport() }
+        .onAppear {
+            styleNavBar(); consumePendingImport()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { self.applyReconcileIfNeeded() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .pendingBackupImport)) { _ in
             consumePendingImport()
         }
@@ -609,6 +612,43 @@ struct FicArchiveScreen: View {
               if (typeof render === 'function') render();
             }
           } catch (e) {}
+        })();
+        """
+        webView?.evaluateJavaScript(js)
+    }
+
+    /// 目录已把旧 TXT 残留回迁到 HTML 后，清掉 FA 持久库里只挂 .txt 版本的旧卡片，再整体重灌 HTML。
+    private func applyReconcileIfNeeded() {
+        guard downloadStore.reconciledLegacy, webReady else { return }
+        stripLegacyTxtVersions()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            self.injectAll()
+            self.pushProgress()
+            self.downloadStore.reconciledLegacy = false
+        }
+    }
+
+    /// 移除 FA 卡片里后缀为 .txt 的旧版本；卡片若只剩 txt 版本则整张移除。
+    private func stripLegacyTxtVersions() {
+        let js = """
+        (function(){
+          try {
+            var strip = function(w){
+              w.versions = (w.versions||[]).filter(function(v){
+                var n = v.filename || v.path || '';
+                return !/\\.txt$/i.test(n);
+              });
+              return w.versions.length > 0;
+            };
+            if (typeof localStateEdit === 'function') {
+              localStateEdit(function(next){ next.works = next.works.filter(strip); })
+                .then(function(){ if (typeof render === 'function') render(); })
+                .catch(function(){});
+            } else if (typeof state !== 'undefined') {
+              state.works = state.works.filter(strip);
+              if (typeof render === 'function') render();
+            }
+          } catch(e){}
         })();
         """
         webView?.evaluateJavaScript(js)

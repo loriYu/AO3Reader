@@ -96,12 +96,15 @@ struct WorkMeta {
 
 final class DownloadStore: ObservableObject {
     @Published var works: [DownloadedWork] = []
+    /// 本轮启动是否发生过「旧 TXT 残留 → 回迁 HTML」的修复（供界面触发一次重灌）。
+    @Published var reconciledLegacy = false
 
     private let key = "downloaded.works.v1"
     private let dirName = "Downloads"
 
     init() {
         load()
+        reconcileLegacyTxt()
         backfillMissingMeta()
     }
 
@@ -137,6 +140,51 @@ final class DownloadStore: ObservableObject {
             if works[i].chapterCount == nil { works[i].chapterCount = meta.chapterCount }
             changed = true
         }
+        if changed { save() }
+    }
+
+    /// 旧版本备份/导入曾把正文落成 .txt（纯文本无 AO3 头部，FA 解析不出元数据）。
+    /// 同编号的原始 HTML 仍在沙盒时：目录回迁到 HTML、按 HTML 头部重解析元数据，
+    /// 并物理删除同主干的 .txt 残留。阅读进度/状态/回收站/投递记录保留不动。
+    private func reconcileLegacyTxt() {
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(at: dirURL, includingPropertiesForKeys: nil) else { return }
+        let names = entries.map { $0.lastPathComponent }
+        var changed = false
+        for i in works.indices {
+            let w = works[i]
+            let s = stem(w.fileName)
+            let same = names.filter { stem($0) == s }
+            guard let htmlName = same.first(where: { $0.lowercased().hasSuffix(".html") }) else { continue }
+            let txtName = same.first(where: { $0.lowercased().hasSuffix(".txt") })
+            // 删除同主干的 txt 残留。
+            if let txtName = txtName, txtName != htmlName {
+                try? fm.removeItem(at: dirURL.appendingPathComponent(txtName))
+            }
+            guard w.fileName != htmlName else { continue }
+            let htmlURL = dirURL.appendingPathComponent(htmlName)
+            guard let html = try? String(contentsOf: htmlURL, encoding: .utf8), !html.isEmpty else { continue }
+            let meta = DownloadStore.parseMeta(html: html, sourceURL: w.sourceURL)
+            works[i].fileName = htmlName
+            works[i].format = "html"
+            if meta.title != "未命名作品" { works[i].title = meta.title }
+            if meta.author != "未知作者" { works[i].author = meta.author }
+            works[i].fandoms = meta.fandoms
+            works[i].relationships = meta.relationships
+            works[i].characters = meta.characters
+            works[i].generalTags = meta.generalTags
+            works[i].rating = meta.rating
+            works[i].warnings = meta.warnings
+            works[i].category = meta.category
+            works[i].language = meta.language
+            works[i].summary = meta.summary
+            works[i].series = meta.series
+            if works[i].statusSafe.isEmpty { works[i].status = meta.status }
+            if let wc = meta.wordCount { works[i].wordCount = wc }
+            if let cc = meta.chapterCount { works[i].chapterCount = cc }
+            changed = true
+        }
+        reconciledLegacy = changed
         if changed { save() }
     }
 

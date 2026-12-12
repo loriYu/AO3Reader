@@ -2,6 +2,13 @@ import SwiftUI
 import WebKit
 import UIKit
 
+/// 跨 WebView/浮层重建保留的会话级状态：已灌入 FA 的文件名集合。
+/// 用引用类型承载，避免 SwiftUI View 结构体每次重建把已灌记录清空。
+private final class SessionImport {
+    static let shared = SessionImport()
+    var files: Set<String> = []
+}
+
 /// 最小嵌入原型：把 FicArchive 单文件加载进 WKWebView，
 /// 用于真机验证：渲染 / CSP 是否放行脚本 / IndexedDB 跨重启是否持久。
 /// FA 只存元数据不落正文，正文仍在我方沙盒；新下载自动入库，卡片带阅读进度条。
@@ -26,12 +33,8 @@ struct FicArchiveScreen: View {
     @State private var webReady = false
     @State private var bgImage: UIImage?
     /// 本次会话已送入 FA 的文件名（FA 侧按哈希去重，重启后以我方书架为准重建）。
-    /// 用 Coordinator 静态集合承载，跨 WebView/浮层重建保留：关闭期间新下载的作品，
-    /// 再次进书库时只补灌缺的，不重复全量发送。
-    private var injectedFiles: Set<String> {
-        get { Coordinator.sessionImported }
-        set { Coordinator.sessionImported = newValue }
-    }
+    /// 只读访问共享会话集合；增删改走 SessionImport.shared.files。
+    private var injectedFiles: Set<String> { SessionImport.shared.files }
     /// 预置皮肤：default / frosted / receipt。
     @AppStorage("fa.skin.v1") private var skinKey: String = "default"
     /// 原生顶栏跟随 App 系统昼夜（与探测/镜像/下载一致），不跟随 FA 内部皮肤。
@@ -304,14 +307,14 @@ struct FicArchiveScreen: View {
         let pending = downloadStore.activeWorks.filter { !injectedFiles.contains($0.fileName) }
         guard !pending.isEmpty else { return }
         importWorks(pending, announce: false)
-        injectedFiles.formUnion(pending.map { $0.fileName })
+        SessionImport.shared.files.formUnion(pending.map { $0.fileName })
     }
 
     /// 移入回收站（保留本地 HTML），并把 FA 侧对应记录一并移除。
     private func deleteLocal(_ work: DownloadedWork) {
         let file = work.fileName
         downloadStore.moveToTrash(work)
-        injectedFiles.remove(file)
+        SessionImport.shared.files.remove(file)
         let js = """
         (function(){
           try {
@@ -338,7 +341,7 @@ struct FicArchiveScreen: View {
         let works = downloadStore.works.filter { files.contains($0.fileName) }
         works.forEach {
             downloadStore.moveToTrash($0)
-            injectedFiles.remove($0.fileName)
+            SessionImport.shared.files.remove($0.fileName)
         }
         pruneMissing()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.pushProgress() }
@@ -444,12 +447,12 @@ struct FicArchiveScreen: View {
     /// 手动把书架全部作品重新灌入（FA 按哈希去重，不会重复占卡）。
     private func injectAll() {
         importWorks(downloadStore.activeWorks, announce: true)
-        injectedFiles.formUnion(downloadStore.activeWorks.map { $0.fileName })
+        SessionImport.shared.files.formUnion(downloadStore.activeWorks.map { $0.fileName })
     }
 
     /// 重载页面：复位已灌记录，等桥接注入完成后重新把全部作品灌入。
     private func reloadLibrary() {
-        injectedFiles.removeAll()
+        SessionImport.shared.files.removeAll()
         webView?.reload()
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
             injectAll()
@@ -851,8 +854,6 @@ private struct FAWebView: UIViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         /// 会话内复用的壁纸图，跨 WebView 重建保留。
         static var cachedWallpaper: UIImage?
-        /// 会话内已灌入 FA 的文件名集合：跨 WebView/浮层重建保留，避免每次进书库重复全量注入。
-        static var sessionImported: Set<String> = []
         var store: DownloadStore?
         var onOpen: ((DownloadedWork) -> Void)?
         var onDelete: ((DownloadedWork) -> Void)?

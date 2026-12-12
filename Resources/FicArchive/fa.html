@@ -12209,6 +12209,8 @@ function openMainPair(id){
  if(!work)return;
  const D=FicArchiveDomain,{pair,options}=D.pairingDecision(work);
  const mode=work.mainPairOverride===null?'hide':typeof work.mainPairOverride==='string'?pair?.key:'auto';
+ const savedPairs=Array.isArray(state.settings.customPairs)?state.settings.customPairs.filter(Boolean):[];
+ const currentLabel=typeof work.mainPairOverride==='string'?(pairingLabel(work.mainPairOverride)?.label||null):null;
  dialog(PublicLocale.markup`<div class="row"><h2 class="grow">确认主 CP</h2><button data-close>关闭</button></div>
  <p>${E(workMeta(work).title)}</p>
  <form id="edit-main-pair">
@@ -12216,6 +12218,7 @@ function openMainPair(id){
   <select id="main-pair-choice">
    <option value="auto"${mode==='auto'?' selected':''}>自动识别</option>
    ${options.map(option=>`<option value="${E(option.key)}"${mode===option.key?' selected':''}>${E(option.label)}</option>`).join('')}
+   ${savedPairs.map(label=>`<option value="saved:${E(label)}"${currentLabel===label?' selected':''}>${E(label)}</option>`).join('')}
    <option value="custom">自行填写配对</option>
    <option value="hide"${mode==='hide'?' selected':''}>不列入主 CP</option>
   </select>
@@ -12230,9 +12233,23 @@ function openMainPair(id){
   event.preventDefault();
   try{
    const value=select.value;
-   if(value==='auto')await persistWorkPatch(work,{},['mainPairOverride']);
-   else{
-    const choice=value==='hide'?null:value==='custom'?$('custom-pair').value.trim():options.find(option=>option.key===value)?.label;
+   let choice;
+   if(value==='auto'){
+    await persistWorkPatch(work,{},['mainPairOverride']);
+   } else if(value==='hide'){
+    await persistWorkPatch(work,D.classificationPatch(work,{mainPair:null}));
+   } else if(value==='custom'){
+    choice=manualPairLabel($('custom-pair').value.trim());
+    await persistWorkPatch(work,D.classificationPatch(work,{mainPair:choice}));
+    // 手工填写过的主 CP 存进复用列表，下次可直接下拉选取，不必重填。
+    if(!savedPairs.includes(choice)){
+     await localStateEdit(next=>{ next.settings.customPairs=[...(next.settings.customPairs||[]),choice]; });
+    }
+   } else if(value.startsWith('saved:')){
+    choice=value.slice(6);
+    await persistWorkPatch(work,D.classificationPatch(work,{mainPair:choice}));
+   } else {
+    choice=options.find(option=>option.key===value)?.label;
     await persistWorkPatch(work,D.classificationPatch(work,{mainPair:choice}));
    }
    $('dialog').close();render();notify(PublicLocale.t('主 CP 已保存'));

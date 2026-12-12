@@ -41,18 +41,18 @@ struct AO3MirrorApp: App {
     }
 
     /// 自绘胶囊悬浮底栏：背景全透明，只透出壁纸/页面底色，不带系统栏的白色填充；
-    /// 用一圈浅色描边维持胶囊轮廓。
+    /// 用一圈浅色描边维持胶囊轮廓。三按钮等宽、垂直居中对齐，胶囊贴合内容不收满整屏。
     private var capsuleBar: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 14) {
             barButton(index: 0, title: "探测", icon: "magnifyingglass")
             barButton(index: 1, title: "镜像", icon: "list.bullet")
             barButton(index: 2, title: "书库", icon: "books.vertical")
         }
         .padding(.vertical, 10)
+        .padding(.horizontal, 14)
         .background(Color.white.opacity(0.65), in: Capsule())
         .overlay(Capsule().stroke(Color.white.opacity(0.5), lineWidth: 1))
         .shadow(color: Color.black.opacity(0.1), radius: 8, y: 2)
-        .padding(.horizontal, 28)
         .padding(.bottom, 24)
     }
 
@@ -62,10 +62,11 @@ struct AO3MirrorApp: App {
         } label: {
             VStack(spacing: 4) {
                 Image(systemName: icon)
+                    .font(.system(size: 22, weight: .regular))
                 Text(title).font(.caption)
             }
             .foregroundColor(selected == index ? .blue : Color(red: 50/255, green: 50/255, blue: 50/255))
-            .frame(maxWidth: .infinity)
+            .frame(width: 64, height: 52)
         }
     }
 }

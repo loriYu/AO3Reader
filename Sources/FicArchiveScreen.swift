@@ -187,6 +187,8 @@ struct FicArchiveScreen: View {
     @State private var pendingBackupWorks: [BackupWork] = []
     @State private var pendingBackupSkipped = 0
     @State private var showImportPicker = false
+    @State private var showSync = false
+    @StateObject private var syncStore = SyncStore()
     @State private var pendingImportCount = 0
     @State private var pendingImportFailed = 0
 
@@ -420,6 +422,7 @@ struct FicArchiveScreen: View {
                     Button("全部作品") { showLibrary() }
                     Button("导出备份") { exportBackup() }
                     Button("导入备份") { showImportPicker = true }
+                    Button("WebDAV 同步") { showSync = true }
                     Button("诊断状态") { readStatus(); showAlert = true }
                     Button("导航栏诊断") { diagnoseNavBar() }
                     Button("壁纸诊断") { diagnoseBg() }
@@ -472,6 +475,9 @@ struct FicArchiveScreen: View {
             BackupPicker { url in
                 handleImport(url: url)
             }
+        }
+        .sheet(isPresented: $showSync) {
+            WebDAVSyncScreen(syncStore: syncStore, works: downloadStore.activeWorks)
         }
         .alert("批量移入回收站？", isPresented: Binding(get: { !bulkDeleteFiles.isEmpty }, set: { if !$0 { bulkDeleteFiles = [] } })) {
             Button("删除", role: .destructive) {

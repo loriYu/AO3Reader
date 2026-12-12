@@ -20,7 +20,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.ao3reader.mirrorprobe
         PRODUCT_NAME: AO3Mirror
-        GENERATE_INFOPLIST_FILE: "YES"
+        GENERATE_INFOPLIST_FILE: "NO"
+        INFOPLIST_FILE: Resources/Info.plist
         INFOPLIST_KEY_CFBundleDisplayName: "镜像探测"
         INFOPLIST_KEY_UILaunchScreen_Generation: "YES"
         INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait"

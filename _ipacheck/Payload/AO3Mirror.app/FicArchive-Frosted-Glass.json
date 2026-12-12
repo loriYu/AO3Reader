@@ -1,0 +1,32 @@
+{
+  "schema": "FicArchiveSkinStudio",
+  "version": 1,
+  "root": "10f10408-7a48-4dd4-b655-dae7d33355a3",
+  "skins": [
+    {
+      "name": "玻璃皮肤模版",
+      "theme": "light",
+      "display": {},
+      "appearance": {
+        "skinExtras": {
+          "assets": {},
+          "globalUi": {
+            "enabled": true,
+            "source": "/* =====================================\n   FicArchive · Frosted Glass / 通用分享版\n   适用 v1.1.5 Build50 原生 CSS\n   无壁纸、外链、字体文件或个人数据。\n\n   可视化美化（浅色、深色分别保存）：\n   作品卡片底色 55% / 四格 35%\n   普通操作按钮 35% / 选中状态按钮 70%\n   阅读主按钮 55% / 状态标签及笔记底条 40%\n   上述均为建议值，不由此 CSS 强制设置。\n   卡片排版、颜色、字体、字号、Tag 高亮自由设置。\n   高级 CSS 白名单：.library-toolbar\n   ===================================== */\n\n/* 01 · 显露自选背景图或系统背景色 */\n.shell, main, .brandbar, .top {\n    background-color: transparent;\n    box-shadow: none;\n}\n\n/* 02 · 作品卡片：底色和不透明度交给可视化美化 */\n.fa-card {\n    backdrop-filter: blur(12px);\n    -webkit-backdrop-filter: blur(12px);\n    border: 1px solid rgba(255,255,255,0.65);\n    border-radius: 18px;\n    box-shadow: 0 4px 16px rgba(0,0,0,0.08),\n        inset 0 1px 3px rgba(255,255,255,0.35);\n}\n\n/* 03 · 普通面板、菜单与弹窗\n   这些区域无独立原生透明度控件，使用中性玻璃底色。\n   0.55 = 55% 不透明度，深色模式另设。 */\n.panel, .side, .fic-menu-dialog {\n    background-color: rgba(255,255,255,0.55);\n    backdrop-filter: blur(12px);\n    -webkit-backdrop-filter: blur(12px);\n    border: 1px solid rgba(255,255,255,0.65);\n    border-radius: 16px;\n    box-shadow: 0 3px 12px rgba(0,0,0,0.06),\n        inset 0 1px 2px rgba(255,255,255,0.25);\n}\n.side { border-radius: 0; box-shadow: none; }\n.modal {\n    background-color: rgba(255,255,255,0.65);\n    backdrop-filter: blur(14px);\n    -webkit-backdrop-filter: blur(14px);\n    border: 1px solid rgba(255,255,255,0.65);\n    border-radius: 18px;\n    box-shadow: 0 8px 30px rgba(0,0,0,0.12);\n}\nbody.dark .panel, body.dark .side, body.dark .fic-menu-dialog {\n    background-color: rgba(32,32,32,0.65);\n    border-color: rgba(255,255,255,0.22);\n}\nbody.dark .modal {\n    background-color: rgba(32,32,32,0.75);\n    border-color: rgba(255,255,255,0.22);\n}\n.modal::backdrop {\n    background-color: rgba(0,0,0,0.2);\n    backdrop-filter: blur(3px);\n}\n.fic-menu-header {\n    background-color: transparent;\n    border-radius: 16px;\n    box-shadow: none;\n}\n\n/* 04 · 四格：仅高光，不设底色、文字色、大小、圆角或排列 */\n.a68-tile {\n    box-shadow: inset 0 1px 2px rgba(255,255,255,0.25),\n        0 1px 2px rgba(0,0,0,0.04);\n}\n\n/* 05 · 通用按钮造型，保留卡片内按钮原生颜色与不透明度 */\nbutton:where(:not(.danger):not(.quiet):not(.brand):not(.tag):not(.facet-tag):not(.chip):not(.a68-badge-cell):not(.a68-tile):not(.a67-tile):not(.rating):not(.category):not(.warnings):not(.iswip)) {\n    border-radius: 9px;\n    border-color: rgba(255,255,255,0.65);\n    box-shadow: inset 0 1px 2px rgba(255,255,255,0.35);\n}\n\n/* 06 · 卡片外按钮：沿用 Milky Glass 的中性玻璃底\n   普通 18%，主要 42%，选中 70%。\n   本段只覆盖顶部导入、搜索区、列表工具栏、分页，\n   不写死文字颜色，不覆盖卡片内操作按钮或四格。\n   若希望这些外部按钮也完全采用原生配色，删除本段。 */\n.library-search button:where(:not(.primary):not(.danger):not(.active):not(.selected):not([aria-pressed=\"true\"])),\n.library-toolbar button:where(:not(.primary):not(.danger):not(.active):not(.selected):not([aria-pressed=\"true\"])),\n.fic-pager button:where(:not(.active):not(.selected):not([aria-pressed=\"true\"])) {\n    background-color: rgba(255,255,255,0.18);\n}\n.global-import, .library-search button.primary, .library-toolbar button.primary {\n    background-color: rgba(255,255,255,0.42);\n}\n.library-search button.active, .library-search button.selected,\n.library-search button[aria-pressed=\"true\"],\n.library-toolbar button.active, .library-toolbar button.selected,\n.library-toolbar button[aria-pressed=\"true\"] {\n    background-color: rgba(255,255,255,0.70);\n}\nbody.dark .library-search button:where(:not(.primary):not(.danger):not(.active):not(.selected):not([aria-pressed=\"true\"])),\nbody.dark .library-toolbar button:where(:not(.primary):not(.danger):not(.active):not(.selected):not([aria-pressed=\"true\"])),\nbody.dark .fic-pager button:where(:not(.active):not(.selected):not([aria-pressed=\"true\"])) {\n    background-color: rgba(32,32,32,0.35);\n}\nbody.dark .global-import, body.dark .library-search button.primary,\nbody.dark .library-toolbar button.primary {\n    background-color: rgba(32,32,32,0.60);\n}\nbody.dark .library-search button.active, body.dark .library-search button.selected,\nbody.dark .library-search button[aria-pressed=\"true\"],\nbody.dark .library-toolbar button.active, body.dark .library-toolbar button.selected,\nbody.dark .library-toolbar button[aria-pressed=\"true\"] {\n    background-color: rgba(32,32,32,0.80);\n}\n\n/* 07 · 输入控件：仅造型；组合搜索框使用中性透明底 */\ninput, select, textarea { border-radius: 8px; }\n.fic-search-composite {\n    background-color: rgba(255,255,255,0.18);\n    border-radius: 10px;\n    border-color: rgba(255,255,255,0.65);\n    box-shadow: inset 0 1px 2px rgba(255,255,255,0.25);\n}\nbody.dark .fic-search-composite { background-color: rgba(32,32,32,0.25); }\n#view .fic-search-composite #qScope#qScope { border-right: 0; }\n#view .fic-search-composite #qScope { padding-right: 0; }\n#view .fic-search-composite #q { padding-left: 2px; }\n.library-search select:focus, .library-search select:focus-visible,\n.fic-search-composite:focus-within {\n    outline-color: rgba(255,255,255,0.75);\n    outline-width: 1px;\n    outline-offset: 0;\n    box-shadow: none;\n}\n\n/* 08 · 壁纸上的文字：不固定黑字或白字\n   轻微双向阴影有助于辨认，仍需按壁纸设置系统文字色。 */\n#heading, #heading .muted, #heading button, #work-count,\n.library-toolbar .muted, .library-toolbar button,\n.fic-pager, .fic-pager button, .fic-page-link,\n.fic-page-current, .fic-page-gap, .fic-page-arrow,\n.fic-pager .fic-page-jump label {\n    text-shadow: 0 1px 3px rgba(0,0,0,0.25),\n        0 0 4px rgba(255,255,255,0.35);\n}\n\n/* End · Frosted Glass / 无固定卡片配色或排版 */\n",
+            "mode": "native",
+            "advanced": true,
+            "selectors": [
+              ".library-toolbar"
+            ],
+            "gifs": {}
+          }
+        },
+        "css": "",
+        "enabled": false
+      },
+      "parents": [],
+      "kind": "full",
+      "studioId": "10f10408-7a48-4dd4-b655-dae7d33355a3"
+    }
+  ]
+}

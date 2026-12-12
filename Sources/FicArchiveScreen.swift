@@ -441,7 +441,7 @@ struct FicArchiveScreen: View {
             RecycleBinSheet(store: downloadStore)
         }
         .fileImporter(isPresented: $showImportPicker,
-                      allowedContentTypes: [.item],
+                      allowedContentTypes: [.data, .item, .text],
                       allowsMultipleSelection: false) { result in
             if case .success(let urls) = result, let url = urls.first {
                 handleImport(url: url)

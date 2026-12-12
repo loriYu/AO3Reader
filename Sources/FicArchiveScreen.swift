@@ -291,7 +291,7 @@ struct FicArchiveScreen: View {
         SessionImport.shared.files.removeAll()
 
         if let fa = envelope.faBackup, !fa.isEmpty {
-            Coordinator.autoConfirmRestore = true
+            FAWebView.Coordinator.autoConfirmRestore = true
             let js = """
             (function(){
               function postRestore(ok, err){
@@ -313,7 +313,7 @@ struct FicArchiveScreen: View {
 
     /// FA 快照恢复完成（或无 FA 快照）后，重新对齐我方目录与书库卡片。
     private func finishImport(faRestored: Bool) {
-        Coordinator.autoConfirmRestore = false
+        FAWebView.Coordinator.autoConfirmRestore = false
         SessionImport.shared.files.removeAll()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
             self.syncNew()

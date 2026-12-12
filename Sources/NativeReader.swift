@@ -124,7 +124,10 @@ enum ReaderEngine {
     }
 
     /// 按给定矩形把属性文本分页，返回每一页在整段文本中的 NSRange。
-    static func paginate(attributed: NSAttributedString, rect: CGRect) -> [NSRange] {
+    /// breaks 为章节标题起始偏移；命中章节时强制另起一页，标题置顶。
+    static func paginate(attributed: NSAttributedString,
+                         rect: CGRect,
+                         breaks: [Int]) -> [NSRange] {
         var ranges: [NSRange] = []
         let length = attributed.length
         guard length > 0, rect.width > 0, rect.height > 0 else {
@@ -134,6 +137,7 @@ enum ReaderEngine {
 
         let framesetter = CTFramesetterCreateWithAttributedString(attributed as CFAttributedString)
         let path = CGPath(rect: rect, transform: nil)
+        let breakSet = Set(breaks)
         var offset = 0
 
         while offset < length {
@@ -141,6 +145,12 @@ enum ReaderEngine {
             let visible = CTFrameGetVisibleStringRange(frame)
             var len = visible.length
             if len <= 0 { len = length - offset }
+
+            // 当前页范围内若包含章节标题起点，截断到标题之前，让标题落到下一页顶部。
+            if let cut = breakSet.min(where: { $0 > offset && $0 < offset + len }) {
+                len = cut - offset
+            }
+
             ranges.append(NSMakeRange(offset, len))
             offset += len
             if len <= 0 { break }
@@ -305,7 +315,8 @@ final class PagedReaderVC: UIPageViewController, UIPageViewControllerDataSource,
             lineHeight: lineHeight,
             foreground: foreground
         )
-        let ranges = ReaderEngine.paginate(attributed: doc.attributed, rect: rect)
+        let breakOffsets = doc.chapters.map { $0.location }
+        let ranges = ReaderEngine.paginate(attributed: doc.attributed, rect: rect, breaks: breakOffsets)
         pages = ranges.map { doc.attributed.attributedSubstring(from: $0) }
         self.ranges = ranges
         self.chapters = doc.chapters

@@ -742,7 +742,7 @@ private struct FAWebView: UIViewRepresentable {
         .fa-meta{font-size:12px;color:var(--muted,#77776f);margin:2px 0 4px}
         .fa-del{color:#b3403a;border:0;background:none;font-size:13px;padding:4px 8px;cursor:pointer}
         .fa-deliver{color:#3f6f5f;border:0;background:none;font-size:13px;padding:4px 8px;cursor:pointer}
-        body{background:transparent !important}
+        body{background:transparent !important;-webkit-text-size-adjust:100%;text-size-adjust:100%}
         .shell,main,#view{background:transparent !important}
         body.dark{background:#202421 !important;color:#e8e8df !important}
         body.dark .shell,body.dark main,body.dark #view{background:#202421 !important}
@@ -786,6 +786,21 @@ private struct FAWebView: UIViewRepresentable {
           st.id = 'fa-native-css-end';
           st.textContent = \(Self.jsString(startCSS));
           (document.head || document.documentElement).appendChild(st);
+          // 文档结束时 FA 的静态 viewport meta 已解析，再覆盖一次，避免被它顶回可缩放。
+          var m = document.querySelector('meta[name="viewport"]');
+          if (!m) { m = document.createElement('meta'); m.name = 'viewport'; (document.head || document.documentElement).appendChild(m); }
+          m.setAttribute('content', 'width=device-width,initial-scale=1,maximum-scale=1,minimum-scale=1,user-scalable=no,viewport-fit=cover');
+          // 内联 16px 字号，绕过 FA 自身约 13px 的搜索框样式，确保不触发 iOS 聚焦放大阈值。
+          var fixInputs = function(){
+            document.querySelectorAll('input,select,textarea').forEach(function(el){
+              el.style.fontSize = '16px';
+            });
+          };
+          fixInputs();
+          try {
+            var mo = new MutationObserver(fixInputs);
+            mo.observe(document.documentElement, { childList: true, subtree: true });
+          } catch(e){}
         })();
         """
         cfg.userContentController.addUserScript(

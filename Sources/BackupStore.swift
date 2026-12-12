@@ -12,7 +12,7 @@ extension Notification.Name {
     static let pendingBackupImport = Notification.Name("aomirror.pendingBackupImport")
 }
 
-/// 备份包内的单条作品记录：只保留在库作品的元数据 + 转出的纯文本正文（TXT）。
+/// 备份包内的单条作品记录：只保留在库作品的元数据 + 原始 HTML 正文。
 /// 不保存 HTML 原始正文；投递状态、回收站标记不进入备份。
 struct BackupWork: Codable {
     let id: String
@@ -37,11 +37,11 @@ struct BackupWork: Codable {
     let progressRatio: Double?
     let downloadedAt: Date?
     let lastReadAt: Date?
-    /// 正文纯文本（由 HTML 经 TXTExporter 转出）。
-    let txt: String
+    /// 正文原始 HTML（保留 AO3 头部，便于 FA 重新解析元数据；WebDAV 同步阶段才另出 TXT）。
+    let html: String
 }
 
-/// 备份包外层信封：目录清单 + FA 索引快照 + 正文 TXT，单文件 JSON（v1 未打 ZIP）。
+/// 备份包外层信封：目录清单 + FA 索引快照 + 原始 HTML 正文，单文件 JSON（v1 未打 ZIP）。
 struct BackupEnvelope: Codable {
     let format: String
     let version: Int
@@ -56,7 +56,7 @@ enum BackupBuilder {
     static let format = "aomirror-backup"
     static let version = 1
 
-    static func makeWork(_ work: DownloadedWork, txt: String) -> BackupWork {
+    static func makeWork(_ work: DownloadedWork, html: String) -> BackupWork {
         BackupWork(
             id: work.id,
             title: work.title,
@@ -80,7 +80,7 @@ enum BackupBuilder {
             progressRatio: work.progressRatio,
             downloadedAt: work.downloadedAt,
             lastReadAt: work.lastReadAt,
-            txt: txt
+            html: html
         )
     }
 
@@ -120,7 +120,7 @@ enum BackupBuilder {
         return envelope
     }
 
-    /// 备份条目还原为本地目录记录（正文后缀 .txt，不携带回收站/投递状态）。
+    /// 备份条目还原为本地目录记录（正文后缀 .html，不携带回收站/投递状态）。
     static func toWork(_ b: BackupWork) -> DownloadedWork {
         DownloadedWork(
             id: b.id,
@@ -128,8 +128,8 @@ enum BackupBuilder {
             author: b.author,
             sourceMirror: b.sourceMirror,
             sourceURL: b.sourceURL,
-            format: "txt",
-            fileName: "\(b.id).txt",
+            format: "html",
+            fileName: "\(b.id).html",
             downloadedAt: b.downloadedAt ?? Date(),
             wordCount: b.wordCount,
             chapterCount: b.chapterCount,

@@ -190,7 +190,7 @@ struct FicArchiveScreen: View {
     @State private var pendingImportCount = 0
     @State private var pendingImportFailed = 0
 
-    /// 打包在库作品：目录元数据 + FA 索引快照 + 正文转出的 TXT，合成单个备份文件。
+    /// 打包在库作品：目录元数据 + FA 索引快照 + 原始 HTML 正文，合成单个备份文件。
     /// 回收站作品不进入备份；投递状态不记录。FA 快照取不到时不阻断目录与 TXT 导出。
     private func exportBackup() {
         let source = downloadStore.activeWorks
@@ -207,8 +207,7 @@ struct FicArchiveScreen: View {
                 skipped += 1
                 continue
             }
-            let txt = TXTExporter.plainText(from: html)
-            entries.append(BackupBuilder.makeWork(w, txt: txt))
+            entries.append(BackupBuilder.makeWork(w, html: html))
         }
         guard !entries.isEmpty else {
             message = "本地正文读取失败，无法备份"
@@ -286,7 +285,7 @@ struct FicArchiveScreen: View {
             let work = BackupBuilder.toWork(b)
             let file = downloadStore.fileURL(for: work)
             do {
-                try b.txt.write(to: file, atomically: true, encoding: .utf8)
+                try b.html.write(to: file, atomically: true, encoding: .utf8)
                 restored.append(work)
             } catch {
                 failed += 1

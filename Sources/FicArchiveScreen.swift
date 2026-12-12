@@ -192,15 +192,51 @@ struct FicArchiveScreen: View {
     @State private var pendingImportCount = 0
     @State private var pendingImportFailed = 0
 
+    /// 生成读取 FA 生效元数据（含人工覆盖）的 JS，返回 JSON 字符串。
+    private func faMetaListJS() -> String {
+        """
+        (function(){
+          try {
+            var arr = (typeof state !== 'undefined' && state.works) || [];
+            var items = arr.map(function(w){
+              var m = w;
+              try { if (typeof FicArchiveDomain !== 'undefined' && FicArchiveDomain.workMeta) { m = FicArchiveDomain.workMeta(w); } } catch(e){}
+              var files = (w.versions||[]).map(function(v){return v.filename||v.path||'';}).filter(Boolean);
+              return { file: files[0]||'', allFiles: files,
+                       title: m.title||'', authors:(m.authors||[]).join('、') };
+            });
+            return JSON.stringify(items);
+          } catch(e){ return '[]'; }
+        })();
+        """
+    }
+
     /// 打包在库作品：目录元数据 + FA 索引快照 + 原始 HTML 正文，合成单个备份文件。
     /// 回收站作品不进入备份；投递状态不记录。FA 快照取不到时不阻断目录与 TXT 导出。
     private func exportBackup() {
-        let source = downloadStore.activeWorks
-        guard !source.isEmpty else {
+        guard !downloadStore.activeWorks.isEmpty else {
             message = "书架为空，无可备份作品"
             showAlert = true
             return
         }
+        // 先把 FA 生效的书名/作者（含人工覆盖）回写我方目录，确保备份里保存的是新名字。
+        webView?.evaluateJavaScript(faMetaListJS()) { value, _ in
+            if let s = value as? String,
+               let data = s.data(using: .utf8),
+               let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+                for it in arr {
+                    let files = (it["allFiles"] as? [String]) ?? [(it["file"] as? String ?? "")]
+                    let title = it["title"] as? String ?? ""
+                    let authors = it["authors"] as? String ?? ""
+                    self.downloadStore.applyFaMeta(files: files, title: title, authors: authors)
+                }
+            }
+            self.finishExportBackup()
+        }
+    }
+
+    private func finishExportBackup() {
+        let source = downloadStore.activeWorks
         var entries: [BackupWork] = []
         var skipped = 0
         for w in source {

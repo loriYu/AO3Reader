@@ -6,6 +6,8 @@ import UIKit
 /// 用于真机验证：渲染 / CSP 是否放行脚本 / IndexedDB 跨重启是否持久。
 /// FA 只存元数据不落正文，正文仍在我方沙盒；新下载自动入库，卡片带阅读进度条。
 struct FicArchiveScreen: View {
+    /// 是否为当前可见页（常驻层级，切 tab 只显隐）。
+    var active: Bool = true
     @EnvironmentObject private var downloadStore: DownloadStore
     @Environment(\.colorScheme) private var colorScheme
     @State private var webView: WKWebView?
@@ -178,9 +180,9 @@ struct FicArchiveScreen: View {
         }
         .toolbarColorScheme(navBarScheme, for: .navigationBar)
         .toolbarBackground(navBarBg, for: .navigationBar)
-        .onAppear { styleNavBar() }
-        .onDisappear { resetNavBar() }
-        .onChange(of: colorScheme) { _ in styleNavBar() }
+        .onAppear { if active { styleNavBar() } }
+        .onChange(of: active) { a in if a { styleNavBar() } else { resetNavBar() } }
+        .onChange(of: colorScheme) { _ in if active { styleNavBar() } }
         .fullScreenCover(item: $readerWork) { work in
             LocalReaderScreen(work: work)
         }
@@ -539,6 +541,8 @@ private struct FAWebView: UIViewRepresentable {
         cfg.userContentController.add(context.coordinator, name: "faBridge")
 
         let container = UIView()
+        // 首帧垫一层与主题一致的底色，HTML 解析期间不透出白色，避免进书库白闪。
+        container.backgroundColor = UIColor(red: 246/255, green: 243/255, blue: 237/255, alpha: 1)
         // 原生固定壁纸层：放在 WebView 后方，WebKit 内 fixed 壁纸在滚动容器里会跟随内容滚，故用原生层钉死。
         let bgImageView = UIImageView()
         bgImageView.contentMode = .scaleAspectFill

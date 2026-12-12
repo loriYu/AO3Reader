@@ -160,8 +160,9 @@ final class DownloadStore: ObservableObject {
         if FileManager.default.fileExists(atPath: url.path) { return work }
         let s = stem(work.fileName)
         guard let entries = try? FileManager.default.contentsOfDirectory(at: dirURL, includingPropertiesForKeys: nil),
-              let sib = entries.first(where: { stem($0) == s }),
+              let sibURL = entries.first(where: { stem($0.lastPathComponent) == s }),
               let i = works.firstIndex(where: { $0.id == work.id }) else { return work }
+        let sib = sibURL.lastPathComponent
         works[i].fileName = sib
         save()
         return works[i]

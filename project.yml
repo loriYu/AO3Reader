@@ -2,7 +2,7 @@ name: AO3Mirror
 options:
   bundleIdPrefix: io.github.ao3reader
   deploymentTarget:
-    iOS: "17.0"
+    iOS: "16.0"
   createIntermediateGroups: true
 settings:
   base:

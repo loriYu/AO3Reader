@@ -10,6 +10,11 @@ struct FicArchiveScreen: View {
     /// 从镜像网页浮层进入书库时传入：点左上角「完成」关闭书库、回到镜像网页。
     /// 主底栏进入时不传，不显示返回按钮。
     let onDone: (() -> Void)? = nil
+
+    init(onDone: (() -> Void)? = nil) {
+        self.onDone = onDone
+    }
+
     @Environment(\.colorScheme) private var colorScheme
     @State private var webView: WKWebView?
     @State private var message: String = "尚未加载"

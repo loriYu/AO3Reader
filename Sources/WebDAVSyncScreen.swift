@@ -8,6 +8,7 @@ struct WebDAVSyncScreen: View {
     @State private var draftURL = ""
     @State private var draftUser = ""
     @State private var draftPass = ""
+    @State private var saved = false
 
     private var pending: Int { syncStore.pendingCount(in: works) }
     private var synced: Int { syncStore.syncedCount(in: works) }
@@ -25,14 +26,16 @@ struct WebDAVSyncScreen: View {
                         .autocapitalization(.none)
                         .disableAutocorrection(true)
                     SecureField("密码 / 应用令牌", text: $draftPass)
-                    Button("保存连接配置") {
+                    Button(saved ? "已保存" : "保存连接配置") {
                         syncStore.config = WebDAVConfig(
                             serverURL: draftURL,
                             username: draftUser,
                             password: draftPass
                         )
                         syncStore.saveConfig()
+                        saved = true
                     }
+                    .foregroundColor(saved ? .green : .blue)
                 }
 
                 Section("同步状态") {
@@ -93,11 +96,16 @@ struct WebDAVSyncScreen: View {
                 }
             }
             .navigationTitle("WebDAV 同步")
+            .navigationBarTitleDisplayMode(.inline)
             .onAppear {
                 draftURL = syncStore.config.serverURL
                 draftUser = syncStore.config.username
                 draftPass = syncStore.config.password
+                saved = true
             }
+            .onChange(of: draftURL) { _ in saved = false }
+            .onChange(of: draftUser) { _ in saved = false }
+            .onChange(of: draftPass) { _ in saved = false }
         }
     }
 

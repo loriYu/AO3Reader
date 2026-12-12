@@ -62,13 +62,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     /// 自绘胶囊悬浮底栏：背景全透明，只透出壁纸/页面底色，不带系统栏的白色填充；
     /// 用一圈浅色描边维持胶囊轮廓。三按钮等宽、垂直居中对齐，胶囊贴合内容不收满整屏。
     private var capsuleBar: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 12) {
             barButton(index: 1, title: "镜像", icon: "list.bullet")
             barButton(index: 0, title: "探测", icon: "magnifyingglass")
             barButton(index: 2, title: "书库", icon: "books.vertical")
         }
-        .padding(.vertical, 10)
-        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .padding(.horizontal, 12)
         .background(Color.white.opacity(0.65), in: Capsule())
         .overlay(Capsule().stroke(Color.white.opacity(0.5), lineWidth: 1))
         .shadow(color: Color.black.opacity(0.1), radius: 8, y: 2)
@@ -79,13 +79,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         Button {
             selected = index
         } label: {
-            VStack(spacing: 4) {
+            VStack(spacing: 2) {
                 Image(systemName: icon)
-                    .font(.system(size: 22, weight: .regular))
-                Text(title).font(.caption)
+                    .font(.system(size: 20, weight: .regular))
+                Text(title).font(.caption2)
             }
             .foregroundColor(selected == index ? .blue : Color(red: 50/255, green: 50/255, blue: 50/255))
-            .frame(width: 64, height: 52)
+            .frame(width: 56, height: 44)
         }
     }
 }

@@ -263,6 +263,7 @@ struct RecycleBinSheet: View {
                 }
             }
             .navigationTitle("回收站")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if !store.trashedWorks.isEmpty {
                     ToolbarItem(placement: .topBarLeading) {

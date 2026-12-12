@@ -99,6 +99,7 @@ struct FicArchiveScreen: View {
         bar.compactAppearance = appear
         bar.tintColor = fg
         bar.barTintColor = UIColor(bg)
+        bar.backgroundColor = UIColor(bg)
         bar.isTranslucent = false
     }
 
@@ -230,9 +231,9 @@ struct FicArchiveScreen: View {
                 }
             }
         }
-        .toolbarColorScheme(navBarScheme, for: .navigationBar)
-        .toolbarBackground(navBarBg, for: .navigationBar)
-        .tint(Color(navBarFg))
+        // 顶栏配色只走 UIKit 外观直写；不再叠加 SwiftUI 的 toolbarBackground/
+        // toolbarColorScheme/tint——它们用环境快照在 WebView 容器里会另铺一层背景，
+        // 和 UIKit 外观互相覆盖，导致存值正确、渲染却是浅底浅字。
         .onAppear { styleNavBar() }
         .onDisappear { resetNavBar() }
         .onChange(of: colorScheme) { _ in styleNavBar() }

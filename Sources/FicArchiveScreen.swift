@@ -24,17 +24,39 @@ struct FicArchiveScreen: View {
     /// 原生顶栏跟随 App 系统昼夜（与探测/镜像/下载一致），不跟随 FA 内部皮肤。
     private var isDark: Bool { colorScheme == .dark }
     private var navBarScheme: ColorScheme { isDark ? .dark : .light }
-    private var navBarBg: Color { isDark ? Color(red: 32/255, green: 36/255, blue: 33/255) : Color(red: 1, green: 1, blue: 1) }
-    private var navBarFg: UIColor { isDark ? UIColor(red: 232/255, green: 232/255, blue: 223/255, alpha: 1)
-                                    : UIColor(red: 48/255, green: 46/255, blue: 42/255, alpha: 1) }
+    private var navBarBg: Color { isDark ? darkBg : lightBg }
+    private var navBarFg: UIColor { isDark ? darkFg : lightFg }
+
+    private let darkBg = Color(red: 32/255, green: 36/255, blue: 33/255)
+    private let lightBg = Color(red: 1, green: 1, blue: 1)
+    private let darkFg = UIColor(red: 232/255, green: 232/255, blue: 223/255, alpha: 1)
+    private let lightFg = UIColor(red: 48/255, green: 46/255, blue: 42/255, alpha: 1)
+
+    /// 写栏时实时读 traitCollection 判定昼夜；不能只靠 SwiftUI 环境快照——冷启动/
+    /// 转场早期 colorScheme 可能还是浅色，环境值解析滞后，会把整套浅色写进顶栏。
+    private func runtimeDark() -> Bool {
+        if let style = liveNavBar()?.traitCollection.userInterfaceStyle {
+            if style == .dark { return true }
+            if style == .light { return false }
+        }
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        for scene in scenes {
+            if let win = scene.windows.first(where: { $0.isKeyWindow }) {
+                return win.traitCollection.userInterfaceStyle == .dark
+            }
+        }
+        return colorScheme == .dark
+    }
 
     /// 用 UIKit 外观直接给导航栏刷不透明底色（SwiftUI 的 toolbarBackground 在
     /// 内嵌 WebView 的滚动容器里常被透明 scrollEdgeAppearance 盖掉，不生效）。
     private func styleNavBar() {
+        let dark = runtimeDark()
+        let bg: Color = dark ? darkBg : lightBg
+        let fg: UIColor = dark ? darkFg : lightFg
         let appear = UINavigationBarAppearance()
         appear.configureWithOpaqueBackground()
-        appear.backgroundColor = UIColor(navBarBg)
-        let fg = navBarFg
+        appear.backgroundColor = UIColor(bg)
         appear.titleTextAttributes = [.foregroundColor: fg]
         appear.shadowColor = .clear
         let proxy = UINavigationBar.appearance()
@@ -44,28 +66,41 @@ struct FicArchiveScreen: View {
         proxy.tintColor = fg
         // 关键：代理 tintColor/外观只对新建栏生效；当前已存在的 live 栏不会回填，
         // 必须直接写实例，否则按钮/图标仍保留系统蓝 #0091FF、栏仍半透明。
-        applyToLiveBar(appear, fg: fg)
+        applyToLiveBar(appear, bg: bg, fg: fg)
     }
 
     /// 把外观与配色直接写到真机当前可见的导航栏实例上。
-    private func applyToLiveBar(_ appear: UINavigationBarAppearance, fg: UIColor) {
+    private func applyToLiveBar(_ appear: UINavigationBarAppearance, bg: Color, fg: UIColor) {
+        writeLiveBar(appear, bg: bg, fg: fg)
+        // SwiftUI 在布局/转场后可能再次回填默认外观，延迟二次写入顶住；
+        // 二次写入时重新读 trait 判定，避免沿用早期浅色快照。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            let dark = self.runtimeDark()
+            let bg2: Color = dark ? self.darkBg : self.lightBg
+            let fg2: UIColor = dark ? self.darkFg : self.lightFg
+            let appear2 = UINavigationBarAppearance()
+            appear2.configureWithOpaqueBackground()
+            appear2.backgroundColor = UIColor(bg2)
+            appear2.titleTextAttributes = [.foregroundColor: fg2]
+            appear2.shadowColor = .clear
+            let proxy2 = UINavigationBar.appearance()
+            proxy2.standardAppearance = appear2
+            proxy2.scrollEdgeAppearance = appear2
+            proxy2.compactAppearance = appear2
+            proxy2.tintColor = fg2
+            self.writeLiveBar(appear2, bg: bg2, fg: fg2)
+        }
+    }
+
+    private func writeLiveBar(_ appear: UINavigationBarAppearance, bg: Color, fg: UIColor) {
         guard let bar = liveNavBar() else { return }
         bar.standardAppearance = appear
         bar.scrollEdgeAppearance = appear
         bar.compactAppearance = appear
         bar.tintColor = fg
-        bar.barTintColor = UIColor(navBarBg)
+        bar.barTintColor = UIColor(bg)
         bar.isTranslucent = false
-        // SwiftUI 在布局/转场后可能再次回填默认外观，延迟二次写入顶住。
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-            guard let bar = self.liveNavBar() else { return }
-            bar.standardAppearance = appear
-            bar.scrollEdgeAppearance = appear
-            bar.compactAppearance = appear
-            bar.tintColor = fg
-            bar.barTintColor = UIColor(self.navBarBg)
-            bar.isTranslucent = false
-        }
+    }
     }
 
     /// 离开书库时把全局导航栏外观还原成系统默认，避免书库的固定配色泄漏到探测/镜像/下载等原生页。
@@ -507,6 +542,7 @@ struct FicArchiveScreen: View {
             【本页预期】
             系统 colorScheme: \(self.colorScheme == .dark ? "深色" : "浅色")
             预期深色: \(self.isDark ? "是" : "否")
+            运行时判定: \(self.runtimeDark() ? "深色" : "浅色")
             预期底色: \(self.hex(UIColor(self.navBarBg)))
             预期文字/图标: \(self.hex(self.navBarFg))
 

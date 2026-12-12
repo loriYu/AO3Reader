@@ -744,6 +744,8 @@ private struct FAWebView: UIViewRepresentable {
         .fa-deliver{color:#3f6f5f;border:0;background:none;font-size:13px;padding:4px 8px;cursor:pointer}
         body{background:transparent !important;-webkit-text-size-adjust:100%;text-size-adjust:100%}
         .shell,main,#view{background:transparent !important}
+        /* 为底部悬浮胶囊预留底部空间：末卡按键不被胶囊遮挡（与 scrollView 底部内边距一致）。 */
+        #view{padding-bottom:112px !important}
         body.dark{background:#202421 !important;color:#e8e8df !important}
         body.dark .shell,body.dark main,body.dark #view{background:#202421 !important}
         body.dark .side,body.dark header.top{background:#292e2a !important}
@@ -834,9 +836,10 @@ private struct FAWebView: UIViewRepresentable {
         // 锁定缩放比例：禁止双指/聚焦自动放大页面，搜索框输入时保持固定尺寸。
         wv.scrollView.minimumZoomScale = 1
         wv.scrollView.maximumZoomScale = 1
-        // 底部悬浮胶囊约 76pt：给列表底部留内边距，避免最后一张卡片被胶囊压住。
-        wv.scrollView.contentInset.bottom = 76
-        wv.scrollView.scrollIndicatorInsets.bottom = 76
+        // 底部悬浮胶囊（含图标+文字约 60pt、下留 24pt，并避开底部安全区）：
+        // 列表底部留足内边距，最后一张卡片的读原文/编辑等按键不被胶囊压住。
+        wv.scrollView.contentInset.bottom = 112
+        wv.scrollView.scrollIndicatorInsets.bottom = 112
         container.addSubview(wv)
 
         context.coordinator.bgImageView = bgImageView

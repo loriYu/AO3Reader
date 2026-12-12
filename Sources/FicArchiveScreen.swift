@@ -180,6 +180,66 @@ struct FicArchiveScreen: View {
         UIApplication.shared.open(url)
     }
 
+    // MARK: - 备份导出
+
+    /// 打包在库作品：目录元数据 + FA 索引快照 + 正文转出的 TXT，合成单个备份文件。
+    /// 回收站作品不进入备份；投递状态不记录。FA 快照取不到时不阻断目录与 TXT 导出。
+    private func exportBackup() {
+        let source = downloadStore.activeWorks
+        guard !source.isEmpty else {
+            message = "书架为空，无可备份作品"
+            showAlert = true
+            return
+        }
+        var entries: [BackupWork] = []
+        var skipped = 0
+        for w in source {
+            guard let html = try? String(contentsOf: downloadStore.fileURL(for: w), encoding: .utf8),
+                  !html.isEmpty else {
+                skipped += 1
+                continue
+            }
+            let txt = TXTExporter.plainText(from: html)
+            entries.append(BackupBuilder.makeWork(w, txt: txt))
+        }
+        guard !entries.isEmpty else {
+            message = "本地正文读取失败，无法备份"
+            showAlert = true
+            return
+        }
+        let js = """
+        (function(){
+          try {
+            if (typeof makeFullBackup === 'function') { return makeFullBackup(); }
+            return Promise.resolve(null);
+          } catch (e) { return Promise.resolve(null); }
+        })();
+        """
+        webView?.evaluateJavaScript(js) { result, _ in
+            let fa = result as? String
+            self.writeBackup(works: entries, faBackup: fa, skipped: skipped)
+        }
+    }
+
+    private func writeBackup(works: [BackupWork], faBackup: String?, skipped: Int) {
+        guard let data = BackupBuilder.encode(works: works, faBackup: faBackup) else {
+            message = "备份打包失败"
+            showAlert = true
+            return
+        }
+        let name = "AO3备份-\(BackupBuilder.fileStamp()).aobackup"
+        let tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(name)
+        do {
+            try data.write(to: tmp, options: .atomic)
+            let faNote = faBackup == nil ? "（未含 FA 索引快照）" : ""
+            message = "已导出 \(works.count) 部作品\(faNote)" + (skipped > 0 ? "，跳过 \(skipped) 部读取失败" : "")
+            presentShare(fileURL: tmp)
+        } catch {
+            message = "备份写入失败：\(error.localizedDescription)"
+            showAlert = true
+        }
+    }
+
 
     var body: some View {
         FAWebView(webView: $webView,
@@ -248,6 +308,7 @@ struct FicArchiveScreen: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button("全部作品") { showLibrary() }
+                    Button("导出备份") { exportBackup() }
                     Button("诊断状态") { readStatus(); showAlert = true }
                     Button("导航栏诊断") { diagnoseNavBar() }
                     Button("壁纸诊断") { diagnoseBg() }

@@ -1,0 +1,98 @@
+import Foundation
+
+/// 备份包内的单条作品记录：只保留在库作品的元数据 + 转出的纯文本正文（TXT）。
+/// 不保存 HTML 原始正文；投递状态、回收站标记不进入备份。
+struct BackupWork: Codable {
+    let id: String
+    let title: String
+    let author: String
+    let sourceMirror: String
+    let sourceURL: String
+    let language: String?
+    let summary: String?
+    let series: String?
+    let status: String?
+    let rating: String?
+    let fandoms: [String]?
+    let relationships: [String]?
+    let characters: [String]?
+    let generalTags: [String]?
+    let warnings: [String]?
+    let category: [String]?
+    let wordCount: Int?
+    let chapterCount: Int?
+    let readingStatus: String?
+    let progressRatio: Double?
+    let downloadedAt: Date?
+    let lastReadAt: Date?
+    /// 正文纯文本（由 HTML 经 TXTExporter 转出）。
+    let txt: String
+}
+
+/// 备份包外层信封：目录清单 + FA 索引快照 + 正文 TXT，单文件 JSON（v1 未打 ZIP）。
+struct BackupEnvelope: Codable {
+    let format: String
+    let version: Int
+    let exportedAt: String
+    let count: Int
+    /// FA（FicArchive）完整本地备份字符串；取不到时为 nil，恢复时只还原我方目录与正文。
+    let faBackup: String?
+    let works: [BackupWork]
+}
+
+enum BackupBuilder {
+    static let format = "aomirror-backup"
+    static let version = 1
+
+    static func makeWork(_ work: DownloadedWork, txt: String) -> BackupWork {
+        BackupWork(
+            id: work.id,
+            title: work.title,
+            author: work.author,
+            sourceMirror: work.sourceMirror,
+            sourceURL: work.sourceURL,
+            language: work.languageSafe.isEmpty ? nil : work.languageSafe,
+            summary: work.summarySafe.isEmpty ? nil : work.summarySafe,
+            series: work.seriesSafe.isEmpty ? nil : work.seriesSafe,
+            status: work.statusSafe.isEmpty ? nil : work.statusSafe,
+            rating: work.ratingSafe.isEmpty ? nil : work.ratingSafe,
+            fandoms: work.fandomsSafe.isEmpty ? nil : work.fandomsSafe,
+            relationships: work.relationshipsSafe.isEmpty ? nil : work.relationshipsSafe,
+            characters: work.charactersSafe.isEmpty ? nil : work.charactersSafe,
+            generalTags: work.generalTagsSafe.isEmpty ? nil : work.generalTagsSafe,
+            warnings: work.warningsSafe.isEmpty ? nil : work.warningsSafe,
+            category: work.categorySafe.isEmpty ? nil : work.categorySafe,
+            wordCount: work.wordCount,
+            chapterCount: work.chapterCount,
+            readingStatus: work.readingStatusSafe,
+            progressRatio: work.progressRatio,
+            downloadedAt: work.downloadedAt,
+            lastReadAt: work.lastReadAt,
+            txt: txt
+        )
+    }
+
+    static func encode(works: [BackupWork], faBackup: String?) -> Data? {
+        let formatter = ISO8601DateFormatter()
+        let envelope = BackupEnvelope(
+            format: format,
+            version: version,
+            exportedAt: formatter.string(from: Date()),
+            count: works.count,
+            faBackup: faBackup,
+            works: works
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        return try? encoder.encode(envelope)
+    }
+
+    /// 备份包文件名时间戳：yyyyMMdd-HHmm。
+    static func fileStamp() -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyyMMdd-HHmm"
+        return f.string(from: Date())
+    }
+}

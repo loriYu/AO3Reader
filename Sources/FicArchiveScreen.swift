@@ -56,6 +56,16 @@ struct FicArchiveScreen: View {
         bar.tintColor = fg
         bar.barTintColor = UIColor(navBarBg)
         bar.isTranslucent = false
+        // SwiftUI 在布局/转场后可能再次回填默认外观，延迟二次写入顶住。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            guard let self = self, let bar = self.liveNavBar() else { return }
+            bar.standardAppearance = appear
+            bar.scrollEdgeAppearance = appear
+            bar.compactAppearance = appear
+            bar.tintColor = fg
+            bar.barTintColor = UIColor(self.navBarBg)
+            bar.isTranslucent = false
+        }
     }
 
     /// 离开书库时把全局导航栏外观还原成系统默认，避免书库的固定配色泄漏到探测/镜像/下载等原生页。
@@ -487,6 +497,8 @@ struct FicArchiveScreen: View {
         } else {
             traitStyle = "未取到栏"
         }
+        let stdBg = bar?.standardAppearance.backgroundColor ?? .clear
+        let scrollBg = bar?.scrollEdgeAppearance?.backgroundColor ?? .clear
 
         let webPart = webView != nil ? "已加载" : "未加载"
         webView?.evaluateJavaScript("(function(){return JSON.stringify({dark: document.body.classList.contains('dark'), bodyClass: document.body.className})})()") { val, _ in
@@ -508,6 +520,8 @@ struct FicArchiveScreen: View {
             栏 tintColor: \(self.hexOrNil(bar?.tintColor))
             栏 barTintColor: \(self.hexOrNil(bar?.barTintColor))
             栏 backgroundColor: \(self.hexOrNil(bar?.backgroundColor))
+            标准外观底色: \(self.hex(stdBg))
+            滚动边缘底色: \(self.hex(scrollBg))
             半透明: \(bar?.isTranslucent == true ? "是" : "否")
             栏标题属性: \(self.hexOrNil((bar?.standardAppearance.titleTextAttributes[.foregroundColor] as? UIColor)))
 
@@ -530,6 +544,8 @@ struct FicArchiveScreen: View {
             栏 tintColor: \(hexOrNil(bar?.tintColor))
             栏 barTintColor: \(hexOrNil(bar?.barTintColor))
             栏 backgroundColor: \(hexOrNil(bar?.backgroundColor))
+            标准外观底色: \(hex(stdBg))
+            滚动边缘底色: \(hex(scrollBg))
             """
             showAlert = true
         }

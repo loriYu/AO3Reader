@@ -216,12 +216,31 @@ final class DownloadStore: ObservableObject {
         return works[i]
     }
 
-    /// 按文件名定位作品；先精确匹配，再按去掉扩展名的主干匹配；并在指向缺失文件时自动修复到现存同主干文件。
+    /// 本地端文件名定位作品；先精确匹配，再按去掉扩展名的主干匹配；并在指向缺失文件时自动修复到现存同主干文件。
     func resolveWork(named file: String) -> DownloadedWork? {
         if let m = works.first(where: { $0.fileName == file }) { return repairIfNeeded(m) }
         let s = stem(file)
         guard let m = works.first(where: { stem($0.fileName) == s }) else { return nil }
         return repairIfNeeded(m)
+    }
+
+    /// 把 FA 库里生效的展示书名/作者（含人工 override）回写到我方目录。
+    /// 按版本文件名精确或主干匹配；只覆盖非空值，返回被改动的作品 id。
+    @discardableResult
+    func applyFaMeta(files: [String], title: String, authors: String) -> [String] {
+        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let a = authors.trimmingCharacters(in: .whitespacesAndNewlines)
+        var changed: [String] = []
+        for f in files {
+            let s = stem(f)
+            guard let i = works.firstIndex(where: { $0.fileName == f || stem($0.fileName) == s }) else { continue }
+            var did = false
+            if !t.isEmpty && t != "未命名作品" && works[i].title != t { works[i].title = t; did = true }
+            if !a.isEmpty && works[i].author != a { works[i].author = a; did = true }
+            if did && !changed.contains(works[i].id) { changed.append(works[i].id) }
+        }
+        if !changed.isEmpty { save() }
+        return changed
     }
 
     @discardableResult

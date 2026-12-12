@@ -353,6 +353,7 @@ struct FicArchiveScreen: View {
     var body: some View {
         FAWebView(webView: $webView,
                   store: downloadStore,
+                  syncStore: syncStore,
                   bgImage: bgImage,
                   initialSkinCSS: initialSkinCSS,
                   onOpen: { work in readerWork = work },
@@ -422,7 +423,7 @@ struct FicArchiveScreen: View {
                     Button("全部作品") { showLibrary() }
                     Button("导出备份") { exportBackup() }
                     Button("导入备份") { showImportPicker = true }
-                    Button("WebDAV 同步") { showSync = true }
+                    Button("WebDAV 同步") { pullFaMetaToStore(); showSync = true }
                     Button("诊断状态") { readStatus(); showAlert = true }
                     Button("导航栏诊断") { diagnoseNavBar() }
                     Button("壁纸诊断") { diagnoseBg() }
@@ -902,6 +903,25 @@ struct FicArchiveScreen: View {
     }
 
     /// 读取页面卡片数、内部 works 数与导入队列状态，便于定位问题。
+    private func pullFaMetaToStore() {
+        let js = """
+        (function(){
+          try {
+            var arr = (typeof state !== 'undefined' && state.works) || [];
+            var items = arr.map(function(w){
+              var m = w;
+              try { if (typeof FicArchiveDomain !== 'undefined' && FicArchiveDomain.workMeta) { m = FicArchiveDomain.workMeta(w); } } catch(e){}
+              var files = (w.versions||[]).map(function(v){return v.filename||v.path||'';}).filter(Boolean);
+              return { file: files[0]||'', allFiles: files,
+                       title: m.title||'', authors:(m.authors||[]).join('、') };
+            });
+            window.webkit.messageHandlers.faBridge.postMessage({action:'faMeta', items:items});
+          } catch(e){}
+        })();
+        """
+        webView?.evaluateJavaScript(js, completionHandler: nil)
+    }
+
     private func readStatus() {
         let js = """
         (function(){
@@ -948,6 +968,7 @@ struct FicArchiveScreen: View {
 private struct FAWebView: UIViewRepresentable {
     @Binding var webView: WKWebView?
     let store: DownloadStore
+    let syncStore: SyncStore
     var bgImage: UIImage?
     var initialSkinCSS: String?
     var onOpen: ((DownloadedWork) -> Void)?
@@ -1081,6 +1102,7 @@ private struct FAWebView: UIViewRepresentable {
         context.coordinator.bgImageView = bgImageView
         context.coordinator.webViewRef = wv
         context.coordinator.store = store
+        context.coordinator.syncStore = syncStore
         context.coordinator.onOpen = onOpen
         context.coordinator.onDelete = onDelete
         context.coordinator.onBulkDelete = onBulkDelete
@@ -1127,6 +1149,7 @@ private struct FAWebView: UIViewRepresentable {
         /// 会话内复用的壁纸图，跨 WebView 重建保留。
         static var cachedWallpaper: UIImage?
         var store: DownloadStore?
+        var syncStore: SyncStore?
         var onOpen: ((DownloadedWork) -> Void)?
         var onDelete: ((DownloadedWork) -> Void)?
         var onBulkDelete: (([String]) -> Void)?
@@ -1189,6 +1212,22 @@ private struct FAWebView: UIViewRepresentable {
             if action == "diag" {
                 let text = body["message"] as? String ?? "（无诊断内容）"
                 DispatchQueue.main.async { self.onDiag?(text) }
+                return
+            }
+            if action == "faMeta" {
+                let items = body["items"] as? [[String: Any]] ?? []
+                var changed: [String] = []
+                for it in items {
+                    let files = (it["allFiles"] as? [String]) ?? [(it["file"] as? String ?? "")]
+                    let title = it["title"] as? String ?? ""
+                    let authors = it["authors"] as? String ?? ""
+                    if let store = self.store {
+                        changed += store.applyFaMeta(files: files, title: title, authors: authors)
+                    }
+                }
+                DispatchQueue.main.async {
+                    changed.forEach { self.syncStore?.resetRecord($0) }
+                }
                 return
             }
             if action == "bgImage" {

@@ -303,22 +303,34 @@ struct FicArchiveScreen: View {
               function postRestore(ok, err){
                 try { window.webkit.messageHandlers.faBridge.postMessage({action:"faRestore", ok:!!ok, error:err||null}); } catch(e){}
               }
-              try {
-                if (typeof restoreSnapshot !== 'function') { postRestore(false, 'no-fn'); return; }
-                restoreSnapshot(\(JSString(fa)))
-                  .then(function(ok){ postRestore(ok, ok ? '' : 'restore-false'); })
-                  .catch(function(e){ postRestore(false, String(e && e.message || e)); });
-              } catch(e){ postRestore(false, String(e && e.message || e)); }
+              function doRestore(){
+                try {
+                  if (typeof restoreSnapshot !== 'function') { postRestore(false, 'no-fn'); return; }
+                  restoreSnapshot(\(JSString(fa)))
+                    .then(function(ok){ postRestore(ok, ok ? '' : 'restore-false'); })
+                    .catch(function(e){ postRestore(false, String(e && e.message || e)); });
+                } catch(e){ postRestore(false, String(e && e.message || e)); }
+              }
+              // FA 正在扫描/待处理导入时，assertEditAvailable 会拒绝写入；等空闲后再恢复，避免被拦。
+              var idleTimer = setInterval(function(){
+                var busy = (typeof queue !== 'undefined' && queue.running)
+                        || (typeof pendingSyncRunning !== 'undefined' && pendingSyncRunning)
+                        || (typeof scanning !== 'undefined' && scanning);
+                if (busy) return;
+                clearInterval(idleTimer);
+                doRestore();
+              }, 200);
+              setTimeout(function(){ clearInterval(idleTimer); doRestore(); }, 6000);
             })();
             """
             webView?.evaluateJavaScript(js)
         } else {
-            finishImport(faRestored: false)
+            finishImport(faRestored: false, faError: "备份未含 FA 快照")
         }
     }
 
     /// FA 快照恢复完成（或无 FA 快照）后，重新对齐我方目录与书库卡片。
-    private func finishImport(faRestored: Bool) {
+    private func finishImport(faRestored: Bool, faError: String?) {
         FAWebView.Coordinator.autoConfirmRestore = false
         SessionImport.shared.files.removeAll()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
@@ -326,7 +338,10 @@ struct FicArchiveScreen: View {
             self.pushProgress()
             self.showLibrary()
         }
-        let faNote = faRestored ? "" : "（未含 FA 快照）"
+        let faNote: String
+        if faRestored { faNote = "" }
+        else if let faError = faError, !faError.isEmpty { faNote = "（FA 快照未恢复：\(faError)）" }
+        else { faNote = "（备份未含 FA 快照）" }
         message = "已恢复 \(pendingImportCount) 部作品\(faNote)"
             + (pendingImportFailed > 0 ? "，\(pendingImportFailed) 部正文写入失败" : "")
         showAlert = true
@@ -347,7 +362,7 @@ struct FicArchiveScreen: View {
                   onDeliver: { work in deliverToReeden(work) },
                   onThemeDark: { _ in },
                   onFaBackup: { fa in handleFaBackup(fa) },
-                  onFaRestore: { ok in finishImport(faRestored: ok) }) { wv in
+                  onFaRestore: { ok, err in finishImport(faRestored: ok, faError: err) }) { wv in
             self.webView = wv
             self.webReady = true
             consumePendingImport()
@@ -938,7 +953,7 @@ private struct FAWebView: UIViewRepresentable {
     var onDeliver: ((DownloadedWork) -> Void)?
     var onThemeDark: ((Bool) -> Void)?
     var onFaBackup: ((String?) -> Void)?
-    var onFaRestore: ((Bool) -> Void)?
+    var onFaRestore: ((Bool, String?) -> Void)?
     var onReady: ((WKWebView) -> Void)?
 
     func makeUIView(context: Context) -> UIView {
@@ -1115,7 +1130,7 @@ private struct FAWebView: UIViewRepresentable {
         var onDeliver: ((DownloadedWork) -> Void)?
         var onThemeDark: ((Bool) -> Void)?
         var onFaBackup: ((String?) -> Void)?
-        var onFaRestore: ((Bool) -> Void)?
+        var onFaRestore: ((Bool, String?) -> Void)?
         /// 备份恢复期间自动同意 FA 内部的恢复确认弹窗。
         static var autoConfirmRestore = false
         weak var bgImageView: UIImageView?
@@ -1198,7 +1213,8 @@ private struct FAWebView: UIViewRepresentable {
             }
             if action == "faRestore" {
                 let ok = body["ok"] as? Bool ?? false
-                DispatchQueue.main.async { self.onFaRestore?(ok) }
+                let err = body["error"] as? String
+                DispatchQueue.main.async { self.onFaRestore?(ok, err) }
                 return
             }
             guard action == "open" || action == "delete" else { return }

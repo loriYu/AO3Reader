@@ -86,6 +86,7 @@ struct LocalReaderScreen: View {
                     }
                 }
             }
+            .background(themeColor.ignoresSafeArea(.container, edges: .bottom))
             .navigationTitle(work.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

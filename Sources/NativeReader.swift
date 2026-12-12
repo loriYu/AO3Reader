@@ -198,12 +198,15 @@ private final class ReaderPageVC: UIViewController {
     var attributed: NSAttributedString?
     var pageIndex: Int = 0
     var contentInset: UIEdgeInsets = .zero
+    var background: UIColor = .white
 
     private let pageView = CTPageView()
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .clear
+        view.backgroundColor = background
+        pageView.backgroundColor = background
+        pageView.isOpaque = true
         view.addSubview(pageView)
     }
 
@@ -262,6 +265,7 @@ final class PagedReaderVC: UIPageViewController, UIPageViewControllerDataSource,
         edgesForExtendedLayout = .all
         extendedLayoutIncludesOpaqueBars = true
         view.backgroundColor = background
+        paintBackground(view, color: background)
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         tap.cancelsTouchesInView = false
@@ -300,8 +304,8 @@ final class PagedReaderVC: UIPageViewController, UIPageViewControllerDataSource,
         self.background = background
         self.startRatio = startRatio
         view.backgroundColor = background
-        // 铺底到所有子视图，杜绝底部/侧边透出系统白。
-        view.subviews.forEach { $0.backgroundColor = background }
+        // 铺底到所有子视图（含内部滚动视图），杜绝底部/侧边透出系统白/黑。
+        paintBackground(view, color: background)
 
         guard didFirstLayout else { return }
         // 文本 / 排版 / 配色都没变时，不重新分页，避免底栏开关等重绘造成闪页。
@@ -318,6 +322,12 @@ final class PagedReaderVC: UIPageViewController, UIPageViewControllerDataSource,
 
     private func contentRect() -> CGRect {
         view.bounds.inset(by: contentInset)
+    }
+
+    /// 递归把背景铺到所有层级，盖住 UIPageViewController 内部滚动视图的默认底色。
+    private func paintBackground(_ v: UIView, color: UIColor) {
+        v.backgroundColor = color
+        v.subviews.forEach { paintBackground($0, color: color) }
     }
 
     private func currentRatio() -> Double {
@@ -362,6 +372,7 @@ final class PagedReaderVC: UIPageViewController, UIPageViewControllerDataSource,
         vc.attributed = pages[index]
         vc.pageIndex = index
         vc.contentInset = contentInset
+        vc.background = background
         vc.view.backgroundColor = background
         return vc
     }

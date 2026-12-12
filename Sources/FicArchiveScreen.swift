@@ -460,10 +460,6 @@ struct FicArchiveScreen: View {
                     Button("导出备份") { exportBackup() }
                     Button("导入备份") { showImportPicker = true }
                     Button("WebDAV 同步") { pullFaMetaToStore(); showSync = true }
-                    Button("诊断状态") { readStatus(); showAlert = true }
-                    Button("导航栏诊断") { diagnoseNavBar() }
-                    Button("壁纸诊断") { diagnoseBg() }
-                    Button("注入全部下载") { injectAll() }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }

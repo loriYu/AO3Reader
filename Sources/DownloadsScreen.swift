@@ -96,6 +96,7 @@ struct DownloadsScreen: View {
             }
         }
         .navigationTitle("下载书架")
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 if let onClose {

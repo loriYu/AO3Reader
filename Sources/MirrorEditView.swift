@@ -28,6 +28,7 @@ struct MirrorEditView: View {
                 TextField("备注", text: $note)
             }
             .navigationTitle(mirror == nil ? "新增镜像" : "编辑镜像")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }

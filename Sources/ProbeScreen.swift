@@ -36,6 +36,7 @@ struct ProbeScreen: View {
             }
         }
         .navigationTitle("镜像探测")
+        .navigationBarTitleDisplayMode(.inline)
         .fullScreenCover(item: $openTarget) { target in
             ReaderScreen(url: target.url, title: target.title) {
                 openTarget = nil

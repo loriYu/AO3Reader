@@ -39,6 +39,7 @@ struct MirrorManageView: View {
             }
         }
         .navigationTitle("镜像管理")
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             Button("新增") { showAdd = true }
         }

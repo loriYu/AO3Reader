@@ -36,7 +36,6 @@ struct FicArchiveScreen: View {
         appear.backgroundColor = UIColor(navBarBg)
         let fg = navBarFg
         appear.titleTextAttributes = [.foregroundColor: fg]
-        appear.buttonTintColor = fg
         appear.shadowColor = .clear
         let proxy = UINavigationBar.appearance()
         proxy.standardAppearance = appear

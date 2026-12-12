@@ -26,7 +26,12 @@ struct FicArchiveScreen: View {
     @State private var webReady = false
     @State private var bgImage: UIImage?
     /// 本次会话已送入 FA 的文件名（FA 侧按哈希去重，重启后以我方书架为准重建）。
-    @State private var injectedFiles: Set<String> = []
+    /// 用 Coordinator 静态集合承载，跨 WebView/浮层重建保留：关闭期间新下载的作品，
+    /// 再次进书库时只补灌缺的，不重复全量发送。
+    private var injectedFiles: Set<String> {
+        get { Coordinator.sessionImported }
+        set { Coordinator.sessionImported = newValue }
+    }
     /// 预置皮肤：default / frosted / receipt。
     @AppStorage("fa.skin.v1") private var skinKey: String = "default"
     /// 原生顶栏跟随 App 系统昼夜（与探测/镜像/下载一致），不跟随 FA 内部皮肤。
@@ -188,15 +193,16 @@ struct FicArchiveScreen: View {
                   onThemeDark: { _ in }) { wv in
             self.webView = wv
             self.webReady = true
-            // 首启：现有作品视为已在书库（FA 按哈希去重），只补进度与精简导航。
-            self.injectedFiles = Set(downloadStore.activeWorks.map { $0.fileName })
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                 self.pushProgress()
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                // 关闭期间新下载的作品 FA 持久库里还没有，这里只补灌缺的（FA 按哈希去重）。
+                self.syncNew()
                 self.readStatus()
                 self.pushProgress()
-                // 皮肤已在文档起始注入，这里不再重复换肤，避免二次 restyle。
+                // 确保落在「全部作品」首页，不留在 FA 的本地导入面板。
+                self.showLibrary()
                 self.syncFaTheme()
             }
         }
@@ -449,6 +455,7 @@ struct FicArchiveScreen: View {
             injectAll()
             pushProgress()
             applySkin()
+            showLibrary()
             syncFaTheme()
         }
     }
@@ -723,6 +730,8 @@ private struct FAWebView: UIViewRepresentable {
         body.dark .side,body.dark header.top{background:#292e2a !important}
         body.dark .work{background:#292e2a !important}
         body.dark input,body.dark select,body.dark textarea{background:#202421 !important;color:#e8e8df !important}
+        /* 输入框字号 ≥16px，避免 iOS 聚焦输入框时自动放大页面；页面保持固定缩放。 */
+        input,select,textarea{font-size:16px !important}
         .fic-wallpaper,.fic-wallpaper-layer,.fic-wallpaper-fill{display:none !important}
         body[data-a69-bg-system]::before{background-image:none !important}
         /* FA 自带开屏壳（书本图标+标语+进度条）：初始化期间盖在壁纸上面会闪一下，
@@ -732,10 +741,15 @@ private struct FAWebView: UIViewRepresentable {
         let startCSS = baseCSS + (initialSkinCSS ?? "")
         let startJS = """
         (function(){
+          var head = document.head || document.documentElement;
           var st = document.createElement('style');
           st.id = 'fa-native-css';
           st.textContent = \(Self.jsString(startCSS));
-          (document.head || document.documentElement).appendChild(st);
+          head.appendChild(st);
+          // 视口禁缩放：聚焦搜索框不再自动放大，页面固定一个尺寸。
+          var m = document.querySelector('meta[name="viewport"]');
+          if (!m) { m = document.createElement('meta'); m.name = 'viewport'; head.appendChild(m); }
+          m.setAttribute('content', 'width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover');
         })();
         """
         cfg.userContentController.addUserScript(
@@ -783,6 +797,9 @@ private struct FAWebView: UIViewRepresentable {
         wv.scrollView.contentInsetAdjustmentBehavior = .never
         wv.scrollView.contentInset = .zero
         wv.scrollView.verticalScrollIndicatorInsets = .zero
+        // 锁定缩放比例：禁止双指/聚焦自动放大页面，搜索框输入时保持固定尺寸。
+        wv.scrollView.minimumZoomScale = 1
+        wv.scrollView.maximumZoomScale = 1
         // 底部悬浮胶囊约 76pt：给列表底部留内边距，避免最后一张卡片被胶囊压住。
         wv.scrollView.contentInset.bottom = 76
         wv.scrollView.scrollIndicatorInsets.bottom = 76
@@ -834,6 +851,8 @@ private struct FAWebView: UIViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         /// 会话内复用的壁纸图，跨 WebView 重建保留。
         static var cachedWallpaper: UIImage?
+        /// 会话内已灌入 FA 的文件名集合：跨 WebView/浮层重建保留，避免每次进书库重复全量注入。
+        static var sessionImported: Set<String> = []
         var store: DownloadStore?
         var onOpen: ((DownloadedWork) -> Void)?
         var onDelete: ((DownloadedWork) -> Void)?

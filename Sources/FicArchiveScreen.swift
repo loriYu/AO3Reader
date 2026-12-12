@@ -714,6 +714,23 @@ private struct FAWebView: UIViewRepresentable {
             WKUserScript(source: startJS, injectionTime: .atDocumentStart, forMainFrameOnly: true)
         )
 
+        // 文档结束再把同一份样式追加为 head 里的最后一个 <style>：
+        // FA 内嵌样式解析晚于文档起始注入，级联上会盖掉起始注入；最后追加可在首次
+        // 交互绘制前压过 FA 默认皮肤，避免先出默认外观、再跳到磨砂玻璃。
+        let endJS = """
+        (function(){
+          var old = document.getElementById('fa-native-css-end');
+          if (old) old.remove();
+          var st = document.createElement('style');
+          st.id = 'fa-native-css-end';
+          st.textContent = \(Self.jsString(startCSS));
+          (document.head || document.documentElement).appendChild(st);
+        })();
+        """
+        cfg.userContentController.addUserScript(
+            WKUserScript(source: endJS, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+        )
+
         let container = UIView()
         // 首帧垫一层与主题一致的底色，HTML 解析期间不透出白色，避免进书库白闪。
         container.backgroundColor = UIColor(red: 246/255, green: 243/255, blue: 237/255, alpha: 1)
@@ -1046,6 +1063,11 @@ private struct FAWebView: UIViewRepresentable {
               }
 
               function scan(){
+                // 把我方样式节点重新排到 head 末尾，保持级联压过 FA 运行时注入的默认皮肤。
+                ['fa-native-css','fa-native-css-end'].forEach(function(id){
+                  var s = document.getElementById(id);
+                  if (s && s.parentNode) document.head.appendChild(s);
+                });
                 document.querySelectorAll('article.work').forEach(function(art){
                   if (art.querySelector('[data-read-native]')) return;
                   var id = art.getAttribute('data-a65-work') || '';
@@ -1105,7 +1127,20 @@ private struct FAWebView: UIViewRepresentable {
                     }
                   } else if (oldMeta) { oldMeta.remove(); }
 
-                  if (!p || !(p.r > 0.005)) { if (old) old.remove(); return; }
+                  if (!p || !(p.r > 0.005)) {
+                    // 进度数据还没回灌（或未读）：先占一条中性空轨骨架，
+                    // 避免真实进度条稍后新挂载在卡片上冒出来一下。
+                    if (!old) {
+                      old = document.createElement('div');
+                      old.className = 'fa-progress';
+                      var foot0 = art.querySelector('.workfooter');
+                      if (foot0) foot0.before(old); else art.appendChild(old);
+                    }
+                    old.dataset.sig = '';
+                    old.innerHTML = '<div class="fa-progress-row"><span>…</span></div>' +
+                      '<div class="fa-progress-track"><div class="fa-progress-fill" style="width:0%"></div></div>';
+                    return;
+                  }
                   if (!old) {
                     old = document.createElement('div');
                     old.className = 'fa-progress';

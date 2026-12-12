@@ -7,6 +7,9 @@ import UIKit
 /// FA 只存元数据不落正文，正文仍在我方沙盒；新下载自动入库，卡片带阅读进度条。
 struct FicArchiveScreen: View {
     @EnvironmentObject private var downloadStore: DownloadStore
+    /// 从镜像网页浮层进入书库时传入：点左上角「完成」关闭书库、回到镜像网页。
+    /// 主底栏进入时不传，不显示返回按钮。
+    let onDone: (() -> Void)? = nil
     @Environment(\.colorScheme) private var colorScheme
     @State private var webView: WKWebView?
     @State private var message: String = "尚未加载"
@@ -198,7 +201,12 @@ struct FicArchiveScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                Button("重载") { reloadLibrary() }
+                HStack(spacing: 14) {
+                    if let onDone {
+                        Button("完成", action: onDone)
+                    }
+                    Button("重载") { reloadLibrary() }
+                }
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {

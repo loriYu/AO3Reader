@@ -5,7 +5,7 @@ import UIKit
 struct AO3MirrorApp: App {
     @StateObject private var mirrorStore = MirrorStore()
     @StateObject private var downloadStore = DownloadStore()
-    @State private var selected = 3
+    @State private var selected = 2
 
     init() {
         // 启动时给导航栏一个跟随系统的默认外观，避免任何上一次遗留的固定配色泄漏到其它页。
@@ -25,7 +25,6 @@ struct AO3MirrorApp: App {
                     switch selected {
                     case 0: NavigationStack { ProbeScreen(store: mirrorStore) }
                     case 1: NavigationStack { MirrorManageView(store: mirrorStore) }
-                    case 2: NavigationStack { DownloadsScreen() }
                     default: NavigationStack { FicArchiveScreen() }
                     }
                 }
@@ -47,8 +46,7 @@ struct AO3MirrorApp: App {
         HStack(spacing: 0) {
             barButton(index: 0, title: "探测", icon: "magnifyingglass")
             barButton(index: 1, title: "镜像", icon: "list.bullet")
-            barButton(index: 2, title: "下载", icon: "bookmark")
-            barButton(index: 3, title: "书库", icon: "books.vertical")
+            barButton(index: 2, title: "书库", icon: "books.vertical")
         }
         .padding(.vertical, 10)
         .background(Color.white.opacity(0.65), in: Capsule())

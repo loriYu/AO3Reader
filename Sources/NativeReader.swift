@@ -137,7 +137,7 @@ enum ReaderEngine {
 
         let framesetter = CTFramesetterCreateWithAttributedString(attributed as CFAttributedString)
         let path = CGPath(rect: rect, transform: nil)
-        let breakSet = Set(breaks)
+        let sortedBreaks = breaks.sorted()
         var offset = 0
 
         while offset < length {
@@ -147,9 +147,12 @@ enum ReaderEngine {
             if len <= 0 { len = length - offset }
 
             // 当前页范围内若包含章节标题起点，截断到标题之前，让标题落到下一页顶部。
-            if let cut = breakSet.min(where: { $0 > offset && $0 < offset + len }) {
-                len = cut - offset
+            var cut: Int?
+            for b in sortedBreaks where b > offset && b < offset + len {
+                cut = b
+                break
             }
+            if let cut { len = cut - offset }
 
             ranges.append(NSMakeRange(offset, len))
             offset += len

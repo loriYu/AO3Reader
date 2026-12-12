@@ -27,46 +27,100 @@ enum ReaderTheme {
     }
 }
 
-/// 原生分页引擎：CoreText 按可视范围把整段属性文本切成一页一页的字符区间。
+/// 目录章节项：title 为标题，location 为其在整段属性文本中的字符起点。
+struct ReaderChapter: Identifiable {
+    let title: String
+    let location: Int
+    var id: Int { location }
+}
+
+/// 原生分页引擎：CoreText 按可视范围把整段属性文本切成一页一页的字符区间，并识别章节标题。
 enum ReaderEngine {
 
-    /// 由纯文本构建属性文本；段落间保留空行，段间距由段落样式控制。
-    static func makeAttributed(text: String,
-                               fontSize: CGFloat,
-                               lineHeight: Double,
-                               foreground: UIColor) -> NSAttributedString {
+    struct BuiltDoc {
+        let attributed: NSAttributedString
+        let chapters: [ReaderChapter]
+    }
+
+    /// 章节标题识别正则（参考常见 TXT 阅读器与 Legado 目录规则）。
+    private static let headingRegexes: [NSRegularExpression] = {
+        let patterns = [
+            // 第X章/节/卷/集/部/篇（数字或中文数字）
+            #"^\s*第\s{0,4}[\d〇零一二两三四五六七八九十百千万壹贰叁肆伍陆柒捌玖拾佰仟]+\s{0,4}(?:章|节|卷|集|部|篇)"#,
+            // 固定章节名
+            #"^\s*(?:序章|楔子|终章|后记|尾声|番外|前言|简介|文案|正文)"#,
+            // Chapter / Section / Part / Episode / No. 序号
+            #"^\s*(?:Chapter|Ch|Section|Part|Episode|No\.?)\s*\d+"#,
+            // 数字 + 分隔符 + 标题
+            #"^\s*\d{1,5}[:：,.，、_—\-]\S"#,
+            // 纯中文数字 + 章
+            #"^\s*[零一二三四五六七八九十百千万壹贰叁肆伍陆柒捌玖拾佰仟]{1,8}章"#
+        ]
+        return patterns.compactMap { try? NSRegularExpression(pattern: $0, options: .caseInsensitive) }
+    }()
+
+    /// 判断一行是否为章节标题（长度受限，避免误判正文长句）。
+    static func isHeading(_ line: String) -> Bool {
+        let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, t.count <= 60 else { return false }
+        let range = NSRange(location: 0, length: t.utf16.count)
+        return headingRegexes.contains { $0.firstMatch(in: t, range: range) != nil }
+    }
+
+    /// 构建属性文本，同时记录每个章节标题在整段文本中的字符位置。
+    static func build(text: String,
+                      fontSize: CGFloat,
+                      lineHeight: Double,
+                      foreground: UIColor) -> BuiltDoc {
         let paragraphs = text.components(separatedBy: "\n")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
 
-        let paragraphStyle = NSMutableParagraphStyle()
-        paragraphStyle.lineHeightMultiple = CGFloat(lineHeight)
-        paragraphStyle.lineSpacing = 0
-        paragraphStyle.paragraphSpacing = ceil(fontSize * 0.5)
-        paragraphStyle.alignment = .justified
-        paragraphStyle.lineBreakMode = .byCharWrapping
-        // 中文小说惯例：首行缩进 2 个字。
-        paragraphStyle.firstLineHeadIndent = ceil(fontSize * 2)
+        let baseStyle = NSMutableParagraphStyle()
+        baseStyle.lineHeightMultiple = CGFloat(lineHeight)
+        baseStyle.lineSpacing = 0
+        baseStyle.paragraphSpacing = ceil(fontSize * 0.5)
+        baseStyle.alignment = .justified
+        baseStyle.lineBreakMode = .byCharWrapping
+        baseStyle.firstLineHeadIndent = ceil(fontSize * 2)
 
-        let font = UIFont.systemFont(ofSize: fontSize)
-        let base: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .paragraphStyle: paragraphStyle,
-            .foregroundColor: foreground
-        ]
+        let headingStyle = NSMutableParagraphStyle()
+        headingStyle.lineHeightMultiple = CGFloat(lineHeight)
+        headingStyle.alignment = .center
+        headingStyle.lineBreakMode = .byCharWrapping
+        headingStyle.firstLineHeadIndent = 0
+        headingStyle.paragraphSpacingBefore = ceil(fontSize * 0.8)
+        headingStyle.paragraphSpacing = ceil(fontSize * 0.6)
+
+        let bodyFont = UIFont.systemFont(ofSize: fontSize)
+        let headingFont = UIFont.boldSystemFont(ofSize: fontSize)
 
         let result = NSMutableAttributedString()
-        for (i, para) in paragraphs.enumerated() {
-            let run = NSAttributedString(string: para, attributes: base)
-            result.append(run)
-            if i < paragraphs.count - 1 {
-                result.append(NSAttributedString(string: "\n", attributes: base))
+        var chapters: [ReaderChapter] = []
+
+        for para in paragraphs {
+            let location = result.length
+            let heading = isHeading(para)
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: heading ? headingFont : bodyFont,
+                .paragraphStyle: heading ? headingStyle : baseStyle,
+                .foregroundColor: foreground
+            ]
+            result.append(NSAttributedString(string: para, attributes: attrs))
+            if heading {
+                chapters.append(ReaderChapter(title: para, location: location))
+            }
+            if para != paragraphs.last {
+                result.append(NSAttributedString(string: "\n", attributes: attrs))
             }
         }
+
         if result.length == 0 {
-            result.append(NSAttributedString(string: " ", attributes: base))
+            result.append(NSAttributedString(string: " ", attributes: [
+                .font: bodyFont, .paragraphStyle: baseStyle, .foregroundColor: foreground
+            ]))
         }
-        return result
+        return BuiltDoc(attributed: result, chapters: chapters)
     }
 
     /// 按给定矩形把属性文本分页，返回每一页在整段文本中的 NSRange。
@@ -152,6 +206,8 @@ private final class ReaderPageVC: UIViewController {
 final class PagedReaderVC: UIPageViewController, UIPageViewControllerDataSource, UIPageViewControllerDelegate {
 
     private var pages: [NSAttributedString] = []
+    private var ranges: [NSRange] = []
+    private var chapters: [ReaderChapter] = []
     private var currentIndex = 0
 
     /// 当前文本与排版参数（由外部写入，变化时重新分页）。
@@ -166,6 +222,7 @@ final class PagedReaderVC: UIPageViewController, UIPageViewControllerDataSource,
 
     var onPageChange: ((Int, Int) -> Void)?
     var onTogglePanel: (() -> Void)?
+    var onChapters: (([ReaderChapter]) -> Void)?
 
     override init(transitionStyle: UIPageViewController.TransitionStyle,
                   navigationOrientation: UIPageViewController.NavigationOrientation,
@@ -242,14 +299,17 @@ final class PagedReaderVC: UIPageViewController, UIPageViewControllerDataSource,
         let rect = contentRect()
         guard rect.width > 0, rect.height > 0 else { return }
 
-        let attributed = ReaderEngine.makeAttributed(
+        let doc = ReaderEngine.build(
             text: plainText,
             fontSize: CGFloat(fontSize),
             lineHeight: lineHeight,
             foreground: foreground
         )
-        let ranges = ReaderEngine.paginate(attributed: attributed, rect: rect)
-        pages = ranges.map { attributed.attributedSubstring(from: $0) }
+        let ranges = ReaderEngine.paginate(attributed: doc.attributed, rect: rect)
+        pages = ranges.map { doc.attributed.attributedSubstring(from: $0) }
+        self.ranges = ranges
+        self.chapters = doc.chapters
+        onChapters?(doc.chapters)
 
         let ratio = preserveRatio ? currentRatio() : startRatio
         let count = pages.count
@@ -275,15 +335,26 @@ final class PagedReaderVC: UIPageViewController, UIPageViewControllerDataSource,
     private func goNext() {
         guard currentIndex < pages.count - 1 else { return }
         currentIndex += 1
-        setViewControllers([makeVC(currentIndex)], direction: .forward, animated: true)
+        setViewControllers([makeVC(currentIndex)], direction: .forward, animated: false)
         onPageChange?(currentIndex, pages.count)
     }
 
     private func goPrev() {
         guard currentIndex > 0 else { return }
         currentIndex -= 1
-        setViewControllers([makeVC(currentIndex)], direction: .reverse, animated: true)
+        setViewControllers([makeVC(currentIndex)], direction: .reverse, animated: false)
         onPageChange?(currentIndex, pages.count)
+    }
+
+    /// 跳到包含指定字符位置的页（目录跳转用），无动画。
+    func jumpToLocation(_ location: Int) {
+        guard !ranges.isEmpty else { return }
+        var target = 0
+        for (i, r) in ranges.enumerated() {
+            if location < r.location + r.length { target = i; break }
+            target = i
+        }
+        goToPage(target)
     }
 
     /// 进度条跳转：直接定位到指定页。
@@ -344,12 +415,14 @@ struct NativeReader: UIViewControllerRepresentable {
     let startRatio: Double
     var onPageChange: ((Int, Int) -> Void)?
     var onTogglePanel: (() -> Void)?
+    var onChapters: (([ReaderChapter]) -> Void)?
     var onReady: ((PagedReaderVC) -> Void)?
 
     func makeUIViewController(context: Context) -> PagedReaderVC {
         let vc = PagedReaderVC(transitionStyle: .scroll, navigationOrientation: .horizontal)
         vc.onPageChange = onPageChange
         vc.onTogglePanel = onTogglePanel
+        vc.onChapters = onChapters
         onReady?(vc)
         return vc
     }
@@ -357,6 +430,7 @@ struct NativeReader: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: PagedReaderVC, context: Context) {
         uiViewController.onPageChange = onPageChange
         uiViewController.onTogglePanel = onTogglePanel
+        uiViewController.onChapters = onChapters
         uiViewController.update(text: text, fontSize: fontSize, lineHeight: lineHeight,
                                 foreground: foreground, background: background, startRatio: startRatio)
     }

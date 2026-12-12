@@ -42,6 +42,8 @@ struct LocalReaderScreen: View {
     @State private var scrubbing = false
     @State private var showPanel = false
     @State private var readerVC: PagedReaderVC?
+    @State private var chapters: [ReaderChapter] = []
+    @State private var showToc = false
 
     private var themeColors: (bg: UIColor, fg: UIColor) {
         ReaderTheme.colors(prefs.theme)
@@ -68,6 +70,7 @@ struct LocalReaderScreen: View {
                             downloadStore.updateProgress(id: work.id, ratio: progress)
                         },
                         onTogglePanel: { showPanel.toggle() },
+                        onChapters: { chapters = $0 },
                         onReady: { readerVC = $0 }
                     )
                 }
@@ -98,6 +101,12 @@ struct LocalReaderScreen: View {
         }
         .sheet(isPresented: $showMeta) {
             MetaSheet(work: work, diagnostic: diagText)
+        }
+        .sheet(isPresented: $showToc) {
+            TocSheet(chapters: chapters) { ch in
+                showPanel = false
+                readerVC?.jumpToLocation(ch.location)
+            }
         }
         .onAppear {
             prepareText()
@@ -172,6 +181,7 @@ struct LocalReaderScreen: View {
                 }
             }
             HStack(spacing: 4) {
+                panelButton(icon: "list.bullet", disabled: chapters.isEmpty) { showToc = true }
                 panelButton(icon: "paintbrush") {
                     prefs.theme = nextTheme(prefs.theme)
                     commit()
@@ -339,5 +349,32 @@ private struct MetaSheet: View {
         let formatter = NumberFormatter()
         formatter.numberStyle = .decimal
         return formatter.string(from: NSNumber(value: n)) ?? "\(n)"
+    }
+}
+
+/// 章节目录弹层：点击章节跳到对应页。
+private struct TocSheet: View {
+    let chapters: [ReaderChapter]
+    let onJump: (ReaderChapter) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List(chapters) { ch in
+                Button {
+                    onJump(ch)
+                    dismiss()
+                } label: {
+                    Text(ch.title)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .navigationTitle("目录")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
     }
 }

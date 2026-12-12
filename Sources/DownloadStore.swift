@@ -149,6 +149,32 @@ final class DownloadStore: ObservableObject {
         dirURL.appendingPathComponent(work.fileName)
     }
 
+    private func stem(_ name: String) -> String {
+        (name as NSString).deletingPathExtension
+    }
+
+    /// 目录指向的文件缺失时，若同目录存在同主干（去掉扩展名）的另一后缀文件，自动把目录指过去并回存。
+    @discardableResult
+    private func repairIfNeeded(_ work: DownloadedWork) -> DownloadedWork {
+        let url = fileURL(for: work)
+        if FileManager.default.fileExists(atPath: url.path) { return work }
+        let s = stem(work.fileName)
+        guard let entries = try? FileManager.default.contentsOfDirectory(at: dirURL, includingPropertiesForKeys: nil),
+              let sib = entries.first(where: { stem($0) == s }),
+              let i = works.firstIndex(where: { $0.id == work.id }) else { return work }
+        works[i].fileName = sib
+        save()
+        return works[i]
+    }
+
+    /// 按文件名定位作品；先精确匹配，再按去掉扩展名的主干匹配；并在指向缺失文件时自动修复到现存同主干文件。
+    func resolveWork(named file: String) -> DownloadedWork? {
+        if let m = works.first(where: { $0.fileName == file }) { return repairIfNeeded(m) }
+        let s = stem(file)
+        guard let m = works.first(where: { stem($0.fileName) == s }) else { return nil }
+        return repairIfNeeded(m)
+    }
+
     @discardableResult
     func add(html: String, meta: WorkMeta) -> DownloadedWork {
         let id = UUID().uuidString

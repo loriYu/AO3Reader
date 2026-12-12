@@ -594,7 +594,9 @@ struct FicArchiveScreen: View {
         (function(){
           try {
             var keep = [\(files)];
-            var pred = function(w){ return (w.versions||[]).some(function(v){ return keep.indexOf(v.filename||v.path||'') >= 0; }); };
+            var stem = function(n){ var i=(n||'').lastIndexOf('.'); return i>0 ? (n||'').slice(0,i) : (n||''); };
+            var keepStem = keep.map(stem);
+            var pred = function(w){ return (w.versions||[]).some(function(v){ return keepStem.indexOf(stem(v.filename||v.path||'')) >= 0; }); };
             if (typeof localStateEdit === 'function') {
               localStateEdit(function(next){ next.works = next.works.filter(pred); })
                 .then(function(){ if (typeof render === 'function') render(); })
@@ -1131,7 +1133,7 @@ private struct FAWebView: UIViewRepresentable {
             }
             if action == "deliver" {
                 let file = body["file"] as? String ?? ""
-                guard let work = store?.works.first(where: { $0.fileName == file }) else {
+                guard let work = store?.resolveWork(named: file) else {
                     DispatchQueue.main.async { self.onError?("未匹配到本地文件：\(file)") }
                     return
                 }
@@ -1155,7 +1157,7 @@ private struct FAWebView: UIViewRepresentable {
             }
             guard action == "open" || action == "delete" else { return }
             let file = body["file"] as? String ?? ""
-            guard let work = store?.works.first(where: { $0.fileName == file }) else {
+            guard let work = store?.resolveWork(named: file) else {
                 DispatchQueue.main.async { self.onError?("未匹配到本地文件：\(file)") }
                 return
             }

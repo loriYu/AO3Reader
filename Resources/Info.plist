@@ -41,34 +41,15 @@
 			<string>AO3 备份</string>
 			<key>CFBundleTypeExtensions</key>
 			<array>
-				<string>aobackup</string>
+				<string>zip</string>
 			</array>
 			<key>LSHandlerRank</key>
 			<string>Alternate</string>
 			<key>LSItemContentTypes</key>
 			<array>
+				<string>public.archive</string>
 				<string>public.data</string>
 			</array>
-		</dict>
-	</array>
-	<key>UTImportedTypeDeclarations</key>
-	<array>
-		<dict>
-			<key>UTTypeIdentifier</key>
-			<string>io.github.ao3reader.mirrorprobe.aobackup</string>
-			<key>UTTypeDescription</key>
-			<string>AO3 Mirror Backup</string>
-			<key>UTTypeConformsTo</key>
-			<array>
-				<string>public.data</string>
-			</array>
-			<key>UTTypeTagSpecification</key>
-			<dict>
-				<key>public.filename-extension</key>
-				<array>
-					<string>aobackup</string>
-				</array>
-			</dict>
 		</dict>
 	</array>
 </dict>

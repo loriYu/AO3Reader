@@ -7,6 +7,11 @@ final class PendingImport {
     private init() {}
 }
 
+extension Notification.Name {
+    /// 有新的待导入备份文件送入。
+    static let pendingBackupImport = Notification.Name("aomirror.pendingBackupImport")
+}
+
 /// 备份包内的单条作品记录：只保留在库作品的元数据 + 转出的纯文本正文（TXT）。
 /// 不保存 HTML 原始正文；投递状态、回收站标记不进入备份。
 struct BackupWork: Codable {

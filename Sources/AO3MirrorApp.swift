@@ -39,7 +39,10 @@ struct AO3MirrorApp: App {
             .background(Color(red: 246/255, green: 243/255, blue: 237/255))
             .environmentObject(downloadStore)
             .onOpenURL { url in
-                if url.isFileURL { PendingImport.shared.url = url }
+                if url.isFileURL {
+                    PendingImport.shared.url = url
+                    NotificationCenter.default.post(name: .pendingBackupImport, object: nil)
+                }
         }
     }
 }
@@ -47,7 +50,11 @@ struct AO3MirrorApp: App {
 /// 接收从文件 App「分享 / 打开方式」送来的备份文件（文档选择器之外的兜底入口）。
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
-        if url.isFileURL { PendingImport.shared.url = url; return true }
+        if url.isFileURL {
+            PendingImport.shared.url = url
+            NotificationCenter.default.post(name: .pendingBackupImport, object: nil)
+            return true
+        }
         return false
     }
 }

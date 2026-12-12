@@ -14,15 +14,6 @@ private final class SessionImport {
 /// 用于真机验证：渲染 / CSP 是否放行脚本 / IndexedDB 跨重启是否持久。
 /// FA 只存元数据不落正文，正文仍在我方沙盒；新下载自动入库，卡片带阅读进度条。
 struct FicArchiveScreen: View {
-    /// 备份选择器允许的类型：优先匹配注册的自定义 UTI，兜底任意数据/文本。
-    private static var backupContentTypes: [UTType] {
-        var types: [UTType] = [.data, .item, .text]
-        if let t = UTType("io.github.ao3reader.mirrorprobe.aobackup") {
-            types.insert(t, at: 0)
-        }
-        return types
-    }
-
     @EnvironmentObject private var downloadStore: DownloadStore
     /// 从镜像网页浮层进入书库时传入：点左上角「完成」关闭书库、回到镜像网页。
     /// 主底栏进入时不传，不显示返回按钮。
@@ -254,7 +245,7 @@ struct FicArchiveScreen: View {
             showAlert = true
             return
         }
-        let name = "AO3备份-\(BackupBuilder.fileStamp()).aobackup"
+        let name = "AO3备份-\(BackupBuilder.fileStamp()).zip"
         let tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(name)
         do {
             try data.write(to: tmp, options: .atomic)
@@ -428,6 +419,9 @@ struct FicArchiveScreen: View {
         // toolbarColorScheme/tint——它们用环境快照在 WebView 容器里会另铺一层背景，
         // 和 UIKit 外观互相覆盖，导致存值正确、渲染却是浅底浅字。
         .onAppear { styleNavBar(); consumePendingImport() }
+        .onReceive(NotificationCenter.default.publisher(for: .pendingBackupImport)) { _ in
+            consumePendingImport()
+        }
         .onDisappear { resetNavBar() }
         .onChange(of: colorScheme) { _ in styleNavBar() }
         .fullScreenCover(item: $readerWork) { work in
@@ -457,10 +451,8 @@ struct FicArchiveScreen: View {
         .sheet(isPresented: $showTrash) {
             RecycleBinSheet(store: downloadStore)
         }
-        .fileImporter(isPresented: $showImportPicker,
-                      allowedContentTypes: Self.backupContentTypes,
-                      allowsMultipleSelection: false) { result in
-            if case .success(let urls) = result, let url = urls.first {
+        .sheet(isPresented: $showImportPicker) {
+            BackupPicker { url in
                 handleImport(url: url)
             }
         }
@@ -1543,6 +1535,31 @@ private struct FAWebView: UIViewRepresentable {
             })();
             """
         webView.evaluateJavaScript(js)
+        }
+    }
+}
+
+/// 原生文档选择器：以拷贝方式把备份文件带入沙盒，规避 SwiftUI fileImporter 的 UTI / 跨沙盒置灰问题。
+struct BackupPicker: UIViewControllerRepresentable {
+    let onPick: (URL) -> Void
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
+        picker.delegate = context.coordinator
+        picker.allowsMultipleSelection = false
+        return picker
+    }
+
+    func updateUIViewController(_ vc: UIDocumentPickerViewController, context: Context) {}
+
+    func makeCoordinator() -> Coordinator { Coordinator(onPick: onPick) }
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let onPick: (URL) -> Void
+        init(onPick: @escaping (URL) -> Void) { self.onPick = onPick }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            if let url = urls.first { onPick(url) }
         }
     }
 }

@@ -500,6 +500,21 @@ struct FicArchiveScreen: View {
               items.push({file: file, path: f.n});
             });
             importFiles(items);
+            // importFiles 内部会把页面切到「本地导入」并留在那里；
+            // 等导入队列空闲后，自动切回「全部作品」首页，不卡在导入面板。
+            var switchToAll = function(){
+                try { if (typeof navigate === 'function') { navigate('all'); return; } } catch(e){}
+                var b = document.querySelector('button[data-nav="all"]');
+                if (b) b.click();
+            };
+            var watch = setInterval(function(){
+                var q = (typeof queue !== 'undefined') ? queue : null;
+                var pending = (typeof pendingSyncRunning !== 'undefined') ? pendingSyncRunning : false;
+                var scanning = (typeof scanning !== 'undefined') ? scanning : false;
+                if (!q || !q.running) {
+                    if (!pending && !scanning) { clearInterval(watch); switchToAll(); }
+                }
+            }, 200);
             return 'OK count=' + items.length + ' skipped=' + \(skipped);
           } catch (e) { return 'ERR:' + e.message; }
         })();
@@ -641,9 +656,10 @@ struct FicArchiveScreen: View {
     private func showLibrary() {
         let js = """
         (function(){
+          try { if (typeof navigate === 'function') { navigate('all'); return 'navigate'; } } catch(e){}
           var b = document.querySelector('button[data-nav="all"]');
           if (b) b.click();
-          return 'OK';
+          return 'click';
         })();
         """
         webView?.evaluateJavaScript(js) { _, _ in

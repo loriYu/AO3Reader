@@ -17,15 +17,15 @@ struct FicArchiveScreen: View {
     @State private var showTrash = false
     @State private var webReady = false
     @State private var bgImage: UIImage?
-    /// FA 页面自身的深浅模式（读 body.dark）；原生顶栏跟随它，而不是跟随系统。
-    @State private var faDark: Bool = false
     /// 本次会话已送入 FA 的文件名（FA 侧按哈希去重，重启后以我方书架为准重建）。
     @State private var injectedFiles: Set<String> = []
     /// 预置皮肤：default / frosted / receipt。
     @AppStorage("fa.skin.v1") private var skinKey: String = "default"
-    private var navBarScheme: ColorScheme { faDark ? .dark : .light }
-    private var navBarBg: Color { faDark ? Color(red: 32/255, green: 36/255, blue: 33/255) : Color(red: 1, green: 1, blue: 1) }
-    private var navBarFg: UIColor { faDark ? UIColor(red: 232/255, green: 232/255, blue: 223/255, alpha: 1)
+    /// 原生顶栏跟随 App 系统昼夜（与探测/镜像/下载一致），不跟随 FA 内部皮肤。
+    private var isDark: Bool { colorScheme == .dark }
+    private var navBarScheme: ColorScheme { isDark ? .dark : .light }
+    private var navBarBg: Color { isDark ? Color(red: 32/255, green: 36/255, blue: 33/255) : Color(red: 1, green: 1, blue: 1) }
+    private var navBarFg: UIColor { isDark ? UIColor(red: 232/255, green: 232/255, blue: 223/255, alpha: 1)
                                     : UIColor(red: 48/255, green: 46/255, blue: 42/255, alpha: 1) }
 
     /// 用 UIKit 外观直接给导航栏刷不透明底色（SwiftUI 的 toolbarBackground 在
@@ -55,13 +55,9 @@ struct FicArchiveScreen: View {
         proxy.tintColor = nil
     }
 
-    /// 从 WebView 读取 FA 当前是否深色（body.dark），回填原生顶栏配色。
+    /// 顶栏按系统昼夜刷新（FA 内部皮肤不影响原生顶栏）。
     private func syncFaTheme() {
-        webView?.evaluateJavaScript("document.body && document.body.classList.contains('dark')") { val, _ in
-            let dark = (val as? Bool) ?? false
-            faDark = dark
-            styleNavBar()
-        }
+        styleNavBar()
     }
 
     /// 把本地 HTML 转成 TXT，经系统分享面板投递到外部阅读器（Reeden 等）。
@@ -121,7 +117,7 @@ struct FicArchiveScreen: View {
                   onDiag: { text in message = text; showAlert = true },
                   onBgImage: { img in bgImage = img },
                   onDeliver: { work in deliverToReeden(work) },
-                  onThemeDark: { dark in faDark = dark; styleNavBar() }) { wv in
+                  onThemeDark: { _ in }) { wv in
             self.webView = wv
             self.webReady = true
             // 首启：现有作品视为已在书库（FA 按哈希去重），只补进度与精简导航。
@@ -448,7 +444,7 @@ struct FicArchiveScreen: View {
             let web = val as? String ?? "无返回"
             self.message = """
             系统模式: \(self.colorScheme == .dark ? "深色" : "浅色")
-            FA深色(原生跟随): \(self.faDark ? "是" : "否")
+            顶栏跟随: 系统昼夜
             顶栏底色: \(self.hex(bg))
             按钮/图标色: \(self.hex(tint))
             标题色: \(self.hex(titleFg))

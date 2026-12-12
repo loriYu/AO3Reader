@@ -1,5 +1,12 @@
 import Foundation
 
+/// 经系统「分享 / 打开方式」送入的备份文件地址，由书库页消费。
+final class PendingImport {
+    static let shared = PendingImport()
+    var url: URL?
+    private init() {}
+}
+
 /// 备份包内的单条作品记录：只保留在库作品的元数据 + 转出的纯文本正文（TXT）。
 /// 不保存 HTML 原始正文；投递状态、回收站标记不进入备份。
 struct BackupWork: Codable {

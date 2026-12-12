@@ -14,6 +14,15 @@ private final class SessionImport {
 /// 用于真机验证：渲染 / CSP 是否放行脚本 / IndexedDB 跨重启是否持久。
 /// FA 只存元数据不落正文，正文仍在我方沙盒；新下载自动入库，卡片带阅读进度条。
 struct FicArchiveScreen: View {
+    /// 备份选择器允许的类型：优先匹配注册的自定义 UTI，兜底任意数据/文本。
+    private static var backupContentTypes: [UTType] {
+        var types: [UTType] = [.data, .item, .text]
+        if let t = UTType("io.github.ao3reader.mirrorprobe.aobackup") {
+            types.insert(t, at: 0)
+        }
+        return types
+    }
+
     @EnvironmentObject private var downloadStore: DownloadStore
     /// 从镜像网页浮层进入书库时传入：点左上角「完成」关闭书库、回到镜像网页。
     /// 主底栏进入时不传，不显示返回按钮。
@@ -260,6 +269,13 @@ struct FicArchiveScreen: View {
 
     // MARK: - 备份导入
 
+    /// 消费经「分享 / 打开方式」送入的备份文件。
+    private func consumePendingImport() {
+        guard let url = PendingImport.shared.url else { return }
+        PendingImport.shared.url = nil
+        handleImport(url: url)
+    }
+
     private func handleImport(url: URL) {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -344,6 +360,7 @@ struct FicArchiveScreen: View {
                   onFaRestore: { ok in finishImport(faRestored: ok) }) { wv in
             self.webView = wv
             self.webReady = true
+            consumePendingImport()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                 self.pushProgress()
             }
@@ -410,7 +427,7 @@ struct FicArchiveScreen: View {
         // 顶栏配色只走 UIKit 外观直写；不再叠加 SwiftUI 的 toolbarBackground/
         // toolbarColorScheme/tint——它们用环境快照在 WebView 容器里会另铺一层背景，
         // 和 UIKit 外观互相覆盖，导致存值正确、渲染却是浅底浅字。
-        .onAppear { styleNavBar() }
+        .onAppear { styleNavBar(); consumePendingImport() }
         .onDisappear { resetNavBar() }
         .onChange(of: colorScheme) { _ in styleNavBar() }
         .fullScreenCover(item: $readerWork) { work in
@@ -441,7 +458,7 @@ struct FicArchiveScreen: View {
             RecycleBinSheet(store: downloadStore)
         }
         .fileImporter(isPresented: $showImportPicker,
-                      allowedContentTypes: [.data, .item, .text],
+                      allowedContentTypes: Self.backupContentTypes,
                       allowsMultipleSelection: false) { result in
             if case .success(let urls) = result, let url = urls.first {
                 handleImport(url: url)

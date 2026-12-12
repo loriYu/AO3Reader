@@ -182,6 +182,9 @@ struct FicArchiveScreen: View {
             self.webReady = true
             // 首启：现有作品视为已在书库（FA 按哈希去重），只补进度与精简导航。
             self.injectedFiles = Set(downloadStore.activeWorks.map { $0.fileName })
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                self.pushProgress()
+            }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                 self.readStatus()
                 self.pushProgress()
@@ -739,6 +742,9 @@ private struct FAWebView: UIViewRepresentable {
         bgImageView.contentMode = .scaleAspectFill
         bgImageView.clipsToBounds = true
         bgImageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        // 会话内缓存上一次提取到的壁纸：WebView 重建/重载时先垫上，避免壁纸层空着、
+        // 等 FA 读库再提取一轮才补上造成的背景跳变。
+        if let cached = Coordinator.cachedWallpaper { bgImageView.image = cached }
         container.addSubview(bgImageView)
 
         let wv = WKWebView(frame: .zero, configuration: cfg)
@@ -796,6 +802,8 @@ private struct FAWebView: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+        /// 会话内复用的壁纸图，跨 WebView 重建保留。
+        static var cachedWallpaper: UIImage?
         var store: DownloadStore?
         var onOpen: ((DownloadedWork) -> Void)?
         var onDelete: ((DownloadedWork) -> Void)?
@@ -852,6 +860,7 @@ private struct FAWebView: UIViewRepresentable {
             if action == "bgImage" {
                 let dataUrl = body["data"] as? String ?? ""
                 let img = Self.decodeDataURL(dataUrl)
+                if img != nil { Self.cachedWallpaper = img }
                 DispatchQueue.main.async { self.onBgImage?(img) }
                 return
             }
@@ -935,8 +944,8 @@ private struct FAWebView: UIViewRepresentable {
                 var d2 = __faExtractBg(getComputedStyle(document.body, '::before').backgroundImage);
                 if (d2) { __faBgSent = true; window.webkit.messageHandlers.faBridge.postMessage({ action: 'bgImage', data: d2 }); }
               }
-              setTimeout(sendBgImage, 600);
-              setInterval(sendBgImage, 1500);
+              sendBgImage();
+              setInterval(sendBgImage, 800);
 
               // 隐藏用不到的导航：译文管理整组；CP/原作/角色/标签/系列等筛选目录保留。
               // 「管理工具」组不整组隐藏，只按按钮隐藏，保留其中的「设置」入口（主题切换 + 界面美化链接）。

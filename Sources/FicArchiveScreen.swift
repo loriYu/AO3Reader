@@ -589,7 +589,10 @@ struct FicArchiveScreen: View {
 
     /// 书架侧被删/回收的书，同步从 FA 卡片里移除（下载页删除、回收也走这条）。
     private func pruneMissing() {
-        let files = downloadStore.activeWorks.map { JSString($0.fileName) }.joined(separator: ",")
+        let active = downloadStore.activeWorks
+        // 目录在架为空时不做比对，避免加载中或临时空态把 FA 卡片整批误删。
+        guard !active.isEmpty else { return }
+        let files = active.map { JSString($0.fileName) }.joined(separator: ",")
         let js = """
         (function(){
           try {

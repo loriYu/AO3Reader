@@ -42,6 +42,20 @@ struct FicArchiveScreen: View {
         proxy.scrollEdgeAppearance = appear
         proxy.compactAppearance = appear
         proxy.tintColor = fg
+        // 关键：代理 tintColor/外观只对新建栏生效；当前已存在的 live 栏不会回填，
+        // 必须直接写实例，否则按钮/图标仍保留系统蓝 #0091FF、栏仍半透明。
+        applyToLiveBar(appear, fg: fg)
+    }
+
+    /// 把外观与配色直接写到真机当前可见的导航栏实例上。
+    private func applyToLiveBar(_ appear: UINavigationBarAppearance, fg: UIColor) {
+        guard let bar = liveNavBar() else { return }
+        bar.standardAppearance = appear
+        bar.scrollEdgeAppearance = appear
+        bar.compactAppearance = appear
+        bar.tintColor = fg
+        bar.barTintColor = UIColor(navBarBg)
+        bar.isTranslucent = false
     }
 
     /// 离开书库时把全局导航栏外观还原成系统默认，避免书库的固定配色泄漏到探测/镜像/下载等原生页。
@@ -174,6 +188,7 @@ struct FicArchiveScreen: View {
         }
         .toolbarColorScheme(navBarScheme, for: .navigationBar)
         .toolbarBackground(navBarBg, for: .navigationBar)
+        .tint(Color(navBarFg))
         .onAppear { styleNavBar() }
         .onDisappear { resetNavBar() }
         .onChange(of: colorScheme) { _ in styleNavBar() }

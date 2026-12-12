@@ -643,13 +643,16 @@ struct FicArchiveScreen: View {
         var entries: [String] = []
         var skipped = 0
         for w in works {
-            guard let html = try? String(contentsOf: downloadStore.fileURL(for: w), encoding: .utf8),
+            // 目录指向缺失文件时先修复到同目录现存后缀文件，再读取注入。
+            let fixed = downloadStore.resolveWork(named: w.fileName) ?? w
+            let file = downloadStore.fileURL(for: fixed)
+            guard let html = try? String(contentsOf: file, encoding: .utf8),
                   !html.isEmpty else {
                 skipped += 1
                 continue
             }
             let b64 = Data(html.utf8).base64EncodedString()
-            entries.append("{n:\"\(w.fileName)\",b:\"\(b64)\"}")
+            entries.append("{n:\"\(fixed.fileName)\",b:\"\(b64)\"}")
         }
         guard !entries.isEmpty else {
             if announce { message = "本地文件读取失败"; showAlert = true }

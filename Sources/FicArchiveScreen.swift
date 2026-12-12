@@ -101,7 +101,6 @@ struct FicArchiveScreen: View {
         bar.barTintColor = UIColor(bg)
         bar.isTranslucent = false
     }
-    }
 
     /// 离开书库时把全局导航栏外观还原成系统默认，避免书库的固定配色泄漏到探测/镜像/下载等原生页。
     private func resetNavBar() {

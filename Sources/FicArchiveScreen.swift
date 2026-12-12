@@ -344,6 +344,13 @@ struct FicArchiveScreen: View {
         return css
     }
 
+    /// 侧边/品牌栏还原成与卡片一致的毛玻璃半透：FA 运行时生成的底色规则可能把
+    /// .side 盖成实心 paper，这里用 !important 压回半透。
+    private let sideGlassCSS = """
+    .side,.brandbar{background-color:rgba(255,255,255,0.5) !important;-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);border:0 !important;box-shadow:none !important}
+    body.dark .side,body.dark .brandbar{background-color:rgba(32,32,32,0.65) !important}
+    """
+
     /// 首帧就要带上的皮肤 CSS（文档起始注入，避免先出默认皮肤再换磨砂导致的闪烁）。
     private var initialSkinCSS: String? {
         let css: String?
@@ -353,7 +360,8 @@ struct FicArchiveScreen: View {
         default: css = nil
         }
         guard let css = css else { return nil }
-        return css.replacingOccurrences(of: ".fa-card", with: ".a68-skin-target")
+        let mapped = css.replacingOccurrences(of: ".fa-card", with: ".a68-skin-target")
+        return mapped + sideGlassCSS
     }
 
     /// 把选定皮肤的 CSS 注入页面（FA 的 `.fa-card` 别名映射到真实卡片节点）。
@@ -368,7 +376,7 @@ struct FicArchiveScreen: View {
         let js: String
         if let css {
             // FA 选择器别名：.fa-card -> .a68-skin-target（见 fa.html 别名表）。
-            let mapped = css.replacingOccurrences(of: ".fa-card", with: ".a68-skin-target")
+            let mapped = css.replacingOccurrences(of: ".fa-card", with: ".a68-skin-target") + sideGlassCSS
             js = """
             var s = document.getElementById('fa-native-skin');
             if (!s) { s = document.createElement('style'); s.id = 'fa-native-skin'; document.head.appendChild(s); }
@@ -1118,10 +1126,33 @@ private struct FAWebView: UIViewRepresentable {
                   if (!w) { if (old) old.remove(); if (oldMeta) oldMeta.remove(); return; }
                   var p = map[cardFile(w)];
 
+                  // 进度/章节字数数据还没回灌：章字行与进度条都先占骨架，
+                  // 避免真实内容稍后新挂载在卡片上冒出来一下。
+                  if (!p) {
+                    if (!oldMeta) {
+                      oldMeta = document.createElement('div');
+                      oldMeta.className = 'fa-meta';
+                      var mFoot0 = art.querySelector('.workfooter');
+                      if (mFoot0) mFoot0.before(oldMeta); else art.appendChild(oldMeta);
+                    }
+                    oldMeta.dataset.sig = '';
+                    oldMeta.textContent = '…';
+                    if (!old) {
+                      old = document.createElement('div');
+                      old.className = 'fa-progress';
+                      var foot0 = art.querySelector('.workfooter');
+                      if (foot0) foot0.before(old); else art.appendChild(old);
+                    }
+                    old.dataset.sig = '';
+                    old.innerHTML = '<div class="fa-progress-row"><span>…</span></div>' +
+                      '<div class="fa-progress-track"><div class="fa-progress-fill" style="width:0%"></div></div>';
+                    return;
+                  }
+
                   // 我方真实章节数 / 字数
                   var metaParts = [];
-                  if (p && p.c > 0) metaParts.push(p.c + ' 章');
-                  if (p && p.w > 0) metaParts.push(p.w.toLocaleString() + ' 字');
+                  if (p.c > 0) metaParts.push(p.c + ' 章');
+                  if (p.w > 0) metaParts.push(p.w.toLocaleString() + ' 字');
                   if (metaParts.length) {
                     if (!oldMeta) {
                       oldMeta = document.createElement('div');
@@ -1136,7 +1167,7 @@ private struct FAWebView: UIViewRepresentable {
                     }
                   } else if (oldMeta) { oldMeta.remove(); }
 
-                  if (!p || !(p.r > 0.005)) {
+                  if (!(p.r > 0.005)) {
                     // 进度数据还没回灌（或未读）：先占一条中性空轨骨架，
                     // 避免真实进度条稍后新挂载在卡片上冒出来一下。
                     if (!old) {

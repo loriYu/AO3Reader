@@ -44,6 +44,17 @@ struct FicArchiveScreen: View {
         proxy.tintColor = fg
     }
 
+    /// 离开书库时把全局导航栏外观还原成系统默认，避免书库的固定配色泄漏到探测/镜像/下载等原生页。
+    private func resetNavBar() {
+        let appear = UINavigationBarAppearance()
+        appear.configureWithDefaultBackground()
+        let proxy = UINavigationBar.appearance()
+        proxy.standardAppearance = appear
+        proxy.scrollEdgeAppearance = appear
+        proxy.compactAppearance = appear
+        proxy.tintColor = nil
+    }
+
     /// 从 WebView 读取 FA 当前是否深色（body.dark），回填原生顶栏配色。
     private func syncFaTheme() {
         webView?.evaluateJavaScript("document.body && document.body.classList.contains('dark')") { val, _ in
@@ -168,6 +179,7 @@ struct FicArchiveScreen: View {
         .toolbarColorScheme(navBarScheme, for: .navigationBar)
         .toolbarBackground(navBarBg, for: .navigationBar)
         .onAppear { styleNavBar() }
+        .onDisappear { resetNavBar() }
         .onChange(of: colorScheme) { _ in styleNavBar() }
         .fullScreenCover(item: $readerWork) { work in
             LocalReaderScreen(work: work)

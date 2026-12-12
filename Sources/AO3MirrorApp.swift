@@ -7,6 +7,17 @@ struct AO3MirrorApp: App {
     @StateObject private var downloadStore = DownloadStore()
     @State private var selected = 3
 
+    init() {
+        // 启动时给导航栏一个跟随系统的默认外观，避免任何上一次遗留的固定配色泄漏到其它页。
+        let appear = UINavigationBarAppearance()
+        appear.configureWithDefaultBackground()
+        let proxy = UINavigationBar.appearance()
+        proxy.standardAppearance = appear
+        proxy.scrollEdgeAppearance = appear
+        proxy.compactAppearance = appear
+        proxy.tintColor = nil
+    }
+
     var body: some Scene {
         WindowGroup {
             ZStack {

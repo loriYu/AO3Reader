@@ -128,11 +128,11 @@ struct LocalReaderScreen: View {
 
     private func prepareText() {
         let file = downloadStore.fileURL(for: work)
-        guard let html = try? String(contentsOf: file, encoding: .utf8), !html.isEmpty else {
+        guard let raw = try? String(contentsOf: file, encoding: .utf8), !raw.isEmpty else {
             exportError = "本地文件读取失败"
             return
         }
-        plainText = TXTExporter.plainText(from: html)
+        plainText = work.fileName.lowercased().hasSuffix(".txt") ? raw : TXTExporter.plainText(from: raw)
         loaded = true
     }
 
@@ -260,12 +260,12 @@ struct LocalReaderScreen: View {
 
     private func exportTXT() {
         let file = downloadStore.fileURL(for: work)
-        guard let html = try? String(contentsOf: file, encoding: .utf8), !html.isEmpty else {
+        guard let raw = try? String(contentsOf: file, encoding: .utf8), !raw.isEmpty else {
             exportError = "本地文件读取失败"
             return
         }
         exporting = true
-        let text = TXTExporter.plainText(from: html)
+        let text = work.fileName.lowercased().hasSuffix(".txt") ? raw : TXTExporter.plainText(from: raw)
         let name = TXTExporter.safeFileName(title: work.title, author: work.author)
         let tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(name)
         do {

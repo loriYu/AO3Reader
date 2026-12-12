@@ -95,4 +95,48 @@ enum BackupBuilder {
         f.dateFormat = "yyyyMMdd-HHmm"
         return f.string(from: Date())
     }
+
+    /// 解析备份包；格式/版本不符或损坏时返回 nil。
+    static func decode(data: Data) -> BackupEnvelope? {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let envelope = try? decoder.decode(BackupEnvelope.self, from: data),
+              envelope.format == format, envelope.version == version,
+              envelope.works.count == envelope.count else {
+            return nil
+        }
+        return envelope
+    }
+
+    /// 备份条目还原为本地目录记录（正文后缀 .txt，不携带回收站/投递状态）。
+    static func toWork(_ b: BackupWork) -> DownloadedWork {
+        DownloadedWork(
+            id: b.id,
+            title: b.title,
+            author: b.author,
+            sourceMirror: b.sourceMirror,
+            sourceURL: b.sourceURL,
+            format: "txt",
+            fileName: "\(b.id).txt",
+            downloadedAt: b.downloadedAt ?? Date(),
+            wordCount: b.wordCount,
+            chapterCount: b.chapterCount,
+            fandoms: b.fandoms,
+            relationships: b.relationships,
+            characters: b.characters,
+            generalTags: b.generalTags,
+            rating: b.rating,
+            warnings: b.warnings,
+            category: b.category,
+            language: b.language,
+            summary: b.summary,
+            series: b.series,
+            status: b.status,
+            readingStatus: b.readingStatus,
+            progressRatio: b.progressRatio,
+            lastReadAt: b.lastReadAt,
+            trashedAt: nil,
+            deliveredAt: nil
+        )
+    }
 }

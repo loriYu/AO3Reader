@@ -228,6 +228,18 @@ final class DownloadStore: ObservableObject {
     /// 兼容旧调用：等价于彻底删除。
     func delete(_ work: DownloadedWork) { purge(work) }
 
+    /// 备份恢复：按 id  upsert 在库作品；不恢复回收站与投递状态。
+    func restoreWorks(_ works: [DownloadedWork]) {
+        for w in works {
+            if let i = self.works.firstIndex(where: { $0.id == w.id }) {
+                self.works[i] = w
+            } else {
+                self.works.append(w)
+            }
+        }
+        save()
+    }
+
     // MARK: - 阅读进度
 
     /// 打开作品时：未读 → 在读。

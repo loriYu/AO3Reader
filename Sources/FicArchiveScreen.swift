@@ -1,6 +1,7 @@
 import SwiftUI
 import WebKit
 import UIKit
+import UniformTypeIdentifiers
 
 /// 跨 WebView/浮层重建保留的会话级状态：已灌入 FA 的文件名集合。
 /// 用引用类型承载，避免 SwiftUI View 结构体每次重建把已灌记录清空。
@@ -185,6 +186,9 @@ struct FicArchiveScreen: View {
     /// 等待 FA 快照回传期间暂存已打包的目录条目。
     @State private var pendingBackupWorks: [BackupWork] = []
     @State private var pendingBackupSkipped = 0
+    @State private var showImportPicker = false
+    @State private var pendingImportCount = 0
+    @State private var pendingImportFailed = 0
 
     /// 打包在库作品：目录元数据 + FA 索引快照 + 正文转出的 TXT，合成单个备份文件。
     /// 回收站作品不进入备份；投递状态不记录。FA 快照取不到时不阻断目录与 TXT 导出。
@@ -254,6 +258,74 @@ struct FicArchiveScreen: View {
         }
     }
 
+    // MARK: - 备份导入
+
+    private func handleImport(url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url) else {
+            message = "备份文件读取失败"
+            showAlert = true
+            return
+        }
+        guard let envelope = BackupBuilder.decode(data: data) else {
+            message = "备份格式无法识别或已损坏"
+            showAlert = true
+            return
+        }
+        var restored: [DownloadedWork] = []
+        var failed = 0
+        for b in envelope.works {
+            let work = BackupBuilder.toWork(b)
+            let file = downloadStore.fileURL(for: work)
+            do {
+                try b.txt.write(to: file, atomically: true, encoding: .utf8)
+                restored.append(work)
+            } catch {
+                failed += 1
+            }
+        }
+        downloadStore.restoreWorks(restored)
+        pendingImportCount = restored.count
+        pendingImportFailed = failed
+        SessionImport.shared.files.removeAll()
+
+        if let fa = envelope.faBackup, !fa.isEmpty {
+            Coordinator.autoConfirmRestore = true
+            let js = """
+            (function(){
+              function postRestore(ok, err){
+                try { window.webkit.messageHandlers.faBridge.postMessage({action:"faRestore", ok:!!ok, error:err||null}); } catch(e){}
+              }
+              try {
+                if (typeof restoreSnapshot !== 'function') { postRestore(false, 'no-fn'); return; }
+                restoreSnapshot(\(JSString(fa)))
+                  .then(function(ok){ postRestore(ok, ok ? '' : 'restore-false'); })
+                  .catch(function(e){ postRestore(false, String(e && e.message || e)); });
+              } catch(e){ postRestore(false, String(e && e.message || e)); }
+            })();
+            """
+            webView?.evaluateJavaScript(js)
+        } else {
+            finishImport(faRestored: false)
+        }
+    }
+
+    /// FA 快照恢复完成（或无 FA 快照）后，重新对齐我方目录与书库卡片。
+    private func finishImport(faRestored: Bool) {
+        Coordinator.autoConfirmRestore = false
+        SessionImport.shared.files.removeAll()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            self.syncNew()
+            self.pushProgress()
+            self.showLibrary()
+        }
+        let faNote = faRestored ? "" : "（未含 FA 快照）"
+        message = "已恢复 \(pendingImportCount) 部作品\(faNote)"
+            + (pendingImportFailed > 0 ? "，\(pendingImportFailed) 部正文写入失败" : "")
+        showAlert = true
+    }
+
 
     var body: some View {
         FAWebView(webView: $webView,
@@ -268,7 +340,8 @@ struct FicArchiveScreen: View {
                   onBgImage: { img in bgImage = img },
                   onDeliver: { work in deliverToReeden(work) },
                   onThemeDark: { _ in },
-                  onFaBackup: { fa in handleFaBackup(fa) }) { wv in
+                  onFaBackup: { fa in handleFaBackup(fa) },
+                  onFaRestore: { ok in finishImport(faRestored: ok) }) { wv in
             self.webView = wv
             self.webReady = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
@@ -324,6 +397,7 @@ struct FicArchiveScreen: View {
                 Menu {
                     Button("全部作品") { showLibrary() }
                     Button("导出备份") { exportBackup() }
+                    Button("导入备份") { showImportPicker = true }
                     Button("诊断状态") { readStatus(); showAlert = true }
                     Button("导航栏诊断") { diagnoseNavBar() }
                     Button("壁纸诊断") { diagnoseBg() }
@@ -365,6 +439,13 @@ struct FicArchiveScreen: View {
         }
         .sheet(isPresented: $showTrash) {
             RecycleBinSheet(store: downloadStore)
+        }
+        .fileImporter(isPresented: $showImportPicker,
+                      allowedContentTypes: [.item],
+                      allowsMultipleSelection: false) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                handleImport(url: url)
+            }
         }
         .alert("批量移入回收站？", isPresented: Binding(get: { !bulkDeleteFiles.isEmpty }, set: { if !$0 { bulkDeleteFiles = [] } })) {
             Button("删除", role: .destructive) {
@@ -801,6 +882,7 @@ private struct FAWebView: UIViewRepresentable {
     var onDeliver: ((DownloadedWork) -> Void)?
     var onThemeDark: ((Bool) -> Void)?
     var onFaBackup: ((String?) -> Void)?
+    var onFaRestore: ((Bool) -> Void)?
     var onReady: ((WKWebView) -> Void)?
 
     func makeUIView(context: Context) -> UIView {
@@ -931,6 +1013,7 @@ private struct FAWebView: UIViewRepresentable {
         context.coordinator.onDeliver = onDeliver
         context.coordinator.onThemeDark = onThemeDark
         context.coordinator.onFaBackup = onFaBackup
+        context.coordinator.onFaRestore = onFaRestore
 
         let url = Bundle.main.url(forResource: "fa", withExtension: "html")
             ?? Bundle.main.url(forResource: "fa", withExtension: "html", subdirectory: "FicArchive")
@@ -976,6 +1059,9 @@ private struct FAWebView: UIViewRepresentable {
         var onDeliver: ((DownloadedWork) -> Void)?
         var onThemeDark: ((Bool) -> Void)?
         var onFaBackup: ((String?) -> Void)?
+        var onFaRestore: ((Bool) -> Void)?
+        /// 备份恢复期间自动同意 FA 内部的恢复确认弹窗。
+        static var autoConfirmRestore = false
         weak var bgImageView: UIImageView?
         weak var webViewRef: WKWebView?
 
@@ -992,6 +1078,14 @@ private struct FAWebView: UIViewRepresentable {
                      for navigationAction: WKNavigationAction,
                      windowFeatures: WKWindowFeatures) -> WKWebView? {
             return nil
+        }
+
+        // FA 完整恢复前会弹 JS confirm；仅在备份恢复流程中自动同意，其余弹窗默认拒绝。
+        func webView(_ webView: WKWebView,
+                     runJavaScriptConfirmPanelWithMessage message: String,
+                     initiatedByFrame frame: WKFrameInfo,
+                     completionHandler: @escaping (Bool) -> Void) {
+            completionHandler(Coordinator.autoConfirmRestore)
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -1044,6 +1138,11 @@ private struct FAWebView: UIViewRepresentable {
             if action == "faBackup" {
                 let text = body["text"] as? String
                 DispatchQueue.main.async { self.onFaBackup?(text) }
+                return
+            }
+            if action == "faRestore" {
+                let ok = body["ok"] as? Bool ?? false
+                DispatchQueue.main.async { self.onFaRestore?(ok) }
                 return
             }
             guard action == "open" || action == "delete" else { return }

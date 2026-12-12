@@ -12,6 +12,7 @@ struct WebDAVSyncScreen: View {
     private var pending: Int { syncStore.pendingCount(in: works) }
     private var synced: Int { syncStore.syncedCount(in: works) }
     private var failed: Int { syncStore.failedCount() }
+    private var recordsEmpty: Bool { syncStore.records.isEmpty }
 
     var body: some View {
         NavigationStack {
@@ -69,6 +70,16 @@ struct WebDAVSyncScreen: View {
                         }
                     }
                     .disabled(syncStore.isRunning || pending == 0)
+                    Button(role: .destructive) {
+                        syncStore.clearAllRecords()
+                    } label: {
+                        HStack {
+                            Spacer()
+                            Text("清除上传记录，允许全部重传")
+                            Spacer()
+                        }
+                    }
+                    .disabled(syncStore.isRunning || recordsEmpty)
                 }
 
                 Section("上传记录") {
@@ -94,16 +105,23 @@ struct WebDAVSyncScreen: View {
     private func row(for work: DownloadedWork) -> some View {
         let record = syncStore.records[work.id]
         let status = record?.status ?? "待上传"
-        VStack(alignment: .leading, spacing: 2) {
-            Text(work.title).font(.body).lineLimit(1)
-            Text(work.author.isEmpty ? "未知作者" : work.author).font(.caption).foregroundColor(.secondary)
-            HStack {
-                Text(statusText(status))
-                    .font(.caption)
-                    .foregroundColor(statusColor(status))
-                if let err = record?.lastError, !err.isEmpty {
-                    Text(err).font(.caption2).foregroundColor(.red).lineLimit(2)
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(work.title).font(.body).lineLimit(1)
+                Text(work.author.isEmpty ? "未知作者" : work.author).font(.caption).foregroundColor(.secondary)
+                HStack {
+                    Text(statusText(status))
+                        .font(.caption)
+                        .foregroundColor(statusColor(status))
+                    if let err = record?.lastError, !err.isEmpty {
+                        Text(err).font(.caption2).foregroundColor(.red).lineLimit(2)
+                    }
                 }
+            }
+            Spacer()
+            if status == "synced" {
+                Button("重传") { syncStore.resetRecord(work.id) }
+                    .font(.caption)
             }
         }
     }

@@ -138,6 +138,12 @@ final class SyncStore: ObservableObject {
         saveRecords()
     }
 
+    /// 清空本机全部上传记录，下一次同步重新推送所有在架书（不删本地正文）。
+    func clearAllRecords() {
+        records.removeAll()
+        saveRecords()
+    }
+
     // MARK: - 同步（只上传，逐本顺序执行，单本失败不中断其余）
 
     func sync(works: [DownloadedWork]) async {

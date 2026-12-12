@@ -21,27 +21,24 @@ struct AO3MirrorApp: App {
     var body: some Scene {
         WindowGroup {
             ZStack {
-                persistedStack(0) { ProbeScreen(store: mirrorStore) }
-                persistedStack(1) { MirrorManageView(store: mirrorStore) }
-                persistedStack(2) { DownloadsScreen() }
-                persistedStack(3) { FicArchiveScreen(active: selected == 3) }
+                Group {
+                    switch selected {
+                    case 0: NavigationStack { ProbeScreen(store: mirrorStore) }
+                    case 1: NavigationStack { MirrorManageView(store: mirrorStore) }
+                    case 2: NavigationStack { DownloadsScreen() }
+                    default: NavigationStack { FicArchiveScreen() }
+                    }
+                }
+                .background(.clear)
+
+                VStack {
+                    Spacer()
+                    capsuleBar
+                }
             }
             .background(Color(red: 246/255, green: 243/255, blue: 237/255))
             .environmentObject(downloadStore)
-
-            VStack {
-                Spacer()
-                capsuleBar
-            }
         }
-    }
-
-    /// 四个页都常驻在层级里，切 tab 只显隐、不重建，书库 WebView 不会每次重新解析 HTML。
-    private func persistedStack<Content: View>(_ index: Int, @ViewBuilder content: () -> Content) -> some View {
-        NavigationStack { content() }
-            .opacity(selected == index ? 1 : 0)
-            .zIndex(selected == index ? 1 : 0)
-            .disabled(selected != index)
     }
 
     /// 自绘胶囊悬浮底栏：背景全透明，只透出壁纸/页面底色，不带系统栏的白色填充；

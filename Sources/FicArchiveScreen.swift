@@ -6,8 +6,6 @@ import UIKit
 /// 用于真机验证：渲染 / CSP 是否放行脚本 / IndexedDB 跨重启是否持久。
 /// FA 只存元数据不落正文，正文仍在我方沙盒；新下载自动入库，卡片带阅读进度条。
 struct FicArchiveScreen: View {
-    /// 是否为当前可见页（常驻层级，切 tab 只显隐）。
-    var active: Bool = true
     @EnvironmentObject private var downloadStore: DownloadStore
     @Environment(\.colorScheme) private var colorScheme
     @State private var webView: WKWebView?
@@ -180,9 +178,9 @@ struct FicArchiveScreen: View {
         }
         .toolbarColorScheme(navBarScheme, for: .navigationBar)
         .toolbarBackground(navBarBg, for: .navigationBar)
-        .onAppear { if active { styleNavBar() } }
-        .onChange(of: active) { a in if a { styleNavBar() } else { resetNavBar() } }
-        .onChange(of: colorScheme) { _ in if active { styleNavBar() } }
+        .onAppear { styleNavBar() }
+        .onDisappear { resetNavBar() }
+        .onChange(of: colorScheme) { _ in styleNavBar() }
         .fullScreenCover(item: $readerWork) { work in
             LocalReaderScreen(work: work)
         }

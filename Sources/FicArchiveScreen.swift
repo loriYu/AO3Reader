@@ -57,8 +57,8 @@ struct FicArchiveScreen: View {
         bar.barTintColor = UIColor(navBarBg)
         bar.isTranslucent = false
         // SwiftUI 在布局/转场后可能再次回填默认外观，延迟二次写入顶住。
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-            guard let self = self, let bar = self.liveNavBar() else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            guard let bar = self.liveNavBar() else { return }
             bar.standardAppearance = appear
             bar.scrollEdgeAppearance = appear
             bar.compactAppearance = appear

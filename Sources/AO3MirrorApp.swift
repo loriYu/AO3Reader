@@ -44,8 +44,8 @@ struct AO3MirrorApp: App {
     /// 用一圈浅色描边维持胶囊轮廓。三按钮等宽、垂直居中对齐，胶囊贴合内容不收满整屏。
     private var capsuleBar: some View {
         HStack(spacing: 14) {
-            barButton(index: 0, title: "探测", icon: "magnifyingglass")
             barButton(index: 1, title: "镜像", icon: "list.bullet")
+            barButton(index: 0, title: "探测", icon: "magnifyingglass")
             barButton(index: 2, title: "书库", icon: "books.vertical")
         }
         .padding(.vertical, 10)

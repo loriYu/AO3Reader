@@ -1223,6 +1223,30 @@ private struct FAWebView: UIViewRepresentable {
                     return;
                   }
 
+                  // 把我方推导的阅读状态回写到 FA 作品的 status：在读/已读，
+                  // 否则 FA 状态分组（在读 N / 已读 N）和卡片状态标签都会停在默认「未读」。
+                  var faStatusLabel = function(code){
+                    if (code === 'finished') return '已读';
+                    if (code === 'reading') return '在读';
+                    if (code === 'want' || code === 'wantread') return '想读';
+                    if (code === 'dropped' || code === 'abandoned') return '弃文';
+                    return '未读';
+                  };
+                  var targetStatus = faStatusLabel(p.s);
+                  var currentStatus = w.status || '未读';
+                  if (currentStatus !== targetStatus) {
+                    if (!window.__faStatusDone) window.__faStatusDone = {};
+                    if (!window.__faStatusDone[w.id]) {
+                      window.__faStatusDone[w.id] = true;
+                      var applyStatus = function(){ w.status = targetStatus; };
+                      if (typeof persistWorkPatch === 'function') {
+                        persistWorkPatch(w, {status: targetStatus})
+                          .then(function(){ if (typeof render === 'function') render(); })
+                          .catch(function(){ applyStatus(); });
+                      } else { applyStatus(); }
+                    }
+                  }
+
                   // 我方真实章节数 / 字数
                   var metaParts = [];
                   if (p.c > 0) metaParts.push(p.c + ' 章');

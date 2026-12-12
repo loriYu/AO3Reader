@@ -633,8 +633,6 @@ struct FicArchiveScreen: View {
         let js = """
         (function(){
           try {
-            var nav = document.querySelector('button[data-nav="all"]');
-            if (nav) nav.click();
             var cards = document.querySelectorAll('#view .cards .work, #view .work').length;
             var heading = (document.getElementById('heading') || {}).textContent || '';
             var count = (document.getElementById('work-count') || {}).textContent || '';
@@ -714,6 +712,9 @@ private struct FAWebView: UIViewRepresentable {
         body.dark input,body.dark select,body.dark textarea{background:#202421 !important;color:#e8e8df !important}
         .fic-wallpaper,.fic-wallpaper-layer,.fic-wallpaper-fill{display:none !important}
         body[data-a69-bg-system]::before{background-image:none !important}
+        /* FA 自带开屏壳（书本图标+标语+进度条）：初始化期间盖在壁纸上面会闪一下，
+           直接隐藏，初始化期间透我们垫的原生壁纸；shell 显隐仍交给 FA 的 loaded()。 */
+        #fic-startup{display:none !important}
         """
         let startCSS = baseCSS + (initialSkinCSS ?? "")
         let startJS = """
@@ -940,7 +941,8 @@ private struct FAWebView: UIViewRepresentable {
                 'body.dark input,body.dark select,body.dark textarea{background:#202421 !important;color:#e8e8df !important}' +
                 // WebKit 内 fixed 壁纸会跟随内容滚动，整体隐藏，改由 WebView 后方原生固定层铺壁纸。
                 '.fic-wallpaper,.fic-wallpaper-layer,.fic-wallpaper-fill{display:none !important}' +
-                'body[data-a69-bg-system]::before{background-image:none !important}';
+                'body[data-a69-bg-system]::before{background-image:none !important}' +
+                '#fic-startup{display:none !important}';
               document.head.appendChild(style);
 
               // 把当前壁纸 data URL 提给 Swift，铺到 WebView 后方的原生固定层（只发一次）。

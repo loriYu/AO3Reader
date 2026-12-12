@@ -433,24 +433,90 @@ struct FicArchiveScreen: View {
         return String(format: "#%02X%02X%02X", Int(r * 255), Int(g * 255), Int(b * 255))
     }
 
-    /// 导航栏诊断：区分系统模式、FA 实际深浅、原生顶栏底色/图标色/标题色，以及 Web 侧 body 配色。
+    /// 在真机视图层级里找到当前可见的 UINavigationBar，读取它实际生效的颜色。
+    private func liveNavBar() -> UINavigationBar? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        for scene in scenes {
+            for win in scene.windows where win.isKeyWindow || win.isHidden == false {
+                if let bar = Self.findBar(in: win) { return bar }
+            }
+        }
+        return nil
+    }
+
+    private static func findBar(in view: UIView) -> UINavigationBar? {
+        if let bar = view as? UINavigationBar { return bar }
+        for sub in view.subviews {
+            if let bar = findBar(in: sub) { return bar }
+        }
+        return nil
+    }
+
+    private func hexOrNil(_ c: UIColor?) -> String {
+        guard let c = c else { return "nil" }
+        return hex(c)
+    }
+
+    /// 导航栏诊断：同时上报「本页预期值」「全局外观代理值」「真机 live 导航栏实际值」，定位颜色到底被谁取走。
     private func diagnoseNavBar() {
         let proxy = UINavigationBar.appearance()
         let appear = proxy.standardAppearance
-        let bg = appear.backgroundColor ?? .clear
-        let tint = proxy.tintColor ?? .clear
-        let titleFg = (appear.titleTextAttributes[.foregroundColor] as? UIColor) ?? .clear
-        webView?.evaluateJavaScript("(function(){return JSON.stringify({dark: document.body.classList.contains('dark'), bodyClass: document.body.className, ink: getComputedStyle(document.body).color, bg: getComputedStyle(document.body).backgroundColor})})()") { val, _ in
+        let proxyBg = appear.backgroundColor ?? .clear
+        let proxyTint = proxy.tintColor ?? .clear
+        let proxyTitle = (appear.titleTextAttributes[.foregroundColor] as? UIColor) ?? .clear
+
+        let bar = liveNavBar()
+        let traitStyle: String
+        if let bar = bar {
+            traitStyle = bar.traitCollection.userInterfaceStyle == .dark ? "深色" : (bar.traitCollection.userInterfaceStyle == .light ? "浅色" : "未确定")
+        } else {
+            traitStyle = "未取到栏"
+        }
+
+        let webPart = webView != nil ? "已加载" : "未加载"
+        webView?.evaluateJavaScript("(function(){return JSON.stringify({dark: document.body.classList.contains('dark'), bodyClass: document.body.className})})()") { val, _ in
             let web = val as? String ?? "无返回"
             self.message = """
-            系统模式: \(self.colorScheme == .dark ? "深色" : "浅色")
-            顶栏跟随: 系统昼夜
-            顶栏底色: \(self.hex(bg))
-            按钮/图标色: \(self.hex(tint))
-            标题色: \(self.hex(titleFg))
-            Web: \(web)
+            【本页预期】
+            系统 colorScheme: \(self.colorScheme == .dark ? "深色" : "浅色")
+            预期深色: \(self.isDark ? "是" : "否")
+            预期底色: \(self.hex(UIColor(self.navBarBg)))
+            预期文字/图标: \(self.hex(self.navBarFg))
+
+            【全局外观代理】
+            代理底色: \(self.hex(proxyBg))
+            代理图标色: \(self.hex(proxyTint))
+            代理标题色: \(self.hex(proxyTitle))
+
+            【真机 live 导航栏】
+            界面样式: \(traitStyle)
+            栏 tintColor: \(self.hexOrNil(bar?.tintColor))
+            栏 barTintColor: \(self.hexOrNil(bar?.barTintColor))
+            栏 backgroundColor: \(self.hexOrNil(bar?.backgroundColor))
+            半透明: \(bar?.isTranslucent == true ? "是" : "否")
+            栏标题属性: \(self.hexOrNil((bar?.standardAppearance.titleTextAttributes[.foregroundColor] as? UIColor)))
+
+            【Web】\(webPart) \(web)
             """
             self.showAlert = true
+        }
+        if webView == nil {
+            message = """
+            【本页预期】
+            系统 colorScheme: \(colorScheme == .dark ? "深色" : "浅色")
+            预期深色: \(isDark ? "是" : "否")
+
+            【全局外观代理】
+            代理底色: \(hex(proxyBg))
+            代理图标色: \(hex(proxyTint))
+            代理标题色: \(hex(proxyTitle))
+
+            【真机 live 导航栏】
+            栏 tintColor: \(hexOrNil(bar?.tintColor))
+            栏 barTintColor: \(hexOrNil(bar?.barTintColor))
+            栏 backgroundColor: \(hexOrNil(bar?.backgroundColor))
+            """
+            showAlert = true
         }
     }
 

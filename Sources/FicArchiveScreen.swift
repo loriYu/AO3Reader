@@ -169,6 +169,7 @@ struct FicArchiveScreen: View {
         FAWebView(webView: $webView,
                   store: downloadStore,
                   bgImage: bgImage,
+                  initialSkinCSS: initialSkinCSS,
                   onOpen: { work in readerWork = work },
                   onDelete: { work in deleteWork = work },
                   onBulkDelete: { files in bulkDeleteFiles = files },
@@ -184,7 +185,7 @@ struct FicArchiveScreen: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                 self.readStatus()
                 self.pushProgress()
-                self.applySkin()
+                // 皮肤已在文档起始注入，这里不再重复换肤，避免二次 restyle。
                 self.syncFaTheme()
             }
         }
@@ -338,6 +339,18 @@ struct FicArchiveScreen: View {
               let globalUi = extras["globalUi"] as? [String: Any],
               let css = globalUi["source"] as? String else { return nil }
         return css
+    }
+
+    /// 首帧就要带上的皮肤 CSS（文档起始注入，避免先出默认皮肤再换磨砂导致的闪烁）。
+    private var initialSkinCSS: String? {
+        let css: String?
+        switch skinKey {
+        case "frosted": css = loadSkinCSS("FicArchive-Frosted-Glass")
+        case "receipt": css = loadSkinCSS("FicArchive-Receipt-Universal")
+        default: css = nil
+        }
+        guard let css = css else { return nil }
+        return css.replacingOccurrences(of: ".fa-card", with: ".a68-skin-target")
     }
 
     /// 把选定皮肤的 CSS 注入页面（FA 的 `.fa-card` 别名映射到真实卡片节点）。
@@ -651,6 +664,7 @@ private struct FAWebView: UIViewRepresentable {
     @Binding var webView: WKWebView?
     let store: DownloadStore
     var bgImage: UIImage?
+    var initialSkinCSS: String?
     var onOpen: ((DownloadedWork) -> Void)?
     var onDelete: ((DownloadedWork) -> Void)?
     var onBulkDelete: (([String]) -> Void)?
@@ -666,6 +680,39 @@ private struct FAWebView: UIViewRepresentable {
         // 默认持久存储，用于验证 IndexedDB 跨重启是否保留。
         cfg.websiteDataStore = .default()
         cfg.userContentController.add(context.coordinator, name: "faBridge")
+
+        // 文档起始注入基础样式 + 当前皮肤：首帧就是目标外观，避免先出 FA 默认主题、
+        // 再在 didFinish/延迟回调里一层层改透明底和磨砂皮肤造成的连闪。
+        let baseCSS = """
+        .fa-progress{margin:8px 0 2px}
+        .fa-progress-row{font-size:12px;color:var(--muted,#77776f);margin-bottom:3px}
+        .fa-progress-track{height:5px;border-radius:3px;background:var(--line,#e9e4da);overflow:hidden}
+        .fa-progress-fill{height:5px;border-radius:3px;background:var(--accent,#657b70)}
+        .fa-meta{font-size:12px;color:var(--muted,#77776f);margin:2px 0 4px}
+        .fa-del{color:#b3403a;border:0;background:none;font-size:13px;padding:4px 8px;cursor:pointer}
+        .fa-deliver{color:#3f6f5f;border:0;background:none;font-size:13px;padding:4px 8px;cursor:pointer}
+        body{background:transparent !important}
+        .shell,main,#view{background:transparent !important}
+        body.dark{background:#202421 !important;color:#e8e8df !important}
+        body.dark .shell,body.dark main,body.dark #view{background:#202421 !important}
+        body.dark .side,body.dark header.top{background:#292e2a !important}
+        body.dark .work{background:#292e2a !important}
+        body.dark input,body.dark select,body.dark textarea{background:#202421 !important;color:#e8e8df !important}
+        .fic-wallpaper,.fic-wallpaper-layer,.fic-wallpaper-fill{display:none !important}
+        body[data-a69-bg-system]::before{background-image:none !important}
+        """
+        let startCSS = baseCSS + (initialSkinCSS ?? "")
+        let startJS = """
+        (function(){
+          var st = document.createElement('style');
+          st.id = 'fa-native-css';
+          st.textContent = \(Self.jsString(startCSS));
+          (document.head || document.documentElement).appendChild(st);
+        })();
+        """
+        cfg.userContentController.addUserScript(
+            WKUserScript(source: startJS, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        )
 
         let container = UIView()
         // 首帧垫一层与主题一致的底色，HTML 解析期间不透出白色，避免进书库白闪。
@@ -722,6 +769,14 @@ private struct FAWebView: UIViewRepresentable {
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
+
+    private static func jsString(_ s: String) -> String {
+        let esc = s.replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "\n", with: "\\n")
+            .replacingOccurrences(of: "\r", with: "\\r")
+        return "\"\(esc)\""
+    }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         var store: DownloadStore?

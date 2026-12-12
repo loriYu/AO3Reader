@@ -264,7 +264,14 @@ struct RecycleBinSheet: View {
             }
             .navigationTitle("回收站")
             .toolbar {
-                Button("完成") { dismiss() }
+                if !store.trashedWorks.isEmpty {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("恢复全部") { store.restoreAll() }
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                }
             }
             .alert("彻底删除？", isPresented: Binding(get: { purgeTarget != nil }, set: { if !$0 { purgeTarget = nil } })) {
                 Button("彻底删除", role: .destructive) {

@@ -241,6 +241,14 @@ final class DownloadStore: ObservableObject {
     func restore(_ work: DownloadedWork) {
         guard let i = works.firstIndex(where: { $0.id == work.id }) else { return }
         works[i].trashedAt = nil
+        works = works
+        save()
+    }
+
+    /// 一键恢复回收站全部作品。
+    func restoreAll() {
+        for i in works.indices { works[i].trashedAt = nil }
+        works = works
         save()
     }
 

@@ -17,12 +17,16 @@ struct FicArchiveScreen: View {
     @State private var showTrash = false
     @State private var webReady = false
     @State private var bgImage: UIImage?
+    /// FA 页面自身的深浅模式（读 body.dark）；原生顶栏跟随它，而不是跟随系统。
+    @State private var faDark: Bool = false
     /// 本次会话已送入 FA 的文件名（FA 侧按哈希去重，重启后以我方书架为准重建）。
     @State private var injectedFiles: Set<String> = []
     /// 预置皮肤：default / frosted / receipt。
     @AppStorage("fa.skin.v1") private var skinKey: String = "default"
-    private var navBarScheme: ColorScheme { colorScheme == .dark ? .dark : .light }
-    private var navBarBg: Color { colorScheme == .dark ? Color(red: 30/255, green: 32/255, blue: 31/255) : Color(red: 246/255, green: 243/255, blue: 237/255) }
+    private var navBarScheme: ColorScheme { faDark ? .dark : .light }
+    private var navBarBg: Color { faDark ? Color(red: 32/255, green: 36/255, blue: 33/255) : Color(red: 1, green: 1, blue: 1) }
+    private var navBarFg: UIColor { faDark ? UIColor(red: 232/255, green: 232/255, blue: 223/255, alpha: 1)
+                                    : UIColor(red: 48/255, green: 46/255, blue: 42/255, alpha: 1) }
 
     /// 用 UIKit 外观直接给导航栏刷不透明底色（SwiftUI 的 toolbarBackground 在
     /// 内嵌 WebView 的滚动容器里常被透明 scrollEdgeAppearance 盖掉，不生效）。
@@ -30,13 +34,24 @@ struct FicArchiveScreen: View {
         let appear = UINavigationBarAppearance()
         appear.configureWithOpaqueBackground()
         appear.backgroundColor = UIColor(navBarBg)
-        let fg: UIColor = navBarScheme == .dark ? .white : UIColor(red: 28/255, green: 28/255, blue: 28/255, alpha: 1)
+        let fg = navBarFg
         appear.titleTextAttributes = [.foregroundColor: fg]
+        appear.buttonTintColor = fg
         appear.shadowColor = .clear
         let proxy = UINavigationBar.appearance()
         proxy.standardAppearance = appear
         proxy.scrollEdgeAppearance = appear
         proxy.compactAppearance = appear
+        proxy.tintColor = fg
+    }
+
+    /// 从 WebView 读取 FA 当前是否深色（body.dark），回填原生顶栏配色。
+    private func syncFaTheme() {
+        webView?.evaluateJavaScript("document.body && document.body.classList.contains('dark')") { val, _ in
+            let dark = (val as? Bool) ?? false
+            faDark = dark
+            styleNavBar()
+        }
     }
 
     /// 把本地 HTML 转成 TXT，经系统分享面板投递到外部阅读器（Reeden 等）。
@@ -95,7 +110,8 @@ struct FicArchiveScreen: View {
                   onError: { text in message = text },
                   onDiag: { text in message = text; showAlert = true },
                   onBgImage: { img in bgImage = img },
-                  onDeliver: { work in deliverToReeden(work) }) { wv in
+                  onDeliver: { work in deliverToReeden(work) },
+                  onThemeDark: { dark in faDark = dark; styleNavBar() }) { wv in
             self.webView = wv
             self.webReady = true
             // 首启：现有作品视为已在书库（FA 按哈希去重），只补进度与精简导航。
@@ -104,6 +120,7 @@ struct FicArchiveScreen: View {
                 self.readStatus()
                 self.pushProgress()
                 self.applySkin()
+                self.syncFaTheme()
             }
         }
         .background(Color(red: 246/255, green: 243/255, blue: 237/255))
@@ -141,6 +158,7 @@ struct FicArchiveScreen: View {
                 Menu {
                     Button("全部作品") { showLibrary() }
                     Button("诊断状态") { readStatus(); showAlert = true }
+                    Button("导航栏诊断") { diagnoseNavBar() }
                     Button("壁纸诊断") { diagnoseBg() }
                     Button("注入全部下载") { injectAll() }
                 } label: {
@@ -324,6 +342,7 @@ struct FicArchiveScreen: View {
             injectAll()
             pushProgress()
             applySkin()
+            syncFaTheme()
         }
     }
 
@@ -401,6 +420,33 @@ struct FicArchiveScreen: View {
         webView?.evaluateJavaScript("window.__faReportBg && window.__faReportBg()")
     }
 
+    private func hex(_ c: UIColor) -> String {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        c.getRed(&r, green: &g, blue: &b, alpha: &a)
+        return String(format: "#%02X%02X%02X", Int(r * 255), Int(g * 255), Int(b * 255))
+    }
+
+    /// 导航栏诊断：区分系统模式、FA 实际深浅、原生顶栏底色/图标色/标题色，以及 Web 侧 body 配色。
+    private func diagnoseNavBar() {
+        let proxy = UINavigationBar.appearance()
+        let appear = proxy.standardAppearance
+        let bg = appear.backgroundColor ?? .clear
+        let tint = proxy.tintColor ?? .clear
+        let titleFg = (appear.titleTextAttributes[.foregroundColor] as? UIColor) ?? .clear
+        webView?.evaluateJavaScript("(function(){return JSON.stringify({dark: document.body.classList.contains('dark'), bodyClass: document.body.className, ink: getComputedStyle(document.body).color, bg: getComputedStyle(document.body).backgroundColor})})()") { val, _ in
+            let web = val as? String ?? "无返回"
+            self.message = """
+            系统模式: \(self.colorScheme == .dark ? "深色" : "浅色")
+            FA深色(原生跟随): \(self.faDark ? "是" : "否")
+            顶栏底色: \(self.hex(bg))
+            按钮/图标色: \(self.hex(tint))
+            标题色: \(self.hex(titleFg))
+            Web: \(web)
+            """
+            self.showAlert = true
+        }
+    }
+
     /// 切回「全部作品」视图，卡片只在该视图渲染。
     private func showLibrary() {
         let js = """
@@ -472,6 +518,7 @@ private struct FAWebView: UIViewRepresentable {
     var onDiag: ((String) -> Void)?
     var onBgImage: ((UIImage?) -> Void)?
     var onDeliver: ((DownloadedWork) -> Void)?
+    var onThemeDark: ((Bool) -> Void)?
     var onReady: ((WKWebView) -> Void)?
 
     func makeUIView(context: Context) -> UIView {
@@ -514,6 +561,7 @@ private struct FAWebView: UIViewRepresentable {
         context.coordinator.onDiag = onDiag
         context.coordinator.onBgImage = onBgImage
         context.coordinator.onDeliver = onDeliver
+        context.coordinator.onThemeDark = onThemeDark
 
         let url = Bundle.main.url(forResource: "fa", withExtension: "html")
             ?? Bundle.main.url(forResource: "fa", withExtension: "html", subdirectory: "FicArchive")
@@ -542,6 +590,7 @@ private struct FAWebView: UIViewRepresentable {
         var onDiag: ((String) -> Void)?
         var onBgImage: ((UIImage?) -> Void)?
         var onDeliver: ((DownloadedWork) -> Void)?
+        var onThemeDark: ((Bool) -> Void)?
         weak var bgImageView: UIImageView?
         weak var webViewRef: WKWebView?
 
@@ -599,6 +648,11 @@ private struct FAWebView: UIViewRepresentable {
                     return
                 }
                 DispatchQueue.main.async { self.onDeliver?(work) }
+                return
+            }
+            if action == "theme" {
+                let dark = body["dark"] as? Bool ?? false
+                DispatchQueue.main.async { self.onThemeDark?(dark) }
                 return
             }
             guard action == "open" || action == "delete" else { return }
@@ -739,6 +793,16 @@ private struct FAWebView: UIViewRepresentable {
                   action: 'diag', message: out.slice(0, 18).join(' || ') || '未找到背景图'
                 });
               };
+
+                // 监听 body.dark 切换，通知原生顶栏跟随 FA 的深浅模式。
+                var __faLastDark = document.body.classList.contains('dark');
+                new MutationObserver(function(){
+                  var d = document.body.classList.contains('dark');
+                  if (d !== __faLastDark) {
+                    __faLastDark = d;
+                    window.webkit.messageHandlers.faBridge.postMessage({ action: 'theme', dark: d });
+                  }
+                }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 
               // 精简卡片：去掉用不到的原作/语言/章节/译本库存信息，长度条只留字数。
               var invLabels = { '待核对':1, '尚无中文译本':1, '仅有中文版':1, '已翻译':1, '中文原作':1, '未翻译':1 };

@@ -182,6 +182,10 @@ struct FicArchiveScreen: View {
 
     // MARK: - 备份导出
 
+    /// 等待 FA 快照回传期间暂存已打包的目录条目。
+    @State private var pendingBackupWorks: [BackupWork] = []
+    @State private var pendingBackupSkipped = 0
+
     /// 打包在库作品：目录元数据 + FA 索引快照 + 正文转出的 TXT，合成单个备份文件。
     /// 回收站作品不进入备份；投递状态不记录。FA 快照取不到时不阻断目录与 TXT 导出。
     private func exportBackup() {
@@ -207,18 +211,28 @@ struct FicArchiveScreen: View {
             showAlert = true
             return
         }
+        pendingBackupWorks = entries
+        pendingBackupSkipped = skipped
+        // makeFullBackup 是异步 Promise；evaluateJavaScript 不保证等待 Promise 落定，
+        // 故经 faBridge 回调把快照字符串回传，避免直接拿到空值。
         let js = """
         (function(){
+          function done(text, err){
+            try { window.webkit.messageHandlers.faBridge.postMessage({action:"faBackup", text:text||null, error:err||null}); } catch(e){}
+          }
           try {
-            if (typeof makeFullBackup === 'function') { return makeFullBackup(); }
-            return Promise.resolve(null);
-          } catch (e) { return Promise.resolve(null); }
+            if (typeof makeFullBackup !== 'function') { done(null, 'no-fn'); return; }
+            makeFullBackup().then(function(t){ done(t); })
+              .catch(function(e){ done(null, String(e && e.message || e)); });
+          } catch(e){ done(null, String(e && e.message || e)); }
         })();
         """
-        webView?.evaluateJavaScript(js) { result, _ in
-            let fa = result as? String
-            self.writeBackup(works: entries, faBackup: fa, skipped: skipped)
-        }
+        webView?.evaluateJavaScript(js)
+    }
+
+    /// FA 快照经桥接回传后，与已打包条目合成备份文件。
+    private func handleFaBackup(_ fa: String?) {
+        writeBackup(works: pendingBackupWorks, faBackup: fa, skipped: pendingBackupSkipped)
     }
 
     private func writeBackup(works: [BackupWork], faBackup: String?, skipped: Int) {
@@ -253,7 +267,8 @@ struct FicArchiveScreen: View {
                   onDiag: { text in message = text; showAlert = true },
                   onBgImage: { img in bgImage = img },
                   onDeliver: { work in deliverToReeden(work) },
-                  onThemeDark: { _ in }) { wv in
+                  onThemeDark: { _ in },
+                  onFaBackup: { fa in handleFaBackup(fa) }) { wv in
             self.webView = wv
             self.webReady = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
@@ -785,6 +800,7 @@ private struct FAWebView: UIViewRepresentable {
     var onBgImage: ((UIImage?) -> Void)?
     var onDeliver: ((DownloadedWork) -> Void)?
     var onThemeDark: ((Bool) -> Void)?
+    var onFaBackup: ((String?) -> Void)?
     var onReady: ((WKWebView) -> Void)?
 
     func makeUIView(context: Context) -> UIView {
@@ -914,6 +930,7 @@ private struct FAWebView: UIViewRepresentable {
         context.coordinator.onBgImage = onBgImage
         context.coordinator.onDeliver = onDeliver
         context.coordinator.onThemeDark = onThemeDark
+        context.coordinator.onFaBackup = onFaBackup
 
         let url = Bundle.main.url(forResource: "fa", withExtension: "html")
             ?? Bundle.main.url(forResource: "fa", withExtension: "html", subdirectory: "FicArchive")
@@ -958,6 +975,7 @@ private struct FAWebView: UIViewRepresentable {
         var onBgImage: ((UIImage?) -> Void)?
         var onDeliver: ((DownloadedWork) -> Void)?
         var onThemeDark: ((Bool) -> Void)?
+        var onFaBackup: ((String?) -> Void)?
         weak var bgImageView: UIImageView?
         weak var webViewRef: WKWebView?
 
@@ -1021,6 +1039,11 @@ private struct FAWebView: UIViewRepresentable {
             if action == "theme" {
                 let dark = body["dark"] as? Bool ?? false
                 DispatchQueue.main.async { self.onThemeDark?(dark) }
+                return
+            }
+            if action == "faBackup" {
+                let text = body["text"] as? String
+                DispatchQueue.main.async { self.onFaBackup?(text) }
                 return
             }
             guard action == "open" || action == "delete" else { return }

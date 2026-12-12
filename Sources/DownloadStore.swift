@@ -111,8 +111,10 @@ final class DownloadStore: ObservableObject {
         var changed = false
         for i in works.indices {
             let w = works[i]
-            // 已有任一新增元数据字段就视为回填过，跳过。
-            guard w.fandomsSafe.isEmpty && w.relationshipsSafe.isEmpty && w.summarySafe.isEmpty else {
+            // 任一标签类字段缺失即补一轮；附加标签单独为空时也重新解析。
+            let needBackfill = w.fandomsSafe.isEmpty || w.relationshipsSafe.isEmpty ||
+                w.summarySafe.isEmpty || w.generalTagsSafe.isEmpty
+            guard needBackfill else {
                 continue
             }
             let url = dirURL.appendingPathComponent(w.fileName)
@@ -123,7 +125,7 @@ final class DownloadStore: ObservableObject {
             works[i].fandoms = meta.fandoms
             works[i].relationships = meta.relationships
             works[i].characters = meta.characters
-            works[i].generalTags = meta.generalTags
+            if works[i].generalTagsSafe.isEmpty { works[i].generalTags = meta.generalTags }
             works[i].rating = meta.rating
             works[i].warnings = meta.warnings
             works[i].category = meta.category
@@ -333,7 +335,7 @@ final class DownloadStore: ObservableObject {
                     relationships = items
                 case "characters", "character":
                     characters = items
-                case "tags":
+                case "tags", "additional tags", "freeform tags", "freeforms":
                     generalTags = items
                 case "language":
                     language = stripTags(dd)
@@ -421,11 +423,30 @@ final class DownloadStore: ObservableObject {
     }
 
     private static func stripTags(_ s: String) -> String {
-        s.replacingOccurrences(of: #"<[^>]*>"#, with: "", options: .regularExpression)
-            .replacingOccurrences(of: "&amp;", with: "&")
-            .replacingOccurrences(of: "&lt;", with: "<")
-            .replacingOccurrences(of: "&gt;", with: ">")
-            .replacingOccurrences(of: "&nbsp;", with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        var out = s.replacingOccurrences(of: #"<[^>]*>"#, with: "", options: .regularExpression)
+        let map: [String: String] = [
+            "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": "\"",
+            "&#39;": "'", "&nbsp;": " ", "&mdash;": "—", "&ndash;": "–"
+        ]
+        for (k, v) in map { out = out.replacingOccurrences(of: k, with: v) }
+        // 数字实体 &#NNN; / &#xNNN;
+        if let regex = try? NSRegularExpression(pattern: "&#(x?)([0-9a-fA-F]+);") {
+            var last = out.startIndex
+            var pieces: [String] = []
+            regex.enumerateMatches(in: out, range: NSRange(out.startIndex..., in: out)) { match, _, _ in
+                guard let match,
+                      let hx = Range(match.range(at: 1), in: out),
+                      let numR = Range(match.range(at: 2), in: out) else { return }
+                let isHex = out[hx] == "x"
+                let n = isHex ? Int(out[numR], radix: 16) : Int(out[numR])
+                guard let n else { return }
+                pieces.append(String(out[last..<numR.lowerBound]))
+                pieces.append(String(UnicodeScalar(n) ?? "?"))
+                last = numR.upperBound
+            }
+            pieces.append(String(out[last...]))
+            out = pieces.joined()
+        }
+        return out.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

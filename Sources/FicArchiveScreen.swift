@@ -345,10 +345,13 @@ struct FicArchiveScreen: View {
     }
 
     /// 侧边/品牌栏还原成与卡片一致的毛玻璃半透：FA 运行时生成的底色规则可能把
-    /// .side 盖成实心 paper，这里用 !important 压回半透。
+    /// .side 盖成实心 paper，这里用 !important 压回半透。只在 .side 铺一层，
+    /// .brandbar 是它的子节点，保持透明，避免两层半透叠出重影。
     private let sideGlassCSS = """
-    .side,.brandbar{background-color:rgba(255,255,255,0.5) !important;-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);border:0 !important;box-shadow:none !important}
-    body.dark .side,body.dark .brandbar{background-color:rgba(32,32,32,0.65) !important}
+    .side{background-color:rgba(255,255,255,0.5) !important;-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);border:0 !important;box-shadow:none !important}
+    .brandbar{background:transparent !important}
+    body.dark .side{background-color:rgba(32,32,32,0.65) !important}
+    body.dark .brandbar{background:transparent !important}
     """
 
     /// 首帧就要带上的皮肤 CSS（文档起始注入，避免先出默认皮肤再换磨砂导致的闪烁）。
@@ -796,7 +799,12 @@ private struct FAWebView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: UIView, context: Context) {
-        context.coordinator.bgImageView?.image = bgImage
+        // 有新壁纸就换；没有就保留 makeUIView 里垫上的会话缓存，不要把它覆盖成空。
+        if let bgImage {
+            context.coordinator.bgImageView?.image = bgImage
+        } else if context.coordinator.bgImageView?.image == nil {
+            context.coordinator.bgImageView?.image = Coordinator.cachedWallpaper
+        }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }

@@ -65,7 +65,7 @@ final class BackupSyncStore: ObservableObject {
         try await client.put(relPath: rel, data: data, contentType: "application/zip; charset=utf-8")
 
         // 只留最新：列出目录内备份包，保留时间戳最大的一个，其余删除。
-        let names = try await client.list(backupDir)
+        let names = try await client.list(relPath: backupDir)
             .filter { $0.hasPrefix(namePrefix) }
         let old = names.sorted().dropLast()
         for name in old {
@@ -78,7 +78,7 @@ final class BackupSyncStore: ObservableObject {
     func latestBackupData() async throws -> Data? {
         guard config.isValid else { throw SyncError.message("请先填写有效的服务器地址、用户名和密码") }
         let client = WebDAVClient(config: config)
-        let names = try await client.list(backupDir)
+        let names = try await client.list(relPath: backupDir)
             .filter { $0.hasPrefix(namePrefix) }
         guard let latest = names.sorted().last else { return nil }
         return try await client.get(relPath: "\(backupDir)/\(latest)")

@@ -335,7 +335,7 @@ struct FicArchiveScreen: View {
             return
         }
         let faNote = faBackup == nil ? "（未含 FA 索引快照）" : ""
-        let summary = "已备份 \(works.count) 部作品\(faNote)" + (skipped > 0 ? "，跳过 \(skipped) 部读取失败" : "")
+        let skipNote = skipped > 0 ? "，跳过 \(skipped) 部读取失败" : ""
 
         // WebDAV 整包上传：传新删旧，不走系统分享面板。
         if backupToWebDav {
@@ -343,7 +343,7 @@ struct FicArchiveScreen: View {
             Task {
                 do {
                     try await backupStore.uploadBackup(data: data)
-                    message = "已上传到 WebDAV（03 目录）：\(count) 部作品\(faNote)"
+                    message = "已上传到 WebDAV（03 目录）：\(count) 部作品\(faNote)\(skipNote)"
                 } catch {
                     message = "WebDAV 备份失败：\(error.localizedDescription)"
                 }
@@ -356,7 +356,7 @@ struct FicArchiveScreen: View {
         let tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(name)
         do {
             try data.write(to: tmp, options: .atomic)
-            message = "已导出 \(works.count) 部作品\(faNote)" + (skipped > 0 ? "，跳过 \(skipped) 部读取失败" : "")
+            message = "已导出 \(works.count) 部作品\(faNote)\(skipNote)"
             presentShare(fileURL: tmp)
         } catch {
             message = "备份写入失败：\(error.localizedDescription)"

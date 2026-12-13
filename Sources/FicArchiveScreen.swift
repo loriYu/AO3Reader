@@ -397,12 +397,19 @@ struct FicArchiveScreen: View {
                 try { window.webkit.messageHandlers.faBridge.postMessage({action:"faRestore", ok:!!ok, error:err||null}); } catch(e){}
               }
               function doRestore(){
+                // 恢复期间直接放行 FA 内部的 confirm，不依赖原生确认弹窗时序；结束后还原。
+                var oldConfirm = window.confirm;
+                window.confirm = function(){ return true; };
+                function finish(ok, err){
+                  try { window.confirm = oldConfirm; } catch(_){}
+                  postRestore(ok, err);
+                }
                 try {
-                  if (typeof restoreSnapshot !== 'function') { postRestore(false, 'no-fn'); return; }
+                  if (typeof restoreSnapshot !== 'function') { finish(false, 'no-fn'); return; }
                   restoreSnapshot(\(JSString(fa)))
-                    .then(function(ok){ postRestore(ok, ok ? '' : 'restore-false'); })
-                    .catch(function(e){ postRestore(false, String(e && e.message || e)); });
-                } catch(e){ postRestore(false, String(e && e.message || e)); }
+                    .then(function(ok){ finish(ok, ok ? '' : 'restore-false'); })
+                    .catch(function(e){ finish(false, String(e && e.message || e)); });
+                } catch(e){ finish(false, String(e && e.message || e)); }
               }
               // FA 正在扫描/待处理导入时，assertEditAvailable 会拒绝写入；等空闲后再恢复，避免被拦。
               var idleTimer = setInterval(function(){

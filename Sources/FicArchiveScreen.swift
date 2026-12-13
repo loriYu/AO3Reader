@@ -1149,6 +1149,31 @@ private struct FAWebView: UIViewRepresentable {
           var m = document.querySelector('meta[name="viewport"]');
           if (!m) { m = document.createElement('meta'); m.name = 'viewport'; head.appendChild(m); }
           m.setAttribute('content', 'width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover');
+
+          // 在 FA 脚本执行前挂错误与未捕获拒绝监听，早期报错也能回传原生侧。
+          if (!window.__faErrHooked) {
+            window.__faErrHooked = true;
+            function __faPostErr(d) {
+              try { window.webkit.messageHandlers.faBridge.postMessage({ action: 'error', message: d.message, detail: d }); } catch (_) {}
+            }
+            function __faReason(r) {
+              var o = { message: '', name: '', stack: '' };
+              if (r == null) return o;
+              if (r instanceof Error) { o.message = String(r.message || ''); o.name = String(r.name || ''); o.stack = String(r.stack || ''); }
+              else if (typeof r === 'string') { o.message = r; }
+              else { try { o.message = JSON.stringify(r); } catch (_) { o.message = String(r); } }
+              return o;
+            }
+            window.addEventListener('error', function(ev){
+              var e = ev.error || {};
+              var t = ev.target && ev.target.tagName ? String(ev.target.tagName) : '';
+              __faPostErr({ source: 'error', message: String(ev.message || e.message || 'error'), name: String(e.name || ''), target: t, filename: String(ev.filename || ''), line: ev.lineno || 0, col: ev.colno || 0, stack: String(e.stack || '') });
+            });
+            window.addEventListener('unhandledrejection', function(ev){
+              var i = __faReason(ev.reason);
+              __faPostErr({ source: 'rejection', message: i.message || '未捕获的 Promise 拒绝', name: i.name, target: '', filename: '', line: 0, col: 0, stack: i.stack });
+            });
+          }
         })();
         """
         cfg.userContentController.addUserScript(
@@ -1322,7 +1347,9 @@ private struct FAWebView: UIViewRepresentable {
                 let text = body["message"] as? String ?? "未知错误"
                 var detail = ""
                 if let d = body["detail"] as? [String: Any] {
+                    let source = d["source"] as? String ?? ""
                     let name = d["name"] as? String ?? ""
+                    let target = d["target"] as? String ?? ""
                     let file = d["filename"] as? String ?? ""
                     let line = d["line"] as? Int ?? 0
                     let col = d["col"] as? Int ?? 0
@@ -1330,7 +1357,9 @@ private struct FAWebView: UIViewRepresentable {
                     var loc = ""
                     if !file.isEmpty { loc = "\(file):\(line):\(col)" }
                     var parts = [text]
+                    if !source.isEmpty { parts.append(source == "rejection" ? "Promise 未捕获拒绝" : "脚本错误") }
                     if !name.isEmpty { parts.append(name) }
+                    if !target.isEmpty { parts.append("target:\(target)") }
                     if !loc.isEmpty { parts.append(loc) }
                     if !stack.isEmpty { parts.append(stack) }
                     detail = parts.joined(separator: "\n")
@@ -1418,23 +1447,6 @@ private struct FAWebView: UIViewRepresentable {
             (function(){
               if (window.__faNativeInjected) return;
               window.__faNativeInjected = true;
-
-              window.addEventListener('error', function(ev){
-                var err = ev.error || {};
-                var detail = {
-                  message: String(ev.message || err.message || 'error'),
-                  name: String(err.name || ''),
-                  filename: String(ev.filename || ''),
-                  line: ev.lineno || 0,
-                  col: ev.colno || 0,
-                  stack: String(err.stack || '')
-                };
-                try {
-                  window.webkit.messageHandlers.faBridge.postMessage({
-                    action: 'error', message: detail.message, detail: detail
-                  });
-                } catch (_) {}
-              });
 
               var style = document.createElement('style');
               style.textContent =

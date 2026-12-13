@@ -1316,8 +1316,25 @@ private struct FAWebView: UIViewRepresentable {
                   let action = body["action"] as? String else { return }
             if action == "error" {
                 let text = body["message"] as? String ?? "未知错误"
+                var detail = ""
+                if let d = body["detail"] as? [String: Any] {
+                    let name = d["name"] as? String ?? ""
+                    let file = d["filename"] as? String ?? ""
+                    let line = d["line"] as? Int ?? 0
+                    let col = d["col"] as? Int ?? 0
+                    let stack = d["stack"] as? String ?? ""
+                    var loc = ""
+                    if !file.isEmpty { loc = "\(file):\(line):\(col)" }
+                    var parts = [text]
+                    if !name.isEmpty { parts.append(name) }
+                    if !loc.isEmpty { parts.append(loc) }
+                    if !stack.isEmpty { parts.append(stack) }
+                    detail = parts.joined(separator: "\n")
+                } else {
+                    detail = text
+                }
                 DispatchQueue.main.async {
-                    self.onError?("JS 错误：\(text)")
+                    self.onError?("JS 错误：\(detail)")
                 }
                 return
             }
@@ -1399,9 +1416,18 @@ private struct FAWebView: UIViewRepresentable {
               window.__faNativeInjected = true;
 
               window.addEventListener('error', function(ev){
+                var err = ev.error || {};
+                var detail = {
+                  message: String(ev.message || err.message || 'error'),
+                  name: String(err.name || ''),
+                  filename: String(ev.filename || ''),
+                  line: ev.lineno || 0,
+                  col: ev.colno || 0,
+                  stack: String(err.stack || '')
+                };
                 try {
                   window.webkit.messageHandlers.faBridge.postMessage({
-                    action: 'error', message: String(ev.message || ev.error || 'error')
+                    action: 'error', message: detail.message, detail: detail
                   });
                 } catch (_) {}
               });

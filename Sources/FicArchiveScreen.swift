@@ -157,6 +157,7 @@ struct FicArchiveScreen: View {
         do {
             try text.write(to: tmp, atomically: true, encoding: .utf8)
             downloadStore.markDelivered(work)
+            lastDeliveredWorkId = work.id
             presentShare(fileURL: tmp)
         } catch {
             message = "投递失败：\(error.localizedDescription)"
@@ -189,12 +190,25 @@ struct FicArchiveScreen: View {
         UIApplication.shared.open(url)
     }
 
-    /// 回前台时检查剪贴板：若抽到 Reeden 书号、且有已投递待绑定的书，弹窗引导回填。
+    /// 回前台时检查剪贴板：抽到 Reeden 书号后，优先对应到最近投递的书直接询问绑定；
+    /// 对应不上再引导进绑定页手动选书。
     private func checkPastedReedenId() {
         guard let raw = UIPasteboard.general.string else { return }
         guard let id = DownloadStore.normalizeReedenId(raw) else { return }
         if id == lastDetectedId { return }
         if downloadStore.works.contains(where: { $0.reedenIdSafe == id }) { return }
+
+        // 最近投递的那本书，且仍未绑定 → 直接弹绑定确认。
+        if let wid = lastDeliveredWorkId,
+           let work = downloadStore.works.first(where: { $0.id == wid }),
+           !work.hasReedenId {
+            lastDetectedId = id
+            detectedReedenId = id
+            pendingBindWork = work
+            return
+        }
+
+        // 没有可对应的记录：有待绑定的书才引导进绑定页。
         guard downloadStore.works.contains(where: { $0.isDelivered && !$0.hasReedenId }) else { return }
         lastDetectedId = id
         detectedReedenId = id
@@ -208,6 +222,10 @@ struct FicArchiveScreen: View {
     @State private var showImportPicker = false
     @State private var showSync = false
     @State private var showReedenBind = false
+    /// 最近一次经分享面板投递出去的书，用于回前台时把剪贴板书号直接对应到它。
+    @State private var lastDeliveredWorkId: String?
+    /// 待直接绑定的书（已能和剪贴板书号对应上）。
+    @State private var pendingBindWork: DownloadedWork?
     /// 回前台时从剪贴板抽到的 Reeden 书号，待用户选择回填到哪本书。
     @State private var detectedReedenId: String?
     /// 本次会话已提示过的书号，避免反复弹窗。
@@ -530,7 +548,24 @@ struct FicArchiveScreen: View {
         } message: {
             Text(message)
         }
-        .alert("检测到 Reeden 书号", isPresented: Binding(get: { detectedReedenId != nil }, set: { if !$0 { detectedReedenId = nil } })) {
+        .alert("绑定 Reeden 书号", isPresented: Binding(get: { pendingBindWork != nil }, set: { if !$0 { pendingBindWork = nil } })) {
+            Button("绑定") {
+                if let w = pendingBindWork {
+                    downloadStore.setReedenId(detectedReedenId, for: w.id)
+                }
+                lastDeliveredWorkId = nil
+                pendingBindWork = nil
+                detectedReedenId = nil
+            }
+            Button("取消", role: .cancel) {
+                lastDeliveredWorkId = nil
+                pendingBindWork = nil
+                detectedReedenId = nil
+            }
+        } message: {
+            Text("是否把书号 \(detectedReedenId ?? "") 绑定到《\(pendingBindWork?.title ?? "")》？")
+        }
+        .alert("检测到 Reeden 书号", isPresented: Binding(get: { detectedReedenId != nil && pendingBindWork == nil }, set: { if !$0 { detectedReedenId = nil } })) {
             Button("去绑定") {
                 detectedReedenId = nil
                 showReedenBind = true

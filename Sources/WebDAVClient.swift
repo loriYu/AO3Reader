@@ -61,58 +61,6 @@ final class WebDAVClient {
         try Self.checkSuccess(response: response, path: relPath)
     }
 
-    /// 下载一个文件，返回原始数据。
-    func get(relPath: String) async throws -> Data {
-        let request = try makeRequest(relPath: relPath, method: "GET")
-        let (data, response) = try await session.data(for: request)
-        try Self.checkSuccess(response: response, path: relPath)
-        return data
-    }
-
-    /// 删除一个文件。404 视为已不存在，按成功处理。
-    func delete(relPath: String) async throws {
-        let request = try makeRequest(relPath: relPath, method: "DELETE")
-        let (_, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw SyncError.message("「\(relPath)」返回无效响应")
-        }
-        if http.statusCode == 404 { return }
-        guard [200, 204].contains(http.statusCode) else {
-            throw SyncError.message("删除失败：HTTP \(http.statusCode) · \(relPath)")
-        }
-    }
-
-    /// PROPFIND 列出目录下的文件名（不含子目录路径）。depth=1。
-    func list(relPath: String) async throws -> [String] {
-        var request = try makeRequest(relPath: relPath, method: "PROPFIND")
-        request.setValue("1", forHTTPHeaderField: "Depth")
-        request.setValue("application/xml", forHTTPHeaderField: "Accept")
-        let (data, response) = try await session.data(for: request)
-        try Self.checkSuccess(response: response, path: relPath)
-        guard !data.isEmpty else { return [] }
-        return Self.parseHrefs(data: data)
-            .map { $0.removingPercentEncoding ?? $0 }
-            .map { $0.hasSuffix("/") ? String($0.dropLast()) : $0 }
-            .compactMap { $0.components(separatedBy: "/").last }
-            .filter { !$0.isEmpty }
-    }
-
-    /// 解析 PROPFIND 响应里的 href 路径（兼容带/不带命名空间前缀）。
-    private static func parseHrefs(data: Data) -> [String] {
-        let parser = XMLParser(data: data)
-        var hrefs: [String] = []
-        let delegate = HrefDelegate { hrefs.append($0) }
-        parser.delegate = delegate
-        parser.parse()
-        return hrefs
-    }
-
-    /// 确保整包备份目录 `AO3Mirror` 存在。
-    func ensureBackupDirectory() async throws {
-        try await mkcol("AO3Mirror")
-    }
-
-
     // MARK: - 私有
 
     private func mkcol(_ rel: String) async throws {
@@ -154,32 +102,5 @@ final class WebDAVClient {
         default:
             throw SyncError.message("上传失败：HTTP \(http.statusCode) · \(path)")
         }
-    }
-}
-
-/// PROPFIND 响应解析：抽取任意命名空间下 `href` 元素的文本。
-private final class HrefDelegate: NSObject, XMLParserDelegate {
-    private let onHref: (String) -> Void
-    private var current = ""
-    private var inHref = false
-
-    init(onHref: @escaping (String) -> Void) { self.onHref = onHref }
-
-    func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?, attributes: [String: String] = [:]) {
-        let local = elementName.components(separatedBy: ":").last ?? elementName
-        inHref = local.caseInsensitiveCompare("href") == .orderedSame
-        current = ""
-    }
-
-    func parser(_ parser: XMLParser, foundCharacters string: String) {
-        if inHref { current += string }
-    }
-
-    func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
-        let local = elementName.components(separatedBy: ":").last ?? elementName
-        guard local.caseInsensitiveCompare("href") == .orderedSame else { return }
-        let trimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty { onHref(trimmed) }
-        inHref = false
     }
 }

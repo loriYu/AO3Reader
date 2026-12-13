@@ -1,14 +1,9 @@
 import SwiftUI
 
-/// WebDAV 同步设置与上传进度页。两条线：逐本 TXT 正文 + 元数据 JSON（设备共享目录）；
-/// 整包备份到根目录 `AO3Mirror`（HTML 正文，传新删旧）。
+/// WebDAV 同步设置与上传进度页。只做上传：TXT 正文 + 元数据 JSON 推到约定目录。
 struct WebDAVSyncScreen: View {
     @ObservedObject var syncStore: SyncStore
-    @ObservedObject var backupStore: BackupSyncStore
     let works: [DownloadedWork]
-    /// 整包备份到 WebDAV / 从 WebDAV 恢复（组包依赖书库 WebView，由上层提供）。
-    let onBackupWebDav: () -> Void
-    let onRestoreWebDav: () -> Void
 
     @State private var draftURL = ""
     @State private var draftUser = ""
@@ -90,29 +85,6 @@ struct WebDAVSyncScreen: View {
                     .disabled(syncStore.isRunning || recordsEmpty)
                 }
 
-                Section("整包备份（AO3Mirror 目录）") {
-                    Toggle("回前台自动备份", isOn: $backupStore.automatic)
-                    if let last = backupStore.lastBackupAt {
-                        HStack {
-                            Text("上次备份")
-                            Spacer()
-                            Text(Self.timeString(last)).font(.caption)
-                        }
-                    }
-                    Text("整包含原始 HTML 正文与 FA 索引快照；每次只保留最新一份，旧包自动删除。与逐本 TXT 同步互不影响。")
-                        .font(.caption).foregroundColor(.secondary)
-                    Button {
-                        onBackupWebDav()
-                    } label: {
-                        HStack { Spacer(); Text("立即备份到 WebDAV"); Spacer() }
-                    }
-                    Button {
-                        onRestoreWebDav()
-                    } label: {
-                        HStack { Spacer(); Text("从 WebDAV 恢复最新备份"); Spacer() }
-                    }
-                }
-
                 Section("上传记录") {
                     if works.isEmpty {
                         Text("书架暂无在架作品").foregroundColor(.secondary)
@@ -176,12 +148,5 @@ struct WebDAVSyncScreen: View {
         case "failed": return .red
         default: return .secondary
         }
-    }
-
-    private static func timeString(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "yyyy-MM-dd HH:mm"
-        return f.string(from: date)
     }
 }

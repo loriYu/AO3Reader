@@ -24,6 +24,7 @@ struct FicArchiveScreen: View {
     }
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
     @State private var webView: WKWebView?
     @State private var message: String = "尚未加载"
     @State private var showAlert = false
@@ -188,6 +189,17 @@ struct FicArchiveScreen: View {
         UIApplication.shared.open(url)
     }
 
+    /// 回前台时检查剪贴板：若抽到 Reeden 书号、且有已投递待绑定的书，弹窗引导回填。
+    private func checkPastedReedenId() {
+        guard let raw = UIPasteboard.general.string else { return }
+        guard let id = DownloadStore.normalizeReedenId(raw) else { return }
+        if id == lastDetectedId { return }
+        if downloadStore.works.contains(where: { $0.reedenIdSafe == id }) { return }
+        guard downloadStore.works.contains(where: { $0.isDelivered && !$0.hasReedenId }) else { return }
+        lastDetectedId = id
+        detectedReedenId = id
+    }
+
     // MARK: - 备份导出
 
     /// 等待 FA 快照回传期间暂存已打包的目录条目。
@@ -196,6 +208,10 @@ struct FicArchiveScreen: View {
     @State private var showImportPicker = false
     @State private var showSync = false
     @State private var showReedenBind = false
+    /// 回前台时从剪贴板抽到的 Reeden 书号，待用户选择回填到哪本书。
+    @State private var detectedReedenId: String?
+    /// 本次会话已提示过的书号，避免反复弹窗。
+    @State private var lastDetectedId: String?
     @StateObject private var syncStore = SyncStore()
     @State private var pendingImportCount = 0
     @State private var pendingImportFailed = 0
@@ -494,6 +510,9 @@ struct FicArchiveScreen: View {
         .onReceive(NotificationCenter.default.publisher(for: .pendingBackupImport)) { _ in
             consumePendingImport()
         }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { checkPastedReedenId() }
+        }
         .onDisappear { resetNavBar() }
         .onChange(of: colorScheme) { _ in styleNavBar() }
         .fullScreenCover(item: $readerWork) { work in
@@ -510,6 +529,15 @@ struct FicArchiveScreen: View {
             Button("好", role: .cancel) {}
         } message: {
             Text(message)
+        }
+        .alert("检测到 Reeden 书号", isPresented: Binding(get: { detectedReedenId != nil }, set: { if !$0 { detectedReedenId = nil } })) {
+            Button("去绑定") {
+                detectedReedenId = nil
+                showReedenBind = true
+            }
+            Button("取消", role: .cancel) { detectedReedenId = nil }
+        } message: {
+            Text("剪贴板里有书号 \(detectedReedenId ?? "")，打开绑定页选对应那本书回填。")
         }
         .alert("删除这本书？", isPresented: Binding(get: { deleteWork != nil }, set: { if !$0 { deleteWork = nil } })) {
             Button("删除", role: .destructive) {

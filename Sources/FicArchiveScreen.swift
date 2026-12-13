@@ -219,6 +219,8 @@ struct FicArchiveScreen: View {
     /// 等待 FA 快照回传期间暂存已打包的目录条目。
     @State private var pendingBackupWorks: [BackupWork] = []
     @State private var pendingBackupSkipped = 0
+    /// 本次备份是否走 WebDAV 整包上传（而非系统分享面板）。
+    @State private var backupToWebDav = false
     @State private var showImportPicker = false
     @State private var showSync = false
     @State private var showReedenBind = false
@@ -231,6 +233,7 @@ struct FicArchiveScreen: View {
     /// 本次会话已提示过的书号，避免反复弹窗。
     @State private var lastDetectedId: String?
     @StateObject private var syncStore = SyncStore()
+    @StateObject private var backupStore = BackupSyncStore()
     @State private var pendingImportCount = 0
     @State private var pendingImportFailed = 0
     @State private var pendingImportFailedEmpty = 0
@@ -256,7 +259,13 @@ struct FicArchiveScreen: View {
 
     /// 打包在库作品：目录元数据 + FA 索引快照 + 原始 HTML 正文，合成单个备份文件。
     /// 回收站作品不进入备份；投递状态不记录。FA 快照取不到时不阻断目录与 TXT 导出。
-    private func exportBackup() {
+    private func exportBackup() { startBackup(toWebDav: false) }
+
+    /// 整包备份到 WebDAV `03` 目录（传新删旧）。
+    private func exportBackupToWebDav() { startBackup(toWebDav: true) }
+
+    private func startBackup(toWebDav: Bool) {
+        backupToWebDav = toWebDav
         guard !downloadStore.activeWorks.isEmpty else {
             message = "书架为空，无可备份作品"
             showAlert = true
@@ -325,16 +334,52 @@ struct FicArchiveScreen: View {
             showAlert = true
             return
         }
+        let faNote = faBackup == nil ? "（未含 FA 索引快照）" : ""
+        let summary = "已备份 \(works.count) 部作品\(faNote)" + (skipped > 0 ? "，跳过 \(skipped) 部读取失败" : "")
+
+        // WebDAV 整包上传：传新删旧，不走系统分享面板。
+        if backupToWebDav {
+            let count = works.count
+            Task {
+                do {
+                    try await backupStore.uploadBackup(data: data)
+                    message = "已上传到 WebDAV（03 目录）：\(count) 部作品\(faNote)"
+                } catch {
+                    message = "WebDAV 备份失败：\(error.localizedDescription)"
+                }
+                showAlert = true
+            }
+            return
+        }
+
         let name = "AO3备份-\(BackupBuilder.fileStamp()).zip"
         let tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(name)
         do {
             try data.write(to: tmp, options: .atomic)
-            let faNote = faBackup == nil ? "（未含 FA 索引快照）" : ""
             message = "已导出 \(works.count) 部作品\(faNote)" + (skipped > 0 ? "，跳过 \(skipped) 部读取失败" : "")
             presentShare(fileURL: tmp)
         } catch {
             message = "备份写入失败：\(error.localizedDescription)"
             showAlert = true
+        }
+    }
+
+    /// 从 WebDAV `03` 目录拉最新一份备份包，交现有导入流程恢复。
+    private func restoreFromWebDav() {
+        Task {
+            do {
+                guard let data = try await backupStore.latestBackupData() else {
+                    message = "WebDAV（03 目录）里没有可恢复的备份包"
+                    showAlert = true
+                    return
+                }
+                let tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("aomirror-restore.zip")
+                try data.write(to: tmp, options: .atomic)
+                handleImport(url: tmp)
+            } catch {
+                message = "从 WebDAV 恢复失败：\(error.localizedDescription)"
+                showAlert = true
+            }
         }
     }
 
@@ -510,6 +555,8 @@ struct FicArchiveScreen: View {
                 Menu {
                     Button("全部作品") { showLibrary() }
                     Button("导出备份") { exportBackup() }
+                    Button("备份到 WebDAV") { exportBackupToWebDav() }
+                    Button("从 WebDAV 恢复") { restoreFromWebDav() }
                     Button("导入备份") { showImportPicker = true }
                     Button("WebDAV 同步") { pullFaMetaToStore(); showSync = true }
                     Button("绑定 Reeden 书号") { showReedenBind = true }
@@ -529,7 +576,12 @@ struct FicArchiveScreen: View {
             consumePendingImport()
         }
         .onChange(of: scenePhase) { phase in
-            if phase == .active { checkPastedReedenId() }
+            if phase == .active {
+                checkPastedReedenId()
+                if backupStore.shouldAutoBackup(), webReady {
+                    exportBackupToWebDav()
+                }
+            }
         }
         .onDisappear { resetNavBar() }
         .onChange(of: colorScheme) { _ in styleNavBar() }
@@ -592,7 +644,13 @@ struct FicArchiveScreen: View {
             }
         }
         .sheet(isPresented: $showSync) {
-            WebDAVSyncScreen(syncStore: syncStore, works: downloadStore.activeWorks)
+            WebDAVSyncScreen(
+                syncStore: syncStore,
+                backupStore: backupStore,
+                works: downloadStore.activeWorks,
+                onBackupWebDav: { exportBackupToWebDav() },
+                onRestoreWebDav: { restoreFromWebDav() }
+            )
         }
         .sheet(isPresented: $showReedenBind) {
             ReedenBindSheet(store: downloadStore)

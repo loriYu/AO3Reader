@@ -139,9 +139,9 @@ struct FicArchiveScreen: View {
     /// 把本地 HTML 转成 TXT，经系统分享面板投递到外部阅读器（Reeden 等）。
     /// 沙盒隔离下无法静默写入外部 App 容器，必须由系统面板选择目标 App。
     private func deliverToReeden(_ work: DownloadedWork) {
-        // 已投递过：直接拉起 Reeden（暂到书架；按书直达的深链参数待外部 App 探明）。
+        // 已投递过：有回填书号则直达该书，否则拉起 Reeden 书架。
         if work.isDelivered {
-            openReeden()
+            openReeden(work)
             return
         }
         let file = downloadStore.fileURL(for: work)
@@ -174,10 +174,17 @@ struct FicArchiveScreen: View {
         top.present(vc, animated: true)
     }
 
-    /// 拉起 Reeden（scheme: reeden://）。已投递过的书点投递按钮走这里。
+    /// 拉起 Reeden：已回填书号走 `open_book?id=` 直达，否则回落书架。
     /// 注：未列入 LSApplicationQueriesSchemes 时 canOpenURL 恒为 false，故直接 open，失败由系统兜底。
-    private func openReeden() {
-        guard let url = URL(string: "reeden://") else { return }
+    private func openReeden(_ work: DownloadedWork) {
+        let urlString: String
+        if let id = DownloadStore.normalizeReedenId(work.reedenIdSafe) {
+            let encoded = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? id
+            urlString = "reeden://open_book?id=\(encoded)"
+        } else {
+            urlString = "reeden://"
+        }
+        guard let url = URL(string: urlString) else { return }
         UIApplication.shared.open(url)
     }
 
@@ -188,9 +195,11 @@ struct FicArchiveScreen: View {
     @State private var pendingBackupSkipped = 0
     @State private var showImportPicker = false
     @State private var showSync = false
+    @State private var showReedenBind = false
     @StateObject private var syncStore = SyncStore()
     @State private var pendingImportCount = 0
     @State private var pendingImportFailed = 0
+    @State private var pendingImportFailedEmpty = 0
 
     /// 生成读取 FA 生效元数据（含人工覆盖）的 JS，返回 JSON 字符串。
     private func faMetaListJS() -> String {
@@ -319,9 +328,16 @@ struct FicArchiveScreen: View {
         }
         var restored: [DownloadedWork] = []
         var failed = 0
+        var failedEmpty = 0
+        downloadStore.ensureDirectory()
         for b in envelope.works {
             let work = BackupBuilder.toWork(b)
             let file = downloadStore.fileURL(for: work)
+            guard !b.html.isEmpty else {
+                failed += 1
+                failedEmpty += 1
+                continue
+            }
             do {
                 try b.html.write(to: file, atomically: true, encoding: .utf8)
                 restored.append(work)
@@ -332,6 +348,7 @@ struct FicArchiveScreen: View {
         downloadStore.restoreWorks(restored)
         pendingImportCount = restored.count
         pendingImportFailed = failed
+        pendingImportFailedEmpty = failedEmpty
         SessionImport.shared.files.removeAll()
 
         if let fa = envelope.faBackup, !fa.isEmpty {
@@ -381,7 +398,8 @@ struct FicArchiveScreen: View {
         else if let faError = faError, !faError.isEmpty { faNote = "（FA 快照未恢复：\(faError)）" }
         else { faNote = "（备份未含 FA 快照）" }
         message = "已恢复 \(pendingImportCount) 部作品\(faNote)"
-            + (pendingImportFailed > 0 ? "，\(pendingImportFailed) 部正文写入失败" : "")
+            + (pendingImportFailed > 0 ? "，\(pendingImportFailed) 部正文未落地" : "")
+            + (pendingImportFailedEmpty > 0 ? "（其中 \(pendingImportFailedEmpty) 部备份正文为空）" : "")
         showAlert = true
     }
 
@@ -395,7 +413,7 @@ struct FicArchiveScreen: View {
                   onOpen: { work in readerWork = work },
                   onDelete: { work in deleteWork = work },
                   onBulkDelete: { files in bulkDeleteFiles = files },
-                  onError: { text in message = text },
+                  onError: { text in message = text; showAlert = true },
                   onDiag: { text in message = text; showAlert = true },
                   onBgImage: { img in bgImage = img },
                   onDeliver: { work in deliverToReeden(work) },
@@ -460,6 +478,7 @@ struct FicArchiveScreen: View {
                     Button("导出备份") { exportBackup() }
                     Button("导入备份") { showImportPicker = true }
                     Button("WebDAV 同步") { pullFaMetaToStore(); showSync = true }
+                    Button("绑定 Reeden 书号") { showReedenBind = true }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
@@ -511,6 +530,9 @@ struct FicArchiveScreen: View {
         }
         .sheet(isPresented: $showSync) {
             WebDAVSyncScreen(syncStore: syncStore, works: downloadStore.activeWorks)
+        }
+        .sheet(isPresented: $showReedenBind) {
+            ReedenBindSheet(store: downloadStore)
         }
         .alert("批量移入回收站？", isPresented: Binding(get: { !bulkDeleteFiles.isEmpty }, set: { if !$0 { bulkDeleteFiles = [] } })) {
             Button("删除", role: .destructive) {
@@ -1701,5 +1723,88 @@ struct BackupPicker: UIViewControllerRepresentable {
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
             if let url = urls.first { onPick(url) }
         }
+    }
+}
+
+/// 回填 Reeden 内部书号的列表页：首次投递进 Reeden 后，把该书号（或整段链接）粘贴到对应条目。
+struct ReedenBindSheet: View {
+    @ObservedObject var store: DownloadStore
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text("首次投递进 Reeden 后，把该书在 Reeden 内的书号（或整段链接）粘到对应条目回填；之后点投递按钮直达该书，未回填则打开 Reeden 书架。")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                if store.activeWorks.isEmpty {
+                    Text("书架为空").foregroundColor(.secondary)
+                } else {
+                    ForEach(store.activeWorks) { work in
+                        ReedenBindRow(store: store, work: work)
+                    }
+                }
+            }
+            .navigationTitle("绑定 Reeden 书号")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+private struct ReedenBindRow: View {
+    @ObservedObject var store: DownloadStore
+    let work: DownloadedWork
+    @State private var text: String
+
+    init(store: DownloadStore, work: DownloadedWork) {
+        self.store = store
+        self.work = work
+        _text = State(initialValue: work.reedenIdSafe)
+    }
+
+    private var live: DownloadedWork? { store.works.first(where: { $0.id == work.id }) }
+    private var bound: Bool { live?.hasReedenId ?? false }
+    private var delivered: Bool { live?.isDelivered ?? work.isDelivered }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(work.title).fontWeight(.semibold).lineLimit(2)
+            Text(work.author).font(.caption).foregroundColor(.secondary)
+            HStack(spacing: 8) {
+                TextField("Reeden 书号 / 链接", text: $text)
+                    .font(.caption)
+                    .disableAutocorrection(true)
+                    .textInputAutocapitalization(.characters)
+                Button("粘贴") {
+                    if let s = UIPasteboard.general.string { text = s }
+                }
+                .font(.caption)
+            }
+            HStack(spacing: 12) {
+                Button("保存") {
+                    store.setReedenId(text, for: work.id)
+                }
+                .font(.caption)
+                if bound {
+                    Button("清除", role: .destructive) {
+                        text = ""
+                        store.setReedenId(nil, for: work.id)
+                    }
+                    .font(.caption)
+                }
+                Spacer()
+                Text(bound ? "直达" : (delivered ? "回落书架" : "未投递"))
+                    .font(.caption2)
+                    .foregroundColor(bound ? .green : .secondary)
+            }
+        }
+        .padding(.vertical, 2)
     }
 }

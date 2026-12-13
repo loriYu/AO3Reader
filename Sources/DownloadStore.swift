@@ -36,6 +36,9 @@ struct DownloadedWork: Identifiable, Codable, Equatable {
     var trashedAt: Date?
     /// 已投递到外部阅读器（Reeden 等）的时间；仅记录我方是否投递过，深链直达取决于外部 App。
     var deliveredAt: Date?
+    /// Reeden 侧导入后自分配的内部书号（32 位大写十六进制）。我方无法反推，
+    /// 首次投递后由用户回填；回填后直达 `reeden://open_book?id=<id>`，未回填则回落书架。
+    var reedenId: String?
 
     // MARK: 便捷取值
     var fandomsSafe: [String] { fandoms ?? [] }
@@ -53,6 +56,8 @@ struct DownloadedWork: Identifiable, Codable, Equatable {
     var progressRatioSafe: Double { progressRatio ?? 0 }
     var isTrashed: Bool { trashedAt != nil }
     var isDelivered: Bool { deliveredAt != nil }
+    var reedenIdSafe: String { reedenId ?? "" }
+    var hasReedenId: Bool { !reedenIdSafe.isEmpty }
 
     /// 展示用阅读状态：有进度但状态仍记未读时，按进度推导为在读/已读。
     var effectiveStatus: String {
@@ -103,9 +108,16 @@ final class DownloadStore: ObservableObject {
     private let dirName = "Downloads"
 
     init() {
+        ensureDirectory()
         load()
         reconcileLegacyTxt()
         backfillMissingMeta()
+    }
+
+    /// 确保正文目录存在。`write(to:)` 不会自动创建父目录，全新设备恢复备份前必须先建目录，
+    /// 否则正文写入会整批失败、目录记录也落不下来。
+    func ensureDirectory() {
+        try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
     }
 
     /// 旧版入库的作品只存了标题/作者/字数；启动时扫本地 HTML 重新解析，
@@ -304,6 +316,24 @@ final class DownloadStore: ObservableObject {
         save()
     }
 
+    /// 回填 / 清除 Reeden 内部书号。空串视为清除；自动从粘贴的完整链接里抽取 32 位十六进制。
+    func setReedenId(_ raw: String?, for workId: String) {
+        guard let i = works.firstIndex(where: { $0.id == workId }) else { return }
+        works[i].reedenId = DownloadStore.normalizeReedenId(raw)
+        save()
+    }
+
+    /// 归一化 Reeden 书号：优先匹配 32 位十六进制（兼容整段 `reeden://open_book?id=...` 链接），
+    /// 找不到则原样去空白并大写；空串返回 nil。
+    static func normalizeReedenId(_ raw: String?) -> String? {
+        let trimmed = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let range = trimmed.range(of: #"[0-9A-Fa-f]{32}"#, options: .regularExpression) {
+            return String(trimmed[range]).uppercased()
+        }
+        return trimmed.uppercased()
+    }
+
     /// 从回收站恢复到书架。
     func restore(_ work: DownloadedWork) {
         guard let i = works.firstIndex(where: { $0.id == work.id }) else { return }
@@ -332,6 +362,7 @@ final class DownloadStore: ObservableObject {
 
     /// 备份恢复：按 id  upsert 在库作品；不恢复回收站与投递状态。
     func restoreWorks(_ works: [DownloadedWork]) {
+        ensureDirectory()
         for w in works {
             if let i = self.works.firstIndex(where: { $0.id == w.id }) {
                 self.works[i] = w

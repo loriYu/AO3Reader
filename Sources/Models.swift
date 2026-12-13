@@ -81,6 +81,12 @@ final class MirrorStore: ObservableObject {
         save()
     }
 
+    /// 备份恢复：整体覆盖镜像站点列表。
+    func replace(_ list: [Mirror]) {
+        mirrors = list
+        save()
+    }
+
     func toggle(_ mirror: Mirror) {
         var m = mirror
         m.enabled.toggle()

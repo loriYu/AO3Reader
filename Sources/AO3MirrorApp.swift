@@ -38,6 +38,7 @@ struct AO3MirrorApp: App {
             }
             .background(Color(red: 246/255, green: 243/255, blue: 237/255))
             .environmentObject(downloadStore)
+            .environmentObject(mirrorStore)
             .onOpenURL { url in
                 if url.isFileURL {
                     PendingImport.shared.url = url

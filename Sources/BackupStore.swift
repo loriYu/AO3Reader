@@ -41,7 +41,7 @@ struct BackupWork: Codable {
     let html: String
 }
 
-/// 备份包外层信封：目录清单 + FA 索引快照 + 原始 HTML 正文，单文件 JSON（v1 未打 ZIP）。
+/// 备份包外层信封：目录清单 + FA 索引快照 + 原始 HTML 正文 + 镜像站点列表，单文件 JSON（v1 未打 ZIP）。
 struct BackupEnvelope: Codable {
     let format: String
     let version: Int
@@ -49,6 +49,8 @@ struct BackupEnvelope: Codable {
     let count: Int
     /// FA（FicArchive）完整本地备份字符串；取不到时为 nil，恢复时只还原我方目录与正文。
     let faBackup: String?
+    /// 镜像站点列表；旧包没有该字段时为 nil，恢复时保留本机现有列表。
+    let mirrors: [Mirror]?
     let works: [BackupWork]
 }
 
@@ -84,7 +86,7 @@ enum BackupBuilder {
         )
     }
 
-    static func encode(works: [BackupWork], faBackup: String?) -> Data? {
+    static func encode(works: [BackupWork], faBackup: String?, mirrors: [Mirror]?) -> Data? {
         let formatter = ISO8601DateFormatter()
         let envelope = BackupEnvelope(
             format: format,
@@ -92,6 +94,7 @@ enum BackupBuilder {
             exportedAt: formatter.string(from: Date()),
             count: works.count,
             faBackup: faBackup,
+            mirrors: mirrors,
             works: works
         )
         let encoder = JSONEncoder()

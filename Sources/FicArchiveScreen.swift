@@ -15,6 +15,7 @@ private final class SessionImport {
 /// FA 只存元数据不落正文，正文仍在我方沙盒；新下载自动入库，卡片带阅读进度条。
 struct FicArchiveScreen: View {
     @EnvironmentObject private var downloadStore: DownloadStore
+    @EnvironmentObject private var mirrorStore: MirrorStore
     /// 从镜像网页浮层进入书库时传入：点左上角「完成」关闭书库、回到镜像网页。
     /// 主底栏进入时不传，不显示返回按钮。
     let onDone: (() -> Void)?
@@ -320,7 +321,7 @@ struct FicArchiveScreen: View {
     }
 
     private func writeBackup(works: [BackupWork], faBackup: String?, skipped: Int) {
-        guard let data = BackupBuilder.encode(works: works, faBackup: faBackup) else {
+        guard let data = BackupBuilder.encode(works: works, faBackup: faBackup, mirrors: mirrorStore.mirrors) else {
             message = "备份打包失败"
             showAlert = true
             return
@@ -380,6 +381,9 @@ struct FicArchiveScreen: View {
             }
         }
         downloadStore.restoreWorks(restored)
+        if let ms = envelope.mirrors, !ms.isEmpty {
+            mirrorStore.replace(ms)
+        }
         pendingImportCount = restored.count
         pendingImportFailed = failed
         pendingImportFailedEmpty = failedEmpty

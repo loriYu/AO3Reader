@@ -261,7 +261,7 @@ struct FicArchiveScreen: View {
     /// 回收站作品不进入备份；投递状态不记录。FA 快照取不到时不阻断目录与 TXT 导出。
     private func exportBackup() { startBackup(toWebDav: false) }
 
-    /// 整包备份到 WebDAV `03` 目录（传新删旧）。
+    /// 整包备份到 WebDAV `AO3Mirror` 目录（传新删旧）。
     private func exportBackupToWebDav() { startBackup(toWebDav: true) }
 
     private func startBackup(toWebDav: Bool) {
@@ -343,7 +343,7 @@ struct FicArchiveScreen: View {
             Task {
                 do {
                     try await backupStore.uploadBackup(data: data)
-                    message = "已上传到 WebDAV（03 目录）：\(count) 部作品\(faNote)\(skipNote)"
+                    message = "已上传到 WebDAV（AO3Mirror 目录）：\(count) 部作品\(faNote)\(skipNote)"
                 } catch {
                     message = "WebDAV 备份失败：\(error.localizedDescription)"
                 }
@@ -364,12 +364,12 @@ struct FicArchiveScreen: View {
         }
     }
 
-    /// 从 WebDAV `03` 目录拉最新一份备份包，交现有导入流程恢复。
+    /// 从 WebDAV `AO3Mirror` 目录拉最新一份备份包，交现有导入流程恢复。
     private func restoreFromWebDav() {
         Task {
             do {
                 guard let data = try await backupStore.latestBackupData() else {
-                    message = "WebDAV（03 目录）里没有可恢复的备份包"
+                    message = "WebDAV（AO3Mirror 目录）里没有可恢复的备份包"
                     showAlert = true
                     return
                 }

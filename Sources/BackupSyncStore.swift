@@ -2,12 +2,12 @@ import Foundation
 import SwiftUI
 
 /// 整包备份到 WebDAV（独立于逐本 TXT 同步那条线）。
-/// 备份目录固定为根目录 `03`，包里仍是原始 HTML 正文，与本机「导出备份」文件同格式。
+/// 备份目录固定为根目录 `AO3Mirror`，包里仍是原始 HTML 正文，与本机「导出备份」文件同格式。
 /// 每次上传只保留最新一份：传完后删除目录里其余旧包。
 final class BackupSyncStore: ObservableObject {
     /// 与 SyncStore 共用同一份 WebDAV 连接配置（同一 UserDefaults key），两条线不重复填地址。
     private let configKey = "webdav.config.v1"
-    private let backupDir = "03"
+    private let backupDir = "AO3Mirror"
     private let namePrefix = "AO3备份-"
 
     @Published var config: WebDAVConfig = .empty
@@ -53,7 +53,7 @@ final class BackupSyncStore: ObservableObject {
 
     // MARK: - 上传（传新删旧）
 
-    /// 上传整包备份；成功后删除 `03` 目录里除最新一份外的旧包。
+    /// 上传整包备份；成功后删除 `AO3Mirror` 目录里除最新一份外的旧包。
     func uploadBackup(data: Data) async throws {
         guard config.isValid else { throw SyncError.message("请先填写有效的服务器地址、用户名和密码") }
         let client = WebDAVClient(config: config)
@@ -74,7 +74,7 @@ final class BackupSyncStore: ObservableObject {
         saveLast(Date())
     }
 
-    /// 拉取 `03` 目录里最新一份备份包；目录为空返回 nil。
+    /// 拉取 `AO3Mirror` 目录里最新一份备份包；目录为空返回 nil。
     func latestBackupData() async throws -> Data? {
         guard config.isValid else { throw SyncError.message("请先填写有效的服务器地址、用户名和密码") }
         let client = WebDAVClient(config: config)

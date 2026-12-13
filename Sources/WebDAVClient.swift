@@ -107,9 +107,9 @@ final class WebDAVClient {
         return hrefs
     }
 
-    /// 确保整包备份目录 `03` 存在。
+    /// 确保整包备份目录 `AO3Mirror` 存在。
     func ensureBackupDirectory() async throws {
-        try await mkcol("03")
+        try await mkcol("AO3Mirror")
     }
 
 

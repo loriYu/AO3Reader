@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// WebDAV 同步设置与上传进度页。两条线：逐本 TXT 正文 + 元数据 JSON（设备共享目录）；
-/// 整包备份到根目录 `03`（HTML 正文，传新删旧）。
+/// 整包备份到根目录 `AO3Mirror`（HTML 正文，传新删旧）。
 struct WebDAVSyncScreen: View {
     @ObservedObject var syncStore: SyncStore
     @ObservedObject var backupStore: BackupSyncStore
@@ -90,7 +90,7 @@ struct WebDAVSyncScreen: View {
                     .disabled(syncStore.isRunning || recordsEmpty)
                 }
 
-                Section("整包备份（03 目录）") {
+                Section("整包备份（AO3Mirror 目录）") {
                     Toggle("回前台自动备份", isOn: $backupStore.automatic)
                     if let last = backupStore.lastBackupAt {
                         HStack {

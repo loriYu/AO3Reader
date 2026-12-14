@@ -36,6 +36,8 @@ struct FicArchiveScreen: View {
     @State private var webReady = false
     @State private var bgImage: UIImage?
     @State private var showThermal = false
+    /// v1.56-debug 诊断：前台性能采样工作项，进后台即取消。
+    @State private var perfWork: DispatchWorkItem?
     /// 本次会话已送入 FA 的文件名（FA 侧按哈希去重，重启后以我方书架为准重建）。
     /// 只读访问共享会话集合；增删改走 SessionImport.shared.files。
     private var injectedFiles: Set<String> { SessionImport.shared.files }
@@ -710,12 +712,15 @@ struct FicArchiveScreen: View {
                 ThermalLog.shared.markActive()
                 webView?.evaluateJavaScript("globalThis.__faResume && globalThis.__faResume()")
                 probeFrontendStatus()
+                startPerfProbe()
             case .background:
                 ThermalLog.shared.markBackground()
                 webView?.stopLoading()
                 webView?.evaluateJavaScript("globalThis.__faSuspend && globalThis.__faSuspend()")
+                stopPerfProbe()
             case .inactive:
                 ThermalLog.shared.markInactive()
+                stopPerfProbe()
             default: break
             }
         }
@@ -920,6 +925,38 @@ struct FicArchiveScreen: View {
             let ready = dict["readyState"] as? String ?? ""
             let title = (dict["title"] as? String ?? "").prefix(24)
             ThermalLog.shared.record("probe", "hidden=\(hidden) ready=\(ready) \(title)")
+        }
+    }
+
+    // MARK: - v1.56-debug 诊断：前台性能采样
+
+    /// 启动前台性能采样（每 2.5s 读一次前端计数器），进后台停止。
+    private func startPerfProbe() {
+        stopPerfProbe()
+        let work = DispatchWorkItem {
+            self.samplePerf()
+            self.reschedulePerfProbe()
+        }
+        perfWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0, execute: work)
+    }
+
+    private func reschedulePerfProbe() {
+        guard let work = perfWork else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: work)
+    }
+
+    private func stopPerfProbe() {
+        perfWork?.cancel()
+        perfWork = nil
+    }
+
+    /// 读取前端性能计数器（Observer 回调 / applyDisplay / render / rAF 累计次数与已运行秒数），追加到运行日志。
+    private func samplePerf() {
+        webView?.evaluateJavaScript("(function(){try{var p=globalThis.__faPerf||{};return JSON.stringify({mo:p.mo||0,apply:p.apply||0,render:p.render||0,raf:p.raf||0,up:Math.round((Date.now()-(p.start||Date.now()))/1000)})}catch(e){return '{}'}})()") { result, _ in
+            guard let s = result as? String, let data = s.data(using: .utf8),
+                  let d = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+            ThermalLog.shared.record("perf", "raf=\(d["raf"] ?? 0) mo=\(d["mo"] ?? 0) apply=\(d["apply"] ?? 0) render=\(d["render"] ?? 0) 已运行\(d["up"] ?? 0)s")
         }
     }
 
@@ -1344,6 +1381,14 @@ private struct FAWebView: UIViewRepresentable {
           // 前后台探针：供原生侧读取可见性/就绪态；挂起/恢复钩子（前端无常驻自跑轮询，预留定时器登记位）。
           var __faSuspended = false;
           globalThis.__faIntervals = [];
+          // v1.56-debug 诊断：性能计数器（Observer 回调 / applyDisplay / render / rAF 次数），供原生前台采样区分反复重绘与渲染基线。
+          globalThis.__faPerf = { mo: 0, apply: 0, render: 0, raf: 0, start: Date.now() };
+          (function () {
+            try {
+              var _raf = window.requestAnimationFrame && window.requestAnimationFrame.bind(window);
+              if (_raf) { window.requestAnimationFrame = function (cb) { return _raf(function (t) { try { globalThis.__faPerf.raf++; } catch (_) {} cb(t); }); }; }
+            } catch (_) {}
+          })();
           globalThis.__faStatus = function(){
             return { hidden: document.hidden, readyState: document.readyState, title: document.title || '', suspended: __faSuspended, intervals: globalThis.__faIntervals.length };
           };
@@ -1515,7 +1560,7 @@ private struct FAWebView: UIViewRepresentable {
             wv.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
         } else {
             DispatchQueue.main.async {
-                context.coordinator.onError?("[v1.55] 未找到 fa.html 资源")
+                context.coordinator.onError?("[v1.56-debug] 未找到 fa.html 资源")
             }
         }
         DispatchQueue.main.async {
@@ -1612,12 +1657,12 @@ private struct FAWebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
             let ns = error as NSError
-            DispatchQueue.main.async { self.onError?("[v1.55] 页面加载失败(预备): \(ns.code) \(error.localizedDescription)") }
+            DispatchQueue.main.async { self.onError?("[v1.56-debug] 页面加载失败(预备): \(ns.code) \(error.localizedDescription)") }
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
             let ns = error as NSError
-            DispatchQueue.main.async { self.onError?("[v1.55] 页面加载失败: \(ns.code) \(error.localizedDescription)") }
+            DispatchQueue.main.async { self.onError?("[v1.56-debug] 页面加载失败: \(ns.code) \(error.localizedDescription)") }
         }
 
         func userContentController(_ userContentController: WKUserContentController,
@@ -1649,7 +1694,7 @@ private struct FAWebView: UIViewRepresentable {
                     detail = text
                 }
                 DispatchQueue.main.async {
-                    self.onError?("[v1.55] JS 错误：\(detail)")
+                    self.onError?("[v1.56-debug] JS 错误：\(detail)")
                 }
                 return
             }
@@ -1660,7 +1705,7 @@ private struct FAWebView: UIViewRepresentable {
             }
             if action == "diag" {
                 let text = body["message"] as? String ?? "（无诊断内容）"
-                DispatchQueue.main.async { self.onDiag?("[v1.55] \(text)") }
+                DispatchQueue.main.async { self.onDiag?("[v1.56-debug] \(text)") }
                 return
             }
             if action == "faMeta" {

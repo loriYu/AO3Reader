@@ -580,10 +580,10 @@ final class DownloadStore: ObservableObject {
                 continue
             }
 
-            // 拆出标签与同行值；兼容 `Rating:` 换行取值 与 `Words: 89,180` 同行取值。
+            // 拆出标签与同行值；兼容半角 `:` 与全角 `：`，兼容 `Rating:` 换行取值 与 `Words: 89,180` 同行取值。
             let label: String
             let inlineValue: String
-            if let colon = line.firstIndex(of: ":") {
+            if let colon = line.firstIndex(of: ":") ?? line.firstIndex(of: "：") {
                 label = String(line[..<colon])
                 inlineValue = String(line[line.index(after: colon)...])
                     .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -591,7 +591,36 @@ final class DownloadStore: ObservableObject {
                 label = line
                 inlineValue = ""
             }
-            let labelKey = label.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
+            let labelKey = trimmedLabel.lowercased()
+
+            // 中文整理头（部分 TXT 在 AO3 英文头前另附一段中文书目信息）。
+            switch trimmedLabel {
+            case "书名", "标题", "作品名":
+                title = inlineValue
+                titleCandidate = inlineValue
+                inSummary = false
+                continue
+            case "作者", "作者名":
+                author = inlineValue
+                inSummary = false
+                continue
+            case "简介", "内容简介", "文案":
+                inSummary = true
+                summaryLines.removeAll()
+                if !inlineValue.isEmpty { summaryLines.append(inlineValue) }
+                continue
+            case "预警", "警告", "避雷":
+                if !inlineValue.isEmpty { summaryLines.append("\(trimmedLabel)：\(inlineValue)") }
+                continue
+            default:
+                break
+            }
+            if line == "【简介】" || line == "[简介]" {
+                inSummary = true
+                summaryLines.removeAll()
+                continue
+            }
 
             // 命中标签行：同行冒号后有值用同行，否则取紧随其后的非空行（摘要例外，按多行收集）。
             if let key = txtLabelKey(labelKey) {
@@ -652,6 +681,19 @@ final class DownloadStore: ObservableObject {
 
         summary = summaryLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         if title.isEmpty { title = titleCandidate }
+
+        // 兜底：Stats 合并行（`Published: ... Words: 10,928 Chapters: 1/1`）标签不是 Words/Chapters，
+        // 循环内未命中时，对整段文本再正则提取一次字数与章节。
+        if wordCount == nil,
+           let w = firstMatch(pattern: #"Words:\s*([\d,]+)"#, in: txt) {
+            wordCount = Int(w.replacingOccurrences(of: ",", with: ""))
+        }
+        if chapterCount == nil,
+           let c = firstMatch(pattern: #"Chapters:\s*(\d+)\s*/\s*(\d+|\?)"#, in: txt) {
+            let nums = splitChapters(c)
+            chapterCount = nums.0
+            chapterTotal = nums.1
+        }
 
         var status = "连载"
         if let total = chapterTotal, let cur = chapterCount, cur >= total {
@@ -745,20 +787,55 @@ final class DownloadStore: ObservableObject {
         return false
     }
 
-    /// 纯文本转成简易 HTML 正文（转义后按行成段）；落盘走现有 HTML 阅读/备份链路。
-    static func txtToHtml(_ txt: String) -> String {
-        let esc = txt
-            .replacingOccurrences(of: "&", with: "&amp;")
+    /// HTML 文本转义。
+    private static func esc(_ s: String) -> String {
+        s.replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")
-        let paras = esc.components(separatedBy: .newlines)
+    }
+
+    /// 用解析出的元数据拼一段 AO3 风格 `#preface` 头（标题/作者/标签/简介/字数章节），
+    /// 让 FA 阅读器按网页下载同一套选择器解析出卡片，而不是回退到文件名。
+    private static func prefaceHtml(_ m: WorkMeta) -> String {
+        var dt: [String] = []
+        func add(_ k: String, _ v: String) {
+            let vv = v.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !vv.isEmpty { dt.append("<dt>\(esc(k)):</dt><dd>\(esc(vv))</dd>") }
+        }
+        add("Rating", m.rating)
+        add("Archive Warning", m.warnings.joined(separator: ", "))
+        add("Category", m.category.joined(separator: ", "))
+        add("Fandom", m.fandoms.joined(separator: ", "))
+        add("Relationship", m.relationships.joined(separator: ", "))
+        add("Characters", m.characters.joined(separator: ", "))
+        add("Additional Tags", m.generalTags.joined(separator: ", "))
+        add("Language", m.language)
+        var stats = ""
+        if let w = m.wordCount { stats += "Words: \(w)" }
+        if let c = m.chapterCount {
+            stats += (stats.isEmpty ? "" : " ") + "Chapters: \(c)"
+        }
+        if !stats.isEmpty { add("Stats", stats) }
+
+        let tags = dt.isEmpty ? "" : "<dl class=\"tags\">\(dt.joined(separator: ""))</dl>"
+        let byline = (m.author.isEmpty || m.author == "未知作者")
+            ? "" : "<p class=\"byline\">by \(esc(m.author))</p>"
+        let summary = m.summary.isEmpty ? "" : "<div class=\"summary\"><p>\(esc(m.summary))</p></div>"
+        let title = m.title.isEmpty ? "未命名作品" : m.title
+        return "<div id=\"preface\"><h1 class=\"title\">\(esc(title))</h1>\(byline)\(tags)\(summary)</div>"
+    }
+
+    /// 纯文本转成带 AO3 头结构的 HTML：preface 元数据 + chapters 正文段落。
+    static func txtToHtml(meta: WorkMeta, txt: String) -> String {
+        let paras = txt.components(separatedBy: .newlines)
             .map { line -> String in
                 let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
-                return t.isEmpty ? "" : "<p>\(t)</p>"
+                return t.isEmpty ? "" : "<p>\(esc(t))</p>"
             }
             .filter { !$0.isEmpty }
-        return "<!doctype html><html><head><meta charset=\"utf-8\"></head>"
-            + "<body><div class=\"userstuff\">\(paras.joined(separator: "\n"))</div></body></html>"
+        let body = "<div id=\"chapters\"><div class=\"chapter\"><div class=\"userstuff\">\(paras.joined(separator: "\n"))</div></div></div>"
+        return "<!doctype html><html><head><meta charset=\"utf-8\"></head><body>"
+            + prefaceHtml(meta) + body + "</body></html>"
     }
 
     /// 单本 TXT 入库：解析纯文本头得到元数据，正文包成 HTML 落盘并进入目录。
@@ -769,7 +846,7 @@ final class DownloadStore: ObservableObject {
         let fileName = "\(id).html"
         let fileURL = dirURL.appendingPathComponent(fileName)
         try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
-        let html = DownloadStore.txtToHtml(txt)
+        let html = DownloadStore.txtToHtml(meta: meta, txt: txt)
         try? html.write(to: fileURL, atomically: true, encoding: String.Encoding.utf8)
 
         let fallbackTitle = (originalFileName as NSString).deletingPathExtension

@@ -1421,9 +1421,7 @@ private struct FAWebView: UIViewRepresentable {
         bgImageView.contentMode = .scaleAspectFill
         bgImageView.clipsToBounds = true
         bgImageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        // 会话内缓存上一次提取到的壁纸：WebView 重建/重载时先垫上，避免壁纸层空着、
-        // 等 FA 读库再提取一轮才补上造成的背景跳变。
-        if let cached = Coordinator.cachedWallpaper { bgImageView.image = cached }
+        // v1.52-debug 对照实验：原生壁纸层不垫缓存图，定位发热/耗电来源（验证后回退）。
         container.addSubview(bgImageView)
 
         let wv = WKWebView(frame: .zero, configuration: cfg)
@@ -1467,7 +1465,7 @@ private struct FAWebView: UIViewRepresentable {
             wv.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
         } else {
             DispatchQueue.main.async {
-                context.coordinator.onError?("[v1.51] 未找到 fa.html 资源")
+                context.coordinator.onError?("[v1.52-debug] 未找到 fa.html 资源")
             }
         }
         DispatchQueue.main.async {
@@ -1478,12 +1476,7 @@ private struct FAWebView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: UIView, context: Context) {
-        // 有新壁纸就换；没有就保留 makeUIView 里垫上的会话缓存，不要把它覆盖成空。
-        if let bgImage {
-            context.coordinator.bgImageView?.image = bgImage
-        } else if context.coordinator.bgImageView?.image == nil {
-            context.coordinator.bgImageView?.image = Coordinator.cachedWallpaper
-        }
+        // v1.52-debug 对照实验：不把原生壁纸层换成图片（验证后回退）。
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -1564,12 +1557,12 @@ private struct FAWebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
             let ns = error as NSError
-            DispatchQueue.main.async { self.onError?("[v1.51] 页面加载失败(预备): \(ns.code) \(error.localizedDescription)") }
+            DispatchQueue.main.async { self.onError?("[v1.52-debug] 页面加载失败(预备): \(ns.code) \(error.localizedDescription)") }
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
             let ns = error as NSError
-            DispatchQueue.main.async { self.onError?("[v1.51] 页面加载失败: \(ns.code) \(error.localizedDescription)") }
+            DispatchQueue.main.async { self.onError?("[v1.52-debug] 页面加载失败: \(ns.code) \(error.localizedDescription)") }
         }
 
         func userContentController(_ userContentController: WKUserContentController,
@@ -1601,7 +1594,7 @@ private struct FAWebView: UIViewRepresentable {
                     detail = text
                 }
                 DispatchQueue.main.async {
-                    self.onError?("[v1.51] JS 错误：\(detail)")
+                    self.onError?("[v1.52-debug] JS 错误：\(detail)")
                 }
                 return
             }
@@ -1612,7 +1605,7 @@ private struct FAWebView: UIViewRepresentable {
             }
             if action == "diag" {
                 let text = body["message"] as? String ?? "（无诊断内容）"
-                DispatchQueue.main.async { self.onDiag?("[v1.51] \(text)") }
+                DispatchQueue.main.async { self.onDiag?("[v1.52-debug] \(text)") }
                 return
             }
             if action == "faMeta" {
@@ -1637,10 +1630,7 @@ private struct FAWebView: UIViewRepresentable {
                 return
             }
             if action == "bgImage" {
-                let dataUrl = body["data"] as? String ?? ""
-                let img = Self.decodeDataURL(dataUrl)
-                if img != nil { Self.cachedWallpaper = img }
-                DispatchQueue.main.async { self.onBgImage?(img) }
+                // v1.52-debug 对照实验：忽略壁纸消息，不解码/不缓存/不回传原生层（验证后回退）。
                 return
             }
             if action == "deliver" {

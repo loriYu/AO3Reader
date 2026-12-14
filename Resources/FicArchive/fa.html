@@ -15660,6 +15660,10 @@ body[data-fic-wall-ready][data-a69-bg-system]::before{content:none}
 body[data-fic-wall-ready][data-a69-bg-system] #fic-system-background::before{content:none}
 #fic-system-background .fic-wallpaper{position:absolute;z-index:0}
 #fic-system-background,#fic-system-background *{pointer-events:none!important}
+/* v1.52-debug 对照实验：关闭全屏壁纸层与模糊背景，定位发热/耗电来源（验证后回退）。 */
+body[data-a69-bg-system]::before{display:none!important}
+body[data-a69-bg-system] #fic-system-background::before{display:none!important}
+.fic-wallpaper,.fic-wallpaper-layer,.fic-wallpaper-fill{display:none!important}
 </style><script>/* Build50: one navigation tree, scoped search, skin-local appearance controls. */
 (()=>{
 'use strict';
@@ -15762,7 +15766,7 @@ function draw(pair,data,wh,image,preview=false){const {parent,fg,fill}=pair;if(!
  // Only the backing image is filtered, clipped outside the foreground rectangle by normal compositing. Overscan avoids pale blur edges at the screen boundary.
  fill.style.inset=(-Math.ceil(blur*2))+'px';fill.style.backgroundImage=url;fill.style.backgroundPosition=data.position||'center';fill.style.filter=`blur(${blur}px)`;fill.style.opacity=String(fillAlpha*(preview?alpha:1));}
 function update(){if(frame)return;frame=requestAnimationFrame(()=>{frame=0;const wh=viewport(),key=[wh.w,wh.h,revision].join(':');if(key===lastPaint)return;lastPaint=key;for(const pair of surfaces){pair.parent.style.setProperty('--fic-wall-w',wh.w+'px');pair.parent.style.setProperty('--fic-wall-h',wh.h+'px');draw(pair,current,wh,sourceDims)}})}
-function set(data){revision++;current=data;sourceDims=data?dims(data.data):null;update()}
+function set(data){data=null;revision++;current=data;sourceDims=null;update()}
 function nativeViewport(w,h,ime){if(typeof ime==='boolean')keyboard=ime;if(Number.isFinite(+w)&&+w>0&&Number.isFinite(+h)&&+h>0)native={w:+w,h:+h};else if(typeof ime==='boolean')native=null;update()}
 const previewState=new WeakMap();const previewObserver=typeof ResizeObserver==='function'?new ResizeObserver(entries=>{for(const {target} of entries){if(!target.isConnected){previewObserver.unobserve(target);continue}const state=previewState.get(target);if(state)paintPreview(target,state.fg,state.data)}}):null;
 function paintPreview(parent,fg,data){let fill=parent.querySelector('.fic-wallpaper-preview-fill');if(!fill){fill=document.createElement('div');fill.className='fic-wallpaper-fill fic-wallpaper-preview-fill';parent.prepend(fill);fg.classList.add('fic-wallpaper-preview-layer')}draw({parent,fg,fill},data,{w:parent.clientWidth||300,h:parent.clientHeight||90},dims(data.data),true)}

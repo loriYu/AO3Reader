@@ -1471,7 +1471,7 @@ private struct FAWebView: UIViewRepresentable {
             wv.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
         } else {
             DispatchQueue.main.async {
-                context.coordinator.onError?("[v1.53] 未找到 fa.html 资源")
+                context.coordinator.onError?("[v1.54] 未找到 fa.html 资源")
             }
         }
         DispatchQueue.main.async {
@@ -1568,12 +1568,12 @@ private struct FAWebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
             let ns = error as NSError
-            DispatchQueue.main.async { self.onError?("[v1.53] 页面加载失败(预备): \(ns.code) \(error.localizedDescription)") }
+            DispatchQueue.main.async { self.onError?("[v1.54] 页面加载失败(预备): \(ns.code) \(error.localizedDescription)") }
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
             let ns = error as NSError
-            DispatchQueue.main.async { self.onError?("[v1.53] 页面加载失败: \(ns.code) \(error.localizedDescription)") }
+            DispatchQueue.main.async { self.onError?("[v1.54] 页面加载失败: \(ns.code) \(error.localizedDescription)") }
         }
 
         func userContentController(_ userContentController: WKUserContentController,
@@ -1605,7 +1605,7 @@ private struct FAWebView: UIViewRepresentable {
                     detail = text
                 }
                 DispatchQueue.main.async {
-                    self.onError?("[v1.53] JS 错误：\(detail)")
+                    self.onError?("[v1.54] JS 错误：\(detail)")
                 }
                 return
             }
@@ -1616,7 +1616,7 @@ private struct FAWebView: UIViewRepresentable {
             }
             if action == "diag" {
                 let text = body["message"] as? String ?? "（无诊断内容）"
-                DispatchQueue.main.async { self.onDiag?("[v1.53] \(text)") }
+                DispatchQueue.main.async { self.onDiag?("[v1.54] \(text)") }
                 return
             }
             if action == "faMeta" {

@@ -90,7 +90,7 @@ enum ZipExtractor {
         guard size > 0 else { return Data() }
         var dst = [UInt8](repeating: 0, count: size)
         let src = [UInt8](raw)
-        let n = compression_decode_buffer(&dst, size, src, src.count, nil, COMPRESSION_DEFLATE)
+        let n = compression_decode_buffer(&dst, size, src, src.count, nil, Compression.compression_algorithm.zlib)
         guard n == size else { throw ZipError.decompressFailed }
         return Data(dst)
     }

@@ -167,6 +167,9 @@ enum BackupBuilder {
             readingStatus: b.readingStatus,
             progressRatio: b.progressRatio,
             lastReadAt: b.lastReadAt,
+            trashedAt: nil,
+            deliveredAt: nil,
+            reedenId: nil,
             fav: b.fav,
             loved: b.loved,
             reread: b.reread,
@@ -174,9 +177,7 @@ enum BackupBuilder {
             mainPairOverride: b.mainPairOverride,
             customTags: b.customTags,
             note: b.note,
-            ending: b.ending,
-            trashedAt: nil,
-            deliveredAt: nil
+            ending: b.ending
         )
     }
 }

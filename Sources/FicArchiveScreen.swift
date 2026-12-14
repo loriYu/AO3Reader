@@ -1304,6 +1304,7 @@ private struct FAWebView: UIViewRepresentable {
         let startCSS = baseCSS + (initialSkinCSS ?? "")
         let startJS = """
         (function(){
+          try {
           var head = document.head || document.documentElement;
           var st = document.createElement('style');
           st.id = 'fa-native-css';
@@ -1371,6 +1372,7 @@ private struct FAWebView: UIViewRepresentable {
               };
             });
           }
+          } catch(sb){ try{window.webkit.messageHandlers.faBridge.postMessage({action:'error',message:'startJS: '+(sb&&sb.message),detail:{source:'startJS',name:(sb&&sb.name)||'',stack:(sb&&sb.stack)||'',target:'',filename:'',line:0,col:0}});}catch(_){} }
         })();
         """
         cfg.userContentController.addUserScript(
@@ -1382,6 +1384,7 @@ private struct FAWebView: UIViewRepresentable {
         // 交互绘制前压过 FA 默认皮肤，避免先出默认外观、再跳到磨砂玻璃。
         let endJS = """
         (function(){
+          try {
           var old = document.getElementById('fa-native-css-end');
           if (old) old.remove();
           var st = document.createElement('style');
@@ -1403,6 +1406,7 @@ private struct FAWebView: UIViewRepresentable {
             var mo = new MutationObserver(fixInputs);
             mo.observe(document.documentElement, { childList: true, subtree: true });
           } catch(e){}
+          } catch(sb){ try{window.webkit.messageHandlers.faBridge.postMessage({action:'error',message:'endJS: '+(sb&&sb.message),detail:{source:'endJS',name:(sb&&sb.name)||'',stack:(sb&&sb.stack)||'',target:'',filename:'',line:0,col:0}});}catch(_){} }
         })();
         """
         cfg.userContentController.addUserScript(
@@ -1461,6 +1465,15 @@ private struct FAWebView: UIViewRepresentable {
             ?? Bundle.main.url(forResource: "fa", withExtension: "html", subdirectory: "FicArchive")
         if let url {
             wv.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+            if let data = try? Data(contentsOf: url) {
+                DispatchQueue.main.async {
+                    context.coordinator.onDiag?("[v1.49] fa.html \(data.count)B · \(url.lastPathComponent)")
+                }
+            }
+        } else {
+            DispatchQueue.main.async {
+                context.coordinator.onError?("[v1.49] 未找到 fa.html 资源")
+            }
         }
         DispatchQueue.main.async {
             self.onReady?(wv)
@@ -1554,6 +1567,16 @@ private struct FAWebView: UIViewRepresentable {
             injectNativeBridge(into: webView)
         }
 
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            let ns = error as NSError
+            DispatchQueue.main.async { self.onError?("[v1.49] 页面加载失败(预备): \(ns.code) \(error.localizedDescription)") }
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            let ns = error as NSError
+            DispatchQueue.main.async { self.onError?("[v1.49] 页面加载失败: \(ns.code) \(error.localizedDescription)") }
+        }
+
         func userContentController(_ userContentController: WKUserContentController,
                                    didReceive message: WKScriptMessage) {
             guard message.name == "faBridge",
@@ -1573,7 +1596,7 @@ private struct FAWebView: UIViewRepresentable {
                     var loc = ""
                     if !file.isEmpty { loc = "\(file):\(line):\(col)" }
                     var parts = [text]
-                    if !source.isEmpty { parts.append(source == "rejection" ? "Promise 未捕获拒绝" : "脚本错误") }
+                    if !source.isEmpty { parts.append(source == "rejection" ? "Promise 未捕获拒绝" : source) }
                     if !name.isEmpty { parts.append(name) }
                     if !target.isEmpty { parts.append("target:\(target)") }
                     if !loc.isEmpty { parts.append(loc) }
@@ -1583,7 +1606,7 @@ private struct FAWebView: UIViewRepresentable {
                     detail = text
                 }
                 DispatchQueue.main.async {
-                    self.onError?("JS 错误：\(detail)")
+                    self.onError?("[v1.49] JS 错误：\(detail)")
                 }
                 return
             }
@@ -1594,7 +1617,7 @@ private struct FAWebView: UIViewRepresentable {
             }
             if action == "diag" {
                 let text = body["message"] as? String ?? "（无诊断内容）"
-                DispatchQueue.main.async { self.onDiag?(text) }
+                DispatchQueue.main.async { self.onDiag?("[v1.49] \(text)") }
                 return
             }
             if action == "faMeta" {

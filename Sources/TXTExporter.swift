@@ -4,10 +4,10 @@ import Foundation
 enum TXTExporter {
 
     /// 把 HTML 抽成纯文本。
-    /// - stripHeader: 仅阅读页置 true，去掉 AO3 头部（标题/作者/标签/简介）；导出/分享/投递保留头部。
-    static func plainText(from html: String, stripHeader: Bool = false) -> String {
+    /// - dropHeader: 仅阅读页置 true，去掉 AO3 头部（标题/作者/标签/简介）；导出/分享/投递保留头部。
+    static func plainText(from html: String, dropHeader: Bool = false) -> String {
         var s = html
-        if stripHeader {
+        if dropHeader {
             s = stripHeader(s)
         }
         s = removeTagBlock("head", in: s)

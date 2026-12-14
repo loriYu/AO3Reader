@@ -139,6 +139,10 @@ struct FicArchiveScreen: View {
     /// 顶栏按系统昼夜刷新（FA 内部皮肤不影响原生顶栏）。
     private func syncFaTheme() {
         styleNavBar()
+        guard webReady, let wv = webView else { return }
+        let dark = runtimeDark()
+        // 把系统昼夜推给 WebView；前端已手动锁定主题（__faSysLock）时不覆盖本地选择。
+        wv.evaluateJavaScript("globalThis.__faSysDark = \(dark ? "true" : "false"); globalThis.__faRender && globalThis.__faRender();")
     }
 
     /// 把本地 HTML 转成 TXT，经系统分享面板投递到外部阅读器（Reeden 等）。
@@ -725,7 +729,7 @@ struct FicArchiveScreen: View {
             }
         }
         .onDisappear { resetNavBar() }
-        .onChange(of: colorScheme) { _ in styleNavBar() }
+        .onChange(of: colorScheme) { _ in syncFaTheme() }
         .fullScreenCover(item: $readerWork) { work in
             LocalReaderScreen(work: work)
         }

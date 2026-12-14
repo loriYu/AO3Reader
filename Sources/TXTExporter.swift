@@ -5,6 +5,8 @@ enum TXTExporter {
 
     static func plainText(from html: String) -> String {
         var s = html
+        // 阅读/导出纯文本时去掉 AO3 头部（标题/作者/标签/简介），只保留正文章节区块。
+        s = stripHeader(s)
         s = removeTagBlock("head", in: s)
         s = removeTagBlock("script", in: s)
         s = removeTagBlock("style", in: s)
@@ -40,6 +42,14 @@ enum TXTExporter {
     }
 
     // MARK: - 私有
+
+    /// 砍掉 `#preface` 头部区块，从 `#chapters` 正文容器开始保留；
+    /// 没有 `#chapters` 标记的旧格式原样返回，避免误删正文。
+    private static func stripHeader(_ s: String) -> String {
+        guard let chapRange = s.range(of: "id=\"chapters\"") else { return s }
+        let start = s[..<chapRange.lowerBound].lastIndex(of: "<") ?? chapRange.lowerBound
+        return String(s[start...])
+    }
 
     private static func removeTagBlock(_ tag: String, in s: String) -> String {
         let pattern = "<\(tag)[^>]*>.*?</\(tag)>"

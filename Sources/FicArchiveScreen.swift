@@ -1468,12 +1468,31 @@ private struct FAWebView: UIViewRepresentable {
             return nil
         }
 
-        // FA 完整恢复前会弹 JS confirm；仅在备份恢复流程中自动同意，其余弹窗默认拒绝。
+        // FA 完整恢复前会弹 JS confirm；恢复流程中自动同意，其余弹窗弹原生确认框，
+        // 按用户选择回传真实结果（此前除恢复外一律默认拒绝，导致批量修改等确认被否、不写入）。
         func webView(_ webView: WKWebView,
                      runJavaScriptConfirmPanelWithMessage message: String,
                      initiatedByFrame frame: WKFrameInfo,
                      completionHandler: @escaping (Bool) -> Void) {
-            completionHandler(Coordinator.autoConfirmRestore)
+            if Coordinator.autoConfirmRestore {
+                completionHandler(true)
+                return
+            }
+            let msg = message.isEmpty ? "确认执行此操作？" : message
+            DispatchQueue.main.async {
+                guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene else {
+                    completionHandler(false)
+                    return
+                }
+                var top = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController
+                    ?? scene.windows.first?.rootViewController
+                while let presented = top?.presentedViewController { top = presented }
+                guard let host = top else { completionHandler(false); return }
+                let alert = UIAlertController(title: "确认", message: msg, preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in completionHandler(false) })
+                alert.addAction(UIAlertAction(title: "确定", style: .default) { _ in completionHandler(true) })
+                host.present(alert, animated: true)
+            }
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -1614,7 +1633,8 @@ private struct FAWebView: UIViewRepresentable {
               document.head.appendChild(style);
 
               // 把当前壁纸 data URL 提给 Swift，铺到 WebView 后方的原生固定层（只发一次）。
-              var __faBgSent = false;
+              var __faBgSent = false, __faBgTries = 0, __faBgTimer = null;
+              function __faBgStop(){ if (__faBgTimer) { clearInterval(__faBgTimer); __faBgTimer = null; } }
               function __faExtractBg(im){
                 if (!im || im.indexOf('data:image') < 0) return null;
                 var m = im.match(/url\\("?(data:[^")]+)"?\\)/);
@@ -1625,13 +1645,17 @@ private struct FAWebView: UIViewRepresentable {
                 var nodes = document.querySelectorAll('.fic-wallpaper-layer,.fic-wallpaper-fill,#fic-system-background,body');
                 for (var i = 0; i < nodes.length; i++) {
                   var d = __faExtractBg(getComputedStyle(nodes[i]).backgroundImage);
-                  if (d) { __faBgSent = true; window.webkit.messageHandlers.faBridge.postMessage({ action: 'bgImage', data: d }); return; }
+                  if (d) { __faBgSent = true; __faBgStop(); window.webkit.messageHandlers.faBridge.postMessage({ action: 'bgImage', data: d }); return; }
                 }
                 var d2 = __faExtractBg(getComputedStyle(document.body, '::before').backgroundImage);
-                if (d2) { __faBgSent = true; window.webkit.messageHandlers.faBridge.postMessage({ action: 'bgImage', data: d2 }); }
+                if (d2) { __faBgSent = true; __faBgStop(); window.webkit.messageHandlers.faBridge.postMessage({ action: 'bgImage', data: d2 }); }
               }
               sendBgImage();
-              setInterval(sendBgImage, 800);
+              // 未取到壁纸时限次重试（约 6.4 秒），之后停止轮询，避免常驻 getComputedStyle 占用主线程发热。
+              __faBgTimer = setInterval(function(){
+                if (__faBgSent || ++__faBgTries >= 8) { __faBgStop(); return; }
+                sendBgImage();
+              }, 800);
 
               // 隐藏用不到的导航：译文管理整组；CP/原作/角色/标签/系列等筛选目录保留。
               // 「管理工具」组不整组隐藏，只按按钮隐藏，保留其中的「设置」入口（主题切换 + 界面美化链接）。

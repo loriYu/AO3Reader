@@ -1539,6 +1539,9 @@ private struct FAWebView: UIViewRepresentable {
         // 锁定缩放比例：禁止双指/聚焦自动放大页面，搜索框输入时保持固定尺寸。
         wv.scrollView.minimumZoomScale = 1
         wv.scrollView.maximumZoomScale = 1
+        // 方向锁定：竖滑时只走纵向主轴，避免斜向滑动带动横向橡皮筋搓动。
+        wv.scrollView.isDirectionalLockEnabled = true
+        wv.scrollView.showsHorizontalScrollIndicator = false
         // 底部悬浮胶囊的底部空间由注入 CSS（#view padding-bottom:112px）预留，
         // 这里不再叠加 scrollView 底部内边距，避免底部留出双倍空白。
         wv.scrollView.contentInset.bottom = 0

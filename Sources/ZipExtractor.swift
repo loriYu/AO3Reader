@@ -106,7 +106,7 @@ enum ZipExtractor {
             strm.next_out = outBuf.baseAddress
             strm.avail_out = uInt(size)
         }
-        let ret = inflate(&strm)
+        let ret = inflate(&strm, 0 /* Z_NO_FLUSH */)
         guard ret == 1 /* Z_STREAM_END */, strm.total_out == size else {
             throw ZipError.decompressFailed
         }

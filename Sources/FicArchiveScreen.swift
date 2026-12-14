@@ -1330,8 +1330,17 @@ private struct FAWebView: UIViewRepresentable {
             }
             window.addEventListener('error', function(ev){
               var e = ev.error || {};
-              var t = ev.target && ev.target.tagName ? String(ev.target.tagName) : '';
-              __faPostErr({ source: 'error', message: String(ev.message || e.message || 'error'), name: String(e.name || ''), target: t, filename: String(ev.filename || ''), line: ev.lineno || 0, col: ev.colno || 0, stack: String(e.stack || '') });
+              var t = ev.target || {};
+              var tinfo = t.tagName ? String(t.tagName) : '';
+              if (t.src) tinfo += ' src=' + String(t.src).slice(0, 140);
+              if (t.href) tinfo += ' href=' + String(t.href).slice(0, 140);
+              __faPostErr({ source: 'error',
+                message: String(ev.message || e.message || 'error'),
+                name: String(e.name || ''),
+                target: tinfo,
+                filename: String(ev.filename || ''),
+                line: ev.lineno || 0, col: ev.colno || 0,
+                stack: String(e.stack || '') });
             });
             window.addEventListener('unhandledrejection', function(ev){
               var i = __faReason(ev.reason);
@@ -1639,7 +1648,8 @@ private struct FAWebView: UIViewRepresentable {
               // 收集 FA 私人标记并回传原生目录，做双份保存（备份时目录这份兜底）。
               window.__faCollectMarks = function(){
                 var out = [];
-                (state.works||[]).forEach(function(w){
+                var works = (typeof state !== 'undefined' && state.works) || [];
+                works.forEach(function(w){
                   var vs = w.versions||[];
                   var f = vs[0] ? (vs[0].filename||vs[0].path||'') : '';
                   out.push({ f:f,

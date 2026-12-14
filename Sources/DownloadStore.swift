@@ -567,8 +567,10 @@ final class DownloadStore: ObservableObject {
             finalSourceURL = url
         }
 
-        var summaryLines: [String] = []
-        var inSummary = false
+        var cnSummaryLines: [String] = []
+        var enSummaryLines: [String] = []
+        // 指向当前正在收集的摘要段（中文头段 / 英文 Summary 段）；nil 表示不在摘要内。
+        var currentSummary: [String]? = nil
         var titleCandidate = ""
 
         for (index, line) in lines.enumerated() {
@@ -576,7 +578,7 @@ final class DownloadStore: ObservableObject {
             if let am = firstMatch(pattern: #"^by\s+(.+)$"#, in: line) {
                 author = am
                 if title.isEmpty { title = titleCandidate }
-                inSummary = false
+                currentSummary = nil
                 continue
             }
 
@@ -599,32 +601,29 @@ final class DownloadStore: ObservableObject {
             case "书名", "标题", "作品名":
                 title = inlineValue
                 titleCandidate = inlineValue
-                inSummary = false
+                currentSummary = nil
                 continue
             case "作者", "作者名":
                 author = inlineValue
-                inSummary = false
+                currentSummary = nil
                 continue
             case "简介", "内容简介", "文案":
-                inSummary = true
-                summaryLines.removeAll()
-                if !inlineValue.isEmpty { summaryLines.append(inlineValue) }
+                if currentSummary == nil { currentSummary = cnSummaryLines }
+                if !inlineValue.isEmpty { currentSummary?.append(inlineValue) }
                 continue
             case "预警", "警告", "避雷":
-                if !inlineValue.isEmpty { summaryLines.append("\(trimmedLabel)：\(inlineValue)") }
+                if !inlineValue.isEmpty { currentSummary?.append("\(trimmedLabel)：\(inlineValue)") }
                 continue
             default:
                 break
             }
             if line == "【简介】" || line == "[简介]" {
-                inSummary = true
-                summaryLines.removeAll()
+                currentSummary = cnSummaryLines
                 continue
             }
 
             // 命中标签行：同行冒号后有值用同行，否则取紧随其后的非空行（摘要例外，按多行收集）。
             if let key = txtLabelKey(labelKey) {
-                inSummary = false
                 let nextValue = lines.dropFirst(index + 1).first ?? ""
                 let value = !inlineValue.isEmpty ? inlineValue : nextValue
                 switch key {
@@ -655,20 +654,22 @@ final class DownloadStore: ObservableObject {
                     chapterCount = nums.0
                     chapterTotal = nums.1
                 case "summary":
-                    inSummary = true
-                    summaryLines.removeAll()
+                    currentSummary = enSummaryLines
                 default:
                     break
                 }
+                // 除 Summary 外，其它标签键行结束当前摘要段。
+                if key != "summary" { currentSummary = nil }
                 continue
             }
 
-            if inSummary {
+            if var cs = currentSummary {
                 // 摘要收集到章节/备注/下一个标签为止。
                 if txtIsSectionBreak(line) {
-                    inSummary = false
+                    currentSummary = nil
                 } else {
-                    summaryLines.append(line)
+                    cs.append(line)
+                    currentSummary = cs
                 }
                 continue
             }
@@ -679,7 +680,9 @@ final class DownloadStore: ObservableObject {
             }
         }
 
-        summary = summaryLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        let enSummary = enSummaryLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        let cnSummary = cnSummaryLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        summary = enSummary.isEmpty ? cnSummary : enSummary
         if title.isEmpty { title = titleCandidate }
 
         // 兜底：Stats 合并行（`Published: ... Words: 10,928 Chapters: 1/1`）标签不是 Words/Chapters，
@@ -825,14 +828,54 @@ final class DownloadStore: ObservableObject {
         return "<div id=\"preface\"><h1 class=\"title\">\(esc(title))</h1>\(byline)\(tags)\(summary)</div>"
     }
 
+    /// 判断一行是否属于头部结构（标签键/署名/链接/书名作者简介等），不应进入正文。
+    private static func isHeaderLine(_ line: String) -> Bool {
+        let lower = line.lowercased()
+        if lower.hasPrefix("by ") { return true }
+        if lower.hasPrefix("posted originally") { return true }
+        if lower.hasPrefix("please drop by the archive") { return true }
+        if lower.hasPrefix("http") { return true }
+        if lower == "preface" || lower == "summary" || lower == "notes" || lower == "end notes" { return true }
+        if line == "【简介】" || line == "[简介]" { return true }
+        if let colon = line.firstIndex(of: ":") ?? line.firstIndex(of: "：") {
+            let key = String(line[..<colon]).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if txtLabelKey(key) != nil { return true }
+            switch key {
+            case "书名", "标题", "作品名", "作者", "作者名", "简介", "内容简介", "文案", "预警", "警告", "避雷":
+                return true
+            default:
+                break
+            }
+        }
+        return false
+    }
+
+    /// 从纯文本里截取正文行：跳过 AO3 头部（标签/署名/简介/备注），定位章节起点。
+    private static func bodyLines(_ txt: String) -> [String] {
+        let lines = txt.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        var start = 0
+        // 优先按 `Chapter 1` 章节标题定位。
+        if let chIdx = lines.firstIndex(where: { $0.lowercased().hasPrefix("chapter ") }) {
+            start = chIdx
+        } else if let notesIdx = lines.firstIndex(where: { $0.lowercased() == "notes" || $0.lowercased() == "end notes" }) {
+            // 跳过 Notes 行及其后紧随的占位说明（如 "See the end of the work for notes"）。
+            var i = notesIdx + 1
+            while i < lines.count {
+                let l = lines[i].lowercased()
+                if l.hasPrefix("see the end") || l == "end notes" { i += 1; continue }
+                break
+            }
+            start = i
+        }
+        guard start < lines.count else { return [] }
+        return lines[start...].filter { !isHeaderLine($0) }
+    }
+
     /// 纯文本转成带 AO3 头结构的 HTML：preface 元数据 + chapters 正文段落。
     static func txtToHtml(meta: WorkMeta, txt: String) -> String {
-        let paras = txt.components(separatedBy: .newlines)
-            .map { line -> String in
-                let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
-                return t.isEmpty ? "" : "<p>\(esc(t))</p>"
-            }
-            .filter { !$0.isEmpty }
+        let paras = bodyLines(txt).map { "<p>\(esc($0))</p>" }
         let body = "<div id=\"chapters\"><div class=\"chapter\"><div class=\"userstuff\">\(paras.joined(separator: "\n"))</div></div></div>"
         return "<!doctype html><html><head><meta charset=\"utf-8\"></head><body>"
             + prefaceHtml(meta) + body + "</body></html>"

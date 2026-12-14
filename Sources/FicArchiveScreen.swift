@@ -368,13 +368,57 @@ struct FicArchiveScreen: View {
     }
 
     private func handleImport(url: URL) {
+        let fm = FileManager.default
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard let data = try? Data(contentsOf: url) else {
-            message = "文件读取失败"
+
+        // 安全作用域 / 云端文件先拷进沙盒临时目录，避免源 url 权限、云占位或对方临时目录被清理导致读不到。
+        var resolved = url
+        var copyNote = ""
+        let ext = url.pathExtension
+        let tmpURL = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent(UUID().uuidString)
+            .appendingPathExtension(ext.isEmpty ? "bin" : ext)
+        do {
+            try fm.copyItem(at: url, to: tmpURL)
+            resolved = tmpURL
+        } catch {
+            let ns = error as NSError
+            copyNote = "；拷贝失败 \(ns.code) \(error.localizedDescription)"
+        }
+
+        // 诊断：iCloud 云端占位（文件未下载到本地）单独提示。
+        var diag = ""
+        if let vals = try? resolved.resourceValues(
+            forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadedKey]
+        ) {
+            if let cloud = vals.isUbiquitousItem, cloud,
+               let downloaded = vals.ubiquitousItemDownloaded, !downloaded {
+                diag = "；文件在云端，尚未下载到本地"
+            }
+        }
+
+        if !fm.fileExists(atPath: resolved.path) {
+            message = "文件读取失败：源文件不存在\(copyNote)（\(url.lastPathComponent)）"
             showAlert = true
             return
         }
+
+        let data: Data
+        do {
+            data = try Data(contentsOf: resolved)
+        } catch {
+            let ns = error as NSError
+            message = "文件读取失败（错误 \(ns.code)）\(copyNote)\(diag)：\(url.lastPathComponent)"
+            showAlert = true
+            return
+        }
+        if data.isEmpty {
+            message = "文件内容为空：\(url.lastPathComponent)"
+            showAlert = true
+            return
+        }
+
         // 单本 TXT（AO3 纯文本导出）：解析纯文本头进我方书库，不走备份信封。
         if url.pathExtension.lowercased() == "txt" {
             handleSingleTxt(data: data, fileName: url.lastPathComponent)

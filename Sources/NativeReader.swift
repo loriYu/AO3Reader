@@ -208,8 +208,13 @@ private final class ReaderPageVC: UIViewController {
     private let roseBR = UIImageView()
 
     private static func roseImage(_ name: String) -> UIImage? {
-        guard let p = Bundle.main.path(forResource: name, ofType: "png", inDirectory: "FicArchive/rose") else { return nil }
-        return UIImage(contentsOfFile: p)
+        // xcodegen 把 Resources 子目录平铺到 bundle 根，先根目录再子目录兜底。
+        for dir in [nil, "FicArchive/rose"] {
+            if let p = Bundle.main.path(forResource: name, ofType: "png", inDirectory: dir) {
+                return UIImage(contentsOfFile: p)
+            }
+        }
+        return nil
     }
 
     override func viewDidLoad() {

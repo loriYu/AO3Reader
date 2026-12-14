@@ -569,16 +569,23 @@ final class DownloadStore: ObservableObject {
 
         var cnSummaryLines: [String] = []
         var enSummaryLines: [String] = []
-        // 指向当前正在收集的摘要段（中文头段 / 英文 Summary 段）；nil 表示不在摘要内。
-        var currentSummary: [String]? = nil
+        // "" 不在摘要内；"cn" 中文头段；"en" 英文 Summary 段。
+        var summaryKind = ""
         var titleCandidate = ""
+
+        func appendSummary(_ text: String) {
+            let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !t.isEmpty else { return }
+            if summaryKind == "en" { enSummaryLines.append(t) }
+            else if summaryKind == "cn" { cnSummaryLines.append(t) }
+        }
 
         for (index, line) in lines.enumerated() {
             // 作者行：`by <name>`，出现时把作者行之前的候选固化为标题（避免被文末页脚行覆盖）。
             if let am = firstMatch(pattern: #"^by\s+(.+)$"#, in: line) {
                 author = am
                 if title.isEmpty { title = titleCandidate }
-                currentSummary = nil
+                summaryKind = ""
                 continue
             }
 
@@ -601,24 +608,24 @@ final class DownloadStore: ObservableObject {
             case "书名", "标题", "作品名":
                 title = inlineValue
                 titleCandidate = inlineValue
-                currentSummary = nil
+                summaryKind = ""
                 continue
             case "作者", "作者名":
                 author = inlineValue
-                currentSummary = nil
+                summaryKind = ""
                 continue
             case "简介", "内容简介", "文案":
-                if currentSummary == nil { currentSummary = cnSummaryLines }
-                if !inlineValue.isEmpty { currentSummary?.append(inlineValue) }
+                if summaryKind == "" { summaryKind = "cn" }
+                appendSummary(inlineValue)
                 continue
             case "预警", "警告", "避雷":
-                if !inlineValue.isEmpty { currentSummary?.append("\(trimmedLabel)：\(inlineValue)") }
+                appendSummary("\(trimmedLabel)：\(inlineValue)")
                 continue
             default:
                 break
             }
             if line == "【简介】" || line == "[简介]" {
-                currentSummary = cnSummaryLines
+                summaryKind = "cn"
                 continue
             }
 
@@ -654,22 +661,21 @@ final class DownloadStore: ObservableObject {
                     chapterCount = nums.0
                     chapterTotal = nums.1
                 case "summary":
-                    currentSummary = enSummaryLines
+                    summaryKind = "en"
                 default:
                     break
                 }
                 // 除 Summary 外，其它标签键行结束当前摘要段。
-                if key != "summary" { currentSummary = nil }
+                if key != "summary" { summaryKind = "" }
                 continue
             }
 
-            if var cs = currentSummary {
+            if summaryKind != "" {
                 // 摘要收集到章节/备注/下一个标签为止。
                 if txtIsSectionBreak(line) {
-                    currentSummary = nil
+                    summaryKind = ""
                 } else {
-                    cs.append(line)
-                    currentSummary = cs
+                    appendSummary(line)
                 }
                 continue
             }

@@ -35,6 +35,7 @@ struct FicArchiveScreen: View {
     @State private var showTrash = false
     @State private var webReady = false
     @State private var bgImage: UIImage?
+    @State private var showThermal = false
     /// 本次会话已送入 FA 的文件名（FA 侧按哈希去重，重启后以我方书架为准重建）。
     /// 只读访问共享会话集合；增删改走 SessionImport.shared.files。
     private var injectedFiles: Set<String> { SessionImport.shared.files }
@@ -580,6 +581,7 @@ struct FicArchiveScreen: View {
                 clearInterval(idleTimer);
                 doRestore();
               }, 200);
+              globalThis.__faIntervals.push(idleTimer);
               setTimeout(function(){ clearInterval(idleTimer); doRestore(); }, 6000);
             })();
             """
@@ -685,6 +687,7 @@ struct FicArchiveScreen: View {
                     Button("导入作品（TXT / ZIP）") { showImportPicker = true }
                     Button("WebDAV 同步") { pullFaMetaToStore(); showSync = true }
                     Button("绑定 Reeden 书号") { showReedenBind = true }
+                    Button("运行日志") { showThermal = true }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
@@ -701,7 +704,20 @@ struct FicArchiveScreen: View {
             consumePendingImport()
         }
         .onChange(of: scenePhase) { phase in
-            if phase == .active { checkPastedReedenId() }
+            switch phase {
+            case .active:
+                checkPastedReedenId()
+                ThermalLog.shared.markActive()
+                webView?.evaluateJavaScript("globalThis.__faResume && globalThis.__faResume()")
+                probeFrontendStatus()
+            case .background:
+                ThermalLog.shared.markBackground()
+                webView?.stopLoading()
+                webView?.evaluateJavaScript("globalThis.__faSuspend && globalThis.__faSuspend()")
+            case .inactive:
+                ThermalLog.shared.markInactive()
+            default: break
+            }
         }
         .onDisappear { resetNavBar() }
         .onChange(of: colorScheme) { _ in styleNavBar() }
@@ -768,6 +784,9 @@ struct FicArchiveScreen: View {
         }
         .sheet(isPresented: $showReedenBind) {
             ReedenBindSheet(store: downloadStore)
+        }
+        .sheet(isPresented: $showThermal) {
+            ThermalLogSheet()
         }
         .alert("批量移入回收站？", isPresented: Binding(get: { !bulkDeleteFiles.isEmpty }, set: { if !$0 { bulkDeleteFiles = [] } })) {
             Button("删除", role: .destructive) {
@@ -890,6 +909,18 @@ struct FicArchiveScreen: View {
             js = "var s = document.getElementById('fa-native-skin'); if (s) s.remove();"
         }
         wv.evaluateJavaScript(js)
+    }
+
+    /// 回前台后读取前端探针状态（文档可见性、就绪态、标题），追加到运行日志。
+    private func probeFrontendStatus() {
+        webView?.evaluateJavaScript("(function(){try{return JSON.stringify(globalThis.__faStatus?__faStatus():{})}catch(e){return '{}'}})()") { result, _ in
+            guard let s = result as? String, let data = s.data(using: .utf8),
+                  let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+            let hidden = dict["hidden"] as? Bool ?? false
+            let ready = dict["readyState"] as? String ?? ""
+            let title = (dict["title"] as? String ?? "").prefix(24)
+            ThermalLog.shared.record("probe", "hidden=\(hidden) ready=\(ready) \(title)")
+        }
     }
 
     /// 把 Swift 字符串安全转成 JS 字符串字面量。
@@ -1039,6 +1070,7 @@ struct FicArchiveScreen: View {
                     if (!pending && !scanning) { clearInterval(watch); switchToAll(); }
                 }
             }, 200);
+            globalThis.__faIntervals.push(watch);
             return 'OK count=' + items.length + ' skipped=' + \(skipped);
           } catch (e) { return 'ERR:' + e.message; }
         })();
@@ -1309,6 +1341,18 @@ private struct FAWebView: UIViewRepresentable {
         let startJS = """
         (function(){
           try {
+          // 前后台探针：供原生侧读取可见性/就绪态；挂起/恢复钩子（前端无常驻自跑轮询，预留定时器登记位）。
+          var __faSuspended = false;
+          globalThis.__faIntervals = [];
+          globalThis.__faStatus = function(){
+            return { hidden: document.hidden, readyState: document.readyState, title: document.title || '', suspended: __faSuspended, intervals: globalThis.__faIntervals.length };
+          };
+          globalThis.__faSuspend = function(){
+            __faSuspended = true;
+            for (var i = 0; i < globalThis.__faIntervals.length; i++) { try { clearInterval(globalThis.__faIntervals[i]); } catch (_) {} }
+            globalThis.__faIntervals = [];
+          };
+          globalThis.__faResume = function(){ __faSuspended = false; };
           var head = document.head || document.documentElement;
           var st = document.createElement('style');
           st.id = 'fa-native-css';
@@ -1471,7 +1515,7 @@ private struct FAWebView: UIViewRepresentable {
             wv.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
         } else {
             DispatchQueue.main.async {
-                context.coordinator.onError?("[v1.54] 未找到 fa.html 资源")
+                context.coordinator.onError?("[v1.55] 未找到 fa.html 资源")
             }
         }
         DispatchQueue.main.async {
@@ -1568,12 +1612,12 @@ private struct FAWebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
             let ns = error as NSError
-            DispatchQueue.main.async { self.onError?("[v1.54] 页面加载失败(预备): \(ns.code) \(error.localizedDescription)") }
+            DispatchQueue.main.async { self.onError?("[v1.55] 页面加载失败(预备): \(ns.code) \(error.localizedDescription)") }
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
             let ns = error as NSError
-            DispatchQueue.main.async { self.onError?("[v1.54] 页面加载失败: \(ns.code) \(error.localizedDescription)") }
+            DispatchQueue.main.async { self.onError?("[v1.55] 页面加载失败: \(ns.code) \(error.localizedDescription)") }
         }
 
         func userContentController(_ userContentController: WKUserContentController,
@@ -1605,7 +1649,7 @@ private struct FAWebView: UIViewRepresentable {
                     detail = text
                 }
                 DispatchQueue.main.async {
-                    self.onError?("[v1.54] JS 错误：\(detail)")
+                    self.onError?("[v1.55] JS 错误：\(detail)")
                 }
                 return
             }
@@ -1616,7 +1660,7 @@ private struct FAWebView: UIViewRepresentable {
             }
             if action == "diag" {
                 let text = body["message"] as? String ?? "（无诊断内容）"
-                DispatchQueue.main.async { self.onDiag?("[v1.54] \(text)") }
+                DispatchQueue.main.async { self.onDiag?("[v1.55] \(text)") }
                 return
             }
             if action == "faMeta" {
@@ -1758,6 +1802,7 @@ private struct FAWebView: UIViewRepresentable {
                 if (__faBgSent || ++__faBgTries >= 8) { __faBgStop(); return; }
                 sendBgImage();
               }, 800);
+              globalThis.__faIntervals.push(__faBgTimer);
 
               // 隐藏用不到的导航：译文管理整组；CP/原作/角色/标签/系列等筛选目录保留。
               // 「管理工具」组不整组隐藏，只按按钮隐藏，保留其中的「设置」入口（主题切换 + 界面美化链接）。

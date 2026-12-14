@@ -621,6 +621,10 @@ final class DownloadStore: ObservableObject {
             case "预警", "警告", "避雷":
                 appendSummary("\(trimmedLabel)：\(inlineValue)")
                 continue
+            case "标签", "标签名", "附加标签":
+                generalTags = splitItems(inlineValue)
+                summaryKind = ""
+                continue
             default:
                 break
             }
@@ -645,7 +649,7 @@ final class DownloadStore: ObservableObject {
                 case "relationship", "relationships":
                     relationships = splitItems(value).map { stripRelationshipSuffix($0) }
                 case "character", "characters":
-                    characters = splitItems(value)
+                    characters = splitItems(value).map { stripCharacterSuffix($0) }
                 case "additional tags", "freeform tags", "tags", "freeforms":
                     generalTags = splitItems(value).map { stripFreeformSuffix($0) }
                 case "language":
@@ -674,6 +678,17 @@ final class DownloadStore: ObservableObject {
                 // 摘要收集到章节/备注/下一个标签为止。
                 if txtIsSectionBreak(line) {
                     summaryKind = ""
+                } else if txtIsStructural(line) || line == title || line == titleCandidate {
+                    // 标题重复行、署名、链接等结构行不进摘要。
+                    summaryKind = ""
+                } else if summaryKind == "en", !cnSummaryLines.isEmpty {
+                    // 英文简介以中文简介为基准收口：出现第一行不属于中文简介的内容即视为正文，停止收集。
+                    let cnSet = Set(cnSummaryLines.map { normalizeSummaryLine($0) })
+                    if cnSet.contains(normalizeSummaryLine(line)) {
+                        appendSummary(line)
+                    } else {
+                        summaryKind = ""
+                    }
                 } else {
                     appendSummary(line)
                 }
@@ -754,6 +769,11 @@ final class DownloadStore: ObservableObject {
             .filter { !$0.isEmpty }
     }
 
+    /// 摘要行归一化：去掉所有空白，便于中英简介行比对。
+    private static func normalizeSummaryLine(_ s: String) -> String {
+        s.components(separatedBy: .whitespacesAndNewlines).joined()
+    }
+
     /// 去掉 AO3 标签值里的 ` - Fandom` 后缀。
     private static func stripFandomSuffix(_ s: String) -> String {
         s.replacingOccurrences(of: #"\s*-\s*Fandom$"#, with: "", options: .regularExpression)
@@ -762,6 +782,11 @@ final class DownloadStore: ObservableObject {
     /// 去掉 AO3 标签值里的 ` - Relationship` 后缀。
     private static func stripRelationshipSuffix(_ s: String) -> String {
         s.replacingOccurrences(of: #"\s*-\s*Relationship$"#, with: "", options: .regularExpression)
+    }
+
+    /// 去掉 AO3 标签值里的 ` - Character` 后缀。
+    private static func stripCharacterSuffix(_ s: String) -> String {
+        s.replacingOccurrences(of: #"\s*-\s*Character$"#, with: "", options: .regularExpression)
     }
 
     /// 去掉 AO3 附加标签值里的 ` - Freeform` 后缀。
@@ -835,7 +860,7 @@ final class DownloadStore: ObservableObject {
     }
 
     /// 判断一行是否属于头部结构（标签键/署名/链接/书名作者简介等），不应进入正文。
-    private static func isHeaderLine(_ line: String) -> Bool {
+    private static func isHeaderLine(_ line: String, title: String = "") -> Bool {
         let lower = line.lowercased()
         if lower.hasPrefix("by ") { return true }
         if lower.hasPrefix("posted originally") { return true }
@@ -843,11 +868,12 @@ final class DownloadStore: ObservableObject {
         if lower.hasPrefix("http") { return true }
         if lower == "preface" || lower == "summary" || lower == "notes" || lower == "end notes" { return true }
         if line == "【简介】" || line == "[简介]" { return true }
+        if !title.isEmpty && line == title { return true }
         if let colon = line.firstIndex(of: ":") ?? line.firstIndex(of: "：") {
             let key = String(line[..<colon]).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             if txtLabelKey(key) != nil { return true }
             switch key {
-            case "书名", "标题", "作品名", "作者", "作者名", "简介", "内容简介", "文案", "预警", "警告", "避雷":
+            case "书名", "标题", "作品名", "作者", "作者名", "简介", "内容简介", "文案", "预警", "警告", "避雷", "标签", "标签名", "附加标签":
                 return true
             default:
                 break
@@ -857,7 +883,7 @@ final class DownloadStore: ObservableObject {
     }
 
     /// 从纯文本里截取正文行：跳过 AO3 头部（标签/署名/简介/备注），定位章节起点。
-    private static func bodyLines(_ txt: String) -> [String] {
+    private static func bodyLines(_ txt: String, title: String, summaryLines: Set<String>) -> [String] {
         let lines = txt.components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
@@ -874,14 +900,24 @@ final class DownloadStore: ObservableObject {
                 break
             }
             start = i
+        } else {
+            // 无章节/备注标记（二次整理稿）：取最后一个头部结构行之后作为正文起点。
+            var lastHeader = -1
+            for (i, l) in lines.enumerated() {
+                if isHeaderLine(l, title: title) { lastHeader = i }
+            }
+            if lastHeader >= 0 { start = lastHeader + 1 }
         }
         guard start < lines.count else { return [] }
-        return lines[start...].filter { !isHeaderLine($0) }
+        return lines[start...].filter { l in
+            !isHeaderLine(l, title: title) && !summaryLines.contains(normalizeSummaryLine(l))
+        }
     }
 
     /// 纯文本转成带 AO3 头结构的 HTML：preface 元数据 + chapters 正文段落。
     static func txtToHtml(meta: WorkMeta, txt: String) -> String {
-        let paras = bodyLines(txt).map { "<p>\(esc($0))</p>" }
+        let summaryLines = Set(meta.summary.components(separatedBy: .newlines).map { normalizeSummaryLine($0) })
+        let paras = bodyLines(txt, title: meta.title, summaryLines: summaryLines).map { "<p>\(esc($0))</p>" }
         let body = "<div id=\"chapters\"><div class=\"chapter\"><div class=\"userstuff\">\(paras.joined(separator: "\n"))</div></div></div>"
         return "<!doctype html><html><head><meta charset=\"utf-8\"></head><body>"
             + prefaceHtml(meta) + body + "</body></html>"

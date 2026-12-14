@@ -387,15 +387,11 @@ struct FicArchiveScreen: View {
             copyNote = "；拷贝失败 \(ns.code) \(error.localizedDescription)"
         }
 
-        // 诊断：iCloud 云端占位（文件未下载到本地）单独提示。
+        // 诊断：标记是否为 iCloud 云端项（未下载到本地时读取可能失败）。
         var diag = ""
-        if let vals = try? resolved.resourceValues(
-            forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadedKey]
-        ) {
-            if let cloud = vals.isUbiquitousItem, cloud,
-               let downloaded = vals.ubiquitousItemDownloaded, !downloaded {
-                diag = "；文件在云端，尚未下载到本地"
-            }
+        if let vals = try? resolved.resourceValues(forKeys: [.isUbiquitousItemKey]),
+           let cloud = vals.isUbiquitousItem, cloud {
+            diag = "；文件位于 iCloud 云端"
         }
 
         if !fm.fileExists(atPath: resolved.path) {

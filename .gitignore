@@ -8,3 +8,6 @@ _dl/
 
 # 本地导入测试样本，不打包进 App
 samples/
+
+# 本地调试 harness
+.fa-run/

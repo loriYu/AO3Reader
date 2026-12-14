@@ -374,6 +374,7 @@ struct FicArchiveScreen: View {
 
         // 安全作用域 / 云端文件先拷进沙盒临时目录，避免源 url 权限、云占位或对方临时目录被清理导致读不到。
         var resolved = url
+        var permDenied = false
         var copyNote = ""
         let ext = url.pathExtension
         let tmpURL = URL(fileURLWithPath: NSTemporaryDirectory())
@@ -384,7 +385,13 @@ struct FicArchiveScreen: View {
             resolved = tmpURL
         } catch {
             let ns = error as NSError
-            copyNote = "；拷贝失败 \(ns.code) \(error.localizedDescription)"
+            // 257/258 为无读取权限；侧载容器跨 App 开放 url 常拿不到安全作用域（scoped=false）。
+            if ns.code == 257 || ns.code == 258 || !scoped {
+                permDenied = true
+                copyNote = "；无访问权限 \(ns.code)"
+            } else {
+                copyNote = "；拷贝失败 \(ns.code) \(error.localizedDescription)"
+            }
         }
 
         // 诊断：标记是否为 iCloud 云端项（未下载到本地时读取可能失败）。
@@ -394,8 +401,12 @@ struct FicArchiveScreen: View {
             diag = "；文件位于 iCloud 云端"
         }
 
+        func permissionHint() -> String {
+            "分享来的文件无访问权限。请先把 TXT 存到本机「文件」App，再从书库菜单「导入作品（TXT）」选择。（\(url.lastPathComponent)）"
+        }
+
         if !fm.fileExists(atPath: resolved.path) {
-            message = "文件读取失败：源文件不存在\(copyNote)（\(url.lastPathComponent)）"
+            message = permDenied ? permissionHint() : "文件读取失败：源文件不存在\(copyNote)（\(url.lastPathComponent)）"
             showAlert = true
             return
         }
@@ -405,7 +416,11 @@ struct FicArchiveScreen: View {
             data = try Data(contentsOf: resolved)
         } catch {
             let ns = error as NSError
-            message = "文件读取失败（错误 \(ns.code)）\(copyNote)\(diag)：\(url.lastPathComponent)"
+            if permDenied || ns.code == 257 || ns.code == 258 {
+                message = permissionHint()
+            } else {
+                message = "文件读取失败（错误 \(ns.code)）\(copyNote)\(diag)：\(url.lastPathComponent)"
+            }
             showAlert = true
             return
         }
@@ -586,6 +601,7 @@ struct FicArchiveScreen: View {
                     Button("全部作品") { showLibrary() }
                     Button("导出备份") { exportBackup() }
                     Button("导入备份") { showImportPicker = true }
+                    Button("导入作品（TXT）") { showImportPicker = true }
                     Button("WebDAV 同步") { pullFaMetaToStore(); showSync = true }
                     Button("绑定 Reeden 书号") { showReedenBind = true }
                 } label: {

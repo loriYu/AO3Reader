@@ -1,0 +1,301 @@
+{
+  "schema": "FicArchiveSkin",
+  "version": 1,
+  "skin": {
+    "name": "档案卡皮肤",
+    "theme": "light",
+    "display": {
+      "badgeLayout": "horizontal",
+      "badgeColors": {
+        "light": {
+          "rating:e": "#fcfaf6",
+          "rating:m": "#fcfaf6",
+          "rating:t": "#fcfaf6",
+          "rating:g": "#fcfaf6",
+          "rating:nr": "#fcfaf6",
+          "rating:unknown": "#fcfaf6",
+          "category:mm": "#fcfaf6",
+          "category:ff": "#fcfaf6",
+          "category:fm": "#fcfaf6",
+          "category:gen": "#fcfaf6",
+          "category:multi": "#fcfaf6",
+          "category:other": "#fcfaf6",
+          "category:unspecified": "#fcfaf6",
+          "category:unknown": "#fcfaf6",
+          "warning:yes": "#fcfaf6",
+          "warning:none": "#fcfaf6",
+          "warning:choose": "#fcfaf6",
+          "warning:mixed": "#fcfaf6",
+          "warning:unknown": "#fcfaf6",
+          "complete:yes": "#fcfaf6",
+          "complete:no": "#fcfaf6",
+          "complete:unknown": "#fcfaf6"
+        },
+        "dark": {
+          "rating:e": "#31463d",
+          "rating:m": "#31463d",
+          "rating:t": "#31463d",
+          "rating:g": "#31463d",
+          "rating:nr": "#31463d",
+          "rating:unknown": "#31463d",
+          "category:mm": "#31463d",
+          "category:ff": "#31463d",
+          "category:fm": "#31463d",
+          "category:gen": "#31463d",
+          "category:multi": "#31463d",
+          "category:other": "#31463d",
+          "category:unspecified": "#31463d",
+          "category:unknown": "#31463d",
+          "warning:yes": "#31463d",
+          "warning:none": "#31463d",
+          "warning:choose": "#31463d",
+          "warning:mixed": "#31463d",
+          "warning:unknown": "#31463d",
+          "complete:yes": "#31463d",
+          "complete:no": "#31463d",
+          "complete:unknown": "#31463d"
+        }
+      },
+      "themeColors": {
+        "light": {
+          "bg": "#faf7f0",
+          "paper": "#fcfaf6",
+          "accent": "#769dad",
+          "warm": "#2c3e50",
+          "text": "#2c3e50",
+          "tag": "#264a73",
+          "summary": "#2c3e50",
+          "muted": "#546e7a"
+        },
+        "dark": {
+          "bg": "#2a3b34",
+          "paper": "#31463d",
+          "accent": "#8fc6b5",
+          "warm": "#e7e3d8",
+          "text": "#e7e3d8",
+          "tag": "#a8d2c1",
+          "summary": "#e7e3d8",
+          "muted": "#a7c0b5"
+        }
+      },
+      "tagSize": null,
+      "summarySize": null
+    },
+    "appearance": {
+      "states": {
+        "rating:e": {
+          "text": "Explicit",
+          "shape": "rounded",
+          "radius": 0,
+          "width": 52,
+          "height": 24
+        },
+        "rating:m": {
+          "text": "Mature",
+          "shape": "rounded",
+          "radius": 0,
+          "width": 40,
+          "height": 24
+        },
+        "rating:t": {
+          "text": "Teen",
+          "shape": "rounded",
+          "radius": 0,
+          "width": 28,
+          "height": 24
+        },
+        "rating:g": {
+          "text": "Gen",
+          "shape": "rounded",
+          "radius": 0,
+          "width": 24,
+          "height": 24
+        },
+        "rating:nr": {
+          "text": "NR",
+          "shape": "rounded",
+          "radius": 0,
+          "width": 24,
+          "height": 24
+        },
+        "rating:unknown": {
+          "text": "?",
+          "shape": "rounded",
+          "radius": 0,
+          "width": 24,
+          "height": 24
+        },
+        "category:mm": {
+          "text": "M/M",
+          "shape": "rounded",
+          "radius": 0,
+          "width": 24,
+          "height": 24
+        },
+        "category:ff": {
+          "text": "F/F",
+          "shape": "rounded",
+          "radius": 0,
+          "width": 24,
+          "height": 24
+        },
+        "category:fm": {
+          "text": "F/M",
+          "shape": "rounded",
+          "radius": 0,
+          "width": 24,
+          "height": 24
+        },
+        "category:gen": {
+          "text": "Gen",
+          "shape": "rounded",
+          "radius": 0,
+          "width": 24,
+          "height": 24
+        },
+        "category:multi": {
+          "text": "Multi",
+          "shape": "rounded",
+          "radius": 0,
+          "width": 34,
+          "height": 24
+        },
+        "category:other": {
+          "text": "Other",
+          "shape": "rounded",
+          "radius": 0,
+          "width": 34,
+          "height": 24
+        },
+        "category:unspecified": {
+          "text": "–",
+          "shape": "rounded",
+          "radius": 0,
+          "width": 24,
+          "height": 24
+        },
+        "category:unknown": {
+          "text": "?",
+          "shape": "rounded",
+          "radius": 0,
+          "width": 24,
+          "height": 24
+        },
+        "warning:yes": {
+          "text": "Warned",
+          "shape": "rounded",
+          "radius": 0,
+          "width": 40,
+          "height": 24
+        },
+        "warning:none": {
+          "text": "None",
+          "shape": "rounded",
+          "radius": 0,
+          "width": 28,
+          "height": 24
+        },
+        "warning:choose": {
+          "text": "Unwarned",
+          "shape": "rounded",
+          "radius": 0,
+          "width": 52,
+          "height": 24
+        },
+        "warning:mixed": {
+          "text": "!/?",
+          "shape": "rounded",
+          "radius": 0,
+          "width": 24,
+          "height": 24
+        },
+        "warning:unknown": {
+          "text": "?",
+          "shape": "rounded",
+          "radius": 0,
+          "width": 24,
+          "height": 24
+        },
+        "complete:yes": {
+          "text": "Complete",
+          "shape": "rounded",
+          "radius": 0,
+          "width": 52,
+          "height": 24
+        },
+        "complete:no": {
+          "text": "WIP",
+          "shape": "rounded",
+          "radius": 0,
+          "width": 24,
+          "height": 24
+        },
+        "complete:unknown": {
+          "text": "?",
+          "shape": "rounded",
+          "radius": 0,
+          "width": 24,
+          "height": 24
+        }
+      },
+      "groupDecorations": {},
+      "cornerStyles": {},
+      "skinExtras": {
+        "globalUi": {
+          "enabled": true,
+          "source": "\n/* 调整原作日期显示位置 */\n.blurb {\n    display: flex !important;\n    flex-direction: column !important;\n}\n\n.blurb > .workhead {\n    order: -2 !important;\n}\n\n.blurb > .work-dates {\n    order: -1 !important;\n    justify-content: center !important;\n    text-align: center !important;\n    margin: 2px 0 6px !important;\n}",
+          "mode": "native",
+          "advanced": false,
+          "selectors": [
+            ""
+          ],
+          "gifs": {}
+        },
+        "opacity": {},
+        "selectedOverride": {
+          "light": false,
+          "dark": false
+        },
+        "selectedOverrideConfirmed": {
+          "light": true,
+          "dark": true
+        },
+        "assets": {},
+        "backgrounds": {},
+        "layout": {
+          "preset": "center",
+          "align": {
+            "title": "center",
+            "author": "center",
+            "fandom": "center",
+            "length": "center",
+            "cp": "center",
+            "warnings": "center",
+            "relationships": "center",
+            "characters": "center",
+            "tags": "center",
+            "customTags": "center",
+            "summary": "left"
+          },
+          "labels": {},
+          "hideLabels": [],
+          "order": [
+            "warnings",
+            "relationships",
+            "characters",
+            "tags",
+            "customTags"
+          ],
+          "gap": 3,
+          "padding": 12
+        }
+      },
+      "gap": 3,
+      "css": "/* Archive Card — FicArchive CSS test adaptation.\n   Original palette and original corner image URLs; not a full AO3 skin.\n   Enable HTTPS image permission before previewing. */\n.blurb {\n  background-color: #FCFAF6;\n  color: #2C3E50;\n  border-width: 0;\n  border-radius: 8px;\n  box-shadow: 0 8px 18px rgba(0,0,0,0.04), 0 2px 4px rgba(0,0,0,0.05);\n  padding: 16px;\n}\n.blurb::before {\n  content: \"\";\n  position: absolute;\n  left: 0;\n  top: 0;\n  width: 85px;\n  height: 100%;\n  opacity: 0.7;\n  background-image: url(\"https://64.media.tumblr.com/02df4ca4c275874f51dd542f3e9d3f36/6ef867351823b347-af/s2048x3072/242157e25a0112ea21902a45df3787300d80c6cf.png\");\n  background-size: 85px auto;\n  background-position: left top;\n  background-repeat: no-repeat;\n  filter: invert(25%) sepia(60%) saturate(400%) hue-rotate(175deg) brightness(85%) contrast(90%);\n}\n.blurb::after {\n  content: \"\";\n  position: absolute;\n  right: 0;\n  bottom: 0;\n  width: 85px;\n  height: 100%;\n  opacity: 0.7;\n  background-image: url(\"https://64.media.tumblr.com/7d658d33d770de4a6c60354b7e05c76c/cfb02486730c869a-eb/s2048x3072/f5b15d757b886b7cb31cbcc7797f89f730033111.png\");\n  background-size: 85px auto;\n  background-position: right bottom;\n  background-repeat: no-repeat;\n  filter: invert(25%) sepia(60%) saturate(400%) hue-rotate(175deg) brightness(85%) contrast(90%);\n}\n.blurb .heading, .blurb .workhead, .blurb .fandoms {\n  text-align: center;\n  color: #2C3E50;\n}\n.blurb .heading h3 {\n  font-size: 1rem;\n  font-weight: bold;\n  color: #2C3E50;\n}\n.blurb .a69-author {\n  color: #546e7a;\n  text-align: center;\n}\n.blurb .length-strip, .blurb .relationship {\n  color: #546e7a;\n  text-align: center;\n  justify-content: center;\n}\n.blurb .work-tags {\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  text-align: center;\n}\n.blurb .tag-group {\n  text-align: center;\n  justify-content: center;\n}\n.blurb .tag-group small {\n  color: #264a73;\n  font-weight: bold;\n}\n.blurb .tag-group small::before { content: \"❧ \"; }\n.blurb .tag-group small::after { content: \" ❧\"; }\n.blurb .facet-tag { color: #264a73; }\n.blurb .summary {\n  color: #2C3E50;\n  background-color: transparent;\n  text-align: left;\n  line-height: 1.5;\n}\n.blurb .required-tags {\n  justify-content: center;\n  gap: 3px;\n}\n.blurb .a68-tile {\n  background-color: #FCFAF6;\n  color: #546e7a;\n  border-width: 0;\n  font-style: italic;\n}\n\n/* 四格分类标识：外层容器整体居中 */\n.blurb .a67-badge {\n  margin-left: auto !important;\n  margin-right: auto !important;\n}\n\n/* 卡片为块级容器，inline-flex 四格必须由父级 text-align 居中。 */\n.blurb { text-align: center; }\n\n/* 恢复 Archive Card 原版的四格间隔小花（仅横排）。 */\n.blurb .required-tags.a67-horizontal > .a68-badge-cell + .a68-badge-cell::before {\n    content: \"❦\";\n    color: #cfd8dc;\n    font-size: 12px;\n    font-style: normal;\n    font-weight: normal;\n    margin-right: 4px;\n}\n\n/* 四格文字：恢复原版常规字重、斜体和字间距。\n   字体族由 FicArchive 字体自定义管理；保留标识自适应字号。 */\n.blurb .a68-tile {\n    font-weight: normal;\n    font-style: italic;\n    letter-spacing: 0.05em;\n}\n\n.blurb .a68-tile {\n    font-weight: 400 !important;\n    font-style: italic;\n    letter-spacing: 0.05em;\n}\n\n.blurb .a67-badge {\n    width: 100%;\n}\n\n.blurb .required-tags.a67-horizontal {\n    width: 100%;\n    border-top-width: 1px;\n    border-top-style: solid;\n    border-top-color: #D4E0E7;\n    padding-top: 0.6em;\n}",
+      "enabled": true
+    },
+    "parents": [],
+    "kind": "full",
+    "studioId": "fe8f0eac-5f33-453b-84d7-a1c2b8026b0e"
+  }
+}

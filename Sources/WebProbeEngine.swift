@@ -59,7 +59,8 @@ private final actor Semaphore {
 @MainActor
 final class WebProbeEngine {
     private let maxConcurrent = 3
-    private let probeBudgetTicks = 6
+    // 镜像首屏常先过机器人/JS 挑战，自动通过需要数秒；探测预算给到约 6 秒。
+    private let probeBudgetTicks = 12
     private let tickIntervalNanos: UInt64 = 500_000_000
     private var active: [String: WKWebView] = [:]
 
@@ -116,12 +117,10 @@ final class WebProbeEngine {
         for _ in 0..<probeBudgetTicks {
             try? await Task.sleep(nanoseconds: tickIntervalNanos)
             snapshot = await evaluateSnapshot(webView)
-            if snapshot.hasChallenge || snapshot.hasVerify || delegate.loadError != nil {
-                break
-            }
-            // 页面还是空壳（JS 未渲染完）时不计干净节拍，继续等后面的节拍；
-            // 仅当出现实质内容/搜索入口/链接后才提前退出。
-            if snapshot.isBlank {
+            if delegate.loadError != nil { break }
+            // 挑战/验证页或暂时空壳都不计干净节拍，继续等后续节拍，让自动验证有时间通过；
+            // 只有出现实质内容后才提前退出。
+            if snapshot.hasChallenge || snapshot.hasVerify || snapshot.isBlank {
                 cleanTicks = 0
                 continue
             }
@@ -142,7 +141,7 @@ final class WebProbeEngine {
             return ProbeResult(mirrorId: mirror.id, status: .blocked, reason: "挑战/过载页", latencyMs: latency, pageTitle: snapshot.pageTitle)
         }
         if snapshot.hasVerify {
-            return ProbeResult(mirrorId: mirror.id, status: .verifying, reason: "需过 JS 验证", latencyMs: latency, pageTitle: snapshot.pageTitle)
+            return ProbeResult(mirrorId: mirror.id, status: .verifying, reason: "机器人验证中，可稍后重试", latencyMs: latency, pageTitle: snapshot.pageTitle)
         }
         if let err = delegate.loadError {
             return ProbeResult(mirrorId: mirror.id, status: .failed, reason: err, latencyMs: latency, pageTitle: snapshot.pageTitle)
@@ -159,13 +158,16 @@ final class WebProbeEngine {
           var body = document.body ? (document.body.innerText || '') : '';
           var html = document.documentElement ? document.documentElement.innerHTML : '';
           var pageTitle = document.title || '';
-          var hasChallenge = /just a moment|overloaded|may be a robot|bot servers|access denied/i.test(body);
-          var hasVerify = /访问验证|正在验证您的浏览器|WAIT_MS|crypto\\.subtle/.test(html);
+          var all = (body + '\\n' + html + '\\n' + pageTitle);
+          // 明确封锁/过载/机器人拦截壳。
+          var hasChallenge = /just a moment|overloaded|you have been blocked|access denied|bot servers|may be a robot|rate limited|attention required|blocked/i.test(all);
+          // 浏览器/人机 JS 验证：Cloudflare 挑战、hCaptcha、Turnstile、中文安全检查等。
+          var hasVerify = /checking your browser|cf-chl|__cf|challenge-platform|h-captcha|turnstile|WAIT_MS|crypto\\.subtle|captcha|访问验证|正在验证|安全检查|人机|机器人|浏览器验证|verify you are|注意力验证/i.test(all);
           var text = body.replace(/\\s+/g, '');
           var inputs = document.querySelectorAll('input,form,button,select').length;
           var links = document.querySelectorAll('a[href]').length;
-          // 文本极少、又没有搜索入口/按钮、也几乎没有链接，视为空壳页面（JS 未渲染或站点失效）。
-          var isBlank = text.length < 15 && inputs === 0 && links < 2;
+          // 挑战/验证壳本身文字稀少，不计为空白；仅在非验证前提下才判空壳。
+          var isBlank = !hasChallenge && !hasVerify && text.length < 15 && inputs === 0 && links < 2;
           return JSON.stringify({ pageTitle: pageTitle, hasChallenge: hasChallenge, hasVerify: hasVerify, isBlank: isBlank });
         })();
         """

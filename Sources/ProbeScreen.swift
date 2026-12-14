@@ -124,7 +124,7 @@ struct ProbeScreen: View {
     private func statusText(_ status: ProbeStatus) -> String {
         switch status {
         case .good: "可连接"
-        case .verifying: "需过 JS 验证"
+        case .verifying: "验证中"
         case .blocked: "被挑战拦截"
         case .failed: "连接失败"
         }

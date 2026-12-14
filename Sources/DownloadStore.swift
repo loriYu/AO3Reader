@@ -769,8 +769,8 @@ final class DownloadStore: ObservableObject {
         let fileName = "\(id).html"
         let fileURL = dirURL.appendingPathComponent(fileName)
         try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
-        let html = DownloadStore.txtToHtml(txt: txt)
-        try? html.write(to: fileURL, atomically: true, encoding: .utf8)
+        let html = DownloadStore.txtToHtml(txt)
+        try? html.write(to: fileURL, atomically: true, encoding: String.Encoding.utf8)
 
         let fallbackTitle = (originalFileName as NSString).deletingPathExtension
         let title = meta.title == "未命名作品" && !fallbackTitle.isEmpty ? fallbackTitle : meta.title

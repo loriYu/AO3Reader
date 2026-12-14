@@ -882,6 +882,27 @@ final class DownloadStore: ObservableObject {
         return false
     }
 
+    /// 正文起点锚点：前部结构行（署名/标签/标题/简介/备注），不含页脚与链接行。
+    private static func isAnchorHeader(_ line: String, title: String) -> Bool {
+        let lower = line.lowercased()
+        if lower.hasPrefix("by ") { return true }
+        if lower.hasPrefix("posted originally") { return true }
+        if lower == "preface" || lower == "summary" || lower == "notes" || lower == "end notes" { return true }
+        if line == "【简介】" || line == "[简介]" { return true }
+        if !title.isEmpty && line == title { return true }
+        if let colon = line.firstIndex(of: ":") ?? line.firstIndex(of: "：") {
+            let key = String(line[..<colon]).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if txtLabelKey(key) != nil { return true }
+            switch key {
+            case "书名", "标题", "作品名", "作者", "作者名", "简介", "内容简介", "文案", "预警", "警告", "避雷", "标签", "标签名", "附加标签":
+                return true
+            default:
+                break
+            }
+        }
+        return false
+    }
+
     /// 从纯文本里截取正文行：跳过 AO3 头部（标签/署名/简介/备注），定位章节起点。
     private static func bodyLines(_ txt: String, title: String, summaryLines: Set<String>) -> [String] {
         let lines = txt.components(separatedBy: .newlines)
@@ -901,10 +922,11 @@ final class DownloadStore: ObservableObject {
             }
             start = i
         } else {
-            // 无章节/备注标记（二次整理稿）：取最后一个头部结构行之后作为正文起点。
+            // 无章节/备注标记（二次整理稿）：取正文区之前最后一个头部行之后作为正文起点。
+            // 注意：页脚（Please drop by...）、链接行在正文之后，不能作为起点锚点。
             var lastHeader = -1
             for (i, l) in lines.enumerated() {
-                if isHeaderLine(l, title: title) { lastHeader = i }
+                if isAnchorHeader(l, title: title) { lastHeader = i }
             }
             if lastHeader >= 0 { start = lastHeader + 1 }
         }

@@ -35,6 +35,7 @@ struct ProbeScreen: View {
                 }
             }
         }
+        .scrollContentBackground(.hidden)
         .navigationTitle("镜像探测")
         .navigationBarTitleDisplayMode(.inline)
         .fullScreenCover(item: $openTarget) { target in

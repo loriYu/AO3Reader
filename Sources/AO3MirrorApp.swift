@@ -6,7 +6,6 @@ struct AO3MirrorApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var mirrorStore = MirrorStore()
     @StateObject private var downloadStore = DownloadStore()
-    @State private var selected = 2
 
     init() {
         // 启动时给导航栏一个跟随系统的默认外观，避免任何上一次遗留的固定配色泄漏到其它页。
@@ -21,47 +20,54 @@ struct AO3MirrorApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ZStack {
-                Group {
-                    switch selected {
-                    case 0: NavigationStack { ProbeScreen(store: mirrorStore) }
-                    case 1: NavigationStack { MirrorManageView(store: mirrorStore) }
-                    default: NavigationStack { FicArchiveScreen() }
+            AppRoot()
+                .environmentObject(downloadStore)
+                .environmentObject(mirrorStore)
+                .onOpenURL { url in
+                    if url.isFileURL {
+                        PendingImport.shared.url = url
+                        NotificationCenter.default.post(name: .pendingBackupImport, object: nil)
                     }
                 }
-                .background(.clear)
+        }
+    }
+}
 
-                VStack {
-                    Spacer()
-                    capsuleBar
+/// 根视图：读取系统昼夜，统一全局背景与悬浮胶囊配色，镜像/探测原生页与书库保持同一套深浅翻转。
+private struct AppRoot: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @EnvironmentObject var mirrorStore: MirrorStore
+    @State private var selected = 2
+
+    // 与书库 WebView/原生顶栏同一套深浅底色。
+    private let lightBg = Color(red: 246/255, green: 243/255, blue: 237/255)
+    private let darkBg = Color(red: 32/255, green: 36/255, blue: 33/255)
+    private let lightFg = UIColor(red: 48/255, green: 46/255, blue: 42/255, alpha: 1)
+    private let darkFg = UIColor(red: 232/255, green: 232/255, blue: 223/255, alpha: 1)
+
+    private var isDark: Bool { colorScheme == .dark }
+    private var appBg: Color { isDark ? darkBg : lightBg }
+
+    var body: some View {
+        ZStack {
+            Group {
+                switch selected {
+                case 0: NavigationStack { ProbeScreen(store: mirrorStore) }
+                case 1: NavigationStack { MirrorManageView(store: mirrorStore) }
+                default: NavigationStack { FicArchiveScreen() }
                 }
             }
-            .background(Color(red: 246/255, green: 243/255, blue: 237/255))
-            .environmentObject(downloadStore)
-            .environmentObject(mirrorStore)
-            .onOpenURL { url in
-                if url.isFileURL {
-                    PendingImport.shared.url = url
-                    NotificationCenter.default.post(name: .pendingBackupImport, object: nil)
-                }
-        }
-    }
-}
+            .background(.clear)
 
-/// 接收从文件 App「分享 / 打开方式」送来的备份文件（文档选择器之外的兜底入口）。
-final class AppDelegate: NSObject, UIApplicationDelegate {
-    func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
-        if url.isFileURL {
-            PendingImport.shared.url = url
-            NotificationCenter.default.post(name: .pendingBackupImport, object: nil)
-            return true
+            VStack {
+                Spacer()
+                capsuleBar
+            }
         }
-        return false
+        .background(appBg)
     }
-}
 
-    /// 自绘胶囊悬浮底栏：背景全透明，只透出壁纸/页面底色，不带系统栏的白色填充；
-    /// 用一圈浅色描边维持胶囊轮廓。三按钮等宽、垂直居中对齐，胶囊贴合内容不收满整屏。
+    /// 自绘胶囊悬浮底栏：背景全透明，只透出壁纸/页面底色；深浅两套底、描边与字色随系统翻转。
     private var capsuleBar: some View {
         HStack(spacing: 12) {
             barButton(index: 1, title: "镜像", icon: "list.bullet")
@@ -70,8 +76,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         }
         .padding(.vertical, 6)
         .padding(.horizontal, 12)
-        .background(Color.white.opacity(0.65), in: Capsule())
-        .overlay(Capsule().stroke(Color.white.opacity(0.5), lineWidth: 1))
+        .background(isDark ? Color.white.opacity(0.10) : Color.white.opacity(0.65), in: Capsule())
+        .overlay(Capsule().stroke(isDark ? Color.white.opacity(0.18) : Color.white.opacity(0.5), lineWidth: 1))
         .shadow(color: Color.black.opacity(0.1), radius: 8, y: 2)
         .padding(.bottom, 24)
     }
@@ -85,8 +91,23 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                     .font(.system(size: 20, weight: .regular))
                 Text(title).font(.caption2)
             }
-            .foregroundColor(selected == index ? .blue : Color(red: 50/255, green: 50/255, blue: 50/255))
+            .foregroundColor(selected == index ? .blue : inactiveColor)
             .frame(width: 56, height: 44)
         }
+    }
+
+    private var inactiveColor: Color {
+        Color(isDark ? darkFg : lightFg)
+    }
+}
+
+/// 接收从文件 App「分享 / 打开方式」送来的备份文件（文档选择器之外的兜底入口）。
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
+        if url.isFileURL {
+            PendingImport.shared.url = url
+            NotificationCenter.default.post(name: .pendingBackupImport, object: nil)
+        }
+        return true
     }
 }

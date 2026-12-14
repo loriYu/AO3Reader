@@ -38,6 +38,7 @@ struct MirrorManageView: View {
                 }
             }
         }
+        .scrollContentBackground(.hidden)
         .navigationTitle("镜像管理")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

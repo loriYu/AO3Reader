@@ -68,7 +68,7 @@ enum ZipExtractor {
                     data = rawData
                 case 8:
                     do {
-                        data = try inflate(raw: rawData, size: usize)
+                        data = try inflateRaw(raw: rawData, size: usize)
                     } catch {
                         offset += 46 + fnLen + extraLen + commentLen
                         continue
@@ -87,7 +87,7 @@ enum ZipExtractor {
     // MARK: - 私有
 
     /// 用系统 libz 的 raw inflate（wbits=-15）解 ZIP method 8 的 raw deflate 数据。
-    private static func inflate(raw: Data, size: Int) throws -> Data {
+    private static func inflateRaw(raw: Data, size: Int) throws -> Data {
         guard size > 0 else { return Data() }
         var strm = z_stream()
         let src = [UInt8](raw)

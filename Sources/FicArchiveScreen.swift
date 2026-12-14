@@ -36,7 +36,7 @@ struct FicArchiveScreen: View {
     @State private var webReady = false
     @State private var bgImage: UIImage?
     @State private var showThermal = false
-    /// v1.56-debug3 诊断：前台性能采样工作项，进后台即取消。
+    /// v1.56-debug4 诊断：前台性能采样工作项，进后台即取消。
     @State private var perfWork: DispatchWorkItem?
     /// 本次会话已送入 FA 的文件名（FA 侧按哈希去重，重启后以我方书架为准重建）。
     /// 只读访问共享会话集合；增删改走 SessionImport.shared.files。
@@ -928,7 +928,7 @@ struct FicArchiveScreen: View {
         }
     }
 
-    // MARK: - v1.56-debug3 诊断：前台性能采样
+    // MARK: - v1.56-debug4 诊断：前台性能采样
 
     /// 启动前台性能采样（每 2.5s 读一次前端计数器），进后台停止。
     private func startPerfProbe() {
@@ -1383,7 +1383,7 @@ private struct FAWebView: UIViewRepresentable {
           // 前后台探针：供原生侧读取可见性/就绪态；挂起/恢复钩子（前端无常驻自跑轮询，预留定时器登记位）。
           var __faSuspended = false;
           globalThis.__faIntervals = [];
-          // v1.56-debug3 诊断：性能计数器（Observer 回调 / applyDisplay / render / rAF 次数 + 突变目标节点频次表），供原生前台采样定位反复改动的 DOM 节点。
+          // v1.56-debug4 诊断：性能计数器（Observer 回调 / applyDisplay / render / rAF 次数 + 突变目标节点频次表），供原生前台采样定位反复改动的 DOM 节点。
           globalThis.__faPerf = { mo: 0, apply: 0, render: 0, raf: 0, start: Date.now(), nodes: {} };
           (function () {
             try {
@@ -1562,7 +1562,7 @@ private struct FAWebView: UIViewRepresentable {
             wv.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
         } else {
             DispatchQueue.main.async {
-                context.coordinator.onError?("[v1.56-debug3] 未找到 fa.html 资源")
+                context.coordinator.onError?("[v1.56-debug4] 未找到 fa.html 资源")
             }
         }
         DispatchQueue.main.async {
@@ -1659,12 +1659,12 @@ private struct FAWebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
             let ns = error as NSError
-            DispatchQueue.main.async { self.onError?("[v1.56-debug3] 页面加载失败(预备): \(ns.code) \(error.localizedDescription)") }
+            DispatchQueue.main.async { self.onError?("[v1.56-debug4] 页面加载失败(预备): \(ns.code) \(error.localizedDescription)") }
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
             let ns = error as NSError
-            DispatchQueue.main.async { self.onError?("[v1.56-debug3] 页面加载失败: \(ns.code) \(error.localizedDescription)") }
+            DispatchQueue.main.async { self.onError?("[v1.56-debug4] 页面加载失败: \(ns.code) \(error.localizedDescription)") }
         }
 
         func userContentController(_ userContentController: WKUserContentController,
@@ -1696,7 +1696,7 @@ private struct FAWebView: UIViewRepresentable {
                     detail = text
                 }
                 DispatchQueue.main.async {
-                    self.onError?("[v1.56-debug3] JS 错误：\(detail)")
+                    self.onError?("[v1.56-debug4] JS 错误：\(detail)")
                 }
                 return
             }
@@ -1707,7 +1707,7 @@ private struct FAWebView: UIViewRepresentable {
             }
             if action == "diag" {
                 let text = body["message"] as? String ?? "（无诊断内容）"
-                DispatchQueue.main.async { self.onDiag?("[v1.56-debug3] \(text)") }
+                DispatchQueue.main.async { self.onDiag?("[v1.56-debug4] \(text)") }
                 return
             }
             if action == "faMeta" {
@@ -2011,6 +2011,9 @@ private struct FAWebView: UIViewRepresentable {
               }
 
               window.__faRenderProgress = function(){
+                var SKEL_SIG = 'skeleton',
+                    SKEL_HTML = '<div class="fa-progress-row"><span>…</span></div>' +
+                      '<div class="fa-progress-track"><div class="fa-progress-fill" style="width:0%"></div></div>';
                 var map = {};
                 (window.__faProgress || []).forEach(function(p){ map[p.f] = p; });
                 var works = (typeof state !== 'undefined' && state.works) || [];
@@ -2031,17 +2034,20 @@ private struct FAWebView: UIViewRepresentable {
                       var mFoot0 = art.querySelector('.workfooter');
                       if (mFoot0) mFoot0.before(oldMeta); else art.appendChild(oldMeta);
                     }
-                    oldMeta.dataset.sig = '';
-                    oldMeta.textContent = '…';
+                    if (oldMeta.dataset.sig !== SKEL_SIG) {
+                      oldMeta.dataset.sig = SKEL_SIG;
+                      oldMeta.textContent = '…';
+                    }
                     if (!old) {
                       old = document.createElement('div');
                       old.className = 'fa-progress';
                       var foot0 = art.querySelector('.workfooter');
                       if (foot0) foot0.before(old); else art.appendChild(old);
                     }
-                    old.dataset.sig = '';
-                    old.innerHTML = '<div class="fa-progress-row"><span>…</span></div>' +
-                      '<div class="fa-progress-track"><div class="fa-progress-fill" style="width:0%"></div></div>';
+                    if (old.dataset.sig !== SKEL_SIG) {
+                      old.dataset.sig = SKEL_SIG;
+                      old.innerHTML = SKEL_HTML;
+                    }
                     return;
                   }
 
@@ -2096,9 +2102,10 @@ private struct FAWebView: UIViewRepresentable {
                       var foot0 = art.querySelector('.workfooter');
                       if (foot0) foot0.before(old); else art.appendChild(old);
                     }
-                    old.dataset.sig = '';
-                    old.innerHTML = '<div class="fa-progress-row"><span>…</span></div>' +
-                      '<div class="fa-progress-track"><div class="fa-progress-fill" style="width:0%"></div></div>';
+                    if (old.dataset.sig !== SKEL_SIG) {
+                      old.dataset.sig = SKEL_SIG;
+                      old.innerHTML = SKEL_HTML;
+                    }
                     return;
                   }
                   if (!old) {

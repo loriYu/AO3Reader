@@ -563,7 +563,7 @@ final class DownloadStore: ObservableObject {
         var chapterCount: Int?
         var chapterTotal: Int?
 
-        if let url = firstMatch(pattern: #"https?://[^\s]+"#, in: txt) {
+        if let url = firstMatch(pattern: #"(https?://[^\s]+)"#, in: txt) {
             finalSourceURL = url
         }
 
@@ -832,8 +832,12 @@ final class DownloadStore: ObservableObject {
         }
         let range = NSRange(location: 0, length: html.utf16.count)
         guard let match = regex.firstMatch(in: html, range: range) else { return nil }
-        guard let r = Range(match.range(at: 1), in: html) else { return nil }
-        return String(html[r])
+        // 正则可能没有捕获组（numberOfRanges == 1），此时回退取整段匹配，避免 range(at:1) 越界崩溃。
+        if match.numberOfRanges > 1, let r = Range(match.range(at: 1), in: html) {
+            return String(html[r])
+        }
+        guard let r0 = Range(match.range(at: 0), in: html) else { return nil }
+        return String(html[r0])
     }
 
     private static func stripTags(_ s: String) -> String {

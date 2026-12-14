@@ -3,10 +3,13 @@ import Foundation
 /// 把本地导出的 HTML 抽成纯文本，用于另存 TXT / 分享给阅读软件。
 enum TXTExporter {
 
-    static func plainText(from html: String) -> String {
+    /// 把 HTML 抽成纯文本。
+    /// - stripHeader: 仅阅读页置 true，去掉 AO3 头部（标题/作者/标签/简介）；导出/分享/投递保留头部。
+    static func plainText(from html: String, stripHeader: Bool = false) -> String {
         var s = html
-        // 阅读/导出纯文本时去掉 AO3 头部（标题/作者/标签/简介），只保留正文章节区块。
-        s = stripHeader(s)
+        if stripHeader {
+            s = stripHeader(s)
+        }
         s = removeTagBlock("head", in: s)
         s = removeTagBlock("script", in: s)
         s = removeTagBlock("style", in: s)

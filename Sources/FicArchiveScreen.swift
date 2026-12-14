@@ -1467,12 +1467,12 @@ private struct FAWebView: UIViewRepresentable {
             wv.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
             if let data = try? Data(contentsOf: url) {
                 DispatchQueue.main.async {
-                    context.coordinator.onDiag?("[v1.49] fa.html \(data.count)B · \(url.lastPathComponent)")
+                    context.coordinator.onDiag?("[v1.50] fa.html \(data.count)B · \(url.lastPathComponent)")
                 }
             }
         } else {
             DispatchQueue.main.async {
-                context.coordinator.onError?("[v1.49] 未找到 fa.html 资源")
+                context.coordinator.onError?("[v1.50] 未找到 fa.html 资源")
             }
         }
         DispatchQueue.main.async {
@@ -1565,16 +1565,38 @@ private struct FAWebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             injectNativeBridge(into: webView)
+            runProbe(webView, tag: "完成")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                self?.runProbe(webView, tag: "延迟")
+            }
+        }
+
+        /// 就绪探测：回传页面状态、启动入口是否定义、本机 IndexedDB 是否可打开，区分"页面没加载完"与"加载完但 JS 挂起/崩溃"。
+        private func runProbe(_ webView: WKWebView, tag: String) {
+            let probe = """
+            (function(){
+              function report(o){try{window.webkit.messageHandlers.faBridge.postMessage({action:'diag',message:'probe[\(tag)] '+JSON.stringify(o)});}catch(_){}}
+              var out={rs:document.readyState,ready:typeof globalThis.ficArchiveReady,hooked:!!window.__faErrHooked,view:document.getElementById('view')?document.getElementById('view').innerHTML.length:-1,body:document.body?document.body.children.length:-1,hasIDB:(typeof indexedDB!=='undefined')};
+              if(typeof indexedDB==='undefined'){report(out);return;}
+              try{
+                var p=indexedDB.open('__probe_db',1);var done=false;
+                var fin=function(ev){if(done)return;done=true;out.idb=ev.type;try{p.result&&p.result.close();}catch(_){}report(out);};
+                p.onsuccess=fin;p.onerror=function(){out.idb='error:'+(p.error&&p.error.message);fin({type:'error'});};p.onblocked=function(){out.idb='blocked';fin({type:'blocked'});};
+                setTimeout(function(){if(!done){done=true;out.idb='timeout';report(out);}},2000);
+              }catch(ex){out.idb='throw:'+ex.message;report(out);}
+            })();
+            """
+            webView.evaluateJavaScript(probe)
         }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
             let ns = error as NSError
-            DispatchQueue.main.async { self.onError?("[v1.49] 页面加载失败(预备): \(ns.code) \(error.localizedDescription)") }
+            DispatchQueue.main.async { self.onError?("[v1.50] 页面加载失败(预备): \(ns.code) \(error.localizedDescription)") }
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
             let ns = error as NSError
-            DispatchQueue.main.async { self.onError?("[v1.49] 页面加载失败: \(ns.code) \(error.localizedDescription)") }
+            DispatchQueue.main.async { self.onError?("[v1.50] 页面加载失败: \(ns.code) \(error.localizedDescription)") }
         }
 
         func userContentController(_ userContentController: WKUserContentController,
@@ -1606,7 +1628,7 @@ private struct FAWebView: UIViewRepresentable {
                     detail = text
                 }
                 DispatchQueue.main.async {
-                    self.onError?("[v1.49] JS 错误：\(detail)")
+                    self.onError?("[v1.50] JS 错误：\(detail)")
                 }
                 return
             }
@@ -1617,7 +1639,7 @@ private struct FAWebView: UIViewRepresentable {
             }
             if action == "diag" {
                 let text = body["message"] as? String ?? "（无诊断内容）"
-                DispatchQueue.main.async { self.onDiag?("[v1.49] \(text)") }
+                DispatchQueue.main.async { self.onDiag?("[v1.50] \(text)") }
                 return
             }
             if action == "faMeta" {

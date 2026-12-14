@@ -22,6 +22,7 @@ private struct Snapshot {
     var pageTitle: String
     var hasChallenge: Bool
     var hasVerify: Bool
+    var isBlank: Bool
 }
 
 private final class ProbeNavDelegate: NSObject, WKNavigationDelegate {
@@ -109,7 +110,7 @@ final class WebProbeEngine {
         active[mirror.id] = webView
         webView.load(URLRequest(url: url))
 
-        var snapshot = Snapshot(pageTitle: "", hasChallenge: false, hasVerify: false)
+        var snapshot = Snapshot(pageTitle: "", hasChallenge: false, hasVerify: false, isBlank: false)
         var cleanTicks = 0
 
         for _ in 0..<probeBudgetTicks {
@@ -118,8 +119,14 @@ final class WebProbeEngine {
             if snapshot.hasChallenge || snapshot.hasVerify || delegate.loadError != nil {
                 break
             }
+            // 页面还是空壳（JS 未渲染完）时不计干净节拍，继续等后面的节拍；
+            // 仅当出现实质内容/搜索入口/链接后才提前退出。
+            if snapshot.isBlank {
+                cleanTicks = 0
+                continue
+            }
             cleanTicks += 1
-            // 连续两个节拍无挑战/无验证/无错误，即判可连接，提前退出不空等。
+            // 连续两个节拍无挑战/无验证/无错误且有内容，即判可连接，提前退出不空等。
             if cleanTicks >= 2 {
                 break
             }
@@ -140,6 +147,9 @@ final class WebProbeEngine {
         if let err = delegate.loadError {
             return ProbeResult(mirrorId: mirror.id, status: .failed, reason: err, latencyMs: latency, pageTitle: snapshot.pageTitle)
         }
+        if snapshot.isBlank {
+            return ProbeResult(mirrorId: mirror.id, status: .failed, reason: "页面空白，未渲染出内容", latencyMs: latency, pageTitle: snapshot.pageTitle)
+        }
         return ProbeResult(mirrorId: mirror.id, status: .good, reason: "可连接", latencyMs: latency, pageTitle: snapshot.pageTitle)
     }
 
@@ -151,19 +161,25 @@ final class WebProbeEngine {
           var pageTitle = document.title || '';
           var hasChallenge = /just a moment|overloaded|may be a robot|bot servers|access denied/i.test(body);
           var hasVerify = /访问验证|正在验证您的浏览器|WAIT_MS|crypto\\.subtle/.test(html);
-          return JSON.stringify({ pageTitle: pageTitle, hasChallenge: hasChallenge, hasVerify: hasVerify });
+          var text = body.replace(/\\s+/g, '');
+          var inputs = document.querySelectorAll('input,form,button,select').length;
+          var links = document.querySelectorAll('a[href]').length;
+          // 文本极少、又没有搜索入口/按钮、也几乎没有链接，视为空壳页面（JS 未渲染或站点失效）。
+          var isBlank = text.length < 15 && inputs === 0 && links < 2;
+          return JSON.stringify({ pageTitle: pageTitle, hasChallenge: hasChallenge, hasVerify: hasVerify, isBlank: isBlank });
         })();
         """
 
         return await withCheckedContinuation { cont in
             webView.evaluateJavaScript(js) { result, _ in
-                var snapshot = Snapshot(pageTitle: "", hasChallenge: false, hasVerify: false)
+                var snapshot = Snapshot(pageTitle: "", hasChallenge: false, hasVerify: false, isBlank: false)
                 if let str = result as? String,
                    let data = str.data(using: .utf8),
                    let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                     snapshot.pageTitle = (dict["pageTitle"] as? String) ?? ""
                     snapshot.hasChallenge = (dict["hasChallenge"] as? Bool) ?? false
                     snapshot.hasVerify = (dict["hasVerify"] as? Bool) ?? false
+                    snapshot.isBlank = (dict["isBlank"] as? Bool) ?? false
                 }
                 cont.resume(returning: snapshot)
             }

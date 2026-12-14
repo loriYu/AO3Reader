@@ -537,6 +537,275 @@ final class DownloadStore: ObservableObject {
         )
     }
 
+    // MARK: - TXT（AO3 纯文本导出）元数据解析
+
+    /// AO3 导出的 .txt 是纯文本头：标签行后跟值行，如 `Rating:` 下一行 `Mature`。
+    /// 本解析器只认这套固定排版，提取出与 HTML 头一致的 WorkMeta；提取不到的字段留空/兜底。
+    static func parseMeta(txt: String, sourceURL: String) -> WorkMeta {
+        let lines = txt.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+
+        var title = ""
+        var author = ""
+        var finalSourceURL = sourceURL
+        var rating = ""
+        var warnings: [String] = []
+        var category: [String] = []
+        var fandoms: [String] = []
+        var relationships: [String] = []
+        var characters: [String] = []
+        var generalTags: [String] = []
+        var language = ""
+        var series = ""
+        var summary = ""
+        var wordCount: Int?
+        var chapterCount: Int?
+        var chapterTotal: Int?
+
+        if let url = firstMatch(pattern: #"https?://[^\s]+"#, in: txt) {
+            finalSourceURL = url
+        }
+
+        var summaryLines: [String] = []
+        var inSummary = false
+        var titleCandidate = ""
+
+        for (index, line) in lines.enumerated() {
+            // 作者行：`by <name>`，出现时把作者行之前的候选固化为标题（避免被文末页脚行覆盖）。
+            if let am = firstMatch(pattern: #"^by\s+(.+)$"#, in: line) {
+                author = am
+                if title.isEmpty { title = titleCandidate }
+                inSummary = false
+                continue
+            }
+
+            // 拆出标签与同行值；兼容 `Rating:` 换行取值 与 `Words: 89,180` 同行取值。
+            let label: String
+            let inlineValue: String
+            if let colon = line.firstIndex(of: ":") {
+                label = String(line[..<colon])
+                inlineValue = String(line[line.index(after: colon)...])
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            } else {
+                label = line
+                inlineValue = ""
+            }
+            let labelKey = label.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+
+            // 命中标签行：同行冒号后有值用同行，否则取紧随其后的非空行（摘要例外，按多行收集）。
+            if let key = txtLabelKey(labelKey) {
+                inSummary = false
+                let nextValue = lines.dropFirst(index + 1).first ?? ""
+                let value = !inlineValue.isEmpty ? inlineValue : nextValue
+                switch key {
+                case "rating":
+                    rating = value
+                case "archive warning", "warnings", "warning":
+                    warnings = splitItems(value)
+                case "category", "categories":
+                    category = splitItems(value)
+                case "fandom", "fandoms":
+                    fandoms = splitItems(value).map { stripFandomSuffix($0) }
+                case "relationship", "relationships":
+                    relationships = splitItems(value).map { stripRelationshipSuffix($0) }
+                case "character", "characters":
+                    characters = splitItems(value)
+                case "additional tags", "freeform tags", "tags", "freeforms":
+                    generalTags = splitItems(value).map { stripFreeformSuffix($0) }
+                case "language":
+                    language = value
+                case "series":
+                    series = value
+                case "words":
+                    if let w = firstMatch(pattern: #"([\d,]+)"#, in: value) {
+                        wordCount = Int(w.replacingOccurrences(of: ",", with: ""))
+                    }
+                case "chapters":
+                    let nums = splitChapters(value)
+                    chapterCount = nums.0
+                    chapterTotal = nums.1
+                case "summary":
+                    inSummary = true
+                    summaryLines.removeAll()
+                default:
+                    break
+                }
+                continue
+            }
+
+            if inSummary {
+                // 摘要收集到章节/备注/下一个标签为止。
+                if txtIsSectionBreak(line) {
+                    inSummary = false
+                } else {
+                    summaryLines.append(line)
+                }
+                continue
+            }
+
+            // 标题候选：跳过 Preface、源链接、标签值之外的结构性词。
+            if !txtIsStructural(line) {
+                titleCandidate = line
+            }
+        }
+
+        summary = summaryLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        if title.isEmpty { title = titleCandidate }
+
+        var status = "连载"
+        if let total = chapterTotal, let cur = chapterCount, cur >= total {
+            status = "完结"
+        }
+
+        let mirror = URL(string: finalSourceURL)?.host ?? finalSourceURL
+
+        return WorkMeta(
+            title: title.isEmpty ? "未命名作品" : title,
+            author: author.isEmpty ? "未知作者" : author,
+            sourceMirror: mirror,
+            sourceURL: finalSourceURL,
+            wordCount: wordCount,
+            chapterCount: chapterCount,
+            fandoms: fandoms,
+            relationships: relationships,
+            characters: characters,
+            generalTags: generalTags,
+            rating: rating,
+            warnings: warnings,
+            category: category,
+            language: language,
+            summary: summary,
+            series: series,
+            status: status
+        )
+    }
+
+    /// 把纯文本标签行归一到内部键；不识别返回 nil。
+    private static func txtLabelKey(_ label: String) -> String? {
+        switch label {
+        case "rating", "archive warning", "archive warnings", "warnings", "warning",
+             "category", "categories", "fandom", "fandoms",
+             "relationship", "relationships", "character", "characters",
+             "additional tags", "freeform tags", "tags", "freeforms",
+             "language", "series", "words", "chapters", "summary", "stats",
+             "published", "updated", "notes", "status":
+            return label
+        default:
+            return nil
+        }
+    }
+
+    /// 逗号拆分标签，去空白与空项。
+    private static func splitItems(_ value: String) -> [String] {
+        value.components(separatedBy: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    /// 去掉 AO3 标签值里的 ` - Fandom` 后缀。
+    private static func stripFandomSuffix(_ s: String) -> String {
+        s.replacingOccurrences(of: #"\s*-\s*Fandom$"#, with: "", options: .regularExpression)
+    }
+
+    /// 去掉 AO3 标签值里的 ` - Relationship` 后缀。
+    private static func stripRelationshipSuffix(_ s: String) -> String {
+        s.replacingOccurrences(of: #"\s*-\s*Relationship$"#, with: "", options: .regularExpression)
+    }
+
+    /// 去掉 AO3 附加标签值里的 ` - Freeform` 后缀。
+    private static func stripFreeformSuffix(_ s: String) -> String {
+        s.replacingOccurrences(of: #"\s*-\s*Freeform$"#, with: "", options: .regularExpression)
+    }
+
+    /// 解析 `Chapters: 20/?` 这类值；分母为 ? 时返回 nil。
+    private static func splitChapters(_ value: String) -> (Int?, Int?) {
+        let cur = firstMatch(pattern: #"^(\d+)"#, in: value).flatMap { Int($0) }
+        var total: Int?
+        if let m = firstMatch(pattern: #"/\s*(\d+)"#, in: value) { total = Int(m) }
+        return (cur, total)
+    }
+
+    /// 摘要段落结束的结构性行（章节、备注、统计、标签）。
+    private static func txtIsSectionBreak(_ line: String) -> Bool {
+        let lower = line.lowercased()
+        if lower.hasPrefix("chapter ") || lower == "notes" || lower.hasPrefix("notes") { return true }
+        if lower.hasPrefix("published:") || lower.hasPrefix("updated:") || lower.hasPrefix("words:") { return true }
+        return txtLabelKey(lower.replacingOccurrences(of: ":", with: "")) != nil
+    }
+
+    /// 标题候选需要跳过的结构性/非作品名行。
+    private static func txtIsStructural(_ line: String) -> Bool {
+        let lower = line.lowercased()
+        if lower == "preface" { return true }
+        if lower.hasPrefix("posted originally") { return true }
+        if lower.hasPrefix("http") { return true }
+        if lower == "summary" || lower == "notes" { return true }
+        if txtLabelKey(lower.replacingOccurrences(of: ":", with: "")) != nil { return true }
+        return false
+    }
+
+    /// 纯文本转成简易 HTML 正文（转义后按行成段）；落盘走现有 HTML 阅读/备份链路。
+    static func txtToHtml(_ txt: String) -> String {
+        let esc = txt
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+        let paras = esc.components(separatedBy: .newlines)
+            .map { line -> String in
+                let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                return t.isEmpty ? "" : "<p>\(t)</p>"
+            }
+            .filter { !$0.isEmpty }
+        return "<!doctype html><html><head><meta charset=\"utf-8\"></head>"
+            + "<body><div class=\"userstuff\">\(paras.joined(separator: "\n"))</div></body></html>"
+    }
+
+    /// 单本 TXT 入库：解析纯文本头得到元数据，正文包成 HTML 落盘并进入目录。
+    @discardableResult
+    func addPlain(txt: String, sourceURL: String, originalFileName: String) -> DownloadedWork {
+        let meta = DownloadStore.parseMeta(txt: txt, sourceURL: sourceURL)
+        let id = UUID().uuidString
+        let fileName = "\(id).html"
+        let fileURL = dirURL.appendingPathComponent(fileName)
+        try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+        let html = DownloadStore.txtToHtml(txt: txt)
+        try? html.write(to: fileURL, atomically: true, encoding: .utf8)
+
+        let fallbackTitle = (originalFileName as NSString).deletingPathExtension
+        let title = meta.title == "未命名作品" && !fallbackTitle.isEmpty ? fallbackTitle : meta.title
+
+        let work = DownloadedWork(
+            id: id,
+            title: title,
+            author: meta.author,
+            sourceMirror: meta.sourceMirror,
+            sourceURL: meta.sourceURL,
+            format: "html",
+            fileName: fileName,
+            downloadedAt: Date(),
+            wordCount: meta.wordCount,
+            chapterCount: meta.chapterCount,
+            fandoms: meta.fandoms,
+            relationships: meta.relationships,
+            characters: meta.characters,
+            generalTags: meta.generalTags,
+            rating: meta.rating,
+            warnings: meta.warnings,
+            category: meta.category,
+            language: meta.language,
+            summary: meta.summary,
+            series: meta.series,
+            status: meta.status,
+            readingStatus: "unread",
+            progressRatio: nil,
+            lastReadAt: nil
+        )
+        works.insert(work, at: 0)
+        save()
+        return work
+    }
+
     /// 从一个 dd 块里取出链接文字列表；无链接时退回整段纯文本。
     private static func ddItems(_ dd: String) -> [String] {
         var items: [String] = []

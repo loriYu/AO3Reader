@@ -348,12 +348,36 @@ struct FicArchiveScreen: View {
         handleImport(url: url)
     }
 
+    /// 单本 TXT 入库：解析纯文本头部元数据，正文包成 HTML 进入目录，再回灌 FA 卡片。
+    private func handleSingleTxt(data: Data, fileName: String) {
+        guard let txt = String(data: data, encoding: .utf8),
+              !txt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            message = "TXT 内容为空或编码无法识别"
+            showAlert = true
+            return
+        }
+        let work = downloadStore.addPlain(txt: txt, sourceURL: fileName, originalFileName: fileName)
+        SessionImport.shared.files.removeAll()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            self.syncNew()
+            self.pushProgress()
+            self.showLibrary()
+        }
+        message = "已导入《\(work.title)》"
+        showAlert = true
+    }
+
     private func handleImport(url: URL) {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         guard let data = try? Data(contentsOf: url) else {
-            message = "备份文件读取失败"
+            message = "文件读取失败"
             showAlert = true
+            return
+        }
+        // 单本 TXT（AO3 纯文本导出）：解析纯文本头进我方书库，不走备份信封。
+        if url.pathExtension.lowercased() == "txt" {
+            handleSingleTxt(data: data, fileName: url.lastPathComponent)
             return
         }
         guard let envelope = BackupBuilder.decode(data: data) else {

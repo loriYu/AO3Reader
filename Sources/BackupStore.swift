@@ -37,6 +37,15 @@ struct BackupWork: Codable {
     let progressRatio: Double?
     let downloadedAt: Date?
     let lastReadAt: Date?
+    /// FA 私人标记（双份保存；FA 快照为主，目录这份兜底）。
+    let fav: Bool?
+    let loved: Bool?
+    let reread: Bool?
+    let hidden: Bool?
+    let mainPairOverride: String?
+    let customTags: [String]?
+    let note: String?
+    let ending: String?
     /// 正文原始 HTML（保留 AO3 头部，便于 FA 重新解析元数据；WebDAV 同步阶段才另出 TXT）。
     let html: String
 }
@@ -82,6 +91,14 @@ enum BackupBuilder {
             progressRatio: work.progressRatio,
             downloadedAt: work.downloadedAt,
             lastReadAt: work.lastReadAt,
+            fav: work.fav,
+            loved: work.loved,
+            reread: work.reread,
+            hidden: work.hidden,
+            mainPairOverride: work.mainPairOverride,
+            customTags: work.customTags,
+            note: work.note,
+            ending: work.ending,
             html: html
         )
     }
@@ -150,6 +167,14 @@ enum BackupBuilder {
             readingStatus: b.readingStatus,
             progressRatio: b.progressRatio,
             lastReadAt: b.lastReadAt,
+            fav: b.fav,
+            loved: b.loved,
+            reread: b.reread,
+            hidden: b.hidden,
+            mainPairOverride: b.mainPairOverride,
+            customTags: b.customTags,
+            note: b.note,
+            ending: b.ending,
             trashedAt: nil,
             deliveredAt: nil
         )

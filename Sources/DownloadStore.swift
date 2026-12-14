@@ -40,6 +40,16 @@ struct DownloadedWork: Identifiable, Codable, Equatable {
     /// 首次投递后由用户回填；回填后直达 `reeden://open_book?id=<id>`，未回填则回落书架。
     var reedenId: String?
 
+    // MARK: FA 私人标记（双份保存：FA 本地库为主，目录这份兜底进备份）
+    var fav: Bool?
+    var loved: Bool?
+    var reread: Bool?
+    var hidden: Bool?
+    var mainPairOverride: String?
+    var customTags: [String]?
+    var note: String?
+    var ending: String?
+
     // MARK: 便捷取值
     var fandomsSafe: [String] { fandoms ?? [] }
     var relationshipsSafe: [String] { relationships ?? [] }
@@ -58,6 +68,11 @@ struct DownloadedWork: Identifiable, Codable, Equatable {
     var isDelivered: Bool { deliveredAt != nil }
     var reedenIdSafe: String { reedenId ?? "" }
     var hasReedenId: Bool { !reedenIdSafe.isEmpty }
+    var favSafe: Bool { fav ?? false }
+    var lovedSafe: Bool { loved ?? false }
+    var rereadSafe: Bool { reread ?? false }
+    var hiddenSafe: Bool { hidden ?? false }
+    var customTagsSafe: [String] { customTags ?? [] }
 
     /// 展示用阅读状态：有进度但状态仍记未读时，按进度推导为在读/已读。
     var effectiveStatus: String {
@@ -253,6 +268,27 @@ final class DownloadStore: ObservableObject {
         }
         if !changed.isEmpty { save() }
         return changed
+    }
+
+    /// 接收 FA 前端回传的私人标记，按版本文件名精确/主干匹配合并，用于目录双份保存。
+    /// 字典键：f 文件名；fav/loved/reread/hidden 布尔；mainPair 主 CP 覆盖；tags 自定义标签；note 读后感；ending 结局。
+    func applyFaMarks(items: [[String: Any]]) {
+        var changed = false
+        for it in items {
+            let file = (it["f"] as? String) ?? ""
+            guard !file.isEmpty else { continue }
+            let s = stem(file)
+            guard let i = works.firstIndex(where: { $0.fileName == file || stem($0.fileName) == s }) else { continue }
+            if let v = it["fav"] as? Bool { works[i].fav = v; changed = true }
+            if let v = it["loved"] as? Bool { works[i].loved = v; changed = true }
+            if let v = it["reread"] as? Bool { works[i].reread = v; changed = true }
+            if let v = it["hidden"] as? Bool { works[i].hidden = v; changed = true }
+            if let v = it["mainPair"] as? String { works[i].mainPairOverride = v; changed = true }
+            if let v = it["tags"] as? [String] { works[i].customTags = v; changed = true }
+            if let v = it["note"] as? String { works[i].note = v; changed = true }
+            if let v = it["ending"] as? String { works[i].ending = v; changed = true }
+        }
+        if changed { save() }
     }
 
     @discardableResult

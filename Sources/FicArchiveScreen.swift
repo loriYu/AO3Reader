@@ -255,6 +255,16 @@ struct FicArchiveScreen: View {
         """
     }
 
+    /// 读取 FA 当前私人标记（供备份前同步回原生目录）。
+    private func marksListJS() -> String {
+        """
+        (function(){
+          try { return JSON.stringify(window.__faCollectMarks ? window.__faCollectMarks() : []); }
+          catch(e){ return '[]'; }
+        })();
+        """
+    }
+
     /// 打包在库作品：目录元数据 + FA 索引快照 + 原始 HTML 正文，合成单个备份文件。
     /// 回收站作品不进入备份；投递状态不记录。FA 快照取不到时不阻断目录与 TXT 导出。
     private func exportBackup() {
@@ -280,6 +290,18 @@ struct FicArchiveScreen: View {
     }
 
     private func finishExportBackup() {
+        // 打包前先把 FA 当前私人标记拉回原生目录，保证备份目录条目带最新标记（FA 快照之外的兜底）。
+        webView?.evaluateJavaScript(marksListJS()) { value, _ in
+            if let s = value as? String,
+               let data = s.data(using: .utf8),
+               let items = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+                self.downloadStore.applyFaMarks(items: items)
+            }
+            self.finishExportBackupCore()
+        }
+    }
+
+    private func finishExportBackupCore() {
         let source = downloadStore.activeWorks
         var entries: [BackupWork] = []
         var skipped = 0
@@ -1558,6 +1580,11 @@ private struct FAWebView: UIViewRepresentable {
                 }
                 return
             }
+            if action == "marksSync" {
+                let items = body["items"] as? [[String: Any]] ?? []
+                DispatchQueue.main.async { self.store?.applyFaMarks(items: items) }
+                return
+            }
             if action == "bgImage" {
                 let dataUrl = body["data"] as? String ?? ""
                 let img = Self.decodeDataURL(dataUrl)
@@ -1608,6 +1635,24 @@ private struct FAWebView: UIViewRepresentable {
             (function(){
               if (window.__faNativeInjected) return;
               window.__faNativeInjected = true;
+
+              // 收集 FA 私人标记并回传原生目录，做双份保存（备份时目录这份兜底）。
+              window.__faCollectMarks = function(){
+                var out = [];
+                (state.works||[]).forEach(function(w){
+                  var vs = w.versions||[];
+                  var f = vs[0] ? (vs[0].filename||vs[0].path||'') : '';
+                  out.push({ f:f,
+                    fav: !!w.favorite, loved: !!w.loved, reread: !!w.reread, hidden: !!w.hidden,
+                    mainPair: typeof w.mainPairOverride==='string' ? w.mainPairOverride : '',
+                    tags: (w.customTags||[]).slice(),
+                    note: w.note||'', ending: w.ending||'' });
+                });
+                return out;
+              };
+              window.__faPostMarks = function(){
+                try { window.webkit.messageHandlers.faBridge.postMessage({action:'marksSync', items: window.__faCollectMarks()}); } catch(e){}
+              };
 
               var style = document.createElement('style');
               style.textContent =

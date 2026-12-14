@@ -7,8 +7,9 @@ enum ReaderTheme {
     static func colors(_ name: String) -> (bg: UIColor, fg: UIColor) {
         switch name {
         case "dark":
-            return (UIColor(red: 0.07, green: 0.07, blue: 0.07, alpha: 1),
-                    UIColor(red: 0.835, green: 0.835, blue: 0.835, alpha: 1))
+            // 档案卡深色套：深绿底 + 浅米字。
+            return (UIColor(red: 0.165, green: 0.231, blue: 0.204, alpha: 1),
+                    UIColor(red: 0.906, green: 0.890, blue: 0.847, alpha: 1))
         case "sepia":
             return (UIColor(red: 0.965, green: 0.925, blue: 0.839, alpha: 1),
                     UIColor(red: 0.231, green: 0.188, blue: 0.125, alpha: 1))
@@ -22,7 +23,9 @@ enum ReaderTheme {
             return (UIColor(red: 0.984, green: 0.98, blue: 0.961, alpha: 1),
                     UIColor(red: 0.106, green: 0.106, blue: 0.106, alpha: 1))
         default:
-            return (UIColor.white, UIColor(red: 0.133, green: 0.133, blue: 0.133, alpha: 1))
+            // 档案卡浅色套：暖米底 + 深蓝灰字。
+            return (UIColor(red: 0.980, green: 0.969, blue: 0.941, alpha: 1),
+                    UIColor(red: 0.173, green: 0.243, blue: 0.314, alpha: 1))
         }
     }
 }
@@ -201,18 +204,43 @@ private final class ReaderPageVC: UIViewController {
     var background: UIColor = .white
 
     private let pageView = CTPageView()
+    private let roseTL = UIImageView()
+    private let roseBR = UIImageView()
+
+    private static func roseImage(_ name: String) -> UIImage? {
+        guard let p = Bundle.main.path(forResource: name, ofType: "png", inDirectory: "FicArchive/rose") else { return nil }
+        return UIImage(contentsOfFile: p)
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = background
-        pageView.backgroundColor = background
-        pageView.isOpaque = true
+        pageView.backgroundColor = .clear
+        pageView.isOpaque = false
+
+        roseTL.contentMode = .scaleAspectFit
+        roseBR.contentMode = .scaleAspectFit
+        roseTL.isUserInteractionEnabled = false
+        roseBR.isUserInteractionEnabled = false
+        roseTL.image = Self.roseImage("rose-tl")
+        roseBR.image = Self.roseImage("rose-br")
+        view.addSubview(roseTL)
+        view.addSubview(roseBR)
         view.addSubview(pageView)
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         pageView.frame = view.bounds.inset(by: contentInset)
+        let w: CGFloat = 72
+        if let im = roseTL.image {
+            let h = w * im.size.height / max(1, im.size.width)
+            roseTL.frame = CGRect(x: 0, y: 0, width: w, height: h)
+        }
+        if let im = roseBR.image {
+            let h = w * im.size.height / max(1, im.size.width)
+            roseBR.frame = CGRect(x: view.bounds.width - w, y: view.bounds.height - h, width: w, height: h)
+        }
         rebuildFrame()
     }
 
@@ -325,7 +353,9 @@ final class PagedReaderVC: UIPageViewController, UIPageViewControllerDataSource,
     }
 
     /// 递归把背景铺到所有层级，盖住 UIPageViewController 内部滚动视图的默认底色。
+    /// 文本页保持透明，让底层四角花枝透出。
     private func paintBackground(_ v: UIView, color: UIColor) {
+        if v is CTPageView { return }
         v.backgroundColor = color
         v.subviews.forEach { paintBackground($0, color: color) }
     }

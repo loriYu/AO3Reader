@@ -1328,23 +1328,47 @@ private struct FAWebView: UIViewRepresentable {
               else { try { o.message = JSON.stringify(r); } catch (_) { o.message = String(r); } }
               return o;
             }
-            window.addEventListener('error', function(ev){
+            function __faCollect(ev) {
               var e = ev.error || {};
               var t = ev.target || {};
               var tinfo = t.tagName ? String(t.tagName) : '';
               if (t.src) tinfo += ' src=' + String(t.src).slice(0, 140);
               if (t.href) tinfo += ' href=' + String(t.href).slice(0, 140);
+              return { target: tinfo,
+                filename: String(ev.filename || e.fileName || ''),
+                line: ev.lineno || e.lineNumber || 0, col: ev.colno || e.columnNumber || 0,
+                name: String(e.name || ''), stack: String(e.stack || '') };
+            }
+            window.addEventListener('error', function(ev){
+              var c = __faCollect(ev);
               __faPostErr({ source: 'error',
-                message: String(ev.message || e.message || 'error'),
-                name: String(e.name || ''),
-                target: tinfo,
-                filename: String(ev.filename || ''),
-                line: ev.lineno || 0, col: ev.colno || 0,
-                stack: String(e.stack || '') });
+                message: String(ev.message || (ev.error && ev.error.message) || 'error'),
+                name: c.name, target: c.target, filename: c.filename,
+                line: c.line, col: c.col, stack: c.stack });
             });
             window.addEventListener('unhandledrejection', function(ev){
               var i = __faReason(ev.reason);
               __faPostErr({ source: 'rejection', message: i.message || '未捕获的 Promise 拒绝', name: i.name, target: '', filename: '', line: 0, col: 0, stack: i.stack });
+            });
+            // window.onerror 兜底：部分 WebKit 场景 error 事件不冒泡，只走 onerror。
+            window.onerror = function(msg, src, line, col, err) {
+              var e = err || {};
+              __faPostErr({ source: 'onerror', message: String(msg || e.message || 'error'),
+                name: String(e.name || ''), target: '', filename: String(src || ''),
+                line: line || 0, col: col || 0, stack: String(e.stack || '') });
+            };
+            // 劫持 console.error/warn，WebKit 剥除未捕获异常细节时，控制台日志常保留真实信息。
+            ['error', 'warn'].forEach(function(k){
+              var orig = console[k];
+              console[k] = function() {
+                try {
+                  var parts = Array.prototype.map.call(arguments, function(a){
+                    return (a instanceof Error) ? (a.name + ': ' + a.message + (a.stack ? ' | ' + a.stack : '')) : String(a);
+                  });
+                  __faPostErr({ source: 'console-' + k, message: parts.slice(0, 6).join(' '), name: '', target: '', filename: '', line: 0, col: 0, stack: '' });
+                } catch (_) {}
+                if (orig) orig.apply(console, arguments);
+              };
             });
           }
         })();
@@ -1644,6 +1668,7 @@ private struct FAWebView: UIViewRepresentable {
             (function(){
               if (window.__faNativeInjected) return;
               window.__faNativeInjected = true;
+            try {
 
               // 收集 FA 私人标记并回传原生目录，做双份保存（备份时目录这份兜底）。
               window.__faCollectMarks = function(){
@@ -2020,6 +2045,7 @@ private struct FAWebView: UIViewRepresentable {
                   title: meta.title || ''
                 });
               }, true);
+            } catch(nb) { try{window.webkit.messageHandlers.faBridge.postMessage({action:'error',message:'bridge: '+(nb&&nb.message),detail:{source:'bridge',name:(nb&&nb.name)||'',stack:(nb&&nb.stack)||'',target:'',filename:'',line:0,col:0}});}catch(_){} }
             })();
             """
         webView.evaluateJavaScript(js)

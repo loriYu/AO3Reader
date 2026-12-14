@@ -1,5 +1,5 @@
 import Foundation
-import Compression
+import zlib
 
 /// 解压结果条目：保留包内原始文件名与解压后的正文数据。
 struct ZipEntry {
@@ -14,7 +14,7 @@ enum ZipError: Error {
 }
 
 /// 极简 ZIP 解压：解析中央目录定位每条目，支持 stored(0) 与 deflate(8)。
-/// 不引第三方依赖，deflate 走系统 Compression 框架的 raw deflate。
+/// 不引第三方依赖，deflate 走系统 libz 的 raw inflate。
 enum ZipExtractor {
 
     static func extract(zipData: Data) throws -> [ZipEntry] {
@@ -86,12 +86,30 @@ enum ZipExtractor {
 
     // MARK: - 私有
 
+    /// 用系统 libz 的 raw inflate（wbits=-15）解 ZIP method 8 的 raw deflate 数据。
     private static func inflate(raw: Data, size: Int) throws -> Data {
         guard size > 0 else { return Data() }
-        var dst = [UInt8](repeating: 0, count: size)
+        var strm = z_stream()
         let src = [UInt8](raw)
-        let n = compression_decode_buffer(&dst, size, src, src.count, nil, Compression.compression_algorithm.zlib)
-        guard n == size else { throw ZipError.decompressFailed }
+        var dst = [UInt8](repeating: 0, count: size)
+
+        src.withUnsafeBufferPointer { inBuf in
+            strm.next_in = UnsafeMutablePointer(mutating: inBuf.baseAddress)
+            strm.avail_in = uInt(src.count)
+        }
+        // ZLIB_VERSION 宏在 Swift 桥接不一定可见，直接用 zlibVersion() 返回的版本串。
+        let initRet = inflateInit2_(&strm, -15, zlibVersion(), Int32(MemoryLayout<z_stream>.size))
+        guard initRet == 0 /* Z_OK */ else { throw ZipError.decompressFailed }
+        defer { inflateEnd(&strm) }
+
+        dst.withUnsafeMutableBufferPointer { outBuf in
+            strm.next_out = outBuf.baseAddress
+            strm.avail_out = uInt(size)
+        }
+        let ret = inflate(&strm)
+        guard ret == 1 /* Z_STREAM_END */, strm.total_out == size else {
+            throw ZipError.decompressFailed
+        }
         return Data(dst)
     }
 

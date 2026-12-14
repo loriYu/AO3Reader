@@ -367,6 +367,56 @@ struct FicArchiveScreen: View {
         showAlert = true
     }
 
+    /// ZIP 批量导入：解压包内全部 .txt，逐本走纯文本解析入库。
+    private func handleZip(data: Data, fileName: String) {
+        let entries: [ZipEntry]
+        do {
+            entries = try ZipExtractor.extract(zipData: data)
+        } catch {
+            message = "ZIP 解压失败：\(error.localizedDescription)（\(fileName)）"
+            showAlert = true
+            return
+        }
+
+        var imported = 0
+        var failed = 0
+        var skipped = 0
+        var seen = Set<String>()
+        downloadStore.ensureDirectory()
+
+        for entry in entries {
+            let base = (entry.name as NSString).lastPathComponent
+            let lower = base.lowercased()
+            guard lower.hasSuffix(".txt") else { skipped += 1; continue }
+            if seen.contains(base) { continue }
+            seen.insert(base)
+            guard let txt = String(data: entry.data, encoding: .utf8),
+                  !txt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                failed += 1
+                continue
+            }
+            _ = downloadStore.addPlain(txt: txt, sourceURL: base, originalFileName: base)
+            imported += 1
+        }
+
+        SessionImport.shared.files.removeAll()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            self.syncNew()
+            self.pushProgress()
+            self.showLibrary()
+        }
+
+        if imported == 0 {
+            message = "ZIP 内未识别到可导入的 TXT 作品"
+                + (failed > 0 ? "（\(failed) 部内容为空或编码无法识别）" : "")
+        } else {
+            message = "已导入 \(imported) 部作品"
+                + (failed > 0 ? "，\(failed) 部读取/解析失败" : "")
+                + (skipped > 0 ? "，跳过 \(skipped) 个非 TXT 文件" : "")
+        }
+        showAlert = true
+    }
+
     private func handleImport(url: URL) {
         let fm = FileManager.default
         let scoped = url.startAccessingSecurityScopedResource()
@@ -402,7 +452,7 @@ struct FicArchiveScreen: View {
         }
 
         func permissionHint() -> String {
-            "分享来的文件无访问权限。请先把 TXT 存到本机「文件」App，再从书库菜单「导入作品（TXT）」选择。（\(url.lastPathComponent)）"
+            "分享来的文件无访问权限。请先把 TXT/ZIP 存到本机「文件」App，再从书库菜单「导入作品（TXT / ZIP）」选择。（\(url.lastPathComponent)）"
         }
 
         if !fm.fileExists(atPath: resolved.path) {
@@ -433,6 +483,11 @@ struct FicArchiveScreen: View {
         // 单本 TXT（AO3 纯文本导出）：解析纯文本头进我方书库，不走备份信封。
         if url.pathExtension.lowercased() == "txt" {
             handleSingleTxt(data: data, fileName: url.lastPathComponent)
+            return
+        }
+        // ZIP 压缩包：解压后逐本 TXT 入库。
+        if url.pathExtension.lowercased() == "zip" {
+            handleZip(data: data, fileName: url.lastPathComponent)
             return
         }
         guard let envelope = BackupBuilder.decode(data: data) else {
@@ -601,7 +656,7 @@ struct FicArchiveScreen: View {
                     Button("全部作品") { showLibrary() }
                     Button("导出备份") { exportBackup() }
                     Button("导入备份") { showImportPicker = true }
-                    Button("导入作品（TXT）") { showImportPicker = true }
+                    Button("导入作品（TXT / ZIP）") { showImportPicker = true }
                     Button("WebDAV 同步") { pullFaMetaToStore(); showSync = true }
                     Button("绑定 Reeden 书号") { showReedenBind = true }
                 } label: {

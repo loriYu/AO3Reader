@@ -5,3 +5,6 @@ DerivedData/
 .DS_Store
 _ipacheck/
 _dl/
+
+# 本地导入测试样本，不打包进 App
+samples/

@@ -170,7 +170,7 @@ struct LocalReaderScreen: View {
             exportError = "本地文件读取失败"
             return
         }
-        plainText = work.fileName.lowercased().hasSuffix(".txt") ? raw : TXTExporter.plainText(from: raw, dropHeader: true)
+        plainText = work.fileName.lowercased().hasSuffix(".txt") ? raw : TXTExporter.plainText(from: raw, dropHeader: false)
         loaded = true
     }
 

@@ -293,16 +293,82 @@ final class DownloadStore: ObservableObject {
 
     @discardableResult
     func add(html: String, meta: WorkMeta) -> DownloadedWork {
+        upsert(html: html, meta: meta, fallbackTitle: nil)
+    }
+
+    // MARK: - 导入去重（按标题+作者命中旧条目，覆盖正文并保留手工标记）
+
+    /// 规范化书名/作者用于匹配：去空白、去括号后缀（如"原著向"）、小写。
+    private static func normKey(_ s: String) -> String {
+        var t = s.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        t = t.replacingOccurrences(of: #"\s+"#, with: "", options: .regularExpression)
+        t = t.replacingOccurrences(of: #"[（(][^）)]*[）)]"#, with: "", options: .regularExpression)
+        return t
+    }
+
+    /// 在架（非回收站）条目里按规范化标题+作者查找；作者缺失时只按标题匹配。
+    private func findExisting(title: String, author: String) -> Int? {
+        let nt = Self.normKey(title)
+        guard nt.count >= 2 else { return nil }
+        let na = Self.normKey(author)
+        let hasAuthor = !na.isEmpty && na != Self.normKey("未知作者")
+        return works.firstIndex { w in
+            guard w.trashedAt == nil else { return false }
+            if Self.normKey(w.title) != nt { return false }
+            if hasAuthor { return Self.normKey(w.author) == na }
+            return true
+        }
+    }
+
+    /// 共用入库：命中旧条目则覆盖正文文件、刷新元数据，保留手工标记与阅读状态；未命中才新建。
+    @discardableResult
+    private func upsert(html: String, meta: WorkMeta, fallbackTitle: String?) -> DownloadedWork {
+        try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
         let id = UUID().uuidString
         let fileName = "\(id).html"
         let fileURL = dirURL.appendingPathComponent(fileName)
-        try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
         try? html.write(to: fileURL, atomically: true, encoding: .utf8)
+
+        var title = meta.title
+        if title == "未命名作品", let fb = fallbackTitle, !fb.isEmpty { title = fb }
+        let author = meta.author
+
+        if let i = findExisting(title: title, author: author) {
+            var w = works[i]
+            // 清掉旧正文文件，目录指向新文件
+            try? FileManager.default.removeItem(at: dirURL.appendingPathComponent(w.fileName))
+            // 覆盖元数据
+            w.title = title
+            w.author = author
+            w.sourceMirror = meta.sourceMirror
+            w.sourceURL = meta.sourceURL
+            w.format = "html"
+            w.downloadedAt = Date()
+            w.wordCount = meta.wordCount
+            w.chapterCount = meta.chapterCount
+            w.fandoms = meta.fandoms
+            w.relationships = meta.relationships
+            w.characters = meta.characters
+            w.generalTags = meta.generalTags
+            w.rating = meta.rating
+            w.warnings = meta.warnings
+            w.category = meta.category
+            w.language = meta.language
+            w.summary = meta.summary
+            w.series = meta.series
+            w.status = meta.status
+            w.fileName = fileName
+            // 刻意保留：mainPairOverride / customTags / note / ending / fav / loved /
+            // reread / hidden / readingStatus / progressRatio / lastReadAt / reedenId / deliveredAt
+            works[i] = w
+            save()
+            return w
+        }
 
         let work = DownloadedWork(
             id: id,
-            title: meta.title,
-            author: meta.author,
+            title: title,
+            author: author,
             sourceMirror: meta.sourceMirror,
             sourceURL: meta.sourceURL,
             format: "html",
@@ -944,40 +1010,11 @@ final class DownloadStore: ObservableObject {
         pattern: #"^chapter\s+\d{1,4}"#, options: .caseInsensitive)
 
     /// 从纯文本里截取正文行：跳过 AO3 头部（标签/署名/简介/备注），定位章节起点。
+    /// 全量保留非空行：标题/作者/标签/摘要/正文一律不裁剪、不隐藏。
     private static func bodyLines(_ txt: String, title: String, summaryLines: Set<String>) -> [String] {
-        let lines = txt.components(separatedBy: .newlines)
+        txt.components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
-        var start = 0
-        // 优先按 `Chapter 1` 章节序号标题定位（排除 Chapter Summary / Notes 等非章节行）。
-        let chapterIdx = lines.firstIndex { line in
-            let r = NSRange(line.startIndex..., in: line)
-            return chapterNumberRegex?.firstMatch(in: line, range: r) != nil
-        }
-        if let chIdx = chapterIdx {
-            start = chIdx
-        } else if let notesIdx = lines.firstIndex(where: { $0.lowercased() == "notes" || $0.lowercased() == "end notes" }) {
-            // 跳过 Notes 行及其后紧随的占位说明（如 "See the end of the work for notes"）。
-            var i = notesIdx + 1
-            while i < lines.count {
-                let l = lines[i].lowercased()
-                if l.hasPrefix("see the end") || l == "end notes" { i += 1; continue }
-                break
-            }
-            start = i
-        } else {
-            // 无章节/备注标记（二次整理稿）：取正文区之前最后一个头部行之后作为正文起点。
-            // 注意：页脚（Please drop by...）、链接行在正文之后，不能作为起点锚点。
-            var lastHeader = -1
-            for (i, l) in lines.enumerated() {
-                if isAnchorHeader(l, title: title) { lastHeader = i }
-            }
-            if lastHeader >= 0 { start = lastHeader + 1 }
-        }
-        guard start < lines.count else { return [] }
-        return lines[start...].filter { l in
-            !isHeaderLine(l, title: title) && !summaryLines.contains(normalizeSummaryLine(l))
-        }
     }
 
     /// 纯文本转成带 AO3 头结构的 HTML：preface 元数据 + chapters 正文段落。
@@ -993,45 +1030,9 @@ final class DownloadStore: ObservableObject {
     @discardableResult
     func addPlain(txt: String, sourceURL: String, originalFileName: String) -> DownloadedWork {
         let meta = DownloadStore.parseMeta(txt: txt, sourceURL: sourceURL)
-        let id = UUID().uuidString
-        let fileName = "\(id).html"
-        let fileURL = dirURL.appendingPathComponent(fileName)
-        try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
         let html = DownloadStore.txtToHtml(meta: meta, txt: txt)
-        try? html.write(to: fileURL, atomically: true, encoding: String.Encoding.utf8)
-
         let fallbackTitle = (originalFileName as NSString).deletingPathExtension
-        let title = meta.title == "未命名作品" && !fallbackTitle.isEmpty ? fallbackTitle : meta.title
-
-        let work = DownloadedWork(
-            id: id,
-            title: title,
-            author: meta.author,
-            sourceMirror: meta.sourceMirror,
-            sourceURL: meta.sourceURL,
-            format: "html",
-            fileName: fileName,
-            downloadedAt: Date(),
-            wordCount: meta.wordCount,
-            chapterCount: meta.chapterCount,
-            fandoms: meta.fandoms,
-            relationships: meta.relationships,
-            characters: meta.characters,
-            generalTags: meta.generalTags,
-            rating: meta.rating,
-            warnings: meta.warnings,
-            category: meta.category,
-            language: meta.language,
-            summary: meta.summary,
-            series: meta.series,
-            status: meta.status,
-            readingStatus: "unread",
-            progressRatio: nil,
-            lastReadAt: nil
-        )
-        works.insert(work, at: 0)
-        save()
-        return work
+        return upsert(html: html, meta: meta, fallbackTitle: fallbackTitle)
     }
 
     /// 从一个 dd 块里取出链接文字列表；无链接时退回整段纯文本。

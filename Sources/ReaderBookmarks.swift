@@ -9,6 +9,7 @@ struct ReaderBookmark: Codable, Equatable {
 /// 按书持久化手动目录项；独立于作品元数据存档，避免影响备份结构。
 enum ReaderBookmarkStore {
     private static let key = "reader.customChapters.v1"
+    private static let excludedKey = "reader.excludedChapters.v1"
 
     private static func loadDict() -> [String: [ReaderBookmark]] {
         guard let data = UserDefaults.standard.data(forKey: key),
@@ -43,5 +44,40 @@ enum ReaderBookmarkStore {
         items.removeAll { $0.location == location }
         dict[workId] = items
         save(dict)
+    }
+
+    // MARK: - 被用户排除的自动识别章节（误判标题）
+
+    private static func loadExcludedDict() -> [String: [Int]] {
+        guard let data = UserDefaults.standard.data(forKey: excludedKey),
+              let dict = try? JSONDecoder().decode([String: [Int]].self, from: data)
+        else { return [:] }
+        return dict
+    }
+
+    static func loadExcluded(_ workId: String) -> Set<Int> {
+        Set(loadExcludedDict()[workId] ?? [])
+    }
+
+    private static func saveExcluded(_ dict: [String: [Int]]) {
+        if let data = try? JSONEncoder().encode(dict) {
+            UserDefaults.standard.set(data, forKey: excludedKey)
+        }
+    }
+
+    static func addExcluded(_ workId: String, location: Int) {
+        var dict = loadExcludedDict()
+        var items = Set(dict[workId] ?? [])
+        items.insert(location)
+        dict[workId] = items.sorted()
+        saveExcluded(dict)
+    }
+
+    static func removeExcluded(_ workId: String, location: Int) {
+        var dict = loadExcludedDict()
+        guard var items = dict[workId] else { return }
+        items.removeAll { $0 == location }
+        dict[workId] = items
+        saveExcluded(dict)
     }
 }

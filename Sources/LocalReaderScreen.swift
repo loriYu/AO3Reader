@@ -47,6 +47,7 @@ struct LocalReaderScreen: View {
     @State private var chapters: [ReaderChapter] = []
     @State private var showToc = false
     @State private var bookmarks: [ReaderBookmark] = []
+    @State private var excluded: Set<Int> = []
     @State private var bookmarkToast = false
 
     private var themeColors: (bg: UIColor, fg: UIColor) {
@@ -70,6 +71,7 @@ struct LocalReaderScreen: View {
                         background: themeColors.bg,
                         startRatio: work.progressRatioSafe,
                         bookmarks: bookmarks,
+                        excluded: excluded,
                         onPageChange: { idx, count in
                             pageIndex = idx
                             pageCount = count
@@ -83,6 +85,11 @@ struct LocalReaderScreen: View {
                             let fresh = ReaderBookmarkStore.load(work.id)
                             if fresh != bookmarks { bookmarks = fresh }
                             showBookmarkToast()
+                        },
+                        onPersistExclude: { location in
+                            ReaderBookmarkStore.addExcluded(work.id, location: location)
+                            let fresh = ReaderBookmarkStore.loadExcluded(work.id)
+                            if fresh != excluded { excluded = fresh }
                         },
                         onReady: { readerVC = $0 }
                     )
@@ -130,16 +137,22 @@ struct LocalReaderScreen: View {
             TocSheet(chapters: chapters) { ch in
                 showPanel = false
                 readerVC?.jumpToLocation(ch.location)
-            } onDelete: { location in
-                ReaderBookmarkStore.remove(work.id, location: location)
-                let fresh = ReaderBookmarkStore.load(work.id)
-                if fresh != bookmarks { bookmarks = fresh }
-                readerVC?.removeBookmark(location: location)
+            } onDelete: { ch in
+                if ch.custom {
+                    ReaderBookmarkStore.remove(work.id, location: ch.location)
+                    let fresh = ReaderBookmarkStore.load(work.id)
+                    if fresh != bookmarks { bookmarks = fresh }
+                    readerVC?.removeBookmark(location: ch.location)
+                } else {
+                    // 误判的自动章节：加入排除集合，持久化与状态刷新走 VC 回调
+                    readerVC?.excludeChapter(location: ch.location)
+                }
             }
         }
         .onAppear {
             prepareText()
             bookmarks = ReaderBookmarkStore.load(work.id)
+            excluded = ReaderBookmarkStore.loadExcluded(work.id)
             downloadStore.markReading(id: work.id)
             UIApplication.shared.isIdleTimerDisabled = true
         }
@@ -418,11 +431,11 @@ private struct MetaSheet: View {
     }
 }
 
-/// 章节目录弹层：点击章节跳到对应页；手动项右侧常驻删除按钮。
+/// 章节目录弹层：点击章节跳到对应页；每行右侧常驻删除按钮（手动项删书签，自动项排除）。
 private struct TocSheet: View {
     let chapters: [ReaderChapter]
     let onJump: (ReaderChapter) -> Void
-    let onDelete: (Int) -> Void
+    let onDelete: (ReaderChapter) -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -437,15 +450,13 @@ private struct TocSheet: View {
                             dismiss()
                         }
                     Spacer(minLength: 12)
-                    if ch.custom {
-                        Button(role: .destructive) {
-                            onDelete(ch.location)
-                        } label: {
-                            Image(systemName: "trash")
-                                .font(.system(size: 16))
-                        }
-                        .buttonStyle(.borderless)
+                    Button(role: .destructive) {
+                        onDelete(ch)
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 16))
                     }
+                    .buttonStyle(.borderless)
                 }
             }
             .navigationTitle("目录")

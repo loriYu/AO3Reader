@@ -336,6 +336,8 @@ final class PagedReaderVC: UIPageViewController, UIPageViewControllerDataSource,
     private var autoChapters: [ReaderChapter] = []
     private var chapters: [ReaderChapter] = []
     private var bookmarks: [ReaderBookmark] = []
+    /// 被用户排除的自动识别章节位置。
+    private var excluded: Set<Int> = []
     private var currentIndex = 0
 
     /// 当前文本与排版参数（由外部写入，变化时重新分页）。
@@ -355,6 +357,8 @@ final class PagedReaderVC: UIPageViewController, UIPageViewControllerDataSource,
     var onChapters: (([ReaderChapter]) -> Void)?
     /// 长按新增手动目录项后通知上层持久化落盘。
     var onPersistAdd: ((String, Int) -> Void)?
+    /// 删除自动识别章节后通知上层持久化排除。
+    var onPersistExclude: ((Int) -> Void)?
 
     override init(transitionStyle: UIPageViewController.TransitionStyle,
                   navigationOrientation: UIPageViewController.NavigationOrientation,
@@ -438,9 +442,10 @@ final class PagedReaderVC: UIPageViewController, UIPageViewControllerDataSource,
         return m
     }
 
-    private static func merged(auto: [ReaderChapter], bookmarks: [ReaderBookmark]) -> [ReaderChapter] {
-        var items: [ReaderChapter] = auto
-        var seen = Set(auto.map { $0.location })
+    /// 合并自动章节（剔除被排除项）与书签；按位置排序。
+    private func merged() -> [ReaderChapter] {
+        var items = autoChapters.filter { !excluded.contains($0.location) }
+        var seen = Set(items.map { $0.location })
         for b in bookmarks {
             guard !seen.contains(b.location) else { continue }
             seen.insert(b.location)
@@ -449,9 +454,9 @@ final class PagedReaderVC: UIPageViewController, UIPageViewControllerDataSource,
         return items.sorted { $0.location < $1.location }
     }
 
-    /// 合并自动章节与书签；结果无变化则不回灌，避免状态反复写回造成主线程繁忙。
+    /// 合并目录；结果无变化则不回灌，避免状态反复写回造成主线程繁忙。
     private func recomputeChapters() {
-        let next = Self.merged(auto: autoChapters, bookmarks: bookmarks)
+        let next = merged()
         if next == chapters { return }
         chapters = next
         onChapters?(chapters)
@@ -461,6 +466,13 @@ final class PagedReaderVC: UIPageViewController, UIPageViewControllerDataSource,
     func setBookmarks(_ items: [ReaderBookmark]) {
         guard items != bookmarks else { return }
         bookmarks = items
+        recomputeChapters()
+    }
+
+    /// 外部同步被排除的自动章节位置。
+    func setExcluded(_ items: Set<Int>) {
+        guard items != excluded else { return }
+        excluded = items
         recomputeChapters()
     }
 
@@ -478,6 +490,14 @@ final class PagedReaderVC: UIPageViewController, UIPageViewControllerDataSource,
         guard bookmarks.contains(where: { $0.location == location }) else { return }
         bookmarks.removeAll { $0.location == location }
         recomputeChapters()
+    }
+
+    /// 删除一个自动识别章节：加入排除集合并回灌，通知上层持久化。
+    func excludeChapter(location: Int) {
+        guard !excluded.contains(location) else { return }
+        excluded.insert(location)
+        recomputeChapters()
+        onPersistExclude?(location)
     }
 
     // MARK: - 分页与导航
@@ -641,10 +661,12 @@ struct NativeReader: UIViewControllerRepresentable {
     let background: UIColor
     let startRatio: Double
     var bookmarks: [ReaderBookmark] = []
+    var excluded: Set<Int> = []
     var onPageChange: ((Int, Int) -> Void)?
     var onTogglePanel: (() -> Void)?
     var onChapters: (([ReaderChapter]) -> Void)?
     var onPersistAdd: ((String, Int) -> Void)?
+    var onPersistExclude: ((Int) -> Void)?
     var onReady: ((PagedReaderVC) -> Void)?
 
     func makeUIViewController(context: Context) -> PagedReaderVC {
@@ -653,7 +675,9 @@ struct NativeReader: UIViewControllerRepresentable {
         vc.onTogglePanel = onTogglePanel
         vc.onChapters = onChapters
         vc.onPersistAdd = onPersistAdd
+        vc.onPersistExclude = onPersistExclude
         vc.setBookmarks(bookmarks)
+        vc.setExcluded(excluded)
         onReady?(vc)
         return vc
     }
@@ -663,7 +687,9 @@ struct NativeReader: UIViewControllerRepresentable {
         uiViewController.onTogglePanel = onTogglePanel
         uiViewController.onChapters = onChapters
         uiViewController.onPersistAdd = onPersistAdd
+        uiViewController.onPersistExclude = onPersistExclude
         uiViewController.setBookmarks(bookmarks)
+        uiViewController.setExcluded(excluded)
         uiViewController.update(text: text, fontSize: fontSize, lineHeight: lineHeight,
                                 paragraphSpacing: paragraphSpacing, margin: margin,
                                 foreground: foreground, background: background, startRatio: startRatio)

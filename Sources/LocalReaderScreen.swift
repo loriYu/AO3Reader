@@ -418,7 +418,7 @@ private struct MetaSheet: View {
     }
 }
 
-/// 章节目录弹层：点击章节跳到对应页；手动项可滑动删除。
+/// 章节目录弹层：点击章节跳到对应页；手动项右侧常驻删除按钮。
 private struct TocSheet: View {
     let chapters: [ReaderChapter]
     let onJump: (ReaderChapter) -> Void
@@ -428,20 +428,23 @@ private struct TocSheet: View {
     var body: some View {
         NavigationStack {
             List(chapters) { ch in
-                Button {
-                    onJump(ch)
-                    dismiss()
-                } label: {
+                HStack {
                     Text(ch.title)
                         .fixedSize(horizontal: false, vertical: true)
-                }
-                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            onJump(ch)
+                            dismiss()
+                        }
+                    Spacer(minLength: 12)
                     if ch.custom {
                         Button(role: .destructive) {
                             onDelete(ch.location)
                         } label: {
                             Image(systemName: "trash")
+                                .font(.system(size: 16))
                         }
+                        .buttonStyle(.borderless)
                     }
                 }
             }

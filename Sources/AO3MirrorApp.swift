@@ -78,6 +78,7 @@ private struct AppRoot: View {
                 Spacer()
                 capsuleBar
             }
+            .zIndex(2)
         }
         .background(appBg)
         // 全局收口：所有默认 Button / toolbar / Menu / Link 走花枝色，不再闪系统亮蓝。

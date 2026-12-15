@@ -1203,14 +1203,14 @@ final class DownloadStore: ObservableObject {
     @discardableResult
     func addMergedBook(_ group: MergedGroup) -> DownloadedWork? {
         guard let first = group.chapters.first else { return nil }
-        var meta = DownloadStore.parseMeta(txt: first.txt, sourceURL: first.fileName)
+        var meta = Self.parseMeta(txt: first.txt, sourceURL: first.fileName)
         meta.chapterCount = group.chapters.count
 
         var chapterBlocks: [String] = []
         for chapter in group.chapters {
             let bodyLines = Self.chapterBodyLines(chapter.txt, title: meta.title)
-            let paras = bodyLines.map { "<p>\(esc($0))</p>" }
-            let heading = "<h3 class=\"chapter-heading\">\(esc(chapter.label))</h3>"
+            let paras = bodyLines.map { "<p>\(Self.esc($0))</p>" }
+            let heading = "<h3 class=\"chapter-heading\">\(Self.esc(chapter.label))</h3>"
             chapterBlocks.append(
                 "<div class=\"chapter\"><div class=\"userstuff\">\(heading)\(paras.joined(separator: "\n"))</div></div>"
             )
@@ -1218,7 +1218,7 @@ final class DownloadStore: ObservableObject {
 
         let body = "<div id=\"chapters\">\(chapterBlocks.joined(separator: "\n"))</div>"
         let html = "<!doctype html><html><head><meta charset=\"utf-8\"></head><body>"
-            + prefaceHtml(meta) + body + "</body></html>"
+            + Self.prefaceHtml(meta) + body + "</body></html>"
 
         return upsert(html: html, meta: meta, fallbackTitle: group.fallbackTitle)
     }
@@ -1229,14 +1229,14 @@ final class DownloadStore: ObservableObject {
 
         let patterns: [(String, (String, String) -> (Int, String)?)] = [
             // 第N章 / 第N节 / 第N部 / 第N回 / 第N卷（支持中文数字）
-            (#"^第\s*([0-9零一二三四五六七八九十百千]+)\s*[章节部回卷]\s*(.*)$"#, { Self.cnInt($0).map { ($0, $1) } }),
-            (#"^Chapter\s+(\d{1,4})\b[\s:：-]*(.*)$"#, { Int($0).map { ($0, $1) } }),
-            (#"^Ch\.?\s*(\d{1,4})\b[\s:：-]*(.*)$"#, { Int($0).map { ($0, $1) } }),
-            (#"^Part\s+(\d{1,4})\b[\s:：-]*(.*)$"#, { Int($0).map { ($0, $1) } }),
-            (#"^Day\s+(\d{1,4})\b[\s:：-]*(.*)$"#, { Int($0).map { ($0, $1) } }),
-            (#"^[【\[（(]\s*(\d{1,4})\s*[】\]）)]\s*[-_—.\s]*(.*)$"#, { Int($0).map { ($0, $1) } }),
-            (#"^(\d{1,4})\s*[-_—.\s]\s*(.*)$"#, { Int($0).map { ($0, $1) } }),
-            (#"^(.*?)[-_—.\s](\d{1,3})$"#, { Int($1).map { ($0, $1) } }),
+            (#"^第\s*([0-9零一二三四五六七八九十百千]+)\s*[章节部回卷]\s*(.*)$"#, { num, rest in Self.cnInt(num).map { n in (n, rest) } }),
+            (#"^Chapter\s+(\d{1,4})\b[\s:：-]*(.*)$"#, { num, rest in Int(num).map { n in (n, rest) } }),
+            (#"^Ch\.?\s*(\d{1,4})\b[\s:：-]*(.*)$"#, { num, rest in Int(num).map { n in (n, rest) } }),
+            (#"^Part\s+(\d{1,4})\b[\s:：-]*(.*)$"#, { num, rest in Int(num).map { n in (n, rest) } }),
+            (#"^Day\s+(\d{1,4})\b[\s:：-]*(.*)$"#, { num, rest in Int(num).map { n in (n, rest) } }),
+            (#"^[【\[（(]\s*(\d{1,4})\s*[】\]）)]\s*[-_—.\s]*(.*)$"#, { num, rest in Int(num).map { n in (n, rest) } }),
+            (#"^(\d{1,4})\s*[-_—.\s]\s*(.*)$"#, { num, rest in Int(num).map { n in (n, rest) } }),
+            (#"^(.*?)[-_—.\s](\d{1,3})$"#, { rest, num in Int(num).map { n in (n, rest) } }),
         ]
 
         for (pattern, parse) in patterns {

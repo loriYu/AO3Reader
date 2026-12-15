@@ -24,6 +24,8 @@ fileprivate final class LibrarySession {
     var coordinator: FAWebView.Coordinator?
     /// 页面是否已加载完成。
     var webReady: Bool = false
+    /// 复用实例刚挂回，下一帧需强制对齐容器 frame 并归零横向偏移、重算视口。
+    var needsLayoutAlign = false
 
     /// 切走书库：暂停前端定时器/后台轮询。
     func suspendFrontend() {
@@ -1401,6 +1403,7 @@ private struct FAWebView: UIViewRepresentable {
             bgImageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             bgImageView.image = Coordinator.cachedWallpaper
             container.addSubview(bgImageView)
+            existing.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             container.addSubview(existing)
             coord.bgImageView = bgImageView
             coord.store = store
@@ -1416,6 +1419,7 @@ private struct FAWebView: UIViewRepresentable {
             coord.onFaBackup = onFaBackup
             coord.onFaRestore = onFaRestore
             coord.webViewRef = existing
+            session.needsLayoutAlign = true
             let ptr = UInt(bitPattern: ObjectIdentifier(existing).hashValue)
             ThermalLog.shared.record("webview", "复用实例挂回 ptr=\(String(format: "%p", ptr))")
             DispatchQueue.main.async {
@@ -1669,12 +1673,28 @@ private struct FAWebView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: UIView, context: Context) {
+        let session = LibrarySession.shared
         // 有新壁纸就换；没有就保留 makeUIView 里垫上的会话缓存，不要把它覆盖成空。
-        guard let coord = LibrarySession.shared.coordinator else { return }
+        guard let coord = session.coordinator else { return }
         if let bgImage {
             coord.bgImageView?.image = bgImage
         } else if coord.bgImageView?.image == nil {
             coord.bgImageView?.image = Coordinator.cachedWallpaper
+        }
+        // 复用实例挂回：下一帧强制对齐容器尺寸、归零横向偏移并派发 resize，
+        // 逼 WebKit 按竖屏宽度重建视口，避免摘离后误判宽屏双栏、内容横向偏移累积。
+        if session.needsLayoutAlign, let wv = session.webView {
+            session.needsLayoutAlign = false
+            DispatchQueue.main.async {
+                wv.frame = uiView.bounds
+                wv.scrollView.setContentOffset(.zero, animated: false)
+                wv.setNeedsLayout()
+                wv.layoutIfNeeded()
+                wv.evaluateJavaScript("window.dispatchEvent(new Event('resize'))")
+                wv.evaluateJavaScript("(function(){try{return JSON.stringify({w:window.innerWidth,cw:document.documentElement.clientWidth})}catch(e){return '{}'}})()") { v, _ in
+                    ThermalLog.shared.record("webview", "挂回视口 \(v ?? "")")
+                }
+            }
         }
     }
 

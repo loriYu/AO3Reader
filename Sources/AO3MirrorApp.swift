@@ -51,14 +51,28 @@ private struct AppRoot: View {
 
     var body: some View {
         ZStack {
-            Group {
-                switch selected {
-                case 0: NavigationStack { ProbeScreen(store: mirrorStore) }
-                case 1: NavigationStack { MirrorManageView(store: mirrorStore) }
-                default: NavigationStack { FicArchiveScreen() }
+            // 探测 / 镜像：仍按选中卸载，避免多页常驻竞争导航栏。
+            if selected != 2 {
+                NavigationStack {
+                    Group {
+                        switch selected {
+                        case 0: ProbeScreen(store: mirrorStore)
+                        case 1: MirrorManageView(store: mirrorStore)
+                        default: EmptyView()
+                        }
+                    }
                 }
             }
-            .background(.clear)
+
+            // 书库常驻层级：切页只隐藏不卸载，WebView 全程留在层级里、不摘离，
+            // 避免摘离再挂回导致 WebKit 首帧合成延迟露出底色（空白帧）。
+            NavigationStack {
+                FicArchiveScreen(isActive: selected == 2)
+            }
+            .opacity(selected == 2 ? 1 : 0)
+            .zIndex(selected == 2 ? 1 : 0)
+            .allowsHitTesting(selected == 2)
+            .disabled(selected != 2)
 
             VStack {
                 Spacer()

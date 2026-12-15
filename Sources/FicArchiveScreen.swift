@@ -49,9 +49,13 @@ struct FicArchiveScreen: View {
     /// 从镜像网页浮层进入书库时传入：点左上角「完成」关闭书库、回到镜像网页。
     /// 主底栏进入时不传，不显示返回按钮。
     let onDone: (() -> Void)?
+    /// 是否为当前可见页。常驻层级里隐藏（切到探测/镜像）时为 false：挂起前端、复位导航栏，
+    /// 不参与交互；可见时恢复。浮层场景恒为 true。
+    let isActive: Bool
 
-    init(onDone: (() -> Void)? = nil) {
+    init(onDone: (() -> Void)? = nil, isActive: Bool = true) {
         self.onDone = onDone
+        self.isActive = isActive
     }
 
     @Environment(\.colorScheme) private var colorScheme
@@ -743,8 +747,25 @@ struct FicArchiveScreen: View {
             // 兜底：复用常驻实例时从会话回灌 WebView 引用，避免只走 updateUIView 未触发 onReady。
             if let wv = LibrarySession.shared.webView { self.webView = wv; self.webReady = true }
             LibrarySession.shared.resumeFrontend()
-            ThermalLog.shared.record("appear", "进入书库 onAppear")
+            ThermalLog.shared.record("appear", "进入书库 onAppear isActive=\(isActive)")
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { self.applyReconcileIfNeeded() }
+        }
+        // 常驻层级显隐切换：隐藏（切到探测/镜像）时挂起前端、复位导航栏并停掉性能采样；
+        // 可见时恢复。替代原先 onDisappear/onAppear 承担的切页挂起职责。
+        .onChange(of: isActive) { active in
+            let mb = String(format: "%.1f", ThermalLog.residentMB())
+            if active {
+                styleNavBar()
+                LibrarySession.shared.resumeFrontend()
+                probeFrontendStatus()
+                startPerfProbe()
+                ThermalLog.shared.record("appear", "书库可见 isActive=true · 内存 \(mb) MB")
+            } else {
+                LibrarySession.shared.suspendFrontend()
+                resetNavBar()
+                stopPerfProbe()
+                ThermalLog.shared.record("appear", "书库隐藏 isActive=false · 内存 \(mb) MB")
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .pendingBackupImport)) { _ in
             consumePendingImport()
@@ -754,9 +775,15 @@ struct FicArchiveScreen: View {
             case .active:
                 checkPastedReedenId()
                 ThermalLog.shared.markActive()
-                LibrarySession.shared.resumeFrontend()
-                probeFrontendStatus()
-                startPerfProbe()
+                if isActive {
+                    LibrarySession.shared.resumeFrontend()
+                    probeFrontendStatus()
+                    startPerfProbe()
+                } else {
+                    // 隐藏的常驻页不跑前端定时器与采样，压住后台/离屏发热。
+                    LibrarySession.shared.suspendFrontend()
+                    stopPerfProbe()
+                }
             case .background:
                 ThermalLog.shared.markBackground()
                 webView?.stopLoading()

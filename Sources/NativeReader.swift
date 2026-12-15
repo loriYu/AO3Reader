@@ -32,7 +32,7 @@ enum ReaderTheme {
 
 /// 目录章节项：title 为标题，location 为其在整段属性文本中的字符起点。
 /// custom 为 true 表示用户手动添加的目录项（可删除），false 为自动识别。
-struct ReaderChapter: Identifiable {
+struct ReaderChapter: Identifiable, Equatable {
     let title: String
     let location: Int
     var custom: Bool
@@ -42,6 +42,10 @@ struct ReaderChapter: Identifiable {
         self.title = title
         self.location = location
         self.custom = custom
+    }
+
+    static func == (lhs: ReaderChapter, rhs: ReaderChapter) -> Bool {
+        lhs.title == rhs.title && lhs.location == rhs.location && lhs.custom == rhs.custom
     }
 }
 
@@ -273,13 +277,15 @@ private final class ReaderPageVC: UIViewController {
             CTFrameGetLineOrigins(frame, CFRangeMake(0, count), &origins)
             let ctY = pageView.bounds.height - point.y
             for i in 0..<count {
-                let line = unsafeBitCast(CFArrayGetValueAtIndex(cfLines, i), to: CTLine.self)
+                guard let raw = CFArrayGetValueAtIndex(cfLines, i) else { continue }
+                let line = unsafeBitCast(raw, to: CTLine.self)
                 var asc: CGFloat = 0, desc: CGFloat = 0, lead: CGFloat = 0
                 CTLineGetTypographicBounds(line, &asc, &desc, &lead)
                 let o = origins[i]
                 if ctY <= o.y + asc && ctY >= o.y - desc { lineIndex = i; break }
             }
-            let line = unsafeBitCast(CFArrayGetValueAtIndex(cfLines, lineIndex), to: CTLine.self)
+            guard let raw = CFArrayGetValueAtIndex(cfLines, lineIndex) else { return nil }
+            let line = unsafeBitCast(raw, to: CTLine.self)
             lineIndex = CTLineGetStringRange(line).location
         }
         let idx = min(lineIndex, ns.length - 1)
@@ -443,11 +449,19 @@ final class PagedReaderVC: UIPageViewController, UIPageViewControllerDataSource,
         return items.sorted { $0.location < $1.location }
     }
 
+    /// 合并自动章节与书签；结果无变化则不回灌，避免状态反复写回造成主线程繁忙。
+    private func recomputeChapters() {
+        let next = Self.merged(auto: autoChapters, bookmarks: bookmarks)
+        if next == chapters { return }
+        chapters = next
+        onChapters?(chapters)
+    }
+
     /// 外部同步持久化书签（打开/删除后刷新目录），不重分页。
     func setBookmarks(_ items: [ReaderBookmark]) {
+        guard items != bookmarks else { return }
         bookmarks = items
-        chapters = Self.merged(auto: autoChapters, bookmarks: bookmarks)
-        onChapters?(chapters)
+        recomputeChapters()
     }
 
     /// 长按命中后内部加入并回灌目录，同时通知上层落盘。
@@ -456,15 +470,14 @@ final class PagedReaderVC: UIPageViewController, UIPageViewControllerDataSource,
         bookmarks.removeAll { $0.location == location }
         bookmarks.append(ReaderBookmark(title: title, location: location))
         bookmarks.sort { $0.location < $1.location }
-        chapters = Self.merged(auto: autoChapters, bookmarks: bookmarks)
-        onChapters?(chapters)
+        recomputeChapters()
         onPersistAdd?(title, location)
     }
 
     func removeBookmark(location: Int) {
+        guard bookmarks.contains(where: { $0.location == location }) else { return }
         bookmarks.removeAll { $0.location == location }
-        chapters = Self.merged(auto: autoChapters, bookmarks: bookmarks)
-        onChapters?(chapters)
+        recomputeChapters()
     }
 
     // MARK: - 分页与导航
@@ -515,8 +528,7 @@ final class PagedReaderVC: UIPageViewController, UIPageViewControllerDataSource,
         }
         self.ranges = ranges
         self.autoChapters = doc.chapters
-        self.chapters = Self.merged(auto: autoChapters, bookmarks: bookmarks)
-        onChapters?(self.chapters)
+        recomputeChapters()
 
         let ratio = preserveRatio ? currentRatio() : startRatio
         let count = pages.count

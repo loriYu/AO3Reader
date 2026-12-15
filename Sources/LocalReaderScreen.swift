@@ -77,10 +77,11 @@ struct LocalReaderScreen: View {
                             downloadStore.updateProgress(id: work.id, ratio: progress)
                         },
                         onTogglePanel: { showPanel.toggle() },
-                        onChapters: { chapters = $0 },
+                        onChapters: { if chapters != $0 { chapters = $0 } },
                         onPersistAdd: { title, location in
                             ReaderBookmarkStore.add(work.id, title: title, location: location)
-                            bookmarks = ReaderBookmarkStore.load(work.id)
+                            let fresh = ReaderBookmarkStore.load(work.id)
+                            if fresh != bookmarks { bookmarks = fresh }
                             showBookmarkToast()
                         },
                         onReady: { readerVC = $0 }
@@ -131,7 +132,8 @@ struct LocalReaderScreen: View {
                 readerVC?.jumpToLocation(ch.location)
             } onDelete: { location in
                 ReaderBookmarkStore.remove(work.id, location: location)
-                bookmarks = ReaderBookmarkStore.load(work.id)
+                let fresh = ReaderBookmarkStore.load(work.id)
+                if fresh != bookmarks { bookmarks = fresh }
                 readerVC?.removeBookmark(location: location)
             }
         }

@@ -939,14 +939,22 @@ final class DownloadStore: ObservableObject {
         return false
     }
 
+    /// `Chapter 1` / `Chapter 12` 这类带序号的章节标题；不匹配 `Chapter Summary` 等摘要行。
+    private static let chapterNumberRegex = try? NSRegularExpression(
+        pattern: #"^chapter\s+\d{1,4}"#, options: .caseInsensitive)
+
     /// 从纯文本里截取正文行：跳过 AO3 头部（标签/署名/简介/备注），定位章节起点。
     private static func bodyLines(_ txt: String, title: String, summaryLines: Set<String>) -> [String] {
         let lines = txt.components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         var start = 0
-        // 优先按 `Chapter 1` 章节标题定位。
-        if let chIdx = lines.firstIndex(where: { $0.lowercased().hasPrefix("chapter ") }) {
+        // 优先按 `Chapter 1` 章节序号标题定位（排除 Chapter Summary / Notes 等非章节行）。
+        let chapterIdx = lines.firstIndex { line in
+            let r = NSRange(line.startIndex..., in: line)
+            return chapterNumberRegex?.firstMatch(in: line, range: r) != nil
+        }
+        if let chIdx = chapterIdx {
             start = chIdx
         } else if let notesIdx = lines.firstIndex(where: { $0.lowercased() == "notes" || $0.lowercased() == "end notes" }) {
             // 跳过 Notes 行及其后紧随的占位说明（如 "See the end of the work for notes"）。

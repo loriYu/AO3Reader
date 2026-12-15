@@ -88,16 +88,23 @@ private struct AppRoot: View {
         } label: {
             VStack(spacing: 2) {
                 Image(systemName: icon)
-                    .font(.system(size: 20, weight: .regular))
+                    .font(.system(size: 20, weight: selected == index ? .semibold : .regular))
                 Text(title).font(.caption2)
             }
-            .foregroundColor(selected == index ? .blue : inactiveColor)
+            .foregroundColor(selected == index ? accentColor : inactiveColor)
             .frame(width: 56, height: 44)
         }
     }
 
     private var inactiveColor: Color {
         Color(isDark ? darkFg : lightFg)
+    }
+
+    /// 选中态点缀色，取花枝线描同色：浅色花枝轮廓蓝，深色皮肤青绿。
+    private var accentColor: Color {
+        isDark
+            ? Color(red: 143/255, green: 198/255, blue: 181/255)   // #8fc6b5
+            : Color(red: 140/255, green: 166/255, blue: 202/255)   // #8ca6ca
     }
 }
 

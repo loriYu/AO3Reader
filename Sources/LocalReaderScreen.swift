@@ -46,6 +46,8 @@ struct LocalReaderScreen: View {
     @State private var readerVC: PagedReaderVC?
     @State private var chapters: [ReaderChapter] = []
     @State private var showToc = false
+    @State private var bookmarks: [ReaderBookmark] = []
+    @State private var bookmarkToast = false
 
     private var themeColors: (bg: UIColor, fg: UIColor) {
         ReaderTheme.colors(prefs.theme)
@@ -67,6 +69,7 @@ struct LocalReaderScreen: View {
                         foreground: themeColors.fg,
                         background: themeColors.bg,
                         startRatio: work.progressRatioSafe,
+                        bookmarks: bookmarks,
                         onPageChange: { idx, count in
                             pageIndex = idx
                             pageCount = count
@@ -75,6 +78,11 @@ struct LocalReaderScreen: View {
                         },
                         onTogglePanel: { showPanel.toggle() },
                         onChapters: { chapters = $0 },
+                        onPersistAdd: { title, location in
+                            ReaderBookmarkStore.add(work.id, title: title, location: location)
+                            bookmarks = ReaderBookmarkStore.load(work.id)
+                            showBookmarkToast()
+                        },
                         onReady: { readerVC = $0 }
                     )
                 }
@@ -84,6 +92,16 @@ struct LocalReaderScreen: View {
                         bottomPanel
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
+                }
+                if bookmarkToast {
+                    Text("已加入目录")
+                        .font(.system(size: 15))
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 10)
+                        .background(.ultraThinMaterial)
+                        .clipShape(Capsule())
+                        .transition(.opacity)
+                        .allowsHitTesting(false)
                 }
             }
             .background(themeColor.ignoresSafeArea(.container, edges: .bottom))
@@ -111,10 +129,15 @@ struct LocalReaderScreen: View {
             TocSheet(chapters: chapters) { ch in
                 showPanel = false
                 readerVC?.jumpToLocation(ch.location)
+            } onDelete: { location in
+                ReaderBookmarkStore.remove(work.id, location: location)
+                bookmarks = ReaderBookmarkStore.load(work.id)
+                readerVC?.removeBookmark(location: location)
             }
         }
         .onAppear {
             prepareText()
+            bookmarks = ReaderBookmarkStore.load(work.id)
             downloadStore.markReading(id: work.id)
             UIApplication.shared.isIdleTimerDisabled = true
         }
@@ -138,6 +161,13 @@ struct LocalReaderScreen: View {
 
     private func persistProgress() {
         downloadStore.updateProgress(id: work.id, ratio: progress)
+    }
+
+    private func showBookmarkToast() {
+        bookmarkToast = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+            bookmarkToast = false
+        }
     }
 
     private func commit() {
@@ -386,10 +416,11 @@ private struct MetaSheet: View {
     }
 }
 
-/// 章节目录弹层：点击章节跳到对应页。
+/// 章节目录弹层：点击章节跳到对应页；手动项可滑动删除。
 private struct TocSheet: View {
     let chapters: [ReaderChapter]
     let onJump: (ReaderChapter) -> Void
+    let onDelete: (Int) -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -401,6 +432,15 @@ private struct TocSheet: View {
                 } label: {
                     Text(ch.title)
                         .fixedSize(horizontal: false, vertical: true)
+                }
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    if ch.custom {
+                        Button(role: .destructive) {
+                            onDelete(ch.location)
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                    }
                 }
             }
             .navigationTitle("目录")

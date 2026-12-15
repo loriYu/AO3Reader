@@ -31,10 +31,18 @@ enum ReaderTheme {
 }
 
 /// 目录章节项：title 为标题，location 为其在整段属性文本中的字符起点。
+/// custom 为 true 表示用户手动添加的目录项（可删除），false 为自动识别。
 struct ReaderChapter: Identifiable {
     let title: String
     let location: Int
+    var custom: Bool
     var id: Int { location }
+
+    init(title: String, location: Int, custom: Bool = false) {
+        self.title = title
+        self.location = location
+        self.custom = custom
+    }
 }
 
 /// 原生分页引擎：CoreText 按可视范围把整段属性文本切成一页一页的字符区间，并识别章节标题。
@@ -204,6 +212,10 @@ private final class ReaderPageVC: UIViewController {
     var pageIndex: Int = 0
     var contentInset: UIEdgeInsets = .zero
     var background: UIColor = .white
+    /// 本页在整段属性文本中的全局字符区间。
+    var globalRange: NSRange = .zero
+    /// 长按命中段落后回调：标题、全局字符起点。
+    var onPickBookmark: ((String, Int) -> Void)?
 
     private let pageView = CTPageView()
     private let roseTL = UIImageView()
@@ -234,6 +246,57 @@ private final class ReaderPageVC: UIViewController {
         view.addSubview(roseTL)
         view.addSubview(roseBR)
         view.addSubview(pageView)
+
+        let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
+        longPress.minimumPressDuration = 0.5
+        pageView.addGestureRecognizer(longPress)
+    }
+
+    @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began, let attributed else { return }
+        let point = gesture.location(in: pageView)
+        guard let (title, location) = paragraph(at: point) else { return }
+        onPickBookmark?(title, location)
+    }
+
+    /// 命中长按点所在段落，返回（段落标题, 全局字符起点）；未命中返回 nil。
+    private func paragraph(at point: CGPoint) -> (String, Int)? {
+        guard let attributed, let frame = pageView.frameRef, !pageView.bounds.isEmpty else { return nil }
+        let ns = attributed.string as NSString
+        guard ns.length > 0 else { return nil }
+
+        let cfLines = CTFrameGetLines(frame)
+        let count = CFArrayGetCount(cfLines)
+        var lineIndex = 0
+        if count > 0 {
+            var origins = [CGPoint](repeating: .zero, count: count)
+            CTFrameGetLineOrigins(frame, CFRangeMake(0, count), &origins)
+            let ctY = pageView.bounds.height - point.y
+            for i in 0..<count {
+                let line = unsafeBitCast(CFArrayGetValueAtIndex(cfLines, i), to: CTLine.self)
+                let ascent = CTLineGetAscent(line)
+                let descent = CTLineGetDescent(line)
+                let o = origins[i]
+                if ctY <= o.y + ascent && ctY >= o.y - descent { lineIndex = i; break }
+            }
+            let line = unsafeBitCast(CFArrayGetValueAtIndex(cfLines, lineIndex), to: CTLine.self)
+            lineIndex = CTLineGetStringRange(line).location
+        }
+        let idx = min(lineIndex, ns.length - 1)
+
+        var start = 0
+        let before = ns.range(of: "\n", options: .backwards, range: NSRange(location: 0, length: idx))
+        if before.location != NSNotFound { start = before.location + 1 }
+        var end = ns.length
+        let after = ns.range(of: "\n", range: NSRange(location: idx, length: ns.length - idx))
+        if after.location != NSNotFound { end = after.location }
+        guard start < end else { return nil }
+
+        let para = ns.substring(with: NSRange(location: start, length: end - start))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !para.isEmpty else { return nil }
+        let title = String(para.prefix(30))
+        return (title, globalRange.location + start)
     }
 
     override func viewDidLayoutSubviews() {
@@ -264,7 +327,9 @@ final class PagedReaderVC: UIPageViewController, UIPageViewControllerDataSource,
 
     private var pages: [NSAttributedString] = []
     private var ranges: [NSRange] = []
+    private var autoChapters: [ReaderChapter] = []
     private var chapters: [ReaderChapter] = []
+    private var bookmarks: [ReaderBookmark] = []
     private var currentIndex = 0
 
     /// 当前文本与排版参数（由外部写入，变化时重新分页）。
@@ -282,6 +347,8 @@ final class PagedReaderVC: UIPageViewController, UIPageViewControllerDataSource,
     var onPageChange: ((Int, Int) -> Void)?
     var onTogglePanel: (() -> Void)?
     var onChapters: (([ReaderChapter]) -> Void)?
+    /// 长按新增手动目录项后通知上层持久化落盘。
+    var onPersistAdd: ((String, Int) -> Void)?
 
     override init(transitionStyle: UIPageViewController.TransitionStyle,
                   navigationOrientation: UIPageViewController.NavigationOrientation,
@@ -348,6 +415,58 @@ final class PagedReaderVC: UIPageViewController, UIPageViewControllerDataSource,
         rebuild(preserveRatio: true)
     }
 
+    // MARK: - 目录（自动章节 + 手动书签）
+
+    /// 跨页续段：去掉本页第一段的首行缩进，保留其余段落样式。
+    private static func stripFirstLineIndent(_ attr: NSAttributedString) -> NSMutableAttributedString {
+        let m = NSMutableAttributedString(attributedString: attr)
+        var end = m.length
+        let ns = m.string as NSString
+        let nl = ns.range(of: "\n")
+        if nl.location != NSNotFound { end = nl.location }
+        guard end > 0 else { return m }
+        let style = m.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
+        let newStyle = (style?.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
+        newStyle.firstLineHeadIndent = 0
+        m.addAttribute(.paragraphStyle, value: newStyle, range: NSRange(location: 0, length: end))
+        return m
+    }
+
+    private static func merged(auto: [ReaderChapter], bookmarks: [ReaderBookmark]) -> [ReaderChapter] {
+        var items: [ReaderChapter] = auto
+        var seen = Set(auto.map { $0.location })
+        for b in bookmarks {
+            guard !seen.contains(b.location) else { continue }
+            seen.insert(b.location)
+            items.append(ReaderChapter(title: b.title, location: b.location, custom: true))
+        }
+        return items.sorted { $0.location < $1.location }
+    }
+
+    /// 外部同步持久化书签（打开/删除后刷新目录），不重分页。
+    func setBookmarks(_ items: [ReaderBookmark]) {
+        bookmarks = items
+        chapters = Self.merged(auto: autoChapters, bookmarks: bookmarks)
+        onChapters?(chapters)
+    }
+
+    /// 长按命中后内部加入并回灌目录，同时通知上层落盘。
+    func addBookmark(title: String, location: Int) {
+        if chapters.contains(where: { $0.location == location }) { return }
+        bookmarks.removeAll { $0.location == location }
+        bookmarks.append(ReaderBookmark(title: title, location: location))
+        bookmarks.sort { $0.location < $1.location }
+        chapters = Self.merged(auto: autoChapters, bookmarks: bookmarks)
+        onChapters?(chapters)
+        onPersistAdd?(title, location)
+    }
+
+    func removeBookmark(location: Int) {
+        bookmarks.removeAll { $0.location == location }
+        chapters = Self.merged(auto: autoChapters, bookmarks: bookmarks)
+        onChapters?(chapters)
+    }
+
     // MARK: - 分页与导航
 
     private var contentInset: UIEdgeInsets {
@@ -386,10 +505,18 @@ final class PagedReaderVC: UIPageViewController, UIPageViewControllerDataSource,
         )
         let breakOffsets = doc.chapters.map { $0.location }
         let ranges = ReaderEngine.paginate(attributed: doc.attributed, rect: rect, breaks: breakOffsets)
-        pages = ranges.map { doc.attributed.attributedSubstring(from: $0) }
+        let wholeText = doc.attributed.string as NSString
+        pages = ranges.map { range in
+            let sub = doc.attributed.attributedSubstring(from: range)
+            // 跨页续段：本页起点位于上一段落中间（前一字符不是换行），首行不再缩进。
+            let prevCode = range.location > 0 ? wholeText.character(at: range.location - 1) : 10
+            let isContinuation = range.location > 0 && prevCode != 10
+            return isContinuation ? Self.stripFirstLineIndent(sub) : sub
+        }
         self.ranges = ranges
-        self.chapters = doc.chapters
-        onChapters?(doc.chapters)
+        self.autoChapters = doc.chapters
+        self.chapters = Self.merged(auto: autoChapters, bookmarks: bookmarks)
+        onChapters?(self.chapters)
 
         let ratio = preserveRatio ? currentRatio() : startRatio
         let count = pages.count
@@ -410,6 +537,10 @@ final class PagedReaderVC: UIPageViewController, UIPageViewControllerDataSource,
         vc.pageIndex = index
         vc.contentInset = contentInset
         vc.background = background
+        vc.globalRange = ranges[index]
+        vc.onPickBookmark = { [weak self] title, location in
+            self?.addBookmark(title: title, location: location)
+        }
         vc.view.backgroundColor = background
         return vc
     }
@@ -497,9 +628,11 @@ struct NativeReader: UIViewControllerRepresentable {
     let foreground: UIColor
     let background: UIColor
     let startRatio: Double
+    var bookmarks: [ReaderBookmark] = []
     var onPageChange: ((Int, Int) -> Void)?
     var onTogglePanel: (() -> Void)?
     var onChapters: (([ReaderChapter]) -> Void)?
+    var onPersistAdd: ((String, Int) -> Void)?
     var onReady: ((PagedReaderVC) -> Void)?
 
     func makeUIViewController(context: Context) -> PagedReaderVC {
@@ -507,6 +640,8 @@ struct NativeReader: UIViewControllerRepresentable {
         vc.onPageChange = onPageChange
         vc.onTogglePanel = onTogglePanel
         vc.onChapters = onChapters
+        vc.onPersistAdd = onPersistAdd
+        vc.setBookmarks(bookmarks)
         onReady?(vc)
         return vc
     }
@@ -515,6 +650,8 @@ struct NativeReader: UIViewControllerRepresentable {
         uiViewController.onPageChange = onPageChange
         uiViewController.onTogglePanel = onTogglePanel
         uiViewController.onChapters = onChapters
+        uiViewController.onPersistAdd = onPersistAdd
+        uiViewController.setBookmarks(bookmarks)
         uiViewController.update(text: text, fontSize: fontSize, lineHeight: lineHeight,
                                 paragraphSpacing: paragraphSpacing, margin: margin,
                                 foreground: foreground, background: background, startRatio: startRatio)

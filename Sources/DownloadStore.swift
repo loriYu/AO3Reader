@@ -459,6 +459,15 @@ final class DownloadStore: ObservableObject {
         save()
     }
 
+    /// 一键清空回收站：永久删除回收站全部作品的本地文件与记录。
+    func purgeAllTrash() {
+        for w in works where w.trashedAt != nil {
+            try? FileManager.default.removeItem(at: dirURL.appendingPathComponent(w.fileName))
+        }
+        works.removeAll { $0.trashedAt != nil }
+        save()
+    }
+
     /// 兼容旧调用：等价于彻底删除。
     func delete(_ work: DownloadedWork) { purge(work) }
 

@@ -239,6 +239,7 @@ struct RecycleBinSheet: View {
     @ObservedObject var store: DownloadStore
     @Environment(\.dismiss) private var dismiss
     @State private var purgeTarget: DownloadedWork?
+    @State private var confirmPurgeAll = false
 
     var body: some View {
         NavigationStack {
@@ -270,6 +271,11 @@ struct RecycleBinSheet: View {
                     ToolbarItem(placement: .topBarLeading) {
                         Button("恢复全部") { store.restoreAll() }
                     }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(role: .destructive) { confirmPurgeAll = true } label: {
+                            Label("清空回收站", systemImage: "trash")
+                        }
+                    }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { dismiss() }
@@ -283,6 +289,12 @@ struct RecycleBinSheet: View {
                 Button("取消", role: .cancel) { purgeTarget = nil }
             } message: {
                 Text("将永久删除《\(purgeTarget?.title ?? "")》的本地文件，不可恢复。")
+            }
+            .alert("清空回收站？", isPresented: $confirmPurgeAll) {
+                Button("全部删除", role: .destructive) { store.purgeAllTrash() }
+                Button("取消", role: .cancel) { }
+            } message: {
+                Text("将永久删除回收站里全部 \(store.trashedWorks.count) 部作品的本地文件，不可恢复。")
             }
         }
     }

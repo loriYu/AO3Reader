@@ -28,10 +28,6 @@ fileprivate final class LibrarySession {
     var needsLayoutAlign = false
     /// 摘离前保存的滚动位置，挂回对齐后恢复纵向（横向始终归零）。
     var savedOffset: CGPoint?
-    /// 进阅读浮层前对书库 WebView 截的静态快照，浮层返回后垫底盖住首帧重绘间隙。
-    var coverSnapshot: UIImage?
-    /// 快照垫底层：盖在 WebView 最上方，返回书库时短暂显示，首帧就绪后隐藏。
-    weak var snapshotOverlay: UIImageView?
 
     /// 切走书库：暂停前端定时器/后台轮询。
     func suspendFrontend() {
@@ -663,7 +659,7 @@ struct FicArchiveScreen: View {
                   syncStore: syncStore,
                   bgImage: bgImage,
                   initialSkinCSS: initialSkinCSS,
-                  onOpen: { work in captureCoverSnapshot(); readerWork = work },
+                  onOpen: { work in readerWork = work },
                   onDelete: { work in deleteWork = work },
                   onBulkDelete: { files in bulkDeleteFiles = files },
                   onError: { text in message = text; showAlert = true },
@@ -806,23 +802,6 @@ struct FicArchiveScreen: View {
         .onChange(of: colorScheme) { _ in syncFaTheme() }
         .fullScreenCover(item: $readerWork) { work in
             LocalReaderScreen(work: work)
-        }
-        .onChange(of: readerWork) { work in
-            let session = LibrarySession.shared
-            if work == nil {
-                // 浮层关闭返回：先用进书前快照盖住 WebView 重绘间隙，首帧就绪后再揭掉。
-                if let snap = session.coverSnapshot, let overlay = session.snapshotOverlay {
-                    overlay.image = snap
-                    overlay.isHidden = false
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                        overlay.isHidden = true
-                        overlay.image = nil
-                    }
-                }
-                ThermalLog.shared.record("appear", "阅读浮层返回书库（快照垫底）")
-            } else {
-                ThermalLog.shared.record("appear", "进阅读浮层")
-            }
         }
         .onChange(of: downloadStore.works) { _ in
             guard webReady else { return }
@@ -1025,7 +1004,7 @@ struct FicArchiveScreen: View {
 
     // MARK: - v1.56-debug4 诊断：前台性能采样
 
-    /// 启动前台性能采样（每 2.5s 读一次前端计数器），进后台停止。
+    /// 启动前台性能采样（每 6s 读一次前端计数器，降频减少 JS 求值开销），进后台停止。
     private func startPerfProbe() {
         stopPerfProbe()
         let work = DispatchWorkItem {
@@ -1033,12 +1012,12 @@ struct FicArchiveScreen: View {
             self.reschedulePerfProbe()
         }
         perfWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6.0, execute: work)
     }
 
     private func reschedulePerfProbe() {
         guard let work = perfWork else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6.0, execute: work)
     }
 
     private func stopPerfProbe() {
@@ -1134,18 +1113,6 @@ struct FicArchiveScreen: View {
     private func injectAll() {
         importWorks(downloadStore.activeWorks, announce: true)
         SessionImport.shared.files.formUnion(downloadStore.activeWorks.map { $0.fileName })
-    }
-
-    /// 进阅读浮层前对书库 WebView 截静态快照，返回书库时垫底遮住重绘间隙。
-    private func captureCoverSnapshot() {
-        guard let wv = webView else { return }
-        let cfg = WKSnapshotConfiguration()
-        cfg.rect = wv.bounds
-        wv.takeSnapshot(with: cfg) { image, _ in
-            DispatchQueue.main.async {
-                LibrarySession.shared.coverSnapshot = image
-            }
-        }
     }
 
     /// 重载页面：复位已灌记录，等桥接注入完成后重新把全部作品灌入。
@@ -1468,9 +1435,6 @@ private struct FAWebView: UIViewRepresentable {
             container.addSubview(bgImageView)
             existing.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             container.addSubview(existing)
-            let overlay = makeSnapshotOverlay()
-            container.addSubview(overlay)
-            session.snapshotOverlay = overlay
             coord.bgImageView = bgImageView
             coord.store = store
             coord.syncStore = syncStore
@@ -1705,9 +1669,6 @@ private struct FAWebView: UIViewRepresentable {
         wv.scrollView.scrollIndicatorInsets.bottom = 0
         container.addSubview(wv)
 
-        let overlay = makeSnapshotOverlay()
-        container.addSubview(overlay)
-        session.snapshotOverlay = overlay
         coord.bgImageView = bgImageView
         coord.webViewRef = wv
         coord.store = store
@@ -1739,17 +1700,6 @@ private struct FAWebView: UIViewRepresentable {
             self.webView = wv
         }
         return container
-    }
-
-    /// 进阅读浮层前快照垫底层：返回书库时盖在 WebView 最上方，遮住首帧重绘间隙。
-    private func makeSnapshotOverlay() -> UIImageView {
-        let iv = UIImageView()
-        iv.contentMode = .scaleAspectFill
-        iv.clipsToBounds = true
-        iv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        iv.backgroundColor = UIColor(red: 246/255, green: 243/255, blue: 237/255, alpha: 1)
-        iv.isHidden = true
-        return iv
     }
 
     func updateUIView(_ uiView: UIView, context: Context) {

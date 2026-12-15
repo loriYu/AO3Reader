@@ -13739,6 +13739,15 @@ const A2TranslationCore=(()=>{
    if(document.hidden)clearTimeout(syncTimer);
    else pollBackground();
  });
+ // 原生挂起/恢复钩子：隐藏常驻页或进后台时停译文轮询；恢复且仍在后台翻译时重启。
+ globalThis.__faSuspend = function(){
+   try{ clearTimeout(syncTimer); }catch(_){}
+   try{ document.body && document.body.classList.add('fa-suspended'); }catch(_){}
+ };
+ globalThis.__faResume = function(){
+   try{ document.body && document.body.classList.remove('fa-suspended'); }catch(_){}
+   try{ if(backgroundActive && !document.hidden) pollBackground(); }catch(_){}
+ };
  globalThis.ficA55FlushTranslationResults=flushBackground;
  globalThis.ficA55RefreshBackground=pollBackground;
 

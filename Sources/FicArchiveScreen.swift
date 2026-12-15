@@ -1223,8 +1223,8 @@ struct FicArchiveScreen: View {
                     message = "注入结果：\(result ?? "")"
                 }
                 showAlert = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.readStatus() }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { self.readStatus() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { self.readImportSummary() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { self.readImportSummary() }
             }
         }
     }
@@ -1408,6 +1408,8 @@ struct FicArchiveScreen: View {
             var q = null;
             if (typeof queue !== 'undefined' && queue) {
               q = { ok: queue.ok, total: queue.total, done: queue.done,
+                     dup: queue.dup, pending: queue.pending,
+                     skipped: queue.skipped, fail: queue.fail,
                      errs: (queue.errors || []).slice(0, 3) };
             }
             return JSON.stringify({ cards: cards, heading: heading, count: count,
@@ -1422,6 +1424,50 @@ struct FicArchiveScreen: View {
                 .compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
             let m = " frameX=\(Int(frame.origin.x)) frameY=\(Int(frame.origin.y)) frameW=\(Int(frame.width)) frameH=\(Int(frame.height)) winH=\(Int(win?.bounds.height ?? 0)) safeTop=\(Int(win?.safeAreaInsets.top ?? 0)) safeBot=\(Int(win?.safeAreaInsets.bottom ?? 0))"
             message = "状态：\(value ?? "无返回")\(m)"
+        }
+    }
+
+    /// 读取前端导入队列明细（成功/重复合并/跳过/失败）与卡片、隐藏数，回显到弹窗定位差额。
+    private func readImportSummary() {
+        let js = """
+        (function(){
+          try {
+            var q = (typeof queue !== 'undefined' && queue) ? queue : null;
+            var works = (typeof state !== 'undefined' && state.works) ? state.works : [];
+            var cards = document.querySelectorAll('#view .cards .work, #view .work').length;
+            var hidden = works.filter(function(w){ return w.hidden; }).length;
+            return JSON.stringify({
+              cards: cards, works: works.length, hidden: hidden,
+              total: q ? q.total : 0, ok: q ? q.ok : 0, dup: q ? q.dup : 0,
+              pending: q ? q.pending : 0, skipped: q ? q.skipped : 0, fail: q ? q.fail : 0,
+              skips: (q && q.skips) ? q.skips.slice(0, 5) : [],
+              errs: (q && q.errors) ? q.errors.slice(0, 5) : []
+            });
+          } catch (e) { return 'SUM_ERR:' + e.message; }
+        })();
+        """
+        webView?.evaluateJavaScript(js) { value, _ in
+            guard let raw = value as? String, let data = raw.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                return
+            }
+            let num: (String) -> Int = { k in (obj[k] as? Int) ?? 0 }
+            var parts = [
+                "注入 \(num("total"))",
+                "成功 \(num("ok"))",
+                "重复合并 \(num("dup"))",
+                "待定 \(num("pending"))",
+                "跳过 \(num("skipped"))",
+                "失败 \(num("fail"))",
+                "卡片 \(num("cards"))",
+                "库内 \(num("works"))",
+                "隐藏 \(num("hidden"))"
+            ]
+            let skips = (obj["skips"] as? [Any])?.compactMap { $0 as? String } ?? []
+            let errs = (obj["errs"] as? [Any])?.compactMap { $0 as? String } ?? []
+            if !skips.isEmpty { parts.append("跳过：" + skips.joined(separator: "；")) }
+            if !errs.isEmpty { parts.append("失败：" + errs.joined(separator: "；")) }
+            DispatchQueue.main.async { self.message = "注入结果：\n" + parts.joined(separator: "　") }
         }
     }
 }

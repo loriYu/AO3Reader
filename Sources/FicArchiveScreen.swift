@@ -67,6 +67,9 @@ struct FicArchiveScreen: View {
     @State private var deleteWork: DownloadedWork?
     @State private var bulkDeleteFiles: [String] = []
     @State private var showTrash = false
+    @State private var dedupeReport: DownloadStore.DedupeReport?
+    @State private var confirmDedupe = false
+    @State private var dedupeEmpty = false
     @State private var webReady = false
     @State private var bgImage: UIImage?
     @State private var showThermal = false
@@ -733,6 +736,11 @@ struct FicArchiveScreen: View {
                     Button("导入作品（TXT / ZIP）") { showImportPicker = true }
                     Button("WebDAV 同步") { pullFaMetaToStore(); showSync = true }
                     Button("绑定 Reeden 书号") { showReedenBind = true }
+                    Button("清理重复作品") {
+                        let r = downloadStore.dedupeLocal(apply: false)
+                        dedupeReport = r
+                        if r.removed > 0 { confirmDedupe = true } else { dedupeEmpty = true }
+                    }
                     Button("运行日志") { showThermal = true }
                 } label: {
                     Image(systemName: "ellipsis.circle")
@@ -814,6 +822,25 @@ struct FicArchiveScreen: View {
             Button("好", role: .cancel) {}
         } message: {
             Text(message)
+        }
+        .alert("清理重复作品？", isPresented: $confirmDedupe) {
+            Button("合并删除", role: .destructive) {
+                _ = downloadStore.dedupeLocal(apply: true)
+                dedupeReport = nil
+                pruneMissing()
+                syncNew()
+                pushProgress()
+            }
+            Button("取消", role: .cancel) { dedupeReport = nil }
+        } message: {
+            if let r = dedupeReport {
+                Text("发现 \(r.groups) 组重复、共 \(r.removed) 条冗余记录。每组保留一份正本，删除冗余本地文件与记录，不可恢复。")
+            }
+        }
+        .alert("没有重复作品", isPresented: $dedupeEmpty) {
+            Button("好", role: .cancel) { }
+        } message: {
+            Text("当前在架作品未发现标题、作者与正文都相同的重复记录。")
         }
         .alert("绑定 Reeden 书号", isPresented: Binding(get: { pendingBindWork != nil }, set: { if !$0 { pendingBindWork = nil } })) {
             Button("绑定") {

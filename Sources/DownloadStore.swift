@@ -967,9 +967,68 @@ final class DownloadStore: ObservableObject {
             if lastHeader >= 0 { start = lastHeader + 1 }
         }
         guard start < lines.count else { return [] }
-        return lines[start...].filter { l in
-            !isHeaderLine(l, title: title) && !summaryLines.contains(normalizeSummaryLine(l))
+        var out: [String] = []
+        // 紧跟 Chapter Summary 的章节摘要短句（无句读的短行），到下一个标题或长正文为止。
+        var inChapterSummary = false
+        for line in lines[start...] {
+            if isChapterDecorLine(line) {
+                inChapterSummary = line.lowercased() == "chapter summary"
+                continue
+            }
+            if isHeaderLine(line, title: title) || summaryLines.contains(normalizeSummaryLine(line)) {
+                continue
+            }
+            if inChapterSummary {
+                if line.count <= 14, !hasSentencePunctuation(line) { continue }
+                inChapterSummary = false
+            }
+            out.append(line)
         }
+        return out
+    }
+
+    /// 正文中反复出现的章节结构 / 收尾装饰行（眉题、Part 标记、章节标题、章末 TBC/END、
+    /// 独立书名号、章节摘要头）。这些不是正文段落，阅读时应剔除，避免被当成章节标题或目录项。
+    static func isChapterDecorLine(_ line: String) -> Bool {
+        let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, t.count <= 60 else { return false }
+        let lower = t.lowercased()
+        if lower == "tbc" || lower == "end" { return true }
+        if lower == "chapter summary" { return true }
+        if matches(#"^【\s*part\s*\d+"#, in: t) { return true }
+        if matches(#"^day\s*\d+"#, in: t) { return true }
+        if matches(#"^《[^》]+》$"#, in: t) { return true }
+        return false
+    }
+
+    /// 行内是否带有句末/对话标点（用于区分短标题与正文短句）。
+    static func hasSentencePunctuation(_ line: String) -> Bool {
+        line.rangeOfCharacter(from: CharacterSet(charactersIn: "。！？!?…」』")) != nil
+    }
+
+    /// 阅读展示层兜底：对已入库的旧正文二次剔除章节装饰行与章节摘要短句。
+    static func scrubReaderText(_ text: String) -> String {
+        var inChapterSummary = false
+        var out: [String] = []
+        for raw in text.components(separatedBy: "\n") {
+            let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if isChapterDecorLine(line) {
+                inChapterSummary = line.lowercased() == "chapter summary"
+                continue
+            }
+            if inChapterSummary {
+                if line.count <= 14, !hasSentencePunctuation(line) { continue }
+                inChapterSummary = false
+            }
+            out.append(line)
+        }
+        return out.joined(separator: "\n")
+    }
+
+    private static func matches(_ pattern: String, in text: String) -> Bool {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else { return false }
+        let range = NSRange(text.startIndex..., in: text)
+        return regex.firstMatch(in: text, range: range) != nil
     }
 
     /// 纯文本转成带 AO3 头结构的 HTML：preface 元数据 + chapters 正文段落。

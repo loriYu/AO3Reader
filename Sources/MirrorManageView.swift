@@ -39,7 +39,7 @@ struct MirrorManageView: View {
                 .listRowSeparator(.hidden)
                 .swipeActions {
                     Button("编辑") { editing = mirror }
-                        .tint(.blue)
+                        .tint(MirrorTheme.accent(isDark))
                     Button("删除", role: .destructive) { store.delete(mirror) }
                 }
             }

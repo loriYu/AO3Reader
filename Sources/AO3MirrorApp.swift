@@ -15,7 +15,8 @@ struct AO3MirrorApp: App {
         proxy.standardAppearance = appear
         proxy.scrollEdgeAppearance = appear
         proxy.compactAppearance = appear
-        proxy.tintColor = nil
+        // 兜底用花枝轮廓蓝，避免原生栏切入瞬间先用系统亮蓝；各屏进入后会按昼夜覆写。
+        proxy.tintColor = UIColor(red: 140/255, green: 166/255, blue: 202/255, alpha: 1)
     }
 
     var body: some Scene {
@@ -65,6 +66,8 @@ private struct AppRoot: View {
             }
         }
         .background(appBg)
+        // 全局收口：所有默认 Button / toolbar / Menu / Link 走花枝色，不再闪系统亮蓝。
+        .tint(accentColor)
     }
 
     /// 自绘胶囊悬浮底栏：背景全透明，只透出壁纸/页面底色；深浅两套底、描边与字色随系统翻转。
@@ -102,9 +105,7 @@ private struct AppRoot: View {
 
     /// 选中态点缀色，取花枝线描同色：浅色花枝轮廓蓝，深色皮肤青绿。
     private var accentColor: Color {
-        isDark
-            ? Color(red: 143/255, green: 198/255, blue: 181/255)   // #8fc6b5
-            : Color(red: 140/255, green: 166/255, blue: 202/255)   // #8ca6ca
+        MirrorTheme.accent(isDark)
     }
 }
 

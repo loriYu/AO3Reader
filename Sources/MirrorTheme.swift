@@ -15,4 +15,11 @@ enum MirrorTheme {
     static func bg(_ dark: Bool) -> Color { dark ? darkBg : lightBg }
     static func title(_ dark: Bool) -> Color { dark ? darkTitle : lightTitle }
     static func muted(_ dark: Bool) -> Color { dark ? darkMuted : lightMuted }
+
+    /// 选中/可点按钮点缀色，取花枝线描同色：浅色轮廓蓝，深色皮肤青绿。
+    static func accent(_ dark: Bool) -> Color {
+        dark
+            ? Color(red: 143/255, green: 198/255, blue: 181/255)  // #8fc6b5
+            : Color(red: 140/255, green: 166/255, blue: 202/255)  // #8ca6ca
+    }
 }

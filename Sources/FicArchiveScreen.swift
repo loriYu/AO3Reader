@@ -133,7 +133,7 @@ struct FicArchiveScreen: View {
         proxy.standardAppearance = appear
         proxy.scrollEdgeAppearance = appear
         proxy.compactAppearance = appear
-        proxy.tintColor = nil
+        proxy.tintColor = UIColor(red: 140/255, green: 166/255, blue: 202/255, alpha: 1)
     }
 
     /// 顶栏按系统昼夜刷新（FA 内部皮肤不影响原生顶栏）。

@@ -68,12 +68,15 @@ enum ReaderEngine {
             #"^\s*(?:Chapter|Ch|Section|Part|Episode|No\.?)\s*\d+"#,
             // Day n 章节眉题（如 Day0 曲径通幽处）
             #"^\s*Day\s*\d+"#,
-            // 数字 + 分隔符 + 标题
-            #"^\s*\d{1,5}[:：,.，、_—\-]\S"#,
             // 纯中文数字 + 章
             #"^\s*[零一二三四五六七八九十百千万壹贰叁肆伍陆柒捌玖拾佰仟]{1,8}章"#
         ]
         return patterns.compactMap { try? NSRegularExpression(pattern: $0, options: .caseInsensitive) }
+    }()
+
+    /// 纯小节编号（如 02、08.1、00+01）：只是作者内部序号，不构成章节标题。
+    private static let pureCodeRegex: NSRegularExpression = {
+        try! NSRegularExpression(pattern: #"^\s*[\d+\-.，、:：]+$"#)
     }()
 
     /// 判断一行是否为章节标题（长度受限，避免误判正文长句）。
@@ -81,7 +84,17 @@ enum ReaderEngine {
         let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty, t.count <= 60 else { return false }
         let range = NSRange(location: 0, length: t.utf16.count)
+        // 裸数字/小数/带加号的小节号不进目录（如 02、08.1、00+01）。
+        if pureCodeRegex.firstMatch(in: t, range: range) != nil { return false }
         return headingRegexes.contains { $0.firstMatch(in: t, range: range) != nil }
+    }
+
+    /// 标题归一化：剥掉章节前缀词、编号与标点，用于识别相邻重复的同一标题。
+    private static func headingKey(_ t: String) -> String {
+        var k = t.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        k = k.replacingOccurrences(of: #"chapter|ch|section|part|episode|no\.?|第[〇零一二两三四五六七八九十百千万壹贰叁肆伍陆柒捌玖拾佰仟\d]+[章节卷集部篇]"#, with: "", options: .regularExpression)
+        k = k.replacingOccurrences(of: #"[\s\d+\-.，、:：《》()（）【】\[\]"'“”‘’]"#, with: "", options: .regularExpression)
+        return k
     }
 
     /// 构建属性文本，同时记录每个章节标题在整段文本中的字符位置。
@@ -120,10 +133,24 @@ enum ReaderEngine {
 
         let result = NSMutableAttributedString()
         var chapters: [ReaderChapter] = []
+        var lastHeadingKey: String?
 
         for para in paragraphs {
             let location = result.length
-            let heading = isHeading(para)
+            var heading = isHeading(para)
+            // 相邻两行是同一标题的重复眉题（归一化后互相包含），第二行降为正文，不重复入目录。
+            if heading {
+                let key = Self.headingKey(para)
+                if let last = lastHeadingKey, key.count >= 2,
+                   (last.contains(key) || key.contains(last)) {
+                    heading = false
+                    lastHeadingKey = nil
+                } else {
+                    lastHeadingKey = key
+                }
+            } else {
+                lastHeadingKey = nil
+            }
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: heading ? headingFont : bodyFont,
                 .paragraphStyle: heading ? headingStyle : baseStyle,

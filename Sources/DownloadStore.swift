@@ -471,6 +471,109 @@ final class DownloadStore: ObservableObject {
     /// 兼容旧调用：等价于彻底删除。
     func delete(_ work: DownloadedWork) { purge(work) }
 
+    // MARK: - 本地重复记录归并
+
+    /// 重复归并报告。
+    struct DedupeReport: Equatable {
+        var groups: Int            // 命中的重复组数
+        var removed: Int           // 移除的冗余记录数
+        var removedTitles: [String]
+    }
+
+    /// 文件正文指纹（FNV-1a，纯 Swift 无依赖）；文件读不到返回空串，不参与判重。
+    private static func fileFingerprint(_ url: URL) -> String {
+        guard let data = try? Data(contentsOf: url), !data.isEmpty else { return "" }
+        var hash: UInt64 = 14695981039346656037
+        for byte in data {
+            hash ^= UInt64(byte)
+            hash = hash &* 1099511628211
+        }
+        return String(hash, radix: 16)
+    }
+
+    /// 正本优先级：HTML 优先、元数据更全、字数更多、有进度/最近阅读、下载更晚。
+    private static func dupScore(_ w: DownloadedWork) -> Int {
+        var score = 0
+        if w.format.lowercased() == "html" { score += 100 }
+        score += w.fandomsSafe.count + w.relationshipsSafe.count + w.charactersSafe.count
+        score += w.summarySafe.isEmpty ? 0 : 5
+        score += w.wordCount ?? 0
+        if w.progressRatioSafe > 0.01 { score += 20 }
+        if w.lastReadAt != nil { score += 10 }
+        if w.downloadedAt > .distantPast { score += 1 }
+        return score
+    }
+
+    /// 把冗余副本上的手工标记/进度回填到正本（正本已有值不覆盖）。
+    private static func mergeMarks(into kept: inout DownloadedWork, from extra: DownloadedWork) {
+        if (kept.mainPairOverride ?? "").isEmpty { kept.mainPairOverride = extra.mainPairOverride }
+        if kept.customTagsSafe.isEmpty, !extra.customTagsSafe.isEmpty { kept.customTags = extra.customTags }
+        if (kept.note ?? "").isEmpty { kept.note = extra.note }
+        if (kept.ending ?? "").isEmpty { kept.ending = extra.ending }
+        if extra.favSafe { kept.fav = true }
+        if extra.lovedSafe { kept.loved = true }
+        if extra.rereadSafe { kept.reread = true }
+        if extra.hiddenSafe { kept.hidden = true }
+        if (kept.progressRatio ?? 0) < (extra.progressRatio ?? 0) { kept.progressRatio = extra.progressRatio }
+        if (kept.lastReadAt ?? .distantPast) < (extra.lastReadAt ?? .distantPast) { kept.lastReadAt = extra.lastReadAt }
+        if !kept.hasReedenId, extra.hasReedenId { kept.reedenId = extra.reedenId }
+        if kept.deliveredAt == nil, extra.deliveredAt != nil { kept.deliveredAt = extra.deliveredAt }
+    }
+
+    /// 扫描在架重复记录：规范化标题+作者同组，且正文指纹相同才判重。
+    /// apply=false 只统计命中；apply=true 归并正本、删除冗余文件与记录。
+    @discardableResult
+    func dedupeLocal(apply: Bool) -> DedupeReport {
+        let act = activeWorks
+        var byKey: [String: [DownloadedWork]] = [:]
+        for w in act {
+            let nt = Self.normKey(w.title)
+            guard nt.count >= 2 else { continue }
+            let na = Self.normKey(w.author)
+            byKey[nt + "|" + na, default: []].append(w)
+        }
+
+        var groups = 0
+        var removableIds = Set<String>()
+        var removedTitles: [String] = []
+        var keptById: [String: DownloadedWork] = [:]
+
+        for items in byKey.values where items.count > 1 {
+            var byFp: [String: [DownloadedWork]] = [:]
+            for w in items {
+                let fp = Self.fileFingerprint(dirURL.appendingPathComponent(w.fileName))
+                guard !fp.isEmpty else { continue }
+                byFp[fp, default: []].append(w)
+            }
+            for dup in byFp.values where dup.count > 1 {
+                let sorted = dup.sorted { Self.dupScore($0) > Self.dupScore($1) }
+                var merged = sorted[0]
+                for extra in sorted.dropFirst() {
+                    Self.mergeMarks(into: &merged, from: extra)
+                    removableIds.insert(extra.id)
+                    removedTitles.append(extra.title)
+                }
+                keptById[merged.id] = merged
+                groups += 1
+            }
+        }
+
+        guard apply, !removableIds.isEmpty else {
+            return DedupeReport(groups: groups, removed: removableIds.count, removedTitles: removedTitles)
+        }
+
+        for (id, merged) in keptById {
+            if let i = works.firstIndex(where: { $0.id == id }) { works[i] = merged }
+        }
+        for w in works where removableIds.contains(w.id) {
+            try? FileManager.default.removeItem(at: dirURL.appendingPathComponent(w.fileName))
+        }
+        works.removeAll { removableIds.contains($0.id) }
+        save()
+        return DedupeReport(groups: groups, removed: removableIds.count, removedTitles: removedTitles)
+    }
+
+
     /// 备份恢复：按 id  upsert 在库作品；不恢复回收站与投递状态。
     func restoreWorks(_ works: [DownloadedWork]) {
         ensureDirectory()

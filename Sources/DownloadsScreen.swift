@@ -8,6 +8,9 @@ struct DownloadsScreen: View {
     @State private var statusFilter: StatusFilter = .all
     @State private var sortOrder: SortOrder = .recentDownload
     @State private var showTrash = false
+    @State private var dedupeReport: DownloadStore.DedupeReport?
+    @State private var confirmDedupe = false
+    @State private var dedupeEmpty = false
 
     static let dateFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -110,6 +113,13 @@ struct DownloadsScreen: View {
                     } label: {
                         Label("回收站（\(store.trashedWorks.count)）", systemImage: "trash")
                     }
+                    Button {
+                        let r = store.dedupeLocal(apply: false)
+                        dedupeReport = r
+                        if r.removed > 0 { confirmDedupe = true } else { dedupeEmpty = true }
+                    } label: {
+                        Label("清理重复作品", systemImage: "square.on.square")
+                    }
                     Menu("筛选") {
                         ForEach(StatusFilter.allCases) { f in
                             Button {
@@ -150,6 +160,22 @@ struct DownloadsScreen: View {
         }
         .sheet(isPresented: $showTrash) {
             RecycleBinSheet(store: store)
+        }
+        .alert("清理重复作品？", isPresented: $confirmDedupe) {
+            Button("合并删除", role: .destructive) {
+                _ = store.dedupeLocal(apply: true)
+                dedupeReport = nil
+            }
+            Button("取消", role: .cancel) { dedupeReport = nil }
+        } message: {
+            if let r = dedupeReport {
+                Text("发现 \(r.groups) 组重复、共 \(r.removed) 条冗余记录。每组保留一份正本，删除冗余本地文件与记录，不可恢复。")
+            }
+        }
+        .alert("没有重复作品", isPresented: $dedupeEmpty) {
+            Button("好", role: .cancel) { }
+        } message: {
+            Text("当前在架作品未发现标题、作者与正文都相同的重复记录。")
         }
     }
 }

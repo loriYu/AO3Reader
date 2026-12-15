@@ -213,7 +213,7 @@ private final class ReaderPageVC: UIViewController {
     var contentInset: UIEdgeInsets = .zero
     var background: UIColor = .white
     /// 本页在整段属性文本中的全局字符区间。
-    var globalRange: NSRange = .zero
+    var globalRange = NSRange(location: 0, length: 0)
     /// 长按命中段落后回调：标题、全局字符起点。
     var onPickBookmark: ((String, Int) -> Void)?
 
@@ -253,7 +253,7 @@ private final class ReaderPageVC: UIViewController {
     }
 
     @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
-        guard gesture.state == .began, let attributed else { return }
+        guard gesture.state == .began else { return }
         let point = gesture.location(in: pageView)
         guard let (title, location) = paragraph(at: point) else { return }
         onPickBookmark?(title, location)
@@ -274,10 +274,10 @@ private final class ReaderPageVC: UIViewController {
             let ctY = pageView.bounds.height - point.y
             for i in 0..<count {
                 let line = unsafeBitCast(CFArrayGetValueAtIndex(cfLines, i), to: CTLine.self)
-                let ascent = CTLineGetAscent(line)
-                let descent = CTLineGetDescent(line)
+                var asc: CGFloat = 0, desc: CGFloat = 0, lead: CGFloat = 0
+                CTLineGetTypographicBounds(line, &asc, &desc, &lead)
                 let o = origins[i]
-                if ctY <= o.y + ascent && ctY >= o.y - descent { lineIndex = i; break }
+                if ctY <= o.y + asc && ctY >= o.y - desc { lineIndex = i; break }
             }
             let line = unsafeBitCast(CFArrayGetValueAtIndex(cfLines, lineIndex), to: CTLine.self)
             lineIndex = CTLineGetStringRange(line).location

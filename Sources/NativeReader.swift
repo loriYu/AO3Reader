@@ -437,7 +437,8 @@ final class PagedReaderVC: UIPageViewController, UIPageViewControllerDataSource,
         guard end > 0 else { return m }
         let style = m.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
         let newStyle = (style?.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
-        newStyle.firstLineHeadIndent = 0
+        // 续段首行不缩进两字，但要与段落其余非首行对齐到 headIndent，不能顶到画布最左。
+        newStyle.firstLineHeadIndent = newStyle.headIndent
         m.addAttribute(.paragraphStyle, value: newStyle, range: NSRange(location: 0, length: end))
         return m
     }

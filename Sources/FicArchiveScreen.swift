@@ -447,11 +447,14 @@ struct FicArchiveScreen: View {
         }
 
         var imported = 0
+        var mergedBooks = 0
+        var mergedChapters = 0
         var failed = 0
         var skipped = 0
         var seen = Set<String>()
         downloadStore.ensureDirectory()
 
+        var valid: [(fileName: String, txt: String)] = []
         for entry in entries {
             let base = (entry.name as NSString).lastPathComponent
             let lower = base.lowercased()
@@ -463,7 +466,20 @@ struct FicArchiveScreen: View {
                 failed += 1
                 continue
             }
-            _ = downloadStore.addPlain(txt: txt, sourceURL: base, originalFileName: base)
+            valid.append((base, txt))
+        }
+
+        // 同书多章节文件先归组合并，其余按单本入库。
+        let split = downloadStore.groupChapters(valid)
+        for group in split.groups {
+            if downloadStore.addMergedBook(group) != nil {
+                imported += 1
+                mergedBooks += 1
+                mergedChapters += group.chapters.count
+            }
+        }
+        for single in split.singles {
+            _ = downloadStore.addPlain(txt: single.txt, sourceURL: single.fileName, originalFileName: single.fileName)
             imported += 1
         }
 
@@ -479,6 +495,7 @@ struct FicArchiveScreen: View {
                 + (failed > 0 ? "（\(failed) 部内容为空或编码无法识别）" : "")
         } else {
             message = "已导入 \(imported) 部作品"
+                + (mergedBooks > 0 ? "，其中 \(mergedBooks) 本由 \(mergedChapters) 个章节文件合并" : "")
                 + (failed > 0 ? "，\(failed) 部读取/解析失败" : "")
                 + (skipped > 0 ? "，跳过 \(skipped) 个非 TXT 文件" : "")
         }

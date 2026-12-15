@@ -10,6 +10,32 @@ private final class SessionImport {
     var files: Set<String> = []
 }
 
+/// 书库 WebView 常驻会话：底栏切到探测/镜像时 FicArchiveScreen 会被卸载，
+/// 但 WebView 实例与 Coordinator 由本会话持有，不随视图树销毁；切回时摘离挂回，
+/// 保留已渲染 DOM 与滚动位置，避免每次重载 fa.html 再读库重绘造成的空白帧。
+/// Coordinator 的回调闭包在 FAWebView 每次重新挂载时重绑到当前 Screen。
+final class LibrarySession {
+    static let shared = LibrarySession()
+    private init() {}
+
+    /// 常驻的 WebView 实例；nil 表示首次尚未创建。
+    var webView: WKWebView?
+    /// 与 WebView 配套的桥接协调器；跨 Screen 重建保留，闭包由 FAWebView 每次挂载重绑。
+    var coordinator: FAWebView.Coordinator?
+    /// 页面是否已加载完成。
+    var webReady: Bool = false
+
+    /// 切走书库：暂停前端定时器/后台轮询。
+    func suspendFrontend() {
+        webView?.evaluateJavaScript("globalThis.__faSuspend && globalThis.__faSuspend()")
+    }
+
+    /// 切回书库：恢复前端。
+    func resumeFrontend() {
+        webView?.evaluateJavaScript("globalThis.__faResume && globalThis.__faResume()")
+    }
+}
+
 /// 最小嵌入原型：把 FicArchive 单文件加载进 WKWebView，
 /// 用于真机验证：渲染 / CSP 是否放行脚本 / IndexedDB 跨重启是否持久。
 /// FA 只存元数据不落正文，正文仍在我方沙盒；新下载自动入库，卡片带阅读进度条。
@@ -710,6 +736,9 @@ struct FicArchiveScreen: View {
         // 和 UIKit 外观互相覆盖，导致存值正确、渲染却是浅底浅字。
         .onAppear {
             styleNavBar(); consumePendingImport()
+            // 兜底：复用常驻实例时从会话回灌 WebView 引用，避免只走 updateUIView 未触发 onReady。
+            if let wv = LibrarySession.shared.webView { self.webView = wv; self.webReady = true }
+            LibrarySession.shared.resumeFrontend()
             ThermalLog.shared.record("appear", "进入书库 onAppear")
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { self.applyReconcileIfNeeded() }
         }
@@ -721,13 +750,13 @@ struct FicArchiveScreen: View {
             case .active:
                 checkPastedReedenId()
                 ThermalLog.shared.markActive()
-                webView?.evaluateJavaScript("globalThis.__faResume && globalThis.__faResume()")
+                LibrarySession.shared.resumeFrontend()
                 probeFrontendStatus()
                 startPerfProbe()
             case .background:
                 ThermalLog.shared.markBackground()
                 webView?.stopLoading()
-                webView?.evaluateJavaScript("globalThis.__faSuspend && globalThis.__faSuspend()")
+                LibrarySession.shared.suspendFrontend()
                 stopPerfProbe()
             case .inactive:
                 ThermalLog.shared.markInactive()
@@ -735,7 +764,10 @@ struct FicArchiveScreen: View {
             default: break
             }
         }
-        .onDisappear { resetNavBar() }
+        .onDisappear {
+            LibrarySession.shared.suspendFrontend()
+            resetNavBar()
+        }
         .onChange(of: colorScheme) { _ in syncFaTheme() }
         .fullScreenCover(item: $readerWork) { work in
             LocalReaderScreen(work: work)
@@ -1355,12 +1387,52 @@ private struct FAWebView: UIViewRepresentable {
     var onReady: ((WKWebView) -> Void)?
 
     func makeUIView(context: Context) -> UIView {
-        context.coordinator.bootStart = Date()
+        let session = LibrarySession.shared
+
+        // 复用常驻实例：从旧父视图摘下挂回新容器，重绑当前 Screen 的回调闭包；
+        // 不重建配置、不重载 fa.html，保留已渲染 DOM 与滚动位置。
+        if let existing = session.webView, let coord = session.coordinator {
+            existing.removeFromSuperview()
+            let container = UIView()
+            container.backgroundColor = UIColor(red: 246/255, green: 243/255, blue: 237/255, alpha: 1)
+            let bgImageView = UIImageView()
+            bgImageView.contentMode = .scaleAspectFill
+            bgImageView.clipsToBounds = true
+            bgImageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            bgImageView.image = Coordinator.cachedWallpaper
+            container.addSubview(bgImageView)
+            container.addSubview(existing)
+            coord.bgImageView = bgImageView
+            coord.store = store
+            coord.syncStore = syncStore
+            coord.onOpen = onOpen
+            coord.onDelete = onDelete
+            coord.onBulkDelete = onBulkDelete
+            coord.onError = onError
+            coord.onDiag = onDiag
+            coord.onBgImage = onBgImage
+            coord.onDeliver = onDeliver
+            coord.onThemeDark = onThemeDark
+            coord.onFaBackup = onFaBackup
+            coord.onFaRestore = onFaRestore
+            coord.webViewRef = existing
+            let ptr = UInt(bitPattern: ObjectIdentifier(existing).hashValue)
+            ThermalLog.shared.record("webview", "复用实例挂回 ptr=\(String(format: "%p", ptr))")
+            DispatchQueue.main.async {
+                self.onReady?(existing)
+                self.webView = existing
+            }
+            return container
+        }
+
+        // 首次创建：完整配置脚本、协调器并加载 fa.html。
+        let coord = Coordinator()
+        coord.bootStart = Date()
         ThermalLog.shared.record("webview", "makeUIView 挂载（representable 新建分支）")
         let cfg = WKWebViewConfiguration()
         // 默认持久存储，用于验证 IndexedDB 跨重启是否保留。
         cfg.websiteDataStore = .default()
-        cfg.userContentController.add(context.coordinator, name: "faBridge")
+        cfg.userContentController.add(coord, name: "faBridge")
 
         // 文档起始注入基础样式 + 当前皮肤：首帧就是目标外观，避免先出 FA 默认主题、
         // 再在 didFinish/延迟回调里一层层改透明底和磨砂皮肤造成的连闪。
@@ -1388,6 +1460,8 @@ private struct FAWebView: UIViewRepresentable {
         /* FA 自带开屏壳（书本图标+标语+进度条）：初始化期间盖在壁纸上面会闪一下，
            直接隐藏，初始化期间透我们垫的原生壁纸；shell 显隐仍交给 FA 的 loaded()。 */
         #fic-startup{display:none !important}
+        /* 挂起态（切到探测/镜像或进后台）：压住残留 CSS 动画与过渡，避免隐藏页持续重绘。 */
+        body.fa-suspended *, body.fa-suspended *::before, body.fa-suspended *::after{animation:none !important;transition:none !important}
         """
         let startCSS = baseCSS + (initialSkinCSS ?? "")
         let startJS = """
@@ -1411,8 +1485,12 @@ private struct FAWebView: UIViewRepresentable {
             __faSuspended = true;
             for (var i = 0; i < globalThis.__faIntervals.length; i++) { try { clearInterval(globalThis.__faIntervals[i]); } catch (_) {} }
             globalThis.__faIntervals = [];
+            try { document.body && document.body.classList.add('fa-suspended'); } catch(_){}
           };
-          globalThis.__faResume = function(){ __faSuspended = false; };
+          globalThis.__faResume = function(){
+            __faSuspended = false;
+            try { document.body && document.body.classList.remove('fa-suspended'); } catch(_){}
+          };
           var head = document.head || document.documentElement;
           var st = document.createElement('style');
           st.id = 'fa-native-css';
@@ -1535,8 +1613,8 @@ private struct FAWebView: UIViewRepresentable {
         container.addSubview(bgImageView)
 
         let wv = WKWebView(frame: .zero, configuration: cfg)
-        wv.navigationDelegate = context.coordinator
-        wv.uiDelegate = context.coordinator
+        wv.navigationDelegate = coord
+        wv.uiDelegate = coord
         // WebView 透明，透出后方原生壁纸；关闭导航栏自动顶部滚动 inset，避免标题下出现白条。
         wv.isOpaque = false
         wv.backgroundColor = .clear
@@ -1557,20 +1635,22 @@ private struct FAWebView: UIViewRepresentable {
         wv.scrollView.scrollIndicatorInsets.bottom = 0
         container.addSubview(wv)
 
-        context.coordinator.bgImageView = bgImageView
-        context.coordinator.webViewRef = wv
-        context.coordinator.store = store
-        context.coordinator.syncStore = syncStore
-        context.coordinator.onOpen = onOpen
-        context.coordinator.onDelete = onDelete
-        context.coordinator.onBulkDelete = onBulkDelete
-        context.coordinator.onError = onError
-        context.coordinator.onDiag = onDiag
-        context.coordinator.onBgImage = onBgImage
-        context.coordinator.onDeliver = onDeliver
-        context.coordinator.onThemeDark = onThemeDark
-        context.coordinator.onFaBackup = onFaBackup
-        context.coordinator.onFaRestore = onFaRestore
+        coord.bgImageView = bgImageView
+        coord.webViewRef = wv
+        coord.store = store
+        coord.syncStore = syncStore
+        coord.onOpen = onOpen
+        coord.onDelete = onDelete
+        coord.onBulkDelete = onBulkDelete
+        coord.onError = onError
+        coord.onDiag = onDiag
+        coord.onBgImage = onBgImage
+        coord.onDeliver = onDeliver
+        coord.onThemeDark = onThemeDark
+        coord.onFaBackup = onFaBackup
+        coord.onFaRestore = onFaRestore
+        session.webView = wv
+        session.coordinator = coord
 
         let url = Bundle.main.url(forResource: "fa", withExtension: "html")
             ?? Bundle.main.url(forResource: "fa", withExtension: "html", subdirectory: "FicArchive")
@@ -1578,7 +1658,7 @@ private struct FAWebView: UIViewRepresentable {
             wv.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
         } else {
             DispatchQueue.main.async {
-                context.coordinator.onError?("[v1.56-debug4] 未找到 fa.html 资源")
+                coord.onError?("[v1.56-debug4] 未找到 fa.html 资源")
             }
         }
         DispatchQueue.main.async {
@@ -1590,10 +1670,11 @@ private struct FAWebView: UIViewRepresentable {
 
     func updateUIView(_ uiView: UIView, context: Context) {
         // 有新壁纸就换；没有就保留 makeUIView 里垫上的会话缓存，不要把它覆盖成空。
+        guard let coord = LibrarySession.shared.coordinator else { return }
         if let bgImage {
-            context.coordinator.bgImageView?.image = bgImage
-        } else if context.coordinator.bgImageView?.image == nil {
-            context.coordinator.bgImageView?.image = Coordinator.cachedWallpaper
+            coord.bgImageView?.image = bgImage
+        } else if coord.bgImageView?.image == nil {
+            coord.bgImageView?.image = Coordinator.cachedWallpaper
         }
     }
 

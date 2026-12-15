@@ -441,23 +441,20 @@ private struct TocSheet: View {
     var body: some View {
         NavigationStack {
             List(chapters) { ch in
-                HStack {
-                    Text(ch.title)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            onJump(ch)
-                            dismiss()
-                        }
-                    Spacer(minLength: 12)
-                    Button(role: .destructive) {
-                        onDelete(ch)
-                    } label: {
-                        Image(systemName: "trash")
-                            .font(.system(size: 16))
+                Text(ch.title)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        onJump(ch)
+                        dismiss()
                     }
-                    .buttonStyle(.borderless)
-                }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        Button(role: .destructive) {
+                            onDelete(ch)
+                        } label: {
+                            Label("删除", systemImage: "trash")
+                        }
+                    }
             }
             .navigationTitle("目录")
             .toolbar {

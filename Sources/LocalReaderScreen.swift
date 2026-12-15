@@ -133,7 +133,6 @@ struct LocalReaderScreen: View {
             return
         }
         plainText = work.fileName.lowercased().hasSuffix(".txt") ? raw : TXTExporter.plainText(from: raw, dropHeader: true)
-        plainText = DownloadStore.scrubReaderText(plainText)
         loaded = true
     }
 

@@ -1,0 +1,18 @@
+import SwiftUI
+
+/// 镜像/探测原生页配色，与书库档案卡 / 全局底同一套深浅口径。
+/// 浅色：暖米白底、深蓝灰标题、灰青次要文字；深色：深墨底、浅米色标题、灰绿次要文字。
+enum MirrorTheme {
+    static let lightBg = Color(red: 246/255, green: 243/255, blue: 237/255)   // #f6f3ed
+    static let darkBg = Color(red: 32/255, green: 36/255, blue: 33/255)     // #202421
+
+    static let lightTitle = Color(red: 44/255, green: 62/255, blue: 80/255)  // #2C3E50
+    static let darkTitle = Color(red: 231/255, green: 227/255, blue: 216/255) // #e7e3d8
+
+    static let lightMuted = Color(red: 84/255, green: 110/255, blue: 122/255) // #546e7a
+    static let darkMuted = Color(red: 167/255, green: 192/255, blue: 181/255)  // #a7c0b5
+
+    static func bg(_ dark: Bool) -> Color { dark ? darkBg : lightBg }
+    static func title(_ dark: Bool) -> Color { dark ? darkTitle : lightTitle }
+    static func muted(_ dark: Bool) -> Color { dark ? darkMuted : lightMuted }
+}

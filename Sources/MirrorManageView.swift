@@ -2,8 +2,11 @@ import SwiftUI
 
 struct MirrorManageView: View {
     @ObservedObject var store: MirrorStore
+    @Environment(\.colorScheme) private var colorScheme
     @State private var editing: Mirror?
     @State private var showAdd = false
+
+    private var isDark: Bool { colorScheme == .dark }
 
     var body: some View {
         List {
@@ -12,6 +15,7 @@ struct MirrorManageView: View {
                     HStack {
                         Text(mirror.name)
                             .fontWeight(.semibold)
+                            .foregroundColor(MirrorTheme.title(isDark))
                         Spacer()
                         Toggle("", isOn: Binding(
                             get: { mirror.enabled },
@@ -21,16 +25,18 @@ struct MirrorManageView: View {
                     }
                     Text(mirror.baseUrl)
                         .font(.caption)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(MirrorTheme.muted(isDark))
                     if !mirror.note.isEmpty {
                         Text(mirror.note)
                             .font(.caption2)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(MirrorTheme.muted(isDark))
                     }
                     Text("成功 \(mirror.successCount) · 失败 \(mirror.failCount) · 最近 \(mirror.latencyMs) ms")
                         .font(.caption2)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(MirrorTheme.muted(isDark))
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
                 .swipeActions {
                     Button("编辑") { editing = mirror }
                         .tint(.blue)
@@ -38,7 +44,9 @@ struct MirrorManageView: View {
                 }
             }
         }
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
+        .background(MirrorTheme.bg(isDark))
         .navigationTitle("镜像管理")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

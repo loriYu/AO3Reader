@@ -8,11 +8,14 @@ private struct OpenTarget: Identifiable {
 
 struct ProbeScreen: View {
     @ObservedObject var store: MirrorStore
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
     @State private var results: [ProbeResult] = []
     @State private var probing = false
     @State private var openTarget: OpenTarget?
     @State private var engine: WebProbeEngine?
+
+    private var isDark: Bool { colorScheme == .dark }
 
     var body: some View {
         List {
@@ -23,19 +26,25 @@ struct ProbeScreen: View {
                 .disabled(probing)
                 Text("只检测镜像能否连上；进入站点后在站内自行搜索。")
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(MirrorTheme.muted(isDark))
             }
+            .listRowBackground(Color.clear)
 
             Section("探测结果（按可用性排序）") {
                 if results.isEmpty && !probing {
-                    Text("点「检测全部镜像」；启用的镜像才会被检测。").foregroundColor(.secondary)
+                    Text("点「检测全部镜像」；启用的镜像才会被检测。")
+                        .foregroundColor(MirrorTheme.muted(isDark))
                 }
                 ForEach(results.sorted(by: Self.sort)) { result in
                     row(for: result)
+                        .listRowBackground(Color.clear)
                 }
             }
+            .listRowBackground(Color.clear)
         }
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
+        .background(MirrorTheme.bg(isDark))
         .navigationTitle("镜像探测")
         .navigationBarTitleDisplayMode(.inline)
         .fullScreenCover(item: $openTarget) { target in
@@ -91,6 +100,7 @@ struct ProbeScreen: View {
             HStack {
                 Text(mirror?.name ?? result.mirrorId)
                     .fontWeight(.semibold)
+                    .foregroundColor(MirrorTheme.title(isDark))
                 Spacer()
                 Text(statusText(result.status))
                     .font(.caption)
@@ -98,7 +108,7 @@ struct ProbeScreen: View {
             }
             Text("\(result.reason) · \(result.latencyMs) ms")
                 .font(.caption)
-                .foregroundColor(.secondary)
+                .foregroundColor(MirrorTheme.muted(isDark))
             if let mirror, let url, result.status == .good || result.status == .verifying {
                 Button("在 App 内打开") {
                     openTarget = OpenTarget(id: mirror.id, url: url, title: mirror.name)

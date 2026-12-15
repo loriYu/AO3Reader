@@ -54,6 +54,8 @@ enum ReaderEngine {
             #"^\s*(?:序章|楔子|终章|后记|尾声|番外|前言|简介|文案|正文)"#,
             // Chapter / Section / Part / Episode / No. 序号
             #"^\s*(?:Chapter|Ch|Section|Part|Episode|No\.?)\s*\d+"#,
+            // Day n 章节眉题（如 Day0 曲径通幽处）
+            #"^\s*Day\s*\d+"#,
             // 数字 + 分隔符 + 标题
             #"^\s*\d{1,5}[:：,.，、_—\-]\S"#,
             // 纯中文数字 + 章

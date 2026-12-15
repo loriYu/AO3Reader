@@ -987,8 +987,9 @@ final class DownloadStore: ObservableObject {
         return out
     }
 
-    /// 正文中反复出现的章节结构 / 收尾装饰行（眉题、Part 标记、章节标题、章末 TBC/END、
-    /// 独立书名号、章节摘要头）。这些不是正文段落，阅读时应剔除，避免被当成章节标题或目录项。
+    /// 正文中反复出现的章节重复标记 / 收尾装饰行（【Part n】标记、带直角引号的重复章节标题、
+    /// 章末 TBC/END、独立书名号、章节摘要头）。这些不是正文段落，阅读时应剔除。
+    /// 注意：裸眉题 `Day0 曲径通幽处` 是正式章节标题，予以保留，不要删。
     static func isChapterDecorLine(_ line: String) -> Bool {
         let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty, t.count <= 60 else { return false }
@@ -996,7 +997,8 @@ final class DownloadStore: ObservableObject {
         if lower == "tbc" || lower == "end" { return true }
         if lower == "chapter summary" { return true }
         if matches(#"^【\s*part\s*\d+"#, in: t) { return true }
-        if matches(#"^day\s*\d+"#, in: t) { return true }
+        // 带「」的重复标题行，如 `Day1 「缠房花木深」`；裸眉题 `Day1 缠房花木深` 不在此列。
+        if matches(#"^day\s*\d+\s*「"#, in: t) { return true }
         if matches(#"^《[^》]+》$"#, in: t) { return true }
         return false
     }

@@ -1084,13 +1084,17 @@ struct FicArchiveScreen: View {
             var keep = [\(files)];
             var stem = function(n){ var i=(n||'').lastIndexOf('.'); return i>0 ? (n||'').slice(0,i) : (n||''); };
             var keepStem = keep.map(stem);
-            var pred = function(w){ return (w.versions||[]).some(function(v){ return keepStem.indexOf(stem(v.filename||v.path||'')) >= 0; }); };
+            // 先剔除卡片里已失效的版本路径，再按是否仍有有效版本决定保留整卡。
+            var pruneVersions = function(w){
+              w.versions = (w.versions||[]).filter(function(v){ return keepStem.indexOf(stem(v.filename||v.path||'')) >= 0; });
+              return w.versions.length > 0;
+            };
             if (typeof localStateEdit === 'function') {
-              localStateEdit(function(next){ next.works = next.works.filter(pred); })
+              localStateEdit(function(next){ next.works = next.works.filter(pruneVersions); })
                 .then(function(){ if (typeof render === 'function') render(); })
                 .catch(function(){});
             } else if (typeof state !== 'undefined') {
-              state.works = state.works.filter(pred);
+              state.works = state.works.filter(pruneVersions);
               if (typeof render === 'function') render();
             }
           } catch (e) {}

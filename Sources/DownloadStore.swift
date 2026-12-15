@@ -480,17 +480,6 @@ final class DownloadStore: ObservableObject {
         var removedTitles: [String]
     }
 
-    /// 文件正文指纹（FNV-1a，纯 Swift 无依赖）；文件读不到返回空串，不参与判重。
-    private static func fileFingerprint(_ url: URL) -> String {
-        guard let data = try? Data(contentsOf: url), !data.isEmpty else { return "" }
-        var hash: UInt64 = 14695981039346656037
-        for byte in data {
-            hash ^= UInt64(byte)
-            hash = hash &* 1099511628211
-        }
-        return String(hash, radix: 16)
-    }
-
     /// 正本优先级：HTML 优先、元数据更全、字数更多、有进度/最近阅读、下载更晚。
     private static func dupScore(_ w: DownloadedWork) -> Int {
         var score = 0
@@ -520,8 +509,9 @@ final class DownloadStore: ObservableObject {
         if kept.deliveredAt == nil, extra.deliveredAt != nil { kept.deliveredAt = extra.deliveredAt }
     }
 
-    /// 扫描在架重复记录：规范化标题+作者同组，且正文指纹相同才判重。
-    /// apply=false 只统计命中；apply=true 归并正本、删除冗余文件与记录。
+    /// 扫描在架重复/多版本记录：规范化标题+作者同组即视为同一作品，只留一份正本，
+    /// 其余版本记录与本地文件一并删除。作者缺失时只按标题分组。
+    /// apply=false 只统计命中；apply=true 归并正本、删除冗余与孤儿文件。
     @discardableResult
     func dedupeLocal(apply: Bool) -> DedupeReport {
         let act = activeWorks
@@ -530,7 +520,9 @@ final class DownloadStore: ObservableObject {
             let nt = Self.normKey(w.title)
             guard nt.count >= 2 else { continue }
             let na = Self.normKey(w.author)
-            byKey[nt + "|" + na, default: []].append(w)
+            let hasAuthor = !na.isEmpty && na != Self.normKey("未知作者")
+            let key = nt + "|" + (hasAuthor ? na : "")
+            byKey[key, default: []].append(w)
         }
 
         var groups = 0
@@ -539,23 +531,15 @@ final class DownloadStore: ObservableObject {
         var keptById: [String: DownloadedWork] = [:]
 
         for items in byKey.values where items.count > 1 {
-            var byFp: [String: [DownloadedWork]] = [:]
-            for w in items {
-                let fp = Self.fileFingerprint(dirURL.appendingPathComponent(w.fileName))
-                guard !fp.isEmpty else { continue }
-                byFp[fp, default: []].append(w)
+            let sorted = items.sorted { Self.dupScore($0) > Self.dupScore($1) }
+            var merged = sorted[0]
+            for extra in sorted.dropFirst() {
+                Self.mergeMarks(into: &merged, from: extra)
+                removableIds.insert(extra.id)
+                removedTitles.append(extra.title)
             }
-            for dup in byFp.values where dup.count > 1 {
-                let sorted = dup.sorted { Self.dupScore($0) > Self.dupScore($1) }
-                var merged = sorted[0]
-                for extra in sorted.dropFirst() {
-                    Self.mergeMarks(into: &merged, from: extra)
-                    removableIds.insert(extra.id)
-                    removedTitles.append(extra.title)
-                }
-                keptById[merged.id] = merged
-                groups += 1
-            }
+            keptById[merged.id] = merged
+            groups += 1
         }
 
         guard apply, !removableIds.isEmpty else {
@@ -570,7 +554,20 @@ final class DownloadStore: ObservableObject {
         }
         works.removeAll { removableIds.contains($0.id) }
         save()
+        purgeOrphanFiles()
         return DedupeReport(groups: groups, removed: removableIds.count, removedTitles: removedTitles)
+    }
+
+    /// 删除 Downloads 目录里没有任何在架/回收站记录引用的残留文件（不含子目录）。
+    private func purgeOrphanFiles() {
+        let referenced = Set(works.map { $0.fileName })
+        guard let entries = try? FileManager.default.contentsOfDirectory(at: dirURL, includingPropertiesForKeys: nil) else { return }
+        for url in entries {
+            var isDir: ObjCBool = false
+            FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
+            guard !isDir.boolValue, !referenced.contains(url.lastPathComponent) else { continue }
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 
 

@@ -14,7 +14,7 @@ private final class SessionImport {
 /// 但 WebView 实例与 Coordinator 由本会话持有，不随视图树销毁；切回时摘离挂回，
 /// 保留已渲染 DOM 与滚动位置，避免每次重载 fa.html 再读库重绘造成的空白帧。
 /// Coordinator 的回调闭包在 FAWebView 每次重新挂载时重绑到当前 Screen。
-final class LibrarySession {
+fileprivate final class LibrarySession {
     static let shared = LibrarySession()
     private init() {}
 

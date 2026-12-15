@@ -26,6 +26,8 @@ fileprivate final class LibrarySession {
     var webReady: Bool = false
     /// 复用实例刚挂回，下一帧需强制对齐容器 frame 并归零横向偏移、重算视口。
     var needsLayoutAlign = false
+    /// 摘离前保存的滚动位置，挂回对齐后恢复纵向（横向始终归零）。
+    var savedOffset: CGPoint?
 
     /// 切走书库：暂停前端定时器/后台轮询。
     func suspendFrontend() {
@@ -1394,6 +1396,7 @@ private struct FAWebView: UIViewRepresentable {
         // 复用常驻实例：从旧父视图摘下挂回新容器，重绑当前 Screen 的回调闭包；
         // 不重建配置、不重载 fa.html，保留已渲染 DOM 与滚动位置。
         if let existing = session.webView, let coord = session.coordinator {
+            session.savedOffset = existing.scrollView.contentOffset
             existing.removeFromSuperview()
             let container = UIView()
             container.backgroundColor = UIColor(red: 246/255, green: 243/255, blue: 237/255, alpha: 1)
@@ -1682,16 +1685,24 @@ private struct FAWebView: UIViewRepresentable {
             coord.bgImageView?.image = Coordinator.cachedWallpaper
         }
         // 复用实例挂回：下一帧强制对齐容器尺寸、归零横向偏移并派发 resize，
-        // 逼 WebKit 按竖屏宽度重建视口，避免摘离后误判宽屏双栏、内容横向偏移累积。
+        // 逼 WebKit 按竖屏宽度重建视口，避免摘离后误判宽屏双栏、内容横向偏移累积；
+        // 同时恢复摘离前的纵向滚动位置，只把横向偏移锁回 0。
         if session.needsLayoutAlign, let wv = session.webView {
             session.needsLayoutAlign = false
+            let saved = session.savedOffset
+            session.savedOffset = nil
+            let restore = CGPoint(x: 0, y: max(0, saved?.y ?? 0))
             DispatchQueue.main.async {
                 wv.frame = uiView.bounds
-                wv.scrollView.setContentOffset(.zero, animated: false)
                 wv.setNeedsLayout()
                 wv.layoutIfNeeded()
+                wv.scrollView.setContentOffset(restore, animated: false)
                 wv.evaluateJavaScript("window.dispatchEvent(new Event('resize'))")
-                wv.evaluateJavaScript("(function(){try{return JSON.stringify({w:window.innerWidth,cw:document.documentElement.clientWidth})}catch(e){return '{}'}})()") { v, _ in
+                // 内容高度首帧可能尚未就绪，被 clamp 回顶；稍后再兜底恢复一次纵向位置。
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                    wv.scrollView.setContentOffset(restore, animated: false)
+                }
+                wv.evaluateJavaScript("(function(){try{return JSON.stringify({w:window.innerWidth,cw:document.documentElement.clientWidth,y:window.scrollY})}catch(e){return '{}'}})()") { v, _ in
                     ThermalLog.shared.record("webview", "挂回视口 \(v ?? "")")
                 }
             }

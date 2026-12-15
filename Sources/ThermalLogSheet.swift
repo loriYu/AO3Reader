@@ -15,6 +15,7 @@ struct ThermalLogSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding()
             }
+            .onAppear { text = ThermalLog.shared.text() }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("关闭") { dismiss() }

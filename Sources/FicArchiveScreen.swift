@@ -741,7 +741,10 @@ struct FicArchiveScreen: View {
                         dedupeReport = r
                         if r.removed > 0 { confirmDedupe = true } else { dedupeEmpty = true }
                     }
-                    Button("运行日志") { showThermal = true }
+                    Button("运行日志") {
+                        ThermalLog.shared.record("ui", "打开运行日志面板")
+                        showThermal = true
+                    }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
@@ -756,6 +759,7 @@ struct FicArchiveScreen: View {
             if let wv = LibrarySession.shared.webView { self.webView = wv; self.webReady = true }
             LibrarySession.shared.resumeFrontend()
             ThermalLog.shared.record("appear", "进入书库 onAppear isActive=\(isActive)")
+            startPerfProbe()
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { self.applyReconcileIfNeeded() }
         }
         // 常驻层级显隐切换：隐藏（切到探测/镜像）时挂起前端、复位导航栏并停掉性能采样；

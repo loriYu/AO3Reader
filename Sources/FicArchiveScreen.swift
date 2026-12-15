@@ -36,6 +36,8 @@ struct FicArchiveScreen: View {
     @State private var webReady = false
     @State private var bgImage: UIImage?
     @State private var showThermal = false
+    /// 诊断：上一次 WKWebView 实例指针，比对切回是否复用同一实例。
+    private static var lastWebPtr: UInt = 0
     /// v1.56-debug4 诊断：前台性能采样工作项，进后台即取消。
     @State private var perfWork: DispatchWorkItem?
     /// 本次会话已送入 FA 的文件名（FA 侧按哈希去重，重启后以我方书架为准重建）。
@@ -635,6 +637,10 @@ struct FicArchiveScreen: View {
                   onFaRestore: { ok, err in finishImport(faRestored: ok, faError: err) }) { wv in
             self.webView = wv
             self.webReady = true
+            let ptr = UInt(bitPattern: ObjectIdentifier(wv).hashValue)
+            let reused = Self.lastWebPtr != 0 && ptr == Self.lastWebPtr
+            ThermalLog.shared.record("webview", "onReady \(reused ? "复用实例" : "新建实例") ptr=\(String(format: "%p", ptr))")
+            Self.lastWebPtr = ptr
             consumePendingImport()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                 self.pushProgress()
@@ -704,6 +710,7 @@ struct FicArchiveScreen: View {
         // 和 UIKit 外观互相覆盖，导致存值正确、渲染却是浅底浅字。
         .onAppear {
             styleNavBar(); consumePendingImport()
+            ThermalLog.shared.record("appear", "进入书库 onAppear")
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { self.applyReconcileIfNeeded() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .pendingBackupImport)) { _ in
@@ -957,12 +964,12 @@ struct FicArchiveScreen: View {
 
     /// 读取前端性能计数器（Observer 回调 / applyDisplay / render / rAF 累计次数、突变目标节点频次表与已运行秒数），追加到运行日志。
     private func samplePerf() {
-        webView?.evaluateJavaScript("(function(){try{var p=globalThis.__faPerf||{};var n=p.nodes||{};var arr=Object.keys(n).map(function(k){return [k,n[k]]}).sort(function(a,b){return b[1]-a[1]}).slice(0,5).map(function(x){return x[0]+'×'+x[1]}).join(' | ');return JSON.stringify({mo:p.mo||0,apply:p.apply||0,render:p.render||0,raf:p.raf||0,tg:p.tg||'',tgn:p.tgn||0,ns:arr,up:Math.round((Date.now()-(p.start||Date.now()))/1000)})}catch(e){return '{}'}})()") { result, _ in
+        webView?.evaluateJavaScript("(function(){try{var p=globalThis.__faPerf||{};var n=p.nodes||{};var arr=Object.keys(n).map(function(k){return [k,n[k]]}).sort(function(a,b){return b[1]-a[1]}).slice(0,5).map(function(x){return x[0]+'×'+x[1]}).join(' | ');return JSON.stringify({mo:p.mo||0,apply:p.apply||0,render:p.render||0,raf:p.raf||0,tg:p.tg||'',tgn:p.tgn||0,ns:arr,start:p.start||0,up:Math.round((Date.now()-(p.start||Date.now()))/1000)})}catch(e){return '{}'}})()") { result, _ in
             guard let s = result as? String, let data = s.data(using: .utf8),
                   let d = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
             let tg = (d["tg"] as? String) ?? "?"
             let ns = (d["ns"] as? String) ?? ""
-            ThermalLog.shared.record("perf", "raf=\(d["raf"] ?? 0) mo=\(d["mo"] ?? 0) apply=\(d["apply"] ?? 0) render=\(d["render"] ?? 0) 节点=\(tg) 节点次=\(d["tgn"] ?? 0) 分布=\(ns) 已运行\(d["up"] ?? 0)s")
+            ThermalLog.shared.record("perf", "raf=\(d["raf"] ?? 0) mo=\(d["mo"] ?? 0) apply=\(d["apply"] ?? 0) render=\(d["render"] ?? 0) 节点=\(tg) 节点次=\(d["tgn"] ?? 0) 分布=\(ns) 起始=\(d["start"] ?? 0) 已运行\(d["up"] ?? 0)s")
         }
     }
 
@@ -1348,6 +1355,8 @@ private struct FAWebView: UIViewRepresentable {
     var onReady: ((WKWebView) -> Void)?
 
     func makeUIView(context: Context) -> UIView {
+        context.coordinator.bootStart = Date()
+        ThermalLog.shared.record("webview", "makeUIView 挂载（representable 新建分支）")
         let cfg = WKWebViewConfiguration()
         // 默认持久存储，用于验证 IndexedDB 跨重启是否保留。
         cfg.websiteDataStore = .default()
@@ -1617,6 +1626,8 @@ private struct FAWebView: UIViewRepresentable {
         static var autoConfirmRestore = false
         weak var bgImageView: UIImageView?
         weak var webViewRef: WKWebView?
+        /// 诊断：representable 挂载时刻，用于算 fa.html 加载耗时。
+        var bootStart: Date?
 
         static func decodeDataURL(_ s: String) -> UIImage? {
             guard let comma = s.firstIndex(of: ",") else { return nil }
@@ -1661,6 +1672,10 @@ private struct FAWebView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            if let s = bootStart {
+                let ms = Date().timeIntervalSince(s) * 1000
+                ThermalLog.shared.record("webview", "didFinish 加载完成 \(Int(ms))ms")
+            }
             injectNativeBridge(into: webView)
         }
 

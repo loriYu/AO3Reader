@@ -22,11 +22,13 @@ private struct Snapshot {
     var pageTitle: String
     var hasChallenge: Bool
     var hasVerify: Bool
+    var hasError: Bool
     var isBlank: Bool
 }
 
 private final class ProbeNavDelegate: NSObject, WKNavigationDelegate {
     var loadError: String?
+    var httpStatus: Int?
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         loadError = error.localizedDescription
@@ -34,6 +36,14 @@ private final class ProbeNavDelegate: NSObject, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         loadError = error.localizedDescription
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        if let http = (navigationResponse.response as? HTTPURLResponse) {
+            httpStatus = http.statusCode
+        }
+        decisionHandler(.allow)
     }
 }
 
@@ -111,16 +121,16 @@ final class WebProbeEngine {
         active[mirror.id] = webView
         webView.load(URLRequest(url: url))
 
-        var snapshot = Snapshot(pageTitle: "", hasChallenge: false, hasVerify: false, isBlank: false)
+        var snapshot = Snapshot(pageTitle: "", hasChallenge: false, hasVerify: false, hasError: false, isBlank: false)
         var cleanTicks = 0
 
         for _ in 0..<probeBudgetTicks {
             try? await Task.sleep(nanoseconds: tickIntervalNanos)
             snapshot = await evaluateSnapshot(webView)
             if delegate.loadError != nil { break }
-            // 挑战/验证页或暂时空壳都不计干净节拍，继续等后续节拍，让自动验证有时间通过；
+            // 挑战/验证/错误页或暂时空壳都不计干净节拍，继续等后续节拍，让自动验证有时间通过；
             // 只有出现实质内容后才提前退出。
-            if snapshot.hasChallenge || snapshot.hasVerify || snapshot.isBlank {
+            if snapshot.hasChallenge || snapshot.hasVerify || snapshot.hasError || snapshot.isBlank {
                 cleanTicks = 0
                 continue
             }
@@ -137,14 +147,23 @@ final class WebProbeEngine {
         webView.removeFromSuperview()
         active.removeValue(forKey: mirror.id)
 
+        if let err = delegate.loadError {
+            return ProbeResult(mirrorId: mirror.id, status: .failed, reason: err, latencyMs: latency, pageTitle: snapshot.pageTitle)
+        }
         if snapshot.hasChallenge {
             return ProbeResult(mirrorId: mirror.id, status: .blocked, reason: "挑战/过载页", latencyMs: latency, pageTitle: snapshot.pageTitle)
         }
         if snapshot.hasVerify {
             return ProbeResult(mirrorId: mirror.id, status: .verifying, reason: "机器人验证中，可稍后重试", latencyMs: latency, pageTitle: snapshot.pageTitle)
         }
-        if let err = delegate.loadError {
-            return ProbeResult(mirrorId: mirror.id, status: .failed, reason: err, latencyMs: latency, pageTitle: snapshot.pageTitle)
+        if let code = delegate.httpStatus, code >= 400 {
+            if code == 429 || (500...599).contains(code) {
+                return ProbeResult(mirrorId: mirror.id, status: .blocked, reason: "请求过载/配额受限（HTTP \(code)）", latencyMs: latency, pageTitle: snapshot.pageTitle)
+            }
+            return ProbeResult(mirrorId: mirror.id, status: .failed, reason: "HTTP \(code) 错误", latencyMs: latency, pageTitle: snapshot.pageTitle)
+        }
+        if snapshot.hasError {
+            return ProbeResult(mirrorId: mirror.id, status: .blocked, reason: "过载/错误页，暂不可用", latencyMs: latency, pageTitle: snapshot.pageTitle)
         }
         if snapshot.isBlank {
             return ProbeResult(mirrorId: mirror.id, status: .failed, reason: "页面空白，未渲染出内容", latencyMs: latency, pageTitle: snapshot.pageTitle)
@@ -163,24 +182,27 @@ final class WebProbeEngine {
           var hasChallenge = /just a moment|overloaded|you have been blocked|access denied|bot servers|may be a robot|rate limited|attention required|blocked/i.test(all);
           // 浏览器/人机 JS 验证：Cloudflare 挑战、hCaptcha、Turnstile、中文安全检查等。
           var hasVerify = /checking your browser|cf-chl|__cf|challenge-platform|h-captcha|turnstile|WAIT_MS|crypto\\.subtle|captcha|访问验证|正在验证|安全检查|人机|机器人|浏览器验证|verify you are|注意力验证/i.test(all);
+          // 服务端错误/过载壳：429 限流、边缘函数配额耗尽、5xx 网关错误等。
+          var hasError = /rate[ _-]?limit|rate_limit_exceeded|429|quota exceeded|edge function|edgeone|bad gateway|service unavailable|gateway time-?out|\\b50[234]\\b|site visitor|contact the site owner/i.test(all);
           var text = body.replace(/\\s+/g, '');
           var inputs = document.querySelectorAll('input,form,button,select').length;
           var links = document.querySelectorAll('a[href]').length;
-          // 挑战/验证壳本身文字稀少，不计为空白；仅在非验证前提下才判空壳。
-          var isBlank = !hasChallenge && !hasVerify && text.length < 15 && inputs === 0 && links < 2;
-          return JSON.stringify({ pageTitle: pageTitle, hasChallenge: hasChallenge, hasVerify: hasVerify, isBlank: isBlank });
+          // 挑战/验证/错误壳本身文字稀少，不计为空白；仅在非拦截前提下才判空壳。
+          var isBlank = !hasChallenge && !hasVerify && !hasError && text.length < 15 && inputs === 0 && links < 2;
+          return JSON.stringify({ pageTitle: pageTitle, hasChallenge: hasChallenge, hasVerify: hasVerify, hasError: hasError, isBlank: isBlank });
         })();
         """
 
         return await withCheckedContinuation { cont in
             webView.evaluateJavaScript(js) { result, _ in
-                var snapshot = Snapshot(pageTitle: "", hasChallenge: false, hasVerify: false, isBlank: false)
+                var snapshot = Snapshot(pageTitle: "", hasChallenge: false, hasVerify: false, hasError: false, isBlank: false)
                 if let str = result as? String,
                    let data = str.data(using: .utf8),
                    let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                     snapshot.pageTitle = (dict["pageTitle"] as? String) ?? ""
                     snapshot.hasChallenge = (dict["hasChallenge"] as? Bool) ?? false
                     snapshot.hasVerify = (dict["hasVerify"] as? Bool) ?? false
+                    snapshot.hasError = (dict["hasError"] as? Bool) ?? false
                     snapshot.isBlank = (dict["isBlank"] as? Bool) ?? false
                 }
                 cont.resume(returning: snapshot)

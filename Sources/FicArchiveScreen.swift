@@ -1141,7 +1141,7 @@ struct FicArchiveScreen: View {
         guard let wv = webView else { return }
         let cfg = WKSnapshotConfiguration()
         cfg.rect = wv.bounds
-        wv.takeSnapshot(configuration: cfg) { image, _ in
+        wv.takeSnapshot(with: cfg) { image, _ in
             DispatchQueue.main.async {
                 LibrarySession.shared.coverSnapshot = image
             }

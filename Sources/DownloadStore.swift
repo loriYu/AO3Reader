@@ -709,14 +709,16 @@ final class DownloadStore: ObservableObject {
             }
         }
 
-        // ---- 简介：#chapters 之前的第一个 blockquote.userstuff ----
+        // ---- 简介：#chapters 之前的第一个 blockquote（userstuff / summary 块）----
+        // 兼容导出文件块 userstuff 与详情页块 userstuff summary / summary 等附加 class。
+        let summaryPattern = #"<blockquote class="(?:userstuff|summary)[^"]*">(.*?)</blockquote>"#
         var summary = ""
         if let chapterIdx = html.range(of: #"id="chapters""#, options: .regularExpression) {
             let prefix = String(html[..<chapterIdx.lowerBound])
-            summary = stripTags(firstMatch(pattern: #"<blockquote class="userstuff">(.*?)</blockquote>"#, in: prefix) ?? "")
+            summary = stripTags(firstMatch(pattern: summaryPattern, in: prefix) ?? "")
         }
         if summary.isEmpty {
-            summary = stripTags(firstMatch(pattern: #"<blockquote class="userstuff">(.*?)</blockquote>"#, in: html) ?? "")
+            summary = stripTags(firstMatch(pattern: summaryPattern, in: html) ?? "")
         }
 
         // ---- 完结状态 ----

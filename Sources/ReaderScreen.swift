@@ -99,14 +99,15 @@ struct ReaderScreen: View {
                let exportURL = URL(string: href) {
                 Task { await fetchExport(url: exportURL) }
             } else {
-                // 当前已是导出页，或识别不到导出链接：保留当前已打开的页面
-                fallbackSaveCurrent()
+                // 当前已是导出页（正本），或识别不到导出链接（兜底存当前页）
+                fallbackSaveCurrent(fallback: mode != "current")
             }
         }
     }
 
     /// 兜底：直接取当前页面的 HTML 存进书架。
-    private func fallbackSaveCurrent() {
+    /// - Parameter fallback: true 表示导出未成功、保留当前作品页；false 表示当前页本身就是导出正本。
+    private func fallbackSaveCurrent(fallback: Bool) {
         guard let webView else {
             saving = false
             return
@@ -122,7 +123,13 @@ struct ReaderScreen: View {
                 sourceURL: webView.url?.absoluteString ?? url.absoluteString
             )
             downloadStore.add(html: html, meta: meta)
-            showSavedAlert = true
+            // 兜底场景静默存当前页，失败原因由 errorMessage 弹窗说明，避免两个弹窗互相覆盖。
+            if !fallback { showSavedAlert = true }
+            if fallback {
+                ThermalLog.shared.record("export", "兜底存当前作品页 · \(meta.title) · \(url.absoluteString)")
+            } else {
+                ThermalLog.shared.record("export", "当前导出页已存 · \(url.absoluteString)")
+            }
         }
     }
 
@@ -140,17 +147,21 @@ struct ReaderScreen: View {
         let js = """
         try {
           const r = await fetch(exportURL, { credentials: 'include' });
-          if (!r.ok) { return { ok: false, status: r.status, html: '' }; }
+          if (!r.ok) { return { ok: false, status: r.status, html: '', href: exportURL, host: location.host, sameOrigin: new URL(exportURL).host === location.host }; }
           const html = await r.text();
-          return { ok: true, status: r.status, html: html };
+          return { ok: true, status: r.status, html: html, href: exportURL, host: location.host, sameOrigin: new URL(exportURL).host === location.host };
         } catch (e) {
-          return { ok: false, status: 0, html: '' };
+          return { ok: false, status: 0, html: '', errName: e && e.name ? e.name : 'Unknown', errMsg: e && e.message ? e.message : '', href: exportURL, host: location.host, sameOrigin: (function(){ try { return new URL(exportURL).host === location.host; } catch(_) { return false; } })() };
         }
         """
 
         var ok = false
         var status = 0
         var html = ""
+        var errName = ""
+        var errMsg = ""
+        var href = ""
+        var sameOrigin = false
 
         do {
             let value = try await webView.callAsyncJavaScript(
@@ -163,23 +174,40 @@ struct ReaderScreen: View {
                 ok = (dict["ok"] as? Bool) ?? false
                 status = (dict["status"] as? Int) ?? 0
                 html = (dict["html"] as? String) ?? ""
+                errName = (dict["errName"] as? String) ?? ""
+                errMsg = (dict["errMsg"] as? String) ?? ""
+                href = (dict["href"] as? String) ?? ""
+                sameOrigin = (dict["sameOrigin"] as? Bool) ?? false
             }
         } catch {
             await MainActor.run {
                 saving = false
-                errorMessage = "导出请求失败：\(error.localizedDescription)"
+                errorMessage = "导出请求失败：\(error.localizedDescription)；已保留当前作品页到书架"
+                ThermalLog.shared.record("export", "请求抛错 \(error.localizedDescription) · \(url.absoluteString)")
             }
-            fallbackSaveCurrent()
+            fallbackSaveCurrent(fallback: true)
             return
         }
 
         guard ok, !html.isEmpty else {
+            // 区分报错：429 站子限流；0 多为跨域/网络/挑战拦截；其余为 HTTP 错误码。
+            let reason: String
+            if status == 429 {
+                reason = "站子限流（429），换其他镜像或稍后再试"
+            } else if status == 0 {
+                reason = sameOrigin
+                    ? "导出链接被浏览器拦截（网络/挑战）"
+                    : "导出链接跨域被拦截（链接指向其他域名）"
+            } else {
+                reason = "导出链接被拦截（HTTP \(status)）"
+            }
             await MainActor.run {
                 saving = false
-                errorMessage = "导出链接被拦截（HTTP \(status)）"
+                errorMessage = reason + "；已保留当前作品页到书架"
+                ThermalLog.shared.record("export", "导出失败 \(reason) · status=\(status) sameOrigin=\(sameOrigin) err=\(errName) \(errMsg) · \(href)")
             }
             // 指纹级挑战仍过不去时，兜底保留当前已打开页面
-            fallbackSaveCurrent()
+            fallbackSaveCurrent(fallback: true)
             return
         }
 
@@ -188,6 +216,7 @@ struct ReaderScreen: View {
             downloadStore.add(html: html, meta: meta)
             saving = false
             showSavedAlert = true
+            ThermalLog.shared.record("export", "导出正本已存 · \(url.absoluteString)")
         }
     }
 }

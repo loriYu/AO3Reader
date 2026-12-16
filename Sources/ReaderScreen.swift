@@ -40,9 +40,10 @@ struct ReaderScreen: View {
                         Button {
                             saveToLibrary()
                         } label: {
-                            Image(systemName: "square.and.arrow.down")
+                            Image(systemName: "bookmark.badge.plus")
                         }
                         .disabled(saving)
+                        .accessibilityLabel("加入书架")
                     }
                 }
             }
@@ -86,7 +87,11 @@ struct ReaderScreen: View {
             return x.textContent.trim().toLowerCase() === 'html'
               && /format=html|download/i.test(x.href);
           });
-          return a ? { mode: 'export', href: a.href } : { mode: 'none', href: '' };
+          // 当前页是否已是作品正文/导出页：含标签表、简介块，或标题+作者署名。
+          var isWork = document.querySelector('dl.tags, blockquote.userstuff, blockquote.summary')
+            || (document.querySelector('h1') && /by\\s+<a/i.test(document.body.innerHTML));
+          if (a) { return { mode: 'export', href: a.href }; }
+          return isWork ? { mode: 'current', href: '' } : { mode: 'none', href: '' };
         })();
         """
 

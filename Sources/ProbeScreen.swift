@@ -14,6 +14,9 @@ struct ProbeScreen: View {
     @State private var probing = false
     @State private var openTarget: OpenTarget?
     @State private var engine: WebProbeEngine?
+    @State private var candidates: [MirrorCandidate] = []
+    @State private var fetchingSources = false
+    @State private var fetchMessage: String?
 
     private var isDark: Bool { colorScheme == .dark }
 
@@ -27,6 +30,35 @@ struct ProbeScreen: View {
                 Text("只检测镜像能否连上；进入站点后在站内自行搜索。")
                     .font(.caption)
                     .foregroundColor(MirrorTheme.muted(isDark))
+            }
+            .listRowBackground(Color.clear)
+
+            Section("发布页候选") {
+                Button(fetchingSources ? "更新中…" : "从发布页更新") {
+                    Task { await refreshCandidates() }
+                }
+                .disabled(fetchingSources || probing)
+                if let fetchMessage {
+                    Text(fetchMessage)
+                        .font(.caption)
+                        .foregroundColor(MirrorTheme.muted(isDark))
+                }
+                ForEach(candidates) { candidate in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(candidate.host)
+                                .fontWeight(.semibold)
+                                .foregroundColor(MirrorTheme.title(isDark))
+                            Text("来自 \(candidate.sourceName)")
+                                .font(.caption2)
+                                .foregroundColor(MirrorTheme.muted(isDark))
+                        }
+                        Spacer()
+                        Button("加入") { addCandidate(candidate) }
+                            .font(.caption)
+                    }
+                    .listRowBackground(Color.clear)
+                }
             }
             .listRowBackground(Color.clear)
 
@@ -90,6 +122,34 @@ struct ProbeScreen: View {
             store.save()
         }
         probing = false
+    }
+
+    private func refreshCandidates() async {
+        fetchingSources = true
+        fetchMessage = nil
+        let activeSources = store.sources.filter { $0.enabled }
+        if activeSources.isEmpty {
+            candidates = []
+            fetchMessage = "未配置发布页"
+            fetchingSources = false
+            return
+        }
+        let list = await MirrorSourceFetcher.shared.fetchCandidates(
+            sources: activeSources,
+            existingHosts: store.existingHosts
+        )
+        candidates = list
+        fetchMessage = list.isEmpty ? "未发现新镜像（发布页可能被阻断或暂无更新）" : nil
+        fetchingSources = false
+    }
+
+    private func addCandidate(_ candidate: MirrorCandidate) {
+        store.add(Mirror.make(
+            name: candidate.host,
+            baseUrl: candidate.url,
+            note: "来自发布页 \(candidate.sourceName)"
+        ))
+        candidates.removeAll { $0.id == candidate.id }
     }
 
     private func row(for result: ProbeResult) -> some View {

@@ -5,6 +5,8 @@ struct MirrorManageView: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var editing: Mirror?
     @State private var showAdd = false
+    @State private var showAddSource = false
+    @State private var sourceUrl = ""
 
     private var isDark: Bool { colorScheme == .dark }
 
@@ -43,6 +45,30 @@ struct MirrorManageView: View {
                     Button("删除", role: .destructive) { store.delete(mirror) }
                 }
             }
+
+            Section("发布页源") {
+                if store.sources.isEmpty {
+                    Text("暂无发布页；汇总站地址填这里，探测页可从中抽取镜像。")
+                        .font(.caption)
+                        .foregroundColor(MirrorTheme.muted(isDark))
+                }
+                ForEach(store.sources) { source in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(source.url)
+                            .font(.caption)
+                            .foregroundColor(MirrorTheme.title(isDark))
+                        if !source.note.isEmpty {
+                            Text(source.note)
+                                .font(.caption2)
+                                .foregroundColor(MirrorTheme.muted(isDark))
+                        }
+                    }
+                    .listRowBackground(Color.clear)
+                    .swipeActions {
+                        Button("删除", role: .destructive) { store.deleteSource(source) }
+                    }
+                }
+            }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
@@ -50,7 +76,8 @@ struct MirrorManageView: View {
         .navigationTitle("镜像管理")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            Button("新增") { showAdd = true }
+            Button("新增镜像") { showAdd = true }
+            Button("新增源") { showAddSource = true }
         }
         .sheet(isPresented: $showAdd) {
             MirrorEditView(mirror: nil) { store.add($0) }
@@ -58,5 +85,41 @@ struct MirrorManageView: View {
         .sheet(item: $editing) { mirror in
             MirrorEditView(mirror: mirror) { store.update($0) }
         }
+        .sheet(isPresented: $showAddSource) {
+            NavigationStack {
+                Form {
+                    TextField("发布页网址", text: $sourceUrl)
+                        .keyboardType(.URL)
+                        .autocapitalization(.none)
+                }
+                .navigationTitle("新增发布页源")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消") { showAddSource = false }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("保存") { addSource() }
+                    }
+                }
+            }
+        }
+    }
+
+    private func addSource() {
+        var raw = sourceUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return }
+        if !raw.hasPrefix("http://") && !raw.hasPrefix("https://") {
+            raw = "https://\(raw)"
+        }
+        guard let host = MirrorSourceFetcher.host(of: raw) else { return }
+        if store.sources.contains(where: { MirrorSourceFetcher.host(of: $0.url) == host }) {
+            showAddSource = false
+            sourceUrl = ""
+            return
+        }
+        store.addSource(MirrorSource.make(url: raw))
+        showAddSource = false
+        sourceUrl = ""
     }
 }

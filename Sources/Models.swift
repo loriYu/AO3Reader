@@ -30,25 +30,46 @@ struct Mirror: Identifiable, Codable, Equatable {
     }
 }
 
+/// 镜像发布页/汇总源：本身不能搜书，只在文章外链里列出当前镜像域名。
+struct MirrorSource: Identifiable, Codable, Equatable {
+    let id: String
+    var url: String
+    var note: String
+    var enabled: Bool
+
+    static func make(url: String, note: String = "") -> MirrorSource {
+        MirrorSource(id: UUID().uuidString, url: url, note: note, enabled: true)
+    }
+}
+
 final class MirrorStore: ObservableObject {
     @Published var mirrors: [Mirror] = []
+    @Published var sources: [MirrorSource] = []
     @Published var lastGoodMirrorId: String?
 
     private let mirrorsKey = "mirrors.v1"
+    private let sourcesKey = "mirrorSources.v1"
     private let lastGoodKey = "lastGoodMirrorId.v1"
 
     init() {
         load()
         if mirrors.isEmpty {
             seedDefaults()
-            save()
         }
+        if sources.isEmpty {
+            seedSources()
+        }
+        save()
     }
 
     func load() {
         if let data = UserDefaults.standard.data(forKey: mirrorsKey),
            let decoded = try? JSONDecoder().decode([Mirror].self, from: data) {
             mirrors = decoded
+        }
+        if let data = UserDefaults.standard.data(forKey: sourcesKey),
+           let decoded = try? JSONDecoder().decode([MirrorSource].self, from: data) {
+            sources = decoded
         }
         lastGoodMirrorId = UserDefaults.standard.string(forKey: lastGoodKey)
     }
@@ -57,11 +78,24 @@ final class MirrorStore: ObservableObject {
         if let data = try? JSONEncoder().encode(mirrors) {
             UserDefaults.standard.set(data, forKey: mirrorsKey)
         }
+        if let data = try? JSONEncoder().encode(sources) {
+            UserDefaults.standard.set(data, forKey: sourcesKey)
+        }
         if let lastGoodMirrorId {
             UserDefaults.standard.set(lastGoodMirrorId, forKey: lastGoodKey)
         } else {
             UserDefaults.standard.removeObject(forKey: lastGoodKey)
         }
+    }
+
+    func addSource(_ source: MirrorSource) {
+        sources.append(source)
+        save()
+    }
+
+    func deleteSource(_ source: MirrorSource) {
+        sources.removeAll { $0.id == source.id }
+        save()
     }
 
     func add(_ mirror: Mirror) {
@@ -79,6 +113,11 @@ final class MirrorStore: ObservableObject {
     func delete(_ mirror: Mirror) {
         mirrors.removeAll { $0.id == mirror.id }
         save()
+    }
+
+    /// 已入库镜像的归一 host 集合，供发布页抽取去重。
+    var existingHosts: Set<String> {
+        Set(mirrors.compactMap { MirrorSourceFetcher.host(of: $0.baseUrl) })
     }
 
     /// 备份恢复：整体覆盖镜像站点列表。
@@ -106,6 +145,12 @@ final class MirrorStore: ObservableObject {
             Mirror.make(name: "cn.ao33.site", baseUrl: "https://cn.ao33.site/"),
             Mirror.make(name: "a.ao3mirror.top", baseUrl: "https://a.ao3mirror.top/"),
             Mirror.make(name: "10wen", baseUrl: "https://www.10wen.eu/", note: "拾文下载，安卓直连源站")
+        ]
+    }
+
+    private func seedSources() {
+        sources = [
+            MirrorSource.make(url: "https://yamo.me/", note: "AO3 镜像发布页")
         ]
     }
 }

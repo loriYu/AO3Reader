@@ -149,6 +149,14 @@ struct ReaderScreen: View {
                 }
                 return
             }
+            guard !DownloadStore.isChallengeStub(html) else {
+                await MainActor.run {
+                    saving = false
+                    errorMessage = "页面是反爬挑战占位（需启用 JS 绕过），未入库"
+                    ThermalLog.shared.record("export", "取到挑战占位页（JS 未渲染），拒收 · \(webView.url?.absoluteString ?? url.absoluteString)")
+                }
+                return
+            }
             await MainActor.run {
                 saving = false
                 let meta = DownloadStore.parseMeta(

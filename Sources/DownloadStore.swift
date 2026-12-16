@@ -144,13 +144,14 @@ final class DownloadStore: ObservableObject {
             }
             let lower = html.lowercased()
             let looksHtml = html.count > 40 && markers.contains { lower.contains($0) }
-            if !looksHtml {
+            let stub = DownloadStore.isChallengeStub(html, title: w.title)
+            if !looksHtml || stub {
                 purge(w)
                 purged += 1
             }
         }
         if purged > 0 {
-            ThermalLog.shared.record("store", "启动自愈清理 \(purged) 条坏记录（非正文/文件缺失）")
+            ThermalLog.shared.record("store", "启动自愈清理 \(purged) 条坏记录（非正文/挑战占位/文件缺失）")
         }
     }
 
@@ -655,6 +656,22 @@ final class DownloadStore: ObservableObject {
     }
 
     // MARK: - HTML 元数据解析
+
+    /// 识别反爬/挑战占位页：正文需浏览器执行 JS 绕过挑战后才注入，
+    /// 拿到的只是「请启用 JavaScript 并刷新此页面」这类壳，不含作品正文与元数据。
+    /// 命中即视为非正文，不应入库；启动自愈也据此清掉误存的伪记录。
+    static func isChallengeStub(html: String, title: String = "") -> Bool {
+        let lower = html.lowercased()
+        let stubMarkers = [
+            "请启用 javascript", "启用 javascript", "enable javascript",
+            "javascript is disabled", "刷新此页面", "refresh this page",
+            "请启用浏览器", "please enable javascript",
+        ]
+        if stubMarkers.contains(where: { lower.contains($0) }) { return true }
+        let t = title.lowercased()
+        if t.contains("请启用 javascript") || t.contains("enable javascript") || t.contains("刷新此页面") { return true }
+        return false
+    }
 
     static func parseMeta(html: String, sourceURL: String) -> WorkMeta {
         let title = firstMatch(pattern: #"<h1[^>]*>(.*?)</h1>"#, in: html)

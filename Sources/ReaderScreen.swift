@@ -118,18 +118,29 @@ struct ReaderScreen: View {
             return
         }
         Task {
-            // 在脚本世界（与上方 mode 判断同一世界）读取 DOM，避免 page world 被页面脚本/挑战页限制而抛 JS 异常。
+            // 第一级：在脚本世界读取 DOM。
             let read = await readCurrentHTML(webView)
             var html = read.html
-            let evalError = read.error
-            await MainActor.run {
-                saving = false
-                guard !html.isEmpty else {
-                    let detail = Self.describeError(evalError)
-                    errorMessage = "未能获取页面内容：\(detail)"
-                    ThermalLog.shared.record("export", "取页面 HTML 失败 \(detail) · \(webView.url?.absoluteString ?? url.absoluteString)")
+            var evalError = read.error
+            // 第二级：文档被 WebView 判为不可脚本化（如静态导出 HTML 以 plain text / nosniff 呈现），
+            // 读 DOM 必然失败；改用原生 URLSession 直接下载当前页 HTML 文本，不再经过 WebView 文档。
+            if html.isEmpty {
+                let target = webView.url ?? url
+                let native = await fetchHTMLNative(target)
+                html = native.html
+                if html.isEmpty {
+                    await MainActor.run {
+                        saving = false
+                        let detail = Self.describeError(evalError) + " · 原生下载 status=\(native.status) \(native.error?.localizedDescription ?? "")"
+                        errorMessage = "未能获取页面内容：\(detail)"
+                        ThermalLog.shared.record("export", "取页面 HTML 失败 \(detail) · \(target.absoluteString)")
+                    }
                     return
                 }
+                ThermalLog.shared.record("export", "原生下载兜底成功 status=\(native.status) · \(target.absoluteString)")
+            }
+            await MainActor.run {
+                saving = false
                 let meta = DownloadStore.parseMeta(
                     html: html,
                     sourceURL: webView.url?.absoluteString ?? url.absoluteString
@@ -143,6 +154,19 @@ struct ReaderScreen: View {
                     ThermalLog.shared.record("export", "当前导出页已存 · \(webView.url?.absoluteString ?? url.absoluteString)")
                 }
             }
+        }
+    }
+
+    /// 原生下载当前页 HTML 文本；静态公开文件一般无需站点 cookie，失败时回传状态码与错误。
+    private func fetchHTMLNative(_ target: URL) async -> (html: String, status: Int, error: Error?) {
+        let session = URLSession(configuration: .ephemeral)
+        do {
+            let (data, resp) = try await session.data(from: target)
+            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            let html = String(data: data, encoding: .utf8) ?? ""
+            return (html, status, nil)
+        } catch {
+            return ("", 0, error)
         }
     }
 

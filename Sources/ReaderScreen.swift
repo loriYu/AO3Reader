@@ -233,14 +233,14 @@ struct ReaderScreen: View {
     /// 在脚本世界读取当前文档 HTML，外层取 documentElement.outerHTML，空则退取 body.innerHTML；
     /// 脚本世界被隔离/不可执行（code=4）时，再走 page world 通道读已渲染 DOM。
     private func readCurrentHTML(_ webView: WKWebView) async -> (html: String, error: Error?) {
-        let scriptResult = await withCheckedContinuation { cont in
+        let scriptResult: (html: String, error: Error?) = await withCheckedContinuation { cont in
             webView.evaluateJavaScript("document.documentElement.outerHTML") { result, error in
                 if let s = result as? String, !s.isEmpty {
-                    cont.resume(returning: (s, nil as Error?))
+                    cont.resume(returning: (html: s, error: nil as Error?))
                     return
                 }
                 webView.evaluateJavaScript("document.body ? document.body.innerHTML : ''") { r2, e2 in
-                    cont.resume(returning: ((r2 as? String) ?? "", error ?? e2))
+                    cont.resume(returning: (html: (r2 as? String) ?? "", error: error ?? e2))
                 }
             }
         }
@@ -255,11 +255,11 @@ struct ReaderScreen: View {
                 contentWorld: .page
             )
             if let s = value as? String, !s.isEmpty {
-                return (s, nil as Error?)
+                return (html: s, error: nil as Error?)
             }
-            return ("", scriptResult.error)
+            return (html: "", error: scriptResult.error)
         } catch {
-            return ("", error)
+            return (html: "", error: error)
         }
     }
 

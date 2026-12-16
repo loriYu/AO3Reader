@@ -7,10 +7,12 @@ struct AppWebView: UIViewRepresentable {
     var isFile: Bool = false
     var onReady: ((WKWebView) -> Void)?
     var onDidFinish: ((WKWebView) -> Void)?
+    /// 导出响应经 WKDownload 落盘完成后回调本地文件 URL，由上层读文件入库。
+    var onDownloadedFile: ((URL) -> Void)?
 
     /// 导航回调：记录远端响应的 mimeType 与状态码，用于确证静态 .html 是否被
     /// 以非 text/html（plain text / nosniff）呈现而导致文档不可脚本化（code=4）。
-    final class Delegate: NSObject, WKNavigationDelegate {
+    final class Delegate: NSObject, WKNavigationDelegate, WKDownloadDelegate {
         /// 缓存最近一次主框架响应的类型/状态/地址，供书签入库时随日志一并读出，
         /// 不必翻加载早期的历史记录。
         static var lastMimeType: String = "?"
@@ -18,6 +20,14 @@ struct AppWebView: UIViewRepresentable {
         static var lastURL: String = ""
 
         var onDidFinish: ((WKWebView) -> Void)?
+        var onDownloadedFile: ((URL) -> Void)?
+
+        /// 判定是否为站点导出文件下载响应（/downloads/ 下的 .html/.txt）。
+        private static func isExportDownload(_ url: URL) -> Bool {
+            let p = url.path
+            guard p.contains("/downloads/") else { return false }
+            return p.contains(".html") || p.contains(".txt")
+        }
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
                      decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
@@ -27,6 +37,13 @@ struct AppWebView: UIViewRepresentable {
                 Self.lastURL = http.url?.absoluteString ?? ""
                 ThermalLog.shared.record("webview",
                     "响应 mimeType=\(Self.lastMimeType) status=\(Self.lastStatus) · \(Self.lastURL)")
+                // 导出文件响应走下载器落盘，复用 WebView 会话的挑战验证态 cookie/指纹，
+                // 落盘后由原生读文件入库，不再依赖该文档在 WebView 内可脚本化（code=4）。
+                if let respURL = http.url, Self.isExportDownload(respURL) {
+                    ThermalLog.shared.record("webview", "导出响应转下载器 · \(Self.lastURL)")
+                    decisionHandler(.download)
+                    return
+                }
             }
             decisionHandler(.allow)
         }
@@ -35,6 +52,37 @@ struct AppWebView: UIViewRepresentable {
             ThermalLog.shared.record("webview",
                 "didFinish title=\(webView.title ?? "?") url=\(webView.url?.absoluteString ?? "")")
             onDidFinish?(webView)
+        }
+
+        // MARK: - WKDownloadDelegate（导出文件落盘）
+
+        func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
+                      suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
+            let dir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("export-downloads", isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            var name = suggestedFilename
+            if name.isEmpty { name = "export.html" }
+            var target = dir.appendingPathComponent(name)
+            var i = 1
+            while FileManager.default.fileExists(atPath: target.path) {
+                target = dir.appendingPathComponent("\(i)_\(name)")
+                i += 1
+            }
+            completionHandler(target)
+        }
+
+        func downloadDidFinish(_ download: WKDownload) {
+            guard let fileURL = download.destinationURL else {
+                ThermalLog.shared.record("webview", "下载完成但目标路径为空")
+                return
+            }
+            ThermalLog.shared.record("webview", "下载落盘 \(fileURL.lastPathComponent) · \(fileURL.path)")
+            onDownloadedFile?(fileURL)
+        }
+
+        func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+            ThermalLog.shared.record("webview", "下载失败 \(error.localizedDescription)")
         }
     }
 
@@ -48,7 +96,9 @@ struct AppWebView: UIViewRepresentable {
 
         let webView = WKWebView(frame: .zero, configuration: cfg)
         webView.navigationDelegate = context.coordinator
+        webView.downloadDelegate = context.coordinator
         context.coordinator.onDidFinish = onDidFinish
+        context.coordinator.onDownloadedFile = onDownloadedFile
         webView.allowsBackForwardNavigationGestures = true
         webView.scrollView.alwaysBounceHorizontal = false
         webView.scrollView.showsHorizontalScrollIndicator = false

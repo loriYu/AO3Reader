@@ -26,7 +26,7 @@ struct ReaderScreen: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: 16) {
+                    HStack(spacing: 12) {
                         Button {
                             showLibrary = true
                         } label: {
@@ -40,7 +40,7 @@ struct ReaderScreen: View {
                         Button {
                             saveToLibrary()
                         } label: {
-                            Image(systemName: "bookmark.badge.plus")
+                            Image(systemName: "bookmark.fill")
                         }
                         .disabled(saving)
                         .accessibilityLabel("加入书架")

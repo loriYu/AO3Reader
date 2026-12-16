@@ -66,6 +66,7 @@ struct FicArchiveScreen: View {
     @State private var readerWork: DownloadedWork?
     @State private var deleteWork: DownloadedWork?
     @State private var bulkDeleteFiles: [String] = []
+    @State private var bulkMergeFiles: [String] = []
     @State private var showTrash = false
     @State private var dedupeReport: DownloadStore.DedupeReport?
     @State private var confirmDedupe = false
@@ -447,14 +448,11 @@ struct FicArchiveScreen: View {
         }
 
         var imported = 0
-        var mergedBooks = 0
-        var mergedChapters = 0
         var failed = 0
         var skipped = 0
         var seen = Set<String>()
         downloadStore.ensureDirectory()
 
-        var valid: [(fileName: String, txt: String)] = []
         for entry in entries {
             let base = (entry.name as NSString).lastPathComponent
             let lower = base.lowercased()
@@ -466,20 +464,8 @@ struct FicArchiveScreen: View {
                 failed += 1
                 continue
             }
-            valid.append((base, txt))
-        }
-
-        // 同书多章节文件先归组合并，其余按单本入库。
-        let split = downloadStore.groupChapters(valid)
-        for group in split.groups {
-            if downloadStore.addMergedBook(group) != nil {
-                imported += 1
-                mergedBooks += 1
-                mergedChapters += group.chapters.count
-            }
-        }
-        for single in split.singles {
-            _ = downloadStore.addPlain(txt: single.txt, sourceURL: single.fileName, originalFileName: single.fileName)
+            // 导入一律按单本入库，不猜合并不误并；同书章节后续在书库里多选手动合并。
+            _ = downloadStore.addPlain(txt: txt, sourceURL: base, originalFileName: base)
             imported += 1
         }
 
@@ -495,7 +481,6 @@ struct FicArchiveScreen: View {
                 + (failed > 0 ? "（\(failed) 部内容为空或编码无法识别）" : "")
         } else {
             message = "已导入 \(imported) 部作品"
-                + (mergedBooks > 0 ? "，其中 \(mergedBooks) 本由 \(mergedChapters) 个章节文件合并" : "")
                 + (failed > 0 ? "，\(failed) 部读取/解析失败" : "")
                 + (skipped > 0 ? "，跳过 \(skipped) 个非 TXT 文件" : "")
         }
@@ -682,6 +667,7 @@ struct FicArchiveScreen: View {
                   onOpen: { work in readerWork = work },
                   onDelete: { work in deleteWork = work },
                   onBulkDelete: { files in bulkDeleteFiles = files },
+                  onBulkMerge: { files in bulkMergeFiles = files },
                   onError: { text in message = text; showAlert = true },
                   onDiag: { _ in },
                   onBgImage: { img in bgImage = img },
@@ -923,6 +909,14 @@ struct FicArchiveScreen: View {
         } message: {
             Text("将选中的 \(bulkDeleteFiles.count) 部作品移入回收站，正文文件保留；可在回收站恢复或彻底删除。")
         }
+        .alert("合并为一本？", isPresented: Binding(get: { !bulkMergeFiles.isEmpty }, set: { if !$0 { bulkMergeFiles = [] } })) {
+            Button("合并") {
+                bulkMergeLocal()
+            }
+            Button("取消", role: .cancel) { bulkMergeFiles = [] }
+        } message: {
+            Text("将选中的 \(bulkMergeFiles.count) 部按章节号排序合并成一本，被合掉的章节本移入回收站（正文保留可恢复）。请确认它们是同一本书的不同章节。")
+        }
     }
 
     // MARK: - 入库桥接
@@ -971,6 +965,25 @@ struct FicArchiveScreen: View {
         pruneMissing()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.pushProgress() }
         bulkDeleteFiles = []
+    }
+
+    /// 多选章节本合并为一本；源章节本移入回收站，FA 卡片由 pruneMissing 清掉，新合并本由 syncNew 灌回。
+    private func bulkMergeLocal() {
+        let files = bulkMergeFiles
+        let result = downloadStore.mergeWorks(fileNames: files)
+        result.trashedFiles.forEach { SessionImport.shared.files.remove($0) }
+        pruneMissing()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            self.syncNew()
+            self.pushProgress()
+        }
+        bulkMergeFiles = []
+        if let err = result.error {
+            message = err
+        } else {
+            message = "已合并 \(result.merged) 章为一本"
+        }
+        showAlert = true
     }
 
     /// 读取预置皮肤 JSON 中的 globalUi CSS（纯模板，无图片/字体素材）。
@@ -1506,6 +1519,7 @@ private struct FAWebView: UIViewRepresentable {
     var onOpen: ((DownloadedWork) -> Void)?
     var onDelete: ((DownloadedWork) -> Void)?
     var onBulkDelete: (([String]) -> Void)?
+    var onBulkMerge: (([String]) -> Void)?
     var onError: ((String) -> Void)?
     var onDiag: ((String) -> Void)?
     var onBgImage: ((UIImage?) -> Void)?
@@ -1539,6 +1553,7 @@ private struct FAWebView: UIViewRepresentable {
             coord.onOpen = onOpen
             coord.onDelete = onDelete
             coord.onBulkDelete = onBulkDelete
+            coord.onBulkMerge = onBulkMerge
             coord.onError = onError
             coord.onDiag = onDiag
             coord.onBgImage = onBgImage
@@ -1774,6 +1789,7 @@ private struct FAWebView: UIViewRepresentable {
         coord.onOpen = onOpen
         coord.onDelete = onDelete
         coord.onBulkDelete = onBulkDelete
+        coord.onBulkMerge = onBulkMerge
         coord.onError = onError
         coord.onDiag = onDiag
         coord.onBgImage = onBgImage
@@ -1852,6 +1868,7 @@ private struct FAWebView: UIViewRepresentable {
         var onOpen: ((DownloadedWork) -> Void)?
         var onDelete: ((DownloadedWork) -> Void)?
         var onBulkDelete: (([String]) -> Void)?
+    var onBulkMerge: (([String]) -> Void)?
         var onError: ((String) -> Void)?
         var onDiag: ((String) -> Void)?
         var onBgImage: ((UIImage?) -> Void)?
@@ -1962,6 +1979,11 @@ private struct FAWebView: UIViewRepresentable {
             if action == "bulkDelete" {
                 let files = body["files"] as? [String] ?? []
                 DispatchQueue.main.async { self.onBulkDelete?(files) }
+                return
+            }
+            if action == "bulkMerge" {
+                let files = body["files"] as? [String] ?? []
+                DispatchQueue.main.async { self.onBulkMerge?(files) }
                 return
             }
             if action == "diag" {
@@ -2234,6 +2256,28 @@ private struct FAWebView: UIViewRepresentable {
                 });
               }
 
+              // 在 FA 批量工具条注入「合并为一本」按钮，把勾选的章节本回传原生手动合并。
+              function hookBulkMerge(){
+                var host = document.querySelector('.bulk-toolbar.a712-bulk .a712-bulk-tools') ||
+                           (document.getElementById('bulktoggle') && document.getElementById('bulktoggle').parentElement);
+                if (!host) return;
+                if (host.querySelector('[data-merge-native]')) return;
+                var b = document.createElement('button');
+                b.setAttribute('data-merge-native', '1');
+                b.textContent = '合并为一本';
+                b.addEventListener('click', function(ev){
+                  ev.preventDefault(); ev.stopPropagation();
+                  var ids = [];
+                  try { if (typeof bulkSelected !== 'undefined' && bulkSelected) ids = Array.from(bulkSelected); } catch (_) {}
+                  var arr = (typeof state !== 'undefined' && state.works) || [];
+                  var files = arr.filter(function(w){ return ids.indexOf(w.id) >= 0; }).map(cardFile).filter(Boolean);
+                  if (files.length) {
+                    window.webkit.messageHandlers.faBridge.postMessage({ action: 'bulkMerge', files: files });
+                  }
+                }, true);
+                host.appendChild(b);
+              }
+
               function scan(){
                 // 把我方样式节点重新排到 head 末尾，保持级联压过 FA 运行时注入的默认皮肤。
                 ['fa-native-css','fa-native-css-end'].forEach(function(id){
@@ -2266,6 +2310,7 @@ private struct FAWebView: UIViewRepresentable {
                 });
                 hideNav();
                 hookBulkDelete();
+                hookBulkMerge();
                 window.__faRenderProgress && window.__faRenderProgress();
               }
 

@@ -1144,86 +1144,90 @@ final class DownloadStore: ObservableObject {
         return upsert(html: html, meta: meta, fallbackTitle: fallbackTitle)
     }
 
-    // MARK: - 一章一文件合并为一本
+    // MARK: - 多章节手动合并为一本
 
-    /// 合并组内的单个章节文件。
-    struct MergedChapter {
-        let order: Int
-        let label: String
-        let txt: String
-        let fileName: String
+    struct MergeResult {
+        let kept: DownloadedWork?
+        let merged: Int
+        let trashedFiles: [String]
+        let error: String?
     }
 
-    /// 识别出的可合并书组。
-    struct MergedGroup {
-        let fallbackTitle: String
-        let chapters: [MergedChapter]
-    }
-
-    /// 把一批导入条目按书名主干分组：同主干且都带可排序章节序号的归为一本，其余返回单本。
-    func groupChapters(_ entries: [(fileName: String, txt: String)])
-        -> (groups: [MergedGroup], singles: [(fileName: String, txt: String)])
-    {
-        var byBase: [String: [(fileName: String, order: Int, label: String, txt: String)]] = [:]
-        var unmatched: [(fileName: String, txt: String)] = []
-
-        for entry in entries {
-            let stem = (entry.fileName as NSString).deletingPathExtension
-            let split = Self.chapterSplit(stem)
-            guard let order = split.order else {
-                unmatched.append(entry)
-                continue
-            }
-            let base = Self.normalizeBookBase(split.base)
-            byBase[base, default: []].append((entry.fileName, order, split.label, entry.txt))
-        }
-
-        var groups: [MergedGroup] = []
-        var singles: [(fileName: String, txt: String)] = unmatched
-
-        for (base, items) in byBase {
-            // 保守：组内 ≥2 个文件才合并；缺序号的已在上一步剔除。
-            guard items.count >= 2 else {
-                for it in items { singles.append((it.fileName, it.txt)) }
-                continue
-            }
-            let sorted = items.sorted { $0.order < $1.order }
-            let chapters = sorted.map {
-                MergedChapter(order: $0.order, label: $0.label, txt: $0.txt, fileName: $0.fileName)
-            }
-            // 书名兜底：优先用首个文件去掉章节序号后的主干。
-            let fallback = Self.displayBase(sorted.first?.fileName ?? base)
-            groups.append(MergedGroup(fallbackTitle: fallback, chapters: chapters))
-        }
-
-        return (groups, singles)
-    }
-
-    /// 多章节文件合并成一本入库：取首份元数据作为整本书头，各章按序拼接为多个 chapter。
+    /// 把选中的多本（同一本书的各章节单本）按章节号排序合并成一本入库；
+    /// 源章节本移入回收站（正文文件保留可恢复）。至少选择 2 本。
     @discardableResult
-    func addMergedBook(_ group: MergedGroup) -> DownloadedWork? {
-        guard let first = group.chapters.first else { return nil }
-        var meta = Self.parseMeta(txt: first.txt, sourceURL: first.fileName)
-        meta.chapterCount = group.chapters.count
-
-        var chapterBlocks: [String] = []
-        for chapter in group.chapters {
-            let bodyLines = Self.chapterBodyLines(chapter.txt, title: meta.title)
-            let paras = bodyLines.map { "<p>\(Self.esc($0))</p>" }
-            let heading = "<h3 class=\"chapter-heading\">\(Self.esc(chapter.label))</h3>"
-            chapterBlocks.append(
-                "<div class=\"chapter\"><div class=\"userstuff\">\(heading)\(paras.joined(separator: "\n"))</div></div>"
-            )
+    func mergeWorks(fileNames: [String]) -> MergeResult {
+        let targets = activeWorks.filter { fileNames.contains($0.fileName) }
+        guard targets.count >= 2 else {
+            return MergeResult(kept: nil, merged: 0, trashedFiles: [], error: "至少选择 2 本再合并")
         }
 
-        let body = "<div id=\"chapters\">\(chapterBlocks.joined(separator: "\n"))</div>"
+        var sources: [(work: DownloadedWork, order: Int?, body: String, raw: String)] = []
+        for w in targets {
+            guard let raw = try? String(contentsOf: fileURL(for: w), encoding: .utf8), !raw.isEmpty else { continue }
+            sources.append((w, Self.chapterOrder(w), Self.extractChapterBody(html: raw), raw))
+        }
+        guard sources.count >= 2 else {
+            return MergeResult(kept: nil, merged: 0, trashedFiles: [], error: "正文读取失败，无法合并")
+        }
+
+        let sorted = sources.enumerated().sorted { a, b in
+            switch (a.element.order, b.element.order) {
+            case let (oa?, ob?): return oa == ob ? a.offset < b.offset : oa < ob
+            case (nil, _): return false
+            default: return true
+            }
+        }.map { $0.element }
+
+        let base = sorted.max(by: { $0.body.count < $1.body.count })!
+        var meta = Self.parseMeta(html: base.raw, sourceURL: base.work.fileName)
+        meta.chapterCount = sorted.count
+        let baseTitle = Self.displayBase(base.work.title)
+        if meta.title.isEmpty || meta.title == "未命名作品" {
+            meta.title = baseTitle
+        } else {
+            let cleaned = Self.displayBase(meta.title)
+            meta.title = cleaned.isEmpty ? meta.title : cleaned
+        }
+
+        let blocks = sorted.map { $0.body }
+        let body = "<div id=\"chapters\">\(blocks.joined(separator: "\n"))</div>"
         let html = "<!doctype html><html><head><meta charset=\"utf-8\"></head><body>"
             + Self.prefaceHtml(meta) + body + "</body></html>"
 
-        return upsert(html: html, meta: meta, fallbackTitle: group.fallbackTitle)
+        let kept = upsert(html: html, meta: meta, fallbackTitle: baseTitle)
+        var trashed: [String] = []
+        for s in sorted where s.work.id != kept.id {
+            moveToTrash(s.work)
+            trashed.append(s.work.fileName)
+        }
+        return MergeResult(kept: kept, merged: sorted.count, trashedFiles: trashed, error: nil)
     }
 
-    /// 解析文件名里的章节序号；返回主干、序号（缺省 nil）与章节标题。
+    /// 章节号排序键：先书名标题，取不到再文件名。
+    private static func chapterOrder(_ work: DownloadedWork) -> Int? {
+        if let o = chapterSplit(work.title).order { return o }
+        let stem = (work.fileName as NSString).deletingPathExtension
+        return chapterSplit(stem).order
+    }
+
+    /// 从正本 HTML 抽出章节正文块（#chapters 容器内容），保留原有 chapter 包裹。
+    private static func extractChapterBody(html: String) -> String {
+        let anchor = #"id="chapters""#
+        if let r = html.range(of: anchor, options: .regularExpression) {
+            let rest = html[r.upperBound...]
+            if let end = rest.range(of: "</body>", options: .caseInsensitive) {
+                return String(rest[..<end.lowerBound])
+            }
+            return String(rest)
+        }
+        if let pre = html.range(of: #"id="preface""#, options: .regularExpression) {
+            return String(html[pre.upperBound...])
+        }
+        return html
+    }
+
+    /// 解析文件名/标题里的章节序号；返回主干、序号（缺省 nil）与章节标题。
     private static func chapterSplit(_ stem: String) -> (base: String, order: Int?, label: String) {
         let cleaned = stem.trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -1249,44 +1253,20 @@ final class DownloadStore: ObservableObject {
                   let parsed = parse(String(cleaned[numR]), String(cleaned[restR])) else { continue }
             let rest = String(cleaned[restR]).trimmingCharacters(in: .whitespacesAndNewlines)
             let label = rest.isEmpty ? "第\(parsed.0)章" : rest
-            // 主干 = 去掉序号片段后的文件名，用于同书分组。
             let base = rest.isEmpty ? String(cleaned[numR]) : rest
             return (base, parsed.0, label)
         }
         return (cleaned, nil, cleaned)
     }
 
-    /// 主干规范化：小写、去掉所有非字母数字汉字字符，便于同书归组。
-    private static func normalizeBookBase(_ s: String) -> String {
-        let lower = s.lowercased()
-        guard let regex = try? NSRegularExpression(pattern: #"[^a-z0-9一-鿿]"#) else { return lower }
-        let range = NSRange(lower.startIndex..., in: lower)
-        return regex.stringByReplacingMatches(in: lower, range: range, withTemplate: "")
-    }
-
     /// 用于展示的书名兜底：去掉扩展名与尾部章节序号片段。
-    private static func displayBase(_ fileName: String) -> String {
-        let stem = (fileName as NSString).deletingPathExtension
+    private static func displayBase(_ name: String) -> String {
+        let stem = (name as NSString).deletingPathExtension
         let split = chapterSplit(stem)
         return split.base.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? stem : split.base
     }
 
-    /// 章节正文行：跳过该文件重复的书名/作者/标签/简介头，遇到第一行正文即保留后续全部。
-    private static func chapterBodyLines(_ txt: String, title: String) -> [String] {
-        let lines = txt.components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        var started = false
-        return lines.filter { line in
-            if !started {
-                if isHeaderLine(line, title: title) { return false }
-                started = true
-            }
-            return true
-        }
-    }
-
-    /// 中文/阿拉伯数字转 Int（覆盖常见章节序号，含十/百进位）。
+    /// 中文/阿拉伯数字转 Int（含十/百进位）。
     private static func cnInt(_ s: String) -> Int? {
         if let n = Int(s) { return n }
         let digits: [Character: Int] = ["零": 0, "一": 1, "二": 2, "三": 3, "四": 4, "五": 5,

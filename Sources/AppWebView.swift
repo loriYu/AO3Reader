@@ -10,13 +10,27 @@ struct AppWebView: UIViewRepresentable {
     /// 导航回调：记录远端响应的 mimeType 与状态码，用于确证静态 .html 是否被
     /// 以非 text/html（plain text / nosniff）呈现而导致文档不可脚本化（code=4）。
     final class Delegate: NSObject, WKNavigationDelegate {
+        /// 缓存最近一次主框架响应的类型/状态/地址，供书签入库时随日志一并读出，
+        /// 不必翻加载早期的历史记录。
+        static var lastMimeType: String = "?"
+        static var lastStatus: Int = 0
+        static var lastURL: String = ""
+
         func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
                      decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
             if let http = navigationResponse.response as? HTTPURLResponse {
+                Self.lastMimeType = http.mimeType ?? "?"
+                Self.lastStatus = http.statusCode
+                Self.lastURL = http.url?.absoluteString ?? ""
                 ThermalLog.shared.record("webview",
-                    "响应 mimeType=\(http.mimeType ?? "?") status=\(http.statusCode) · \(http.url?.absoluteString ?? "")")
+                    "响应 mimeType=\(Self.lastMimeType) status=\(Self.lastStatus) · \(Self.lastURL)")
             }
             decisionHandler(.allow)
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            ThermalLog.shared.record("webview",
+                "didFinish title=\(webView.title ?? "?") url=\(webView.url?.absoluteString ?? "")")
         }
     }
 

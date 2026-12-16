@@ -118,10 +118,16 @@ struct ReaderScreen: View {
             return
         }
         Task {
+            // 记录当前 WebView 文档状态与最近响应类型，便于定位文档不可脚本化（code=4）。
+            ThermalLog.shared.record("export",
+                "书签触发 url=\(webView.url?.absoluteString ?? url.absoluteString) title=\(webView.title ?? "?") mimeType=\(AppWebView.Delegate.lastMimeType) status=\(AppWebView.Delegate.lastStatus)")
             // 第一级：在脚本世界读取 DOM。
             let read = await readCurrentHTML(webView)
             var html = read.html
             let evalError = read.error
+            if let evalError {
+                ThermalLog.shared.record("export", "DOM 读取失败 \(Self.describeError(evalError))")
+            }
             // 第二级：文档被 WebView 判为不可脚本化（如静态导出 HTML 以 plain text / nosniff 呈现），
             // 读 DOM 必然失败；改用原生 URLSession 直接下载当前页 HTML 文本，不再经过 WebView 文档。
             if html.isEmpty {
@@ -224,9 +230,10 @@ struct ReaderScreen: View {
         }
     }
 
-    /// 在脚本世界读取当前文档 HTML，外层取 documentElement.outerHTML，空则退取 body.innerHTML。
+    /// 在脚本世界读取当前文档 HTML，外层取 documentElement.outerHTML，空则退取 body.innerHTML；
+    /// 脚本世界被隔离/不可执行（code=4）时，再走 page world 通道读已渲染 DOM。
     private func readCurrentHTML(_ webView: WKWebView) async -> (html: String, error: Error?) {
-        await withCheckedContinuation { cont in
+        let scriptResult = await withCheckedContinuation { cont in
             webView.evaluateJavaScript("document.documentElement.outerHTML") { result, error in
                 if let s = result as? String, !s.isEmpty {
                     cont.resume(returning: (s, nil))
@@ -236,6 +243,22 @@ struct ReaderScreen: View {
                     cont.resume(returning: ((r2 as? String) ?? "", error ?? e2))
                 }
             }
+        }
+        if !scriptResult.html.isEmpty { return scriptResult }
+
+        // 第二通道：page world。脚本世界抛 code=4 时，page world 仍可能直接访问已渲染文档。
+        do {
+            let value = try await webView.callAsyncJavaScript(
+                "(function(){ return document.documentElement.outerHTML; })()",
+                in: nil,
+                contentWorld: .page
+            )
+            if let s = value as? String, !s.isEmpty {
+                return (s, nil)
+            }
+            return ("", scriptResult.error)
+        } catch {
+            return ("", error)
         }
     }
 

@@ -69,13 +69,36 @@ struct ProbeScreen: View {
             .listRowBackground(Color.clear)
 
             Section("探测结果（按可用性排序）") {
-                if results.isEmpty && !probing {
+                if results.isEmpty && !probing && pendingMirrors.isEmpty {
                     Text("点「检测全部镜像」；启用的镜像才会被检测。")
                         .foregroundColor(MirrorTheme.muted(isDark))
                 }
                 ForEach(results.sorted(by: Self.sort)) { result in
                     row(for: result)
                         .listRowBackground(Color.clear)
+                }
+                ForEach(pendingMirrors) { mirror in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(mirror.name)
+                                .fontWeight(.semibold)
+                                .foregroundColor(MirrorTheme.title(isDark))
+                            Spacer()
+                            Text("未检测")
+                                .font(.caption)
+                                .foregroundColor(MirrorTheme.muted(isDark))
+                        }
+                        Text(mirror.baseUrl)
+                            .font(.caption2)
+                            .foregroundColor(MirrorTheme.muted(isDark))
+                        if let url = URL(string: mirror.baseUrl) {
+                            Button("在 App 内打开") {
+                                openTarget = OpenTarget(id: mirror.id, url: url, title: mirror.name)
+                            }
+                            .font(.caption)
+                        }
+                    }
+                    .listRowBackground(Color.clear)
                 }
             }
             .listRowBackground(Color.clear)
@@ -156,6 +179,12 @@ struct ProbeScreen: View {
             note: "来自发布页 \(candidate.sourceName)"
         ))
         candidates.removeAll { $0.id == candidate.id }
+    }
+
+    /// 尚未出现在检测结果里的镜像：无需检测即可直接在 App 内打开。
+    private var pendingMirrors: [Mirror] {
+        let done = Set(results.map { $0.mirrorId })
+        return store.mirrors.filter { !done.contains($0.id) }
     }
 
     private func row(for result: ProbeResult) -> some View {

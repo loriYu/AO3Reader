@@ -7,6 +7,7 @@ struct MirrorManageView: View {
     @State private var showAdd = false
     @State private var showAddSource = false
     @State private var sourceUrl = ""
+    @State private var openMirror: Mirror?
 
     private var isDark: Bool { colorScheme == .dark }
 
@@ -36,6 +37,12 @@ struct MirrorManageView: View {
                     Text("成功 \(mirror.successCount) · 失败 \(mirror.failCount) · 最近 \(mirror.latencyMs) ms")
                         .font(.caption2)
                         .foregroundColor(MirrorTheme.muted(isDark))
+                    if URL(string: mirror.baseUrl) != nil {
+                        Button("在 App 内打开") {
+                            openMirror = mirror
+                        }
+                        .font(.caption)
+                    }
                 }
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
@@ -101,6 +108,13 @@ struct MirrorManageView: View {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("保存") { addSource() }
                     }
+                }
+            }
+        }
+        .fullScreenCover(item: $openMirror) { mirror in
+            if let target = URL(string: mirror.baseUrl) {
+                ReaderScreen(url: target, title: mirror.name) {
+                    openMirror = nil
                 }
             }
         }

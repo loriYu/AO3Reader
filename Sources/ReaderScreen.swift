@@ -126,7 +126,7 @@ struct ReaderScreen: View {
             // 读 DOM 必然失败；改用原生 URLSession 直接下载当前页 HTML 文本，不再经过 WebView 文档。
             if html.isEmpty {
                 let target = webView.url ?? url
-                let native = await fetchHTMLNative(target)
+                let native = await fetchHTMLNative(target, webView: webView)
                 // 状态码非 2xx，或返回体不是正文 HTML（挑战/错误 JSON），一律不入库，避免脏记录打崩书库。
                 let ok = (200..<300).contains(native.status) && Self.plausibleHTML(native.html)
                 if !ok {
@@ -175,11 +175,39 @@ struct ReaderScreen: View {
         return markers.contains { lower.contains($0) }
     }
 
-    /// 原生下载当前页 HTML 文本；静态公开文件一般无需站点 cookie，失败时回传状态码与错误。
-    private func fetchHTMLNative(_ target: URL) async -> (html: String, status: Int, error: Error?) {
-        let session = URLSession(configuration: .ephemeral)
+    /// 浏览器 UA：裸 URLSession 默认 UA 常被镜像网关按非浏览器请求拦成 400。
+    private static let browserUA =
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+
+    /// 把 WebView cookie store 的回调式 getAllCookies 包成异步取全量 cookie。
+    private func allCookies(of webView: WKWebView) async -> [HTTPCookie] {
+        guard let store = webView.configuration.websiteDataStore?.httpCookieStore else { return [] }
+        return await withCheckedContinuation { cont in
+            store.getAllCookies { cookies in
+                cont.resume(returning: cookies)
+            }
+        }
+    }
+
+    /// 原生下载当前页 HTML 文本；带上浏览器 UA，并把 WebView 里过挑战态下发的 cookie
+    /// 同步给原生会话，避免裸请求被网关判为 invalid 拦截。失败时回传状态码与错误。
+    private func fetchHTMLNative(_ target: URL, webView: WKWebView) async -> (html: String, status: Int, error: Error?) {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.httpAdditionalHeaders = [
+            "User-Agent": Self.browserUA,
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Referer": target.absoluteString,
+        ]
+        // 同步 WebView cookie（含挑战/验证态）到原生会话。
+        let cookies = await allCookies(of: webView)
+        if let storage = cfg.httpCookieStorage {
+            for c in cookies { storage.setCookie(c) }
+        }
+        let session = URLSession(configuration: cfg)
         do {
-            let (data, resp) = try await session.data(from: target)
+            var req = URLRequest(url: target)
+            req.httpShouldHandleCookies = true
+            let (data, resp) = try await session.data(for: req)
             let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
             let html = String(data: data, encoding: .utf8) ?? ""
             return (html, status, nil)

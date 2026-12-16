@@ -22,6 +22,9 @@ struct AppWebView: UIViewRepresentable {
         var onDidFinish: ((WKWebView) -> Void)?
         var onDownloadedFile: ((URL) -> Void)?
 
+        /// 下载目标路径按 download 实例持有；WKDownload 目标属性在当前 SDK 不可直接读。
+        private var targetURLs: [WKDownload: URL] = [:]
+
         /// 判定是否为站点导出文件下载响应（/downloads/ 下的 .html/.txt）。
         private static func isExportDownload(_ url: URL) -> Bool {
             let p = url.path
@@ -48,6 +51,11 @@ struct AppWebView: UIViewRepresentable {
             decisionHandler(.allow)
         }
 
+        func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse,
+                     didBecome download: WKDownload) {
+            download.delegate = self
+        }
+
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             ThermalLog.shared.record("webview",
                 "didFinish title=\(webView.title ?? "?") url=\(webView.url?.absoluteString ?? "")")
@@ -69,19 +77,22 @@ struct AppWebView: UIViewRepresentable {
                 target = dir.appendingPathComponent("\(i)_\(name)")
                 i += 1
             }
+            targetURLs[download] = target
             completionHandler(target)
         }
 
         func downloadDidFinish(_ download: WKDownload) {
-            guard let fileURL = download.destinationURL else {
+            guard let fileURL = targetURLs[download] else {
                 ThermalLog.shared.record("webview", "下载完成但目标路径为空")
                 return
             }
+            targetURLs[download] = nil
             ThermalLog.shared.record("webview", "下载落盘 \(fileURL.lastPathComponent) · \(fileURL.path)")
             onDownloadedFile?(fileURL)
         }
 
         func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+            targetURLs[download] = nil
             ThermalLog.shared.record("webview", "下载失败 \(error.localizedDescription)")
         }
     }
@@ -96,7 +107,6 @@ struct AppWebView: UIViewRepresentable {
 
         let webView = WKWebView(frame: .zero, configuration: cfg)
         webView.navigationDelegate = context.coordinator
-        webView.downloadDelegate = context.coordinator
         context.coordinator.onDidFinish = onDidFinish
         context.coordinator.onDownloadedFile = onDownloadedFile
         webView.allowsBackForwardNavigationGestures = true

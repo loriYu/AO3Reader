@@ -276,6 +276,26 @@ struct FicArchiveScreen: View {
     @State private var pendingBindWork: DownloadedWork?
     /// 回前台时从剪贴板抽到的 Reeden 书号，待用户选择回填到哪本书。
     @State private var detectedReedenId: String?
+    /// 绑定弹窗的显隐绑定（提成属性，避免超长视图表达式触发类型检查超时）。
+    private var bindWorkBinding: Binding<Bool> {
+        Binding(get: { pendingBindWork != nil }, set: { if !$0 { pendingBindWork = nil } })
+    }
+    /// 剪贴板书号检测弹窗的显隐绑定。
+    private var reedenDetectedBinding: Binding<Bool> {
+        Binding(get: { detectedReedenId != nil && pendingBindWork == nil }, set: { if !$0 { detectedReedenId = nil } })
+    }
+    /// 删除单书弹窗的显隐绑定。
+    private var deleteWorkBinding: Binding<Bool> {
+        Binding(get: { deleteWork != nil }, set: { if !$0 { deleteWork = nil } })
+    }
+    /// 批量删除确认弹窗的显隐绑定。
+    private var bulkDeleteBinding: Binding<Bool> {
+        Binding(get: { !bulkDeleteFiles.isEmpty }, set: { if !$0 { bulkDeleteFiles = [] } })
+    }
+    /// 合并确认弹窗的显隐绑定。
+    private var bulkMergeBinding: Binding<Bool> {
+        Binding(get: { !bulkMergeFiles.isEmpty }, set: { if !$0 { bulkMergeFiles = [] } })
+    }
     /// 本次会话已提示过的书号，避免反复弹窗。
     @State private var lastDetectedId: String?
     @StateObject private var syncStore = SyncStore()
@@ -849,7 +869,7 @@ struct FicArchiveScreen: View {
         } message: {
             Text("当前在架作品未发现标题、作者与正文都相同的重复记录。")
         }
-        .alert("绑定 Reeden 书号", isPresented: Binding(get: { pendingBindWork != nil }, set: { if !$0 { pendingBindWork = nil } })) {
+        .alert("绑定 Reeden 书号", isPresented: bindWorkBinding) {
             Button("绑定") {
                 if let w = pendingBindWork {
                     downloadStore.setReedenId(detectedReedenId, for: w.id)
@@ -866,7 +886,7 @@ struct FicArchiveScreen: View {
         } message: {
             Text("是否把书号 \(detectedReedenId ?? "") 绑定到《\(pendingBindWork?.title ?? "")》？")
         }
-        .alert("检测到 Reeden 书号", isPresented: Binding(get: { detectedReedenId != nil && pendingBindWork == nil }, set: { if !$0 { detectedReedenId = nil } })) {
+        .alert("检测到 Reeden 书号", isPresented: reedenDetectedBinding) {
             Button("去绑定") {
                 detectedReedenId = nil
                 showReedenBind = true
@@ -875,7 +895,7 @@ struct FicArchiveScreen: View {
         } message: {
             Text("剪贴板里有书号 \(detectedReedenId ?? "")，打开绑定页选对应那本书回填。")
         }
-        .alert("删除这本书？", isPresented: Binding(get: { deleteWork != nil }, set: { if !$0 { deleteWork = nil } })) {
+        .alert("删除这本书？", isPresented: deleteWorkBinding) {
             Button("删除", role: .destructive) {
                 guard let work = deleteWork else { return }
                 deleteLocal(work)
@@ -901,7 +921,7 @@ struct FicArchiveScreen: View {
         .sheet(isPresented: $showThermal) {
             ThermalLogSheet()
         }
-        .alert("批量移入回收站？", isPresented: Binding(get: { !bulkDeleteFiles.isEmpty }, set: { if !$0 { bulkDeleteFiles = [] } })) {
+        .alert("批量移入回收站？", isPresented: bulkDeleteBinding) {
             Button("删除", role: .destructive) {
                 bulkDeleteLocal()
             }
@@ -909,7 +929,7 @@ struct FicArchiveScreen: View {
         } message: {
             Text("将选中的 \(bulkDeleteFiles.count) 部作品移入回收站，正文文件保留；可在回收站恢复或彻底删除。")
         }
-        .alert("合并为一本？", isPresented: Binding(get: { !bulkMergeFiles.isEmpty }, set: { if !$0 { bulkMergeFiles = [] } })) {
+        .alert("合并为一本？", isPresented: bulkMergeBinding) {
             Button("合并") {
                 bulkMergeLocal()
             }

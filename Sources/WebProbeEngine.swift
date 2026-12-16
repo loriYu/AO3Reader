@@ -177,16 +177,19 @@ final class WebProbeEngine {
           var body = document.body ? (document.body.innerText || '') : '';
           var html = document.documentElement ? document.documentElement.innerHTML : '';
           var pageTitle = document.title || '';
-          var all = (body + '\\n' + html + '\\n' + pageTitle);
-          // 明确封锁/过载/机器人拦截壳。
-          var hasChallenge = /just a moment|overloaded|you have been blocked|access denied|bot servers|may be a robot|rate limited|attention required|blocked/i.test(all);
-          // 浏览器/人机 JS 验证：Cloudflare 挑战、hCaptcha、Turnstile、中文安全检查等。
-          var hasVerify = /checking your browser|cf-chl|__cf|challenge-platform|h-captcha|turnstile|WAIT_MS|crypto\\.subtle|captcha|访问验证|正在验证|安全检查|人机|机器人|浏览器验证|verify you are|注意力验证/i.test(all);
-          // 服务端错误/过载壳：429 限流、边缘函数配额耗尽、5xx 网关错误等。
-          var hasError = /rate[ _-]?limit|rate_limit_exceeded|429|quota exceeded|edge function|edgeone|bad gateway|service unavailable|gateway time-?out|\\b50[234]\\b|site visitor|contact the site owner/i.test(all);
-          var text = body.replace(/\\s+/g, '');
           var inputs = document.querySelectorAll('input,form,button,select').length;
           var links = document.querySelectorAll('a[href]').length;
+          var text = body.replace(/\\s+/g, '');
+          // 封锁/过载壳只认可见文本+标题里的强短语，不扫脚本源码，避免脚本里出现相同单词被误判。
+          var shell = body + '\\n' + pageTitle;
+          var hasChallenge = /just a moment|overloaded|you have been blocked|access denied|bot servers|may be a robot|attention required/i.test(shell);
+          // 强验证容器/脚本标记（CF 挑战、hCaptcha、Turnstile 等），出现在 HTML 结构或脚本里才算。
+          var strongVerify = /cf-chl|challenge-platform|h-captcha|turnstile|WAIT_MS|captcha|checking your browser|verify you are/i.test(html);
+          // 中文验证提示只认可见文本，且要求是输入/链接极少的壳页，避免厚正文提到“机器人/安全检查”被误判。
+          var bodyVerify = /访问验证|正在验证|浏览器验证|注意力验证|安全检查/.test(body);
+          var hasVerify = strongVerify || (bodyVerify && inputs <= 2 && links < 3);
+          // 服务端错误/过载壳：裸 429 由 HTTP 状态码兜底，这里只认错误页文案/边缘网关特征。
+          var hasError = /rate[ _-]?limit|rate_limit_exceeded|quota exceeded|edge function|edgeone|bad gateway|service unavailable|gateway time-?out|\\b50[234]\\b|site visitor|contact the site owner/i.test(shell);
           // 挑战/验证/错误壳本身文字稀少，不计为空白；仅在非拦截前提下才判空壳。
           var isBlank = !hasChallenge && !hasVerify && !hasError && text.length < 15 && inputs === 0 && links < 2;
           return JSON.stringify({ pageTitle: pageTitle, hasChallenge: hasChallenge, hasVerify: hasVerify, hasError: hasError, isBlank: isBlank });

@@ -287,6 +287,10 @@ final class DownloadStore: ObservableObject {
             if let v = it["tags"] as? [String] { works[i].customTags = v; changed = true }
             if let v = it["note"] as? String { works[i].note = v; changed = true }
             if let v = it["ending"] as? String { works[i].ending = v; changed = true }
+            if let cv = it["complete"] {
+                if let b = cv as? Bool { works[i].status = b ? "完结" : "连载"; changed = true }
+                else if cv is NSNull { works[i].status = nil; changed = true }
+            }
         }
         if changed { save() }
     }

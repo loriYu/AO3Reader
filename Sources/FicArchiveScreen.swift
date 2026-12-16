@@ -2075,7 +2075,8 @@ private struct FAWebView: UIViewRepresentable {
                     fav: !!w.favorite, loved: !!w.loved, reread: !!w.reread, hidden: !!w.hidden,
                     mainPair: typeof w.mainPairOverride==='string' ? w.mainPairOverride : '',
                     tags: (w.customTags||[]).slice(),
-                    note: w.note||'', ending: w.ending||'' });
+                    note: w.note||'', ending: w.ending||'',
+                    complete: (function(){ var ov=w.override||{}; return ov.complete===true?true:ov.complete===false?false:null; })() });
                 });
                 return out;
               };
@@ -2257,11 +2258,16 @@ private struct FAWebView: UIViewRepresentable {
               }
 
               // 在 FA 批量工具条注入「合并为一本」按钮，把勾选的章节本回传原生手动合并。
+              // 仅在批量模式开启时挂到批量工具条内部；非批量模式一律移除，不落到外层书库工具条常驻。
               function hookBulkMerge(){
+                var inBulk = (typeof bulkMode !== 'undefined' && bulkMode);
+                var existing = document.querySelector('[data-merge-native]');
+                if (!inBulk) { if (existing) existing.remove(); return; }
                 var host = document.querySelector('.bulk-toolbar.a712-bulk .a712-bulk-tools') ||
-                           (document.getElementById('bulktoggle') && document.getElementById('bulktoggle').parentElement);
-                if (!host) return;
-                if (host.querySelector('[data-merge-native]')) return;
+                           (document.getElementById('bulktoggle') && document.getElementById('bulktoggle').closest('.bulk-toolbar'));
+                if (!host) { if (existing) existing.remove(); return; }
+                if (existing && existing.parentNode === host) return;
+                if (existing) existing.remove();
                 var b = document.createElement('button');
                 b.setAttribute('data-merge-native', '1');
                 b.textContent = '合并为一本';

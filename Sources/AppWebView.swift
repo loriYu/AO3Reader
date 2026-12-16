@@ -6,6 +6,7 @@ struct AppWebView: UIViewRepresentable {
     let url: URL
     var isFile: Bool = false
     var onReady: ((WKWebView) -> Void)?
+    var onDidFinish: ((WKWebView) -> Void)?
 
     /// 导航回调：记录远端响应的 mimeType 与状态码，用于确证静态 .html 是否被
     /// 以非 text/html（plain text / nosniff）呈现而导致文档不可脚本化（code=4）。
@@ -15,6 +16,8 @@ struct AppWebView: UIViewRepresentable {
         static var lastMimeType: String = "?"
         static var lastStatus: Int = 0
         static var lastURL: String = ""
+
+        var onDidFinish: ((WKWebView) -> Void)?
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
                      decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
@@ -31,6 +34,7 @@ struct AppWebView: UIViewRepresentable {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             ThermalLog.shared.record("webview",
                 "didFinish title=\(webView.title ?? "?") url=\(webView.url?.absoluteString ?? "")")
+            onDidFinish?(webView)
         }
     }
 
@@ -44,6 +48,7 @@ struct AppWebView: UIViewRepresentable {
 
         let webView = WKWebView(frame: .zero, configuration: cfg)
         webView.navigationDelegate = context.coordinator
+        context.coordinator.onDidFinish = onDidFinish
         webView.allowsBackForwardNavigationGestures = true
         webView.scrollView.alwaysBounceHorizontal = false
         webView.scrollView.showsHorizontalScrollIndicator = false

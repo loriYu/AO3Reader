@@ -12,11 +12,17 @@ struct ReaderScreen: View {
     @State private var showSavedAlert = false
     @State private var errorMessage: String?
     @State private var showLibrary = false
+    /// 详情页阶段提前抓下的纯文本（innerText），用于在导出文档不可脚本化时
+    /// 走 TXT 解析链路入库；键为当时的详情页 URL，导航链跳转后旧文本作废。
+    @State private var cachedPlain: String?
+    @State private var cachedPlainURL: String?
 
     var body: some View {
         NavigationStack {
             AppWebView(url: url) { webView in
                 self.webView = webView
+            } onDidFinish: { wv in
+                Task { await capturePlainText(wv) }
             }
             .navigationTitle(title)
             .toolbar {
@@ -121,6 +127,22 @@ struct ReaderScreen: View {
             // 记录当前 WebView 文档状态与最近响应类型，便于定位文档不可脚本化（code=4）。
             ThermalLog.shared.record("export",
                 "书签触发 url=\(webView.url?.absoluteString ?? url.absoluteString) title=\(webView.title ?? "?") mimeType=\(AppWebView.Delegate.lastMimeType) status=\(AppWebView.Delegate.lastStatus)")
+
+            // 优先用详情页阶段缓存的纯文本，走 TXT 解析入库：导出文档不可脚本化（code=4）
+            // 或原生只能拿到挑战壳时，详情页已渲染的正文仍是可用文本。
+            if let plain = cachedPlain, !plain.isEmpty,
+               !DownloadStore.isChallengeStub(html: plain, title: webView.title ?? "") {
+                await MainActor.run {
+                    saving = false
+                    let sourceURL = cachedPlainURL ?? webView.url?.absoluteString ?? url.absoluteString
+                    downloadStore.addPlain(txt: plain, sourceURL: sourceURL,
+                                           originalFileName: webView.title ?? "")
+                    showSavedAlert = true
+                    ThermalLog.shared.record("export", "详情页纯文本 TXT 入库 · \(sourceURL)")
+                }
+                return
+            }
+
             // 第一级：在脚本世界读取 DOM。
             let read = await readCurrentHTML(webView)
             var html = read.html
@@ -260,6 +282,59 @@ struct ReaderScreen: View {
             return (html: "", error: scriptResult.error)
         } catch {
             return (html: "", error: error)
+        }
+    }
+
+    /// 判定 URL 是否为作品详情页（/works/ 下、非导出下载目录、非搜索）。
+    private static func isWorkDetail(_ urlString: String) -> Bool {
+        guard let u = URL(string: urlString) else { return false }
+        let p = u.path
+        return p.contains("/works/") && !p.contains("/downloads/") && !p.contains("/search")
+    }
+
+    /// 详情页加载完成后提前抓下纯文本缓存；非详情页或抓取失败则清空旧缓存，避免串到别的作品。
+    private func capturePlainText(_ webView: WKWebView) async {
+        let cur = webView.url?.absoluteString ?? url.absoluteString
+        guard Self.isWorkDetail(cur) else {
+            cachedPlain = nil
+            cachedPlainURL = nil
+            return
+        }
+        let text = await readPlainText(webView)
+        guard !text.isEmpty else {
+            cachedPlain = nil
+            cachedPlainURL = nil
+            return
+        }
+        if DownloadStore.isChallengeStub(html: text, title: webView.title ?? "") {
+            ThermalLog.shared.record("export", "详情页抓到挑战占位，拒收缓存 · \(cur)")
+            cachedPlain = nil
+            cachedPlainURL = nil
+            return
+        }
+        cachedPlain = text
+        cachedPlainURL = cur
+        ThermalLog.shared.record("export", "详情页纯文本已缓存 \(text.count) 字 · \(cur)")
+    }
+
+    /// 双通道读取文档纯文本：脚本世界 innerText，失败再走 page world。
+    private func readPlainText(_ webView: WKWebView) async -> String {
+        let first: String = await withCheckedContinuation { cont in
+            webView.evaluateJavaScript("document.body ? (document.body.innerText || document.body.textContent) : ''") { result, _ in
+                cont.resume(returning: (result as? String) ?? "")
+            }
+        }
+        if !first.isEmpty { return first }
+        do {
+            let value = try await webView.callAsyncJavaScript(
+                "(function(){ return document.body ? (document.body.innerText || document.body.textContent) : ''; })()",
+                arguments: [:],
+                in: nil,
+                contentWorld: .page
+            )
+            return value as? String ?? ""
+        } catch {
+            return ""
         }
     }
 

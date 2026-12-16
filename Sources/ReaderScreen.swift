@@ -117,23 +117,54 @@ struct ReaderScreen: View {
             saving = false
             return
         }
-        webView.evaluateJavaScript("document.documentElement.outerHTML") { result, _ in
-            saving = false
-            guard let html = result as? String, !html.isEmpty else {
-                errorMessage = "未能获取页面内容"
-                return
+        Task {
+            var html = ""
+            var evalError: Error?
+            do {
+                let value = try await webView.callAsyncJavaScript(
+                    "(function(){ return document.documentElement.outerHTML; })()",
+                    arguments: [:],
+                    in: nil,
+                    contentWorld: .page
+                )
+                html = (value as? String) ?? ""
+            } catch {
+                evalError = error
             }
-            let meta = DownloadStore.parseMeta(
-                html: html,
-                sourceURL: webView.url?.absoluteString ?? url.absoluteString
-            )
-            downloadStore.add(html: html, meta: meta)
-            // 兜底场景静默存当前页，失败原因由 errorMessage 弹窗说明，避免两个弹窗互相覆盖。
-            if !fallback { showSavedAlert = true }
-            if fallback {
-                ThermalLog.shared.record("export", "兜底存当前作品页 · \(meta.title) · \(url.absoluteString)")
-            } else {
-                ThermalLog.shared.record("export", "当前导出页已存 · \(url.absoluteString)")
+            // 备选：outerHTML 取不到时退取 body.innerHTML。
+            if html.isEmpty {
+                do {
+                    let value = try await webView.callAsyncJavaScript(
+                        "(function(){ return document.body ? document.body.innerHTML : ''; })()",
+                        arguments: [:],
+                        in: nil,
+                        contentWorld: .page
+                    )
+                    html = (value as? String) ?? ""
+                } catch {
+                    if evalError == nil { evalError = error }
+                }
+            }
+            await MainActor.run {
+                saving = false
+                guard !html.isEmpty else {
+                    let detail = evalError?.localizedDescription ?? "页面文档为空"
+                    errorMessage = "未能获取页面内容：\(detail)"
+                    ThermalLog.shared.record("export", "取页面 HTML 失败 \(detail) · \(url.absoluteString)")
+                    return
+                }
+                let meta = DownloadStore.parseMeta(
+                    html: html,
+                    sourceURL: webView.url?.absoluteString ?? url.absoluteString
+                )
+                downloadStore.add(html: html, meta: meta)
+                // 兜底场景静默存当前页，失败原因由 errorMessage 弹窗说明，避免两个弹窗互相覆盖。
+                if !fallback { showSavedAlert = true }
+                if fallback {
+                    ThermalLog.shared.record("export", "兜底存当前作品页 · \(meta.title) · \(url.absoluteString)")
+                } else {
+                    ThermalLog.shared.record("export", "当前导出页已存 · \(url.absoluteString)")
+                }
             }
         }
     }

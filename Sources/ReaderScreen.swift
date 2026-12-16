@@ -127,8 +127,9 @@ struct ReaderScreen: View {
             if html.isEmpty {
                 let target = webView.url ?? url
                 let native = await fetchHTMLNative(target)
-                html = native.html
-                if html.isEmpty {
+                // 状态码非 2xx，或返回体不是正文 HTML（挑战/错误 JSON），一律不入库，避免脏记录打崩书库。
+                let ok = (200..<300).contains(native.status) && Self.plausibleHTML(native.html)
+                if !ok {
                     await MainActor.run {
                         saving = false
                         let detail = Self.describeError(evalError) + " · 原生下载 status=\(native.status) \(native.error?.localizedDescription ?? "")"
@@ -137,7 +138,16 @@ struct ReaderScreen: View {
                     }
                     return
                 }
+                html = native.html
                 ThermalLog.shared.record("export", "原生下载兜底成功 status=\(native.status) · \(target.absoluteString)")
+            }
+            guard Self.plausibleHTML(html) else {
+                await MainActor.run {
+                    saving = false
+                    errorMessage = "未能获取页面内容：页面不是有效作品正文"
+                    ThermalLog.shared.record("export", "取页面 HTML 无效（非正文结构）· \(webView.url?.absoluteString ?? url.absoluteString)")
+                }
+                return
             }
             await MainActor.run {
                 saving = false
@@ -155,6 +165,14 @@ struct ReaderScreen: View {
                 }
             }
         }
+    }
+
+    /// 判断返回体是否像一份真实作品 HTML：含常见正文结构标签且有一定长度；错误 JSON / 挑战页不满足。
+    private static func plausibleHTML(_ html: String) -> Bool {
+        guard html.count > 40 else { return false }
+        let lower = html.lowercased()
+        let markers = ["<html", "<body", "<div", "<article", "<p>", "<h1", "<dl", "<blockquote", "<section"]
+        return markers.contains { lower.contains($0) }
     }
 
     /// 原生下载当前页 HTML 文本；静态公开文件一般无需站点 cookie，失败时回传状态码与错误。

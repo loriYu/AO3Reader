@@ -149,7 +149,7 @@ struct ReaderScreen: View {
                 }
                 return
             }
-            guard !DownloadStore.isChallengeStub(html) else {
+            guard !DownloadStore.isChallengeStub(html: html) else {
                 await MainActor.run {
                     saving = false
                     errorMessage = "页面是反爬挑战占位（需启用 JS 绕过），未入库"

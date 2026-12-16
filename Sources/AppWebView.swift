@@ -7,6 +7,21 @@ struct AppWebView: UIViewRepresentable {
     var isFile: Bool = false
     var onReady: ((WKWebView) -> Void)?
 
+    /// 导航回调：记录远端响应的 mimeType 与状态码，用于确证静态 .html 是否被
+    /// 以非 text/html（plain text / nosniff）呈现而导致文档不可脚本化（code=4）。
+    final class Delegate: NSObject, WKNavigationDelegate {
+        func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
+                     decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+            if let http = navigationResponse.response as? HTTPURLResponse {
+                ThermalLog.shared.record("webview",
+                    "响应 mimeType=\(http.mimeType ?? "?") status=\(http.statusCode) · \(http.url?.absoluteString ?? "")")
+            }
+            decisionHandler(.allow)
+        }
+    }
+
+    func makeCoordinator() -> Delegate { Delegate() }
+
     func makeUIView(context: Context) -> WKWebView {
         let cfg = WKWebViewConfiguration()
         // 保留持久存储，避免后台被清理后切回重新解析整页。
@@ -14,6 +29,7 @@ struct AppWebView: UIViewRepresentable {
         cfg.defaultWebpagePreferences.allowsContentJavaScript = true
 
         let webView = WKWebView(frame: .zero, configuration: cfg)
+        webView.navigationDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = true
         webView.scrollView.alwaysBounceHorizontal = false
         webView.scrollView.showsHorizontalScrollIndicator = false

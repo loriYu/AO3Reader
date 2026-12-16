@@ -144,7 +144,7 @@ final class DownloadStore: ObservableObject {
             }
             let lower = html.lowercased()
             let looksHtml = html.count > 40 && markers.contains { lower.contains($0) }
-            let stub = DownloadStore.isChallengeStub(html, title: w.title)
+            let stub = DownloadStore.isChallengeStub(html: html, title: w.title)
             if !looksHtml || stub {
                 purge(w)
                 purged += 1

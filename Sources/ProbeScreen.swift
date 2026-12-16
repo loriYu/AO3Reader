@@ -54,6 +54,12 @@ struct ProbeScreen: View {
                                 .foregroundColor(MirrorTheme.muted(isDark))
                         }
                         Spacer()
+                        if let url = URL(string: candidate.url) {
+                            Button("打开") {
+                                openTarget = OpenTarget(id: candidate.id, url: url, title: candidate.host)
+                            }
+                            .font(.caption)
+                        }
                         Button("加入") { addCandidate(candidate) }
                             .font(.caption)
                     }
@@ -169,7 +175,7 @@ struct ProbeScreen: View {
             Text("\(result.reason) · \(result.latencyMs) ms")
                 .font(.caption)
                 .foregroundColor(MirrorTheme.muted(isDark))
-            if let mirror, let url, result.status == .good || result.status == .verifying {
+            if let mirror, let url {
                 Button("在 App 内打开") {
                     openTarget = OpenTarget(id: mirror.id, url: url, title: mirror.name)
                 }

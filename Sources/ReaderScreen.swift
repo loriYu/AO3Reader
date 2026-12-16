@@ -121,7 +121,7 @@ struct ReaderScreen: View {
             // 第一级：在脚本世界读取 DOM。
             let read = await readCurrentHTML(webView)
             var html = read.html
-            var evalError = read.error
+            let evalError = read.error
             // 第二级：文档被 WebView 判为不可脚本化（如静态导出 HTML 以 plain text / nosniff 呈现），
             // 读 DOM 必然失败；改用原生 URLSession 直接下载当前页 HTML 文本，不再经过 WebView 文档。
             if html.isEmpty {
@@ -181,7 +181,7 @@ struct ReaderScreen: View {
 
     /// 把 WebView cookie store 的回调式 getAllCookies 包成异步取全量 cookie。
     private func allCookies(of webView: WKWebView) async -> [HTTPCookie] {
-        guard let store = webView.configuration.websiteDataStore?.httpCookieStore else { return [] }
+        let store = webView.configuration.websiteDataStore.httpCookieStore
         return await withCheckedContinuation { cont in
             store.getAllCookies { cookies in
                 cont.resume(returning: cookies)

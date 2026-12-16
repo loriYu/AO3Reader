@@ -236,7 +236,7 @@ struct ReaderScreen: View {
         let scriptResult = await withCheckedContinuation { cont in
             webView.evaluateJavaScript("document.documentElement.outerHTML") { result, error in
                 if let s = result as? String, !s.isEmpty {
-                    cont.resume(returning: (s, nil))
+                    cont.resume(returning: (s, nil as Error?))
                     return
                 }
                 webView.evaluateJavaScript("document.body ? document.body.innerHTML : ''") { r2, e2 in
@@ -250,11 +250,12 @@ struct ReaderScreen: View {
         do {
             let value = try await webView.callAsyncJavaScript(
                 "(function(){ return document.documentElement.outerHTML; })()",
-                in: URL?.none,
+                arguments: [:],
+                in: nil,
                 contentWorld: .page
             )
             if let s = value as? String, !s.isEmpty {
-                return (s, nil)
+                return (s, nil as Error?)
             }
             return ("", scriptResult.error)
         } catch {

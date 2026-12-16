@@ -250,7 +250,7 @@ struct ReaderScreen: View {
         do {
             let value = try await webView.callAsyncJavaScript(
                 "(function(){ return document.documentElement.outerHTML; })()",
-                in: nil,
+                in: URL?.none,
                 contentWorld: .page
             )
             if let s = value as? String, !s.isEmpty {

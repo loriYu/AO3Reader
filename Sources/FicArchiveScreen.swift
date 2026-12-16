@@ -1088,12 +1088,13 @@ struct FicArchiveScreen: View {
 
     /// 读取前端性能计数器（Observer 回调 / applyDisplay / render / rAF 累计次数、突变目标节点频次表与已运行秒数），追加到运行日志。
     private func samplePerf() {
-        webView?.evaluateJavaScript("(function(){try{var p=globalThis.__faPerf||{};var n=p.nodes||{};var arr=Object.keys(n).map(function(k){return [k,n[k]]}).sort(function(a,b){return b[1]-a[1]}).slice(0,5).map(function(x){return x[0]+'×'+x[1]}).join(' | ');var cards=document.querySelectorAll('article.work.blurb').length;var dom=document.querySelectorAll('*').length;var ints=(globalThis.__faIntervals||[]).length;return JSON.stringify({mo:p.mo||0,apply:p.apply||0,render:p.render||0,raf:p.raf||0,tg:p.tg||'',tgn:p.tgn||0,ns:arr,start:p.start||0,up:Math.round((Date.now()-(p.start||Date.now()))/1000),cards:cards,dom:dom,hidden:document.hidden,ints:ints})}catch(e){return '{}'}})()") { result, _ in
+        webView?.evaluateJavaScript("(function(){try{var p=globalThis.__faPerf||{};var n=p.nodes||{};var arr=Object.keys(n).map(function(k){return [k,n[k]]}).sort(function(a,b){return b[1]-a[1]}).slice(0,5).map(function(x){return x[0]+'×'+x[1]}).join(' | ');var rb=p.rafBy||{};var rbArr=Object.keys(rb).map(function(k){return k+':'+rb[k]}).sort().join(',');var cards=document.querySelectorAll('article.work.blurb').length;var dom=document.querySelectorAll('*').length;var ints=(globalThis.__faIntervals||[]).length;return JSON.stringify({mo:p.mo||0,apply:p.apply||0,render:p.render||0,raf:p.raf||0,rafBy:rbArr,tg:p.tg||'',tgn:p.tgn||0,ns:arr,start:p.start||0,up:Math.round((Date.now()-(p.start||Date.now()))/1000),cards:cards,dom:dom,hidden:document.hidden,ints:ints})}catch(e){return '{}'}})()") { result, _ in
             guard let s = result as? String, let data = s.data(using: .utf8),
                   let d = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
             let tg = (d["tg"] as? String) ?? "?"
             let ns = (d["ns"] as? String) ?? ""
-            ThermalLog.shared.record("perf", "raf=\(d["raf"] ?? 0) mo=\(d["mo"] ?? 0) apply=\(d["apply"] ?? 0) render=\(d["render"] ?? 0) 卡片=\(d["cards"] ?? 0) DOM=\(d["dom"] ?? 0) 隐藏=\(d["hidden"] ?? false) 定时器=\(d["ints"] ?? 0) 节点=\(tg) 节点次=\(d["tgn"] ?? 0) 分布=\(ns) 已运行\(d["up"] ?? 0)s")
+            let rbArr = (d["rafBy"] as? String) ?? ""
+            ThermalLog.shared.record("perf", "raf=\(d["raf"] ?? 0) [\(rbArr)] mo=\(d["mo"] ?? 0) apply=\(d["apply"] ?? 0) render=\(d["render"] ?? 0) 卡片=\(d["cards"] ?? 0) DOM=\(d["dom"] ?? 0) 隐藏=\(d["hidden"] ?? false) 定时器=\(d["ints"] ?? 0) 节点=\(tg) 节点次=\(d["tgn"] ?? 0) 分布=\(ns) 已运行\(d["up"] ?? 0)s")
         }
     }
 
@@ -1618,11 +1619,17 @@ private struct FAWebView: UIViewRepresentable {
           var __faSuspended = false;
           globalThis.__faIntervals = [];
           // v1.56-debug4 诊断：性能计数器（Observer 回调 / applyDisplay / render / rAF 次数 + 突变目标节点频次表），供原生前台采样定位反复改动的 DOM 节点。
-          globalThis.__faPerf = { mo: 0, apply: 0, render: 0, raf: 0, start: Date.now(), nodes: {} };
+          globalThis.__faPerf = { mo: 0, apply: 0, render: 0, raf: 0, rafBy: {}, start: Date.now(), nodes: {} };
           (function () {
             try {
               var _raf = window.requestAnimationFrame && window.requestAnimationFrame.bind(window);
-              if (_raf) { window.requestAnimationFrame = function (cb) { return _raf(function (t) { try { globalThis.__faPerf.raf++; } catch (_) {} cb(t); }); }; }
+              if (_raf) {
+                window.requestAnimationFrame = function (cb) { return _raf(function (t) { try { globalThis.__faPerf.raf++; } catch (_) {} cb(t); }); };
+                globalThis.__faRaf = function (tag, cb) {
+                  try { globalThis.__faPerf.raf++; globalThis.__faPerf.rafBy[tag] = (globalThis.__faPerf.rafBy[tag] || 0) + 1; } catch (_) {}
+                  return _raf(cb);
+                };
+              }
             } catch (_) {}
           })();
           globalThis.__faStatus = function(){

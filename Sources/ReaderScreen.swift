@@ -16,8 +16,6 @@ struct ReaderScreen: View {
     /// 走 TXT 解析链路入库；键为当时的详情页 URL，导航链跳转后旧文本作废。
     @State private var cachedPlain: String?
     @State private var cachedPlainURL: String?
-    /// 正在等待导出文件下载落盘；记录导出链接供入库回填 sourceURL。
-    @State private var pendingExportURL: String?
 
     var body: some View {
         NavigationStack {
@@ -25,8 +23,8 @@ struct ReaderScreen: View {
                 self.webView = webView
             } onDidFinish: { wv in
                 Task { await capturePlainText(wv) }
-            } onDownloadedFile: { fileURL in
-                Task { await importDownloadedFile(fileURL) }
+            } onDownloadedFile: { fileURL, sourceURL in
+                Task { await importDownloadedFile(fileURL, sourceURL: sourceURL) }
             }
             .navigationTitle(title)
             .toolbar {
@@ -113,7 +111,6 @@ struct ReaderScreen: View {
                let href = dict?["href"], !href.isEmpty,
                let exportURL = URL(string: href) {
                 // 主动导航到导出链接，由导航响应转下载器落盘；落盘回调读文件入库。
-                pendingExportURL = href
                 ThermalLog.shared.record("export", "导航触发导出下载 · \(href)")
                 webView.load(URLRequest(url: exportURL))
             } else {
@@ -347,11 +344,8 @@ struct ReaderScreen: View {
 
     /// 导出文件经下载器落盘后读文件入库：复用 WebView 会话验证态拿到正本，
     /// 入库解析在原生层，不依赖该文档在 WebView 内可脚本化（code=4）。
-    private func importDownloadedFile(_ fileURL: URL) async {
-        // 只收录书签触发的导出下载；导航链上其他下载不入库。
-        guard let sourceURL = pendingExportURL else { return }
-        pendingExportURL = nil
-
+    /// Delegate 层已按作品路径去重，入库层 upsert 按标题+作者覆盖兜底。
+    private func importDownloadedFile(_ fileURL: URL, sourceURL: URL) async {
         guard let data = try? Data(contentsOf: fileURL),
               let html = String(data: data, encoding: .utf8), !html.isEmpty else {
             await MainActor.run {
@@ -366,7 +360,7 @@ struct ReaderScreen: View {
                 saving = false
                 errorMessage = "下载文件不是有效作品正文"
             }
-            ThermalLog.shared.record("export", "落盘文件非有效 HTML · \(sourceURL)")
+            ThermalLog.shared.record("export", "落盘文件非有效 HTML · \(sourceURL.absoluteString)")
             return
         }
         guard !DownloadStore.isChallengeStub(html: html, title: "") else {
@@ -374,15 +368,15 @@ struct ReaderScreen: View {
                 saving = false
                 errorMessage = "页面是反爬挑战占位（需启用 JS 绕过），未入库"
             }
-            ThermalLog.shared.record("export", "落盘文件为挑战占位，拒收 · \(sourceURL)")
+            ThermalLog.shared.record("export", "落盘文件为挑战占位，拒收 · \(sourceURL.absoluteString)")
             return
         }
-        let meta = DownloadStore.parseMeta(html: html, sourceURL: sourceURL)
+        let meta = DownloadStore.parseMeta(html: html, sourceURL: sourceURL.absoluteString)
         await MainActor.run {
             saving = false
             downloadStore.add(html: html, meta: meta)
             showSavedAlert = true
-            ThermalLog.shared.record("export", "下载落盘正本入库 · \(meta.title) · \(sourceURL)")
+            ThermalLog.shared.record("export", "下载落盘正本入库 · \(meta.title) · \(sourceURL.absoluteString)")
         }
     }
 

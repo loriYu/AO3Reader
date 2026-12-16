@@ -7,8 +7,8 @@ struct AppWebView: UIViewRepresentable {
     var isFile: Bool = false
     var onReady: ((WKWebView) -> Void)?
     var onDidFinish: ((WKWebView) -> Void)?
-    /// 导出响应经 WKDownload 落盘完成后回调本地文件 URL，由上层读文件入库。
-    var onDownloadedFile: ((URL) -> Void)?
+    /// 导出响应经 WKDownload 落盘完成后回调本地文件 URL 与原始响应 URL，由上层读文件入库。
+    var onDownloadedFile: ((URL, URL) -> Void)?
 
     /// 导航回调：记录远端响应的 mimeType 与状态码，用于确证静态 .html 是否被
     /// 以非 text/html（plain text / nosniff）呈现而导致文档不可脚本化（code=4）。
@@ -20,10 +20,14 @@ struct AppWebView: UIViewRepresentable {
         static var lastURL: String = ""
 
         var onDidFinish: ((WKWebView) -> Void)?
-        var onDownloadedFile: ((URL) -> Void)?
+        var onDownloadedFile: ((URL, URL) -> Void)?
 
         /// 下载目标路径按 download 实例持有；WKDownload 目标属性在当前 SDK 不可直接读。
         private var targetURLs: [WKDownload: URL] = [:]
+        /// 各下载对应的原始响应 URL，落盘回调时回填 sourceURL。
+        private var sourceURLs: [WKDownload: URL] = [:]
+        /// 已落盘过的导出作品路径（去 query），广告跳转链反复回跳同一文档时不再重复落盘。
+        private var downloadedKeys: Set<String> = []
 
         /// 判定是否为站点导出文件下载响应（/downloads/ 下的 .html/.txt）。
         private static func isExportDownload(_ url: URL) -> Bool {
@@ -43,6 +47,13 @@ struct AppWebView: UIViewRepresentable {
                 // 导出文件响应走下载器落盘，复用 WebView 会话的挑战验证态 cookie/指纹，
                 // 落盘后由原生读文件入库，不再依赖该文档在 WebView 内可脚本化（code=4）。
                 if let respURL = http.url, Self.isExportDownload(respURL) {
+                    let key = respURL.path
+                    if downloadedKeys.contains(key) {
+                        ThermalLog.shared.record("webview", "重复导出响应跳过落盘 · \(Self.lastURL)")
+                        decisionHandler(.allow)
+                        return
+                    }
+                    downloadedKeys.insert(key)
                     ThermalLog.shared.record("webview", "导出响应转下载器 · \(Self.lastURL)")
                     decisionHandler(.download)
                     return
@@ -71,13 +82,10 @@ struct AppWebView: UIViewRepresentable {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             var name = suggestedFilename
             if name.isEmpty { name = "export.html" }
-            var target = dir.appendingPathComponent(name)
-            var i = 1
-            while FileManager.default.fileExists(atPath: target.path) {
-                target = dir.appendingPathComponent("\(i)_\(name)")
-                i += 1
-            }
+            // 同名直接覆盖，不递增序号；同一作品重复回跳不再堆副本。
+            let target = dir.appendingPathComponent(name)
             targetURLs[download] = target
+            sourceURLs[download] = response.url
             completionHandler(target)
         }
 
@@ -86,13 +94,16 @@ struct AppWebView: UIViewRepresentable {
                 ThermalLog.shared.record("webview", "下载完成但目标路径为空")
                 return
             }
+            let sourceURL = sourceURLs[download] ?? fileURL
             targetURLs[download] = nil
+            sourceURLs[download] = nil
             ThermalLog.shared.record("webview", "下载落盘 \(fileURL.lastPathComponent) · \(fileURL.path)")
-            onDownloadedFile?(fileURL)
+            onDownloadedFile?(fileURL, sourceURL)
         }
 
         func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
             targetURLs[download] = nil
+            sourceURLs[download] = nil
             ThermalLog.shared.record("webview", "下载失败 \(error.localizedDescription)")
         }
     }

@@ -127,6 +127,31 @@ final class DownloadStore: ObservableObject {
         load()
         reconcileLegacyTxt()
         backfillMissingMeta()
+        purgeInvalidWorks()
+    }
+
+    /// 启动自愈：清理早期兜底误入库的坏记录（站点拦截/错误响应体被当成正文，
+    /// 本地文件极短且不含任何 HTML 结构标记）。只清在架作品；回收站保留不动。
+    /// 判定口径与 ReaderScreen.plausibleHTML 一致：长度 >40 且含任一正文标记。
+    private func purgeInvalidWorks() {
+        let markers = ["<html", "<body", "<div", "<article", "<p>", "<h1", "<dl", "<blockquote", "<section"]
+        var purged = 0
+        for w in activeWorks {
+            let url = dirURL.appendingPathComponent(w.fileName)
+            guard let html = try? String(contentsOf: url, encoding: .utf8) else {
+                // 文件缺失暂保留目录项，交给 repairIfNeeded 修复，避免误删悬挂记录。
+                continue
+            }
+            let lower = html.lowercased()
+            let looksHtml = html.count > 40 && markers.contains { lower.contains($0) }
+            if !looksHtml {
+                purge(w)
+                purged += 1
+            }
+        }
+        if purged > 0 {
+            ThermalLog.shared.record("store", "启动自愈清理 \(purged) 条坏记录（非正文/文件缺失）")
+        }
     }
 
     /// 确保正文目录存在。`write(to:)` 不会自动创建父目录，全新设备恢复备份前必须先建目录，

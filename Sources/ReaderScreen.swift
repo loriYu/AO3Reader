@@ -118,39 +118,16 @@ struct ReaderScreen: View {
             return
         }
         Task {
-            var html = ""
-            var evalError: Error?
-            do {
-                let value = try await webView.callAsyncJavaScript(
-                    "(function(){ return document.documentElement.outerHTML; })()",
-                    arguments: [:],
-                    in: nil,
-                    contentWorld: .page
-                )
-                html = (value as? String) ?? ""
-            } catch {
-                evalError = error
-            }
-            // 备选：outerHTML 取不到时退取 body.innerHTML。
-            if html.isEmpty {
-                do {
-                    let value = try await webView.callAsyncJavaScript(
-                        "(function(){ return document.body ? document.body.innerHTML : ''; })()",
-                        arguments: [:],
-                        in: nil,
-                        contentWorld: .page
-                    )
-                    html = (value as? String) ?? ""
-                } catch {
-                    if evalError == nil { evalError = error }
-                }
-            }
+            // 在脚本世界（与上方 mode 判断同一世界）读取 DOM，避免 page world 被页面脚本/挑战页限制而抛 JS 异常。
+            let read = await readCurrentHTML(webView)
+            var html = read.html
+            let evalError = read.error
             await MainActor.run {
                 saving = false
                 guard !html.isEmpty else {
-                    let detail = evalError?.localizedDescription ?? "页面文档为空"
+                    let detail = Self.describeError(evalError)
                     errorMessage = "未能获取页面内容：\(detail)"
-                    ThermalLog.shared.record("export", "取页面 HTML 失败 \(detail) · \(url.absoluteString)")
+                    ThermalLog.shared.record("export", "取页面 HTML 失败 \(detail) · \(webView.url?.absoluteString ?? url.absoluteString)")
                     return
                 }
                 let meta = DownloadStore.parseMeta(
@@ -161,12 +138,41 @@ struct ReaderScreen: View {
                 // 兜底场景静默存当前页，失败原因由 errorMessage 弹窗说明，避免两个弹窗互相覆盖。
                 if !fallback { showSavedAlert = true }
                 if fallback {
-                    ThermalLog.shared.record("export", "兜底存当前作品页 · \(meta.title) · \(url.absoluteString)")
+                    ThermalLog.shared.record("export", "兜底存当前作品页 · \(meta.title) · \(webView.url?.absoluteString ?? url.absoluteString)")
                 } else {
-                    ThermalLog.shared.record("export", "当前导出页已存 · \(url.absoluteString)")
+                    ThermalLog.shared.record("export", "当前导出页已存 · \(webView.url?.absoluteString ?? url.absoluteString)")
                 }
             }
         }
+    }
+
+    /// 在脚本世界读取当前文档 HTML，外层取 documentElement.outerHTML，空则退取 body.innerHTML。
+    private func readCurrentHTML(_ webView: WKWebView) async -> (html: String, error: Error?) {
+        await withCheckedContinuation { cont in
+            webView.evaluateJavaScript("document.documentElement.outerHTML") { result, error in
+                if let s = result as? String, !s.isEmpty {
+                    cont.resume(returning: (s, nil))
+                    return
+                }
+                webView.evaluateJavaScript("document.body ? document.body.innerHTML : ''") { r2, e2 in
+                    cont.resume(returning: ((r2 as? String) ?? "", error ?? e2))
+                }
+            }
+        }
+    }
+
+    /// 把 WKError 的错误码与 JS 异常消息拼成可读描述，便于在运行日志里定位。
+    private static func describeError(_ error: Error?) -> String {
+        guard let error else { return "页面文档为空" }
+        var parts = [error.localizedDescription]
+        let ns = error as NSError
+        if ns.domain == WKErrorDomain {
+            parts.append("code=\(ns.code)")
+        }
+        for key in ["WKJavaScriptExceptionMessage", "WKJavaScriptExceptionLineNumber", "NSLocalizedDescription"] {
+            if let v = ns.userInfo[key] { parts.append("\(key)=\(v)") }
+        }
+        return parts.joined(separator: " · ")
     }
 
     /// 在已经过站点验证的 WebView 内 fetch 导出文件，复用浏览器 cookie 与 TLS 指纹，

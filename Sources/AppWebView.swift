@@ -80,6 +80,11 @@ struct AppWebView: UIViewRepresentable {
             let dir = FileManager.default.temporaryDirectory
                 .appendingPathComponent("export-downloads", isDirectory: true)
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            // 清掉上一会话/旧版本残留的中转副本（含旧版递增序号的 1_~N_ 副本）。
+            if let leftovers = try? FileManager.default.contentsOfDirectory(at: dir,
+                                                                             includingPropertiesForKeys: nil) {
+                for old in leftovers { try? FileManager.default.removeItem(at: old) }
+            }
             var name = suggestedFilename
             if name.isEmpty { name = "export.html" }
             // 同名直接覆盖，不递增序号；同一作品重复回跳不再堆副本。

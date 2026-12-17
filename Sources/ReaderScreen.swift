@@ -346,6 +346,8 @@ struct ReaderScreen: View {
     /// 入库解析在原生层，不依赖该文档在 WebView 内可脚本化（code=4）。
     /// Delegate 层已按作品路径去重，入库层 upsert 按标题+作者覆盖兜底。
     private func importDownloadedFile(_ fileURL: URL, sourceURL: URL) async {
+        // 正本已由入库层写入持久 Library，tmp 这份只是中转副本，无论成功/失败用完即删，不堆积。
+        defer { try? FileManager.default.removeItem(at: fileURL) }
         guard let data = try? Data(contentsOf: fileURL),
               let html = String(data: data, encoding: .utf8), !html.isEmpty else {
             await MainActor.run {

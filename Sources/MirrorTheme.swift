@@ -23,3 +23,32 @@ enum MirrorTheme {
             : Color(red: 140/255, green: 166/255, blue: 202/255)  // #8ca6ca
     }
 }
+
+/// 列表内可点按钮：描边胶囊（次要）或实心胶囊（主操作）。纯静态视图，无动画/图片。
+struct MirrorActionButton: View {
+    let title: String
+    let dark: Bool
+    var filled: Bool = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption)
+                .fontWeight(.medium)
+                .foregroundColor(filled ? MirrorTheme.bg(dark) : MirrorTheme.accent(dark))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(filled ? MirrorTheme.accent(dark) : MirrorTheme.accent(dark).opacity(0.12))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke(MirrorTheme.accent(dark).opacity(filled ? 0 : 0.55), lineWidth: 1)
+                )
+        }
+        .buttonStyle(.plain)
+    }
+}
+

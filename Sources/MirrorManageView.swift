@@ -38,10 +38,9 @@ struct MirrorManageView: View {
                         .font(.caption2)
                         .foregroundColor(MirrorTheme.muted(isDark))
                     if URL(string: mirror.baseUrl) != nil {
-                        Button("在 App 内打开") {
+                        MirrorActionButton(title: "在 App 内打开", dark: isDark) {
                             openMirror = mirror
                         }
-                        .font(.caption)
                     }
                 }
                 .listRowBackground(Color.clear)

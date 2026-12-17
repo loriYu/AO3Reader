@@ -23,7 +23,7 @@ struct ProbeScreen: View {
     var body: some View {
         List {
             Section("镜像可用性") {
-                Button(probing ? "检测中…" : "检测全部镜像") {
+                MirrorActionButton(title: probing ? "检测中…" : "检测全部镜像", dark: isDark, filled: true) {
                     Task { await runProbe() }
                 }
                 .disabled(probing)
@@ -34,7 +34,7 @@ struct ProbeScreen: View {
             .listRowBackground(Color.clear)
 
             Section("发布页候选") {
-                Button(fetchingSources ? "更新中…" : "从发布页更新") {
+                MirrorActionButton(title: fetchingSources ? "更新中…" : "从发布页更新", dark: isDark, filled: true) {
                     Task { await refreshCandidates() }
                 }
                 .disabled(fetchingSources || probing)
@@ -55,13 +55,13 @@ struct ProbeScreen: View {
                         }
                         Spacer()
                         if let url = URL(string: candidate.url) {
-                            Button("打开") {
+                            MirrorActionButton(title: "打开", dark: isDark) {
                                 openTarget = OpenTarget(id: candidate.id, url: url, title: candidate.host)
                             }
-                            .font(.caption)
                         }
-                        Button("加入") { addCandidate(candidate) }
-                            .font(.caption)
+                        MirrorActionButton(title: "加入", dark: isDark, filled: true) {
+                            addCandidate(candidate)
+                        }
                     }
                     .listRowBackground(Color.clear)
                 }
@@ -92,10 +92,9 @@ struct ProbeScreen: View {
                             .font(.caption2)
                             .foregroundColor(MirrorTheme.muted(isDark))
                         if let url = URL(string: mirror.baseUrl) {
-                            Button("在 App 内打开") {
+                            MirrorActionButton(title: "在 App 内打开", dark: isDark) {
                                 openTarget = OpenTarget(id: mirror.id, url: url, title: mirror.name)
                             }
-                            .font(.caption)
                         }
                     }
                     .listRowBackground(Color.clear)
@@ -205,10 +204,9 @@ struct ProbeScreen: View {
                 .font(.caption)
                 .foregroundColor(MirrorTheme.muted(isDark))
             if let mirror, let url {
-                Button("在 App 内打开") {
+                MirrorActionButton(title: "在 App 内打开", dark: isDark) {
                     openTarget = OpenTarget(id: mirror.id, url: url, title: mirror.name)
                 }
-                .font(.caption)
             }
         }
         .padding(.vertical, 2)

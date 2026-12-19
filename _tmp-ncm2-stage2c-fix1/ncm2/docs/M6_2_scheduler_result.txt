@@ -1,0 +1,17 @@
+============================= test session starts =============================
+platform win32 -- Python 3.13.18, pytest-9.2.0, pluggy-1.7.0 -- F:\NCM\rt\venv\Scripts\python.exe
+cachedir: .pytest_cache
+rootdir: F:\NCM\ncm2
+collecting ... collected 9 items
+
+tests/test_scheduler.py::test_submit_runs_to_success PASSED              [ 11%]
+tests/test_scheduler.py::test_duplicate_submit_reuses_task PASSED        [ 22%]
+tests/test_scheduler.py::test_same_type_mutex PASSED                     [ 33%]
+tests/test_scheduler.py::test_concurrent_limit_one PASSED                [ 44%]
+tests/test_scheduler.py::test_cancel_before_start_finishes_cancelled PASSED [ 55%]
+tests/test_scheduler.py::test_handler_failure_marks_failed PASSED        [ 66%]
+tests/test_scheduler.py::test_unregistered_handler_failed PASSED         [ 77%]
+tests/test_scheduler.py::test_cancel_during_run_finishes_cancelled PASSED [ 88%]
+tests/test_scheduler.py::test_failed_task_does_not_block_later_tasks PASSED [100%]
+
+============================== 9 passed in 1.05s ==============================

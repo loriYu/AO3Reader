@@ -1,0 +1,129 @@
+--- before/core/single_instance.py
++++ after/core/single_instance.py
+@@ -54,6 +54,9 @@
+         self._owner_tid: int | None = None
+         self.last_error: str | None = None
+         self._placeholder: Path | None = None
++        # 释放状态机：fresh=未获取；held=持有；released=正常释放；
++        # release_failed=释放失败（所有权释放未被内核确认，不冒充已释放）。
++        self._release_state = "fresh"
+         self._win = sys.platform == "win32"
+ 
+     # ---------- Windows 实现 ----------
+@@ -130,6 +133,7 @@
+ 
+         self._handle = handle
+         self._owner_tid = threading.get_ident()
++        self._release_state = "held"
+         return True
+ 
+     def _release_windows(self) -> None:
+@@ -142,7 +146,7 @@
+         kernel32.CloseHandle.restype = wintypes.BOOL
+         kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+ 
+-        # 幂等：重复 release 直接早退，不重复释放。
++        # 幂等：未持有句柄直接早退。
+         if self._handle is None:
+             return
+ 
+@@ -155,14 +159,38 @@
+             )
+             return
+ 
+-        ok = kernel32.ReleaseMutex(self._handle)
+-        if not ok:
+-            self.last_error = f"ReleaseMutex 失败：last_error={kernel32.GetLastError()}"
+-        kernel32.CloseHandle(self._handle)
++        previously_failed = self._release_state == "release_failed"
++        released = kernel32.ReleaseMutex(self._handle)
++        if not released:
++            # ReleaseMutex 失败：所有权释放未被内核确认。保留句柄与线程标识作为
++            # 诊断依据，不关闭仍可能涉及所有权的句柄，也不清理成正常释放状态。
++            # 既有失败错误不被重复 release 静默覆盖；重试仍失败则保持失败态。
++            if not previously_failed:
++                err = kernel32.GetLastError()
++                self.last_error = (
++                    f"ReleaseMutex 失败：last_error={err}；所有权释放未被内核确认，"
++                    "句柄保留待诊断，未冒充已释放"
++                )
++            self._release_state = "release_failed"
++            return
++
++        # ReleaseMutex 成功后才关闭句柄，并校验 CloseHandle 返回值。
++        closed = kernel32.CloseHandle(self._handle)
++        if not closed:
++            if not previously_failed:
++                err = kernel32.GetLastError()
++                self.last_error = (
++                    f"CloseHandle 失败：last_error={err}；句柄可能仍有效，未二次关闭"
++                )
++            self._release_state = "release_failed"
++            return
++
++        # 仅正常释放路径才清理为已释放状态。
+         self._handle = None
+         self._owner_tid = None
+         self._second = False
+         self.abandoned = False
++        self._release_state = "released"
+ 
+     # ---------- 退化占位（非 Windows） ----------
+     def _acquire_placeholder(self) -> bool:
+@@ -173,6 +201,7 @@
+         placeholder.write_text("stage0-placeholder", encoding="utf-8")
+         self._placeholder = placeholder
+         self._owner_tid = threading.get_ident()
++        self._release_state = "held"
+         return True
+ 
+     def acquire(self) -> bool:
+@@ -183,6 +212,7 @@
+             未预期返回值），无法确认当前线程持有 Mutex，禁止进入业务流程。
+         """
+         self.last_error = None
++        self._release_state = "fresh"
+         if self._win:
+             return self._acquire_windows()
+         return self._acquire_placeholder()
+@@ -193,8 +223,26 @@
+ 
+     @property
+     def owns_mutex(self) -> bool:
+-        """当前实例是否持有锁（Windows 句柄或占位文件）。"""
++        """当前实例是否持有锁（Windows 句柄或占位文件）。
++
++        释放失败时句柄保留，仍视为持有/所有权未确认释放。
++        """
+         return self._handle is not None or self._placeholder is not None
++
++    @property
++    def release_state(self) -> str:
++        """释放状态：fresh / held / released / release_failed。"""
++        return self._release_state
++
++    @property
++    def release_failed(self) -> bool:
++        """释放是否失败（所有权释放未被内核确认，不能当作已正常释放）。"""
++        return self._release_state == "release_failed"
++
++    @property
++    def is_cleanly_released(self) -> bool:
++        """是否已正常释放；释放失败时为 False，应用不得据此认为锁已释放。"""
++        return self._release_state == "released"
+ 
+     def release(self) -> None:
+         """释放锁。
+@@ -207,9 +255,12 @@
+                 self._placeholder.unlink(missing_ok=True)
+             except OSError as exc:
+                 self.last_error = f"占位锁删除失败：{exc}"
++                self._release_state = "release_failed"
++                return
+             self._placeholder = None
+             self._owner_tid = None
+             self._second = False
++            self._release_state = "released"
+             return
+ 
+         if self._win:

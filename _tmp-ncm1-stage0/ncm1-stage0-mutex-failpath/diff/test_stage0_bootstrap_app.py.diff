@@ -1,0 +1,76 @@
+--- before/tests/test_stage0_bootstrap_app.py
++++ after/tests/test_stage0_bootstrap_app.py
+@@ -290,3 +290,73 @@
+     inst.abandoned = True
+     assert inst.abandoned is True
+     assert not hasattr(inst, "resume_old_task")
++
++
++# ---------- 第二轮 P0-2：ReleaseMutex / CloseHandle 失败路径状态机 ----------
++# 仅对无法稳定真实触发的系统 API 错误返回值用 Mock 注入；真实所有权行为仍由
++# 上方 Windows 子进程用例验证。
++
++def test_release_mutex_failure_records_error_and_keeps_failed_state():
++    # ①ReleaseMutex 失败 last_error 正确记录；②失败时不报告正常释放成功；
++    # ③失败状态不被重复 release 静默清除；⑥Mock 失败不宣称真实系统 Mutex 已释放。
++    name = _unique_mutex_name()
++    inst = SingleInstance(name)
++    assert inst.acquire() is True
++    try:
++        with patch.object(ctypes.windll.kernel32, "ReleaseMutex", return_value=0), \
++             patch.object(ctypes.windll.kernel32, "GetLastError", return_value=288):
++            inst.release()
++            # 重复 release（仍在 Mock 下）：失败状态与既有错误不被静默清除。
++            inst.release()
++
++        assert inst.last_error and "ReleaseMutex 失败" in inst.last_error
++        assert "288" in inst.last_error
++        # 失败态：不得冒充已正常释放。
++        assert inst.release_failed is True
++        assert inst.release_state == "release_failed"
++        assert inst.is_cleanly_released is False
++        # 句柄与所有权标识保留，仍视为持有。
++        assert inst.owns_mutex is True
++        assert inst._handle is not None
++        assert inst._owner_tid is not None
++    finally:
++        # 解除 Mock 后真实释放，避免测试句柄泄漏。
++        inst.release()
++
++
++def test_closehandle_failure_records_error():
++    # ④CloseHandle 失败有明确错误记录；句柄保留、不二次关闭。
++    name = _unique_mutex_name()
++    inst = SingleInstance(name)
++    assert inst.acquire() is True
++    try:
++        with patch.object(ctypes.windll.kernel32, "ReleaseMutex", return_value=1), \
++             patch.object(ctypes.windll.kernel32, "CloseHandle", return_value=0), \
++             patch.object(ctypes.windll.kernel32, "GetLastError", return_value=6):
++            inst.release()
++
++        assert inst.last_error and "CloseHandle 失败" in inst.last_error
++        assert "6" in inst.last_error
++        assert inst.release_failed is True
++        assert inst.is_cleanly_released is False
++        # CloseHandle 失败：句柄保留，不二次关闭。
++        assert inst._handle is not None
++    finally:
++        inst.release()
++
++
++def test_normal_release_closes_handle_and_allows_reacquire():
++    # ⑤正常 ReleaseMutex 成功后仍按原方式关句柄，另一实例可重获（跨进程重获见
++    # test_lock_reacquired_after_release_while_holder_alive）。
++    name = _unique_mutex_name()
++    first = SingleInstance(name)
++    assert first.acquire() is True
++    first.release()
++    assert first.is_cleanly_released is True
++    assert first.release_state == "released"
++    assert first._handle is None
++    assert first._owner_tid is None
++
++    second = SingleInstance(name)
++    assert second.acquire() is True
++    second.release()

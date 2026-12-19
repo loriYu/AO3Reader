@@ -18,10 +18,12 @@ from typing import Any, Iterator
 from .config import Ncm2Paths, load_paths
 
 # 对外挂载点：业务层只可取数据层入口与统一执行入口；适配器由入口内部持有，
-# 不作为对外槽位暴露。task_center 留待 M6。
+# 不作为对外槽位暴露。task_center 留待 M6。grant_service 为批次 D 授权服务，
+# 受控注册：装配时先完成启动恢复再挂槽位，恢复完成前不可被业务取用。
 _SLOTS: tuple[str, ...] = (
     "db_session",        # M1 数据层会话/仓储入口
     "entry",             # M5b 统一副作用执行入口（内部持有适配器）
+    "grant_service",     # D3 受控例外授权服务（启动恢复先于开放）
     "task_center",       # M6 任务中心基础框架
 )
 
@@ -74,6 +76,29 @@ class AppContext:
         )
         self.attach("entry", entry)
         return entry
+
+    def attach_grant_service(self, database=None):
+        """D3：装配授权服务并先完成启动恢复，再开放授权入口。
+
+        顺序（设计稿 §5.6.1）：实例化授权服务 → ``recover_after_restart()``
+        把未消费一次性授权转 ``EXPIRED`` → 恢复成功后才挂到 ``grant_service``
+        槽位。恢复动作完成前，业务入口取不到授权服务；恢复异常向上抛出，
+        应用以失败关闭方式启动，不继续以可使用授权的状态运行。
+
+        本方法只做授权侧恢复；M6 ``TaskRecovery`` 是任务侧恢复，二者职责分离、
+        互不替代。本批不接入 M5b/M6 执行层授权复核（归 D4/D5）。
+        """
+        from .security.grant_service import GrantService
+
+        db = database or self.get("db_session")
+        if db is None:
+            raise RuntimeError("授权服务装配前须先装配数据库")
+        service = GrantService(db)
+        # 先恢复：异常不吞、不降级；恢复失败即失败关闭。
+        service.recover_after_restart()
+        # 恢复成功后再挂槽位：恢复完成前槽位不可取用。
+        self.attach("grant_service", service)
+        return service
 
     def attach(self, name: str, service: Any) -> None:
         """注册一个已装配的基础层服务到挂载点。"""

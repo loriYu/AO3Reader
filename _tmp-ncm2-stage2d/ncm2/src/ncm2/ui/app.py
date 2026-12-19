@@ -36,10 +36,16 @@ class Ncm2Application:
         seed: bool = False,
         context: AppContext | None = None,
     ) -> None:
-        self.app = QApplication(list(argv) if argv is not None else sys.argv)
+        self.app = QApplication.instance() or QApplication(
+            list(argv) if argv is not None else sys.argv
+        )
         self.context = context or AppContext()
 
         db = self.context.attach_database()
+        # D3 启动恢复：数据库装配后先实例化授权服务并完成重启失效，恢复成功后
+        # 再开放授权入口；恢复失败向上抛出、失败关闭。先于 protected entry /
+        # 读者 / 写回 / 归档 / 调度器等任何业务入口装配。
+        self.context.attach_grant_service(db)
         self.context.attach_protected_entry(db)
         entry = self.context.get("entry")
 

@@ -1,0 +1,28 @@
+============================= test session starts =============================
+platform win32 -- Python 3.13.18, pytest-9.2.0, pluggy-1.7.0 -- <venv-python>
+cachedir: .pytest_cache
+rootdir: <app_root>
+collecting ... collected 20 items
+
+tests/test_stage0_guards.py::test_isolation_db_path_passes_guard PASSED  [  5%]
+tests/test_stage0_guards.py::test_prod_db_path_rejected PASSED           [ 10%]
+tests/test_stage0_guards.py::test_prod_db_parent_dir_rejected PASSED     [ 15%]
+tests/test_stage0_guards.py::test_default_prod_paths_nonempty PASSED     [ 20%]
+tests/test_stage0_guards.py::test_relative_isolation_path_passes_guard PASSED [ 25%]
+tests/test_stage0_guards.py::test_parent_traversal_normalized_before_match PASSED [ 30%]
+tests/test_stage0_guards.py::test_env_prod_paths_appended PASSED         [ 35%]
+tests/test_stage0_guards.py::test_symlink_target_resolves SKIPPED (s...) [ 40%]
+tests/test_stage0_guards.py::test_single_instance_second_instance_rejected PASSED [ 45%]
+tests/test_stage0_guards.py::test_mutex_reusable_after_release PASSED    [ 50%]
+tests/test_stage0_guards.py::test_abandoned_flag_does_not_authorize_resume PASSED [ 55%]
+tests/test_stage0_guards.py::test_upload_audit_records_fields_and_masks_secret PASSED [ 60%]
+tests/test_stage0_guards.py::test_isolation_config_and_db_outside_prod_list PASSED [ 65%]
+tests/test_stage0_bootstrap_app.py::test_preflight_passes_on_isolation_config PASSED [ 70%]
+tests/test_stage0_bootstrap_app.py::test_preflight_rejects_prod_db_before_database_opened PASSED [ 75%]
+tests/test_stage0_bootstrap_app.py::test_mutex_check_precedes_guard PASSED [ 80%]
+tests/test_stage0_bootstrap_app.py::test_cross_process_second_instance_rejected_before_business PASSED [ 85%]
+tests/test_stage0_bootstrap_app.py::test_mutex_reusable_after_clean_child_exit PASSED [ 90%]
+tests/test_stage0_bootstrap_app.py::test_mutex_released_by_os_after_abnormal_child_exit PASSED [ 95%]
+tests/test_stage0_bootstrap_app.py::test_abandoned_flag_does_not_authorize_resume PASSED [100%]
+
+======================== 19 passed, 1 skipped in 1.85s ========================

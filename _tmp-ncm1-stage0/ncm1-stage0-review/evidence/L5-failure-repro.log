@@ -1,0 +1,22 @@
+F                                                                        [100%]
+================================== FAILURES ===================================
+_________________ test_renamed_book_goes_back_to_upload_queue _________________
+
+ctx = <novelcloud.app.AppContext object at 0x000001EBE60D38C0>
+
+    def test_renamed_book_goes_back_to_upload_queue(ctx):
+        book_id, path, _ = seed(ctx)
+        ctx.library.update_book_info(book_id, "改名之后的书名", "佚名", "已完结",
+                                    safety=ctx.safety, rename_local=True)
+        files = ctx.upload.pending_files(book_id)
+>       assert files, "书改了名、云端还是旧名副本，必须重新排进待上传"
+E       AssertionError: 书改了名、云端还是旧名副本，必须重新排进待上传
+E       assert []
+
+tests\test_upload_name.py:73: AssertionError
+------------------------------ Captured log call ------------------------------
+INFO     novelcloud:logs.py:112 [safety] move 改名之书 - 佚名.txt → <isolation_tmp>\pytest-1596\test_renamed_book_goes_back_to0\data\Library\改名之书\改名之后的书名 - 佚名.txt
+INFO     novelcloud:logs.py:112 [library] edit_book 编辑《改名之书》by 佚名 → 《改名之后的书名》by 佚名（已完结）
+=========================== short test summary info ===========================
+FAILED tests/test_upload_name.py::test_renamed_book_goes_back_to_upload_queue
+1 failed in 3.74s

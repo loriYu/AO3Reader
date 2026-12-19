@@ -11,6 +11,22 @@
 - 边界列：**后续阶段处理**（设计明确划归 D4/D5/D6/其他专题）／**设计允许边界**（本批模型范围外，源码与文档一致但证据未取得）。
 - 禁止把"未发现问题"写成"已通过"；源码复核、日志核对、实际运行三者分列，不混为一谈。
 
+## 验收范围分层（消除 OI-5 阻塞口径歧义）
+
+本轮 D3 验收证据按两个互不混叠的范围分别判定：
+
+### A 层：D3 授权服务核心模型（P0-1～P0-4）
+
+- 参数校验、生命周期/状态约束、原子消费与条件更新、并发竞争保护、HMAC 完整性、启动恢复与未消费失效、槽位开放时序，按归档源码与归档日志独立判定。
+- OI-4（跨独立 Engine / 跨进程竞争）继续**未验证**；OI-6a/6b/6d 保留**观察缺口**；OI-5 不属于 A 层核心模型证据。
+- OI-5 **不得被写成已通过**；它不参与 A 层 P0-1～P0-4 是否闭环的判定。
+
+### B 层：Schema 5→6 历史数据库兼容性（独立迁移专题）
+
+- 现有伪旧库测试仅证明已覆盖的建表、旧数据保留、版本推进、幂等与隔离行为；真实历史 Schema 5 的列、约束、索引、关联关系仍**未验证**（OI-5）。
+- 阻塞口径：**若** D3 总体验收范围纳入"真实历史数据库兼容性"，OI-5 即为阻塞项；**若**本轮 D3 授权模型验收不包含该兼容性，则 OI-5 作为独立迁移专题登记，不得标记为通过。
+- 本轮设计范围：D3 授权服务核心模型；真实历史库兼容性归数据迁移核对专题（OI-5），不在本轮授权模型验收内。
+
 ## 一、核心授权模型矩阵（22 项）
 
 | # | 验收项 | 源码位置 / 函数 | 测试文件与用例（归档 tests/） | 源码状态 | 测试状态 | 剩余限制 / 归属 |
@@ -33,7 +49,7 @@
 | 16 | 启动恢复自动执行（真实装配入口，非直调 recover） | `ui/app.py::__init__` L44→L48：`attach_database()` → `attach_grant_service(db)`；`context.py::attach_grant_service` L80–101 实例化 → `recover_after_restart()` → 挂槽位；入口 `main.py::create_application` | `test_full_assembly_expires_unconsumed_and_keeps_terminal`（经 `create_application([])` 完整装配）、`test_second_assembly_is_idempotent` | 已通过源码复核 | 已通过测试补证 | 恢复在真实应用装配链自动执行；非测试内直调 recover 代替 |
 | 17 | 恢复失败时失败关闭 | `attach_grant_service`：recover 异常不吞、上抛；未成功前不 `attach`；`Ncm2Application.__init__` 异常穿透，`run` 不进入可用态 | `test_recovery_failure_fails_closed`；OI-6 `test_recovery_failure_preserves_original_error_and_blocks_grant_slot`（`test_grant_startup_resilience.py` L52，完整装配链 + 干净 ctx 复刻，原始异常类型/消息保留、槽位 None） | 已通过源码复核 | 已通过测试补证 | 恢复失败阻止授权服务开放；不留可用授权服务 |
 | 18 | 授权服务开放顺序正确（恢复先于入口开放；恢复前槽位不可取用） | `app.py` L48 先于 `attach_protected_entry` L49；槽位受控注册 `_SLOTS` context.py L23–28；`attach/get` 未知槽位抛 KeyError L103–115 | `test_grant_slot_not_published_before_recovery`（恢复前/恢复期间槽位 None，恢复后就位）、`test_grant_slot_is_controlled_registration`（受控槽位 + 未知槽位 KeyError） | 已通过源码复核 | 已通过测试补证 | 恢复完成前业务取不到授权服务；授权槽位受控注册 |
-| 19 | Schema 5→6 迁移及证据边界 | `db/database.py::SCHEMA_VERSION="6"`；`create_all`；ORM 三表（orm.py）；迁移测试 `tests/test_schema_migration.py`（6 例） | `test_upgrade_preserves_legacy_tables_and_data`、`test_upgrade_creates_d3_tables_and_indexes`、`test_schema_version_advances_to_6`、`test_repeated_migration_is_idempotent`、`test_fresh_init_table_set_matches_upgraded`、`test_legacy_db_uses_isolated_path` | 已通过源码复核 | 部分通过 | 伪旧库可证明：新表/索引、样例旧数据保留、版本推进、重复迁移幂等、新旧初始化表集合一致、隔离路径；**不能证明真实历史 Schema 5 列/约束/索引一致性**（OI-5，未验证） |
+| 19 | Schema 5→6 迁移及证据边界（B 层：历史库兼容性，独立迁移专题） | `db/database.py::SCHEMA_VERSION="6"`；`create_all`；ORM 三表（orm.py）；迁移测试 `tests/test_schema_migration.py`（6 例） | `test_upgrade_preserves_legacy_tables_and_data`、`test_upgrade_creates_d3_tables_and_indexes`、`test_schema_version_advances_to_6`、`test_repeated_migration_is_idempotent`、`test_fresh_init_table_set_matches_upgraded`、`test_legacy_db_uses_isolated_path` | 已通过源码复核 | 部分通过（仅限伪旧库覆盖行为） | **伪旧库已覆盖**：新表/索引、样例旧数据保留、版本推进、重复迁移幂等、新旧初始化表集合一致、隔离路径。**未验证（OI-5）**：真实历史 Schema 5 的列、约束、索引、关联关系一致性；无真实旧库 DDL/快照。分层阻塞口径见下"验收范围分层"与 `stage2d-impl_D3_Final_Open_Issues.md` OI-5 |
 | 20 | HMAC、进程内 secret 与跨进程安全边界 | secret `secrets.token_bytes(32)`，不落库/不跨进程；`_check_integrity` 同库 `issuer_ref` 身份比对；模块 docstring 边界声明 | `test_cross_service_integrity_rejected`（跨签发身份拒绝） | 已通过源码复核 | 部分通过 | 进程内随机 secret 防业务层自造/篡改；**不防御直接改库、不提供跨进程/跨端不可抵赖**；跨重启长期密钥归 08 凭据专题（OI-9） |
 | 21 | 授权记录与任务执行结果职责分离（无 EXECUTED；结果归任务侧） | 状态集不含 executed；`CONSUMED` 永久终态；结果 `SUCCESS/FAILED/UNCERTAIN` 记 `task_results`，经 grant_id/task_id 关联，不回写授权表 | `test_grant_state_has_no_executed_status`、`test_consume_once_sets_consumed_terminal`、`test_second_consume_after_consumed_rejected` | 已通过源码复核 | 部分通过 | 授权侧不记"执行成功"；占用成功 ≠ 副作用落定；M5b 执行入口对授权记录的重验接线当前未接入，归 D4/D5（OI-7） |
 | 22 | 审计事件与 D6 职责边界 | `SecurityAuditEventRow`（orm.py）仅建结构；`src/ncm2/security/` 无审计写入路径、无 `audit_service` | 无写入侧测试（本批不提供） | 已通过源码复核 | 不适用 | 审计表结构已建；写入/脱敏/受控视图归 D6（OI-8） |
@@ -81,4 +97,5 @@
 
 - 授权服务自身范围内的 P0-1～P0-4：源码闭环；归档日志内定向 97 passed、全量 406 passed / 1 skipped（数字见 `stage2d-impl_D3_Final_Evidence_Index.md` 与归档日志）。
 - 未闭环项均为设计明确划归后续阶段/专题的边界，或隔离环境内尚无法安全模拟的观察缺口，详见 `stage2d-impl_D3_Final_Open_Issues.md`。
+- 分层判定：A 层核心模型证据独立于 B 层历史库兼容性；OI-5（真实历史 Schema 5 结构）属 B 层独立迁移专题，对 A 层核心模型不阻塞，对 B 层历史库兼容性为阻塞项，状态保持**未验证**。
 - 本矩阵不构成 D3 通过结论；最终放行由独立复核拍板。

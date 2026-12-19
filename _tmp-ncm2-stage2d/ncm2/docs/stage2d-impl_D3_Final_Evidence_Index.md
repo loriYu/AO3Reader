@@ -21,9 +21,11 @@
 | D3.1c | `54a903daf375713754032cce59dd6c33daa78e61` | `52de8915f385da170a9d75ebf36b4501af825d7d` | P0-4 授权服务启动恢复生产接线 | 定向 84 passed；全量 393 passed, 1 skipped |
 | D3-Final-Audit | `906059e3eba2eaf577aee77bd85dd47694c78a04` | `54a903daf375713754032cce59dd6c33daa78e61` | 最终验收准备五份材料（仅文档，未改生产代码） | 复用 D3.1c 复现记录 84 / 393；本轮未新增运行 |
 | D3.1d | `9065648b5a7096991724160a34ace8282bc9fb82` | `906059e3eba2eaf577aee77bd85dd47694c78a04` | OI-1/2/3/6 最小测试补证（仅测试 + 材料，未改生产源码） | 定向 97 passed, 0 skipped；全量 406 passed, 1 skipped（407 collected） |
+| D3.1e | `aa6689958f3c2553ec746a9c9c934f389d9d080d` | `9065648b5a7096991724160a34ace8282bc9fb82` | D3 最终验收材料合并定稿（仅四份 md + 本轮 diff，未改生产/测试/数据） | 复用 D3.1d 记录 97 / 406；本轮未新增运行 |
 
-- 链校验：D3.1d 父提交 = D3-Final-Audit 归档提交 `906059e…`，与任务基线一致。
-- 归档 HEAD（D3.1e 整理时点）：`9065648b5a7096991724160a34ace8282bc9fb82`；远端 `main` 与本地归档仓库 HEAD 一致（`gh api` 核对）。
+- 链校验：D3.1d 父提交 = D3-Final-Audit 归档提交 `906059e…`，与任务基线一致；D3.1e 父提交 = D3.1d 归档提交 `9065648…`。
+- 归档 HEAD（D3.1e 归档时点）：`aa6689958f3c2553ec746a9c9c934f389d9d080d`；远端 `main` 与本地归档仓库 HEAD 一致（`gh api` 核对）。
+- D3.1e 归档 / 本地回填链的独立收尾记录：`stage2d-impl_D3_Final_Archive_Closeout.md`。
 
 ## 二、本地提交链（feat/ncm2-base）【本地回填证据：git rev-parse 核对；未推归档】
 
@@ -35,8 +37,10 @@
 | D3.1c | `348d5a0329633f0913265f509af6a3792f620eb2` | `9d83ee19f4b44495791afc14064f1900bf846ce0` | `def1fbbb7773e678c2b09c78810b0c92e8c7c48a` | `348d5a0329633f0913265f509af6a3792f620eb2` |
 | D3-Final-Audit | （材料随本地回填） | `def1fbbb7773e678c2b09c78810b0c92e8c7c48a` | `73ce6e177d65f414c22d6245d387aaaf6ab9538b` | `def1fbbb7773e678c2b09c78810b0c92e8c7c48a` |
 | D3.1d | `8185625110583064fe7ab86cfa149f50b7b6e3da` | `73ce6e177d65f414c22d6245d387aaaf6ab9538b` | `7e6217326ae92982f319c00e50c06224830eba80` | `8185625110583064fe7ab86cfa149f50b7b6e3da` |
+| D3.1e | `9766ad49771a6cbf270de74a87797e61b3dd9ecd` | `7e6217326ae92982f319c00e50c06224830eba80` | `062344471aaee5ff0dbb8c7b0cec948ee4704c9b` | `9766ad49771a6cbf270de74a87797e61b3dd9ecd` |
 
 - 本地回填提交仅回填本地文档中的 SHA/Blob 追溯记录，**不二次推归档**；远端归档副本内的交付说明为归档时点占位版本。
+- D3.1e 本地四份 md 与远端归档 blob 逐字节一致（blob 见 §三）；本地 diff 前缀为 `ncm2/`，归档 diff 前缀为 `_tmp-ncm2-stage2d/ncm2/`，属路径口径差异，非内容分歧。
 
 ## 三、归档 HEAD 关键文件 Blob SHA【归档证据：git ls-tree / gh api 核对】
 
@@ -71,6 +75,16 @@
 | `docs/stage2d-impl_D3.1d_rectify.diff` | `a2e8afb0ec1f2b973d4796a971be28a950a689a7` | 8079 B（仅两个测试文件，不含 `ncm2/src/`） |
 | `docs/stage2d-impl_D3.1d_补证说明.md` | `2bcc90dd91d232731096c680a37d8d206b5b7434` | 7676 B（归档时点占位版 §8） |
 
+### D3.1e 归档材料（归档提交 `aa66899…`，仅文档）
+
+| 文件 | 远端 Blob SHA | 说明 |
+| --- | --- | --- |
+| `docs/stage2d-impl_D3_Final_Acceptance_Matrix.md` | `80e2e249d2552978fbed53b94947413de15bda10` | 22 项验收矩阵 + P0 复查 + D3.1d 补证状态表 |
+| `docs/stage2d-impl_D3_Final_Acceptance_Report.md` | `92cff22c34dbba8fb65fd5b23aa617e185c5ae81` | 最终验收报告（结论：需要补充证据后再进入） |
+| `docs/stage2d-impl_D3_Final_Evidence_Index.md` | `89fa33665555f32483c4ec3fb517ece368faa23a` | D3.1e 归档时点占位版；D3.1e 链由本表 §一/§二与 Closeout 记录补全 |
+| `docs/stage2d-impl_D3_Final_Open_Issues.md` | `3b121d83b5344ba321b24d4e24a45dda59ca7ca3` | 未验证项与后续阶段归属 |
+| `docs/stage2d-impl_D3_Final_Acceptance.diff` | `eeea3b228864f58b4b93b4ff4bd7be2a19d1736` | 本轮文档改动 diff（仅四份 md，不含 `ncm2/src/`、`ncm2/tests/`） |
+
 ## 四、测试日志证据（按轮次分列，不叠加）【归档日志核对】
 
 | 轮次 | 定向（授权/迁移/装配/韧性） | 全量回归 | 归档日志文件 |
@@ -92,7 +106,7 @@
 2. 本地回填提交在本地 `docs/` 回填上述 SHA 与 Blob 表；按历史归档链路口径，**回填内容不二次推归档**。
 3. 因此远端归档的交付说明 blob 为占位版；本地回填版 blob 与远端不同，属预期，**不代表远端已包含回填内容**。
 4. 生产源码一致性：除交付说明文档外，归档 HEAD 生产源码与本地主体提交一致；本地回填提交未改动任何生产代码。
-5. 本批 D3.1e 定稿文档为独立验收材料，不修改已归档生产代码；其归档提交 SHA 见本轮收尾回填记录。
+5. 本批 D3.1e 定稿文档为独立验收材料，不修改已归档生产代码；归档提交 `aa6689958f3c2553ec746a9c9c934f389d9d080d`（父 `9065648…`）、本地主体 `9766ad4…`、本地回填 `0623444…`，完整链见 `stage2d-impl_D3_Final_Archive_Closeout.md`。
 
 ## 六、既有回归基线（未在本批放宽）
 

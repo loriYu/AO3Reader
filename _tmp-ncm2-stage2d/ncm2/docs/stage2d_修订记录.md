@@ -212,7 +212,7 @@ D4 稿三处崩溃恢复口径不一致：
 ### 提交链
 
 - 本地（`F:\NCM` 仓库 `feat/ncm2-base`）：D5 提交 `3f2de650188431b34f2093ec7d133cd90af7a8b6`（父提交 D4 最终本地提交 `39e0bd488aa95ec3dc17c47b3751ce47aa69a0e1`；4 files，+107 / -17）。
-- GitHub 归档（`loriYu/AO3Reader` `main`）：归档提交与归档 SHA 见交付说明（归档后回填，父归档 D4 `d870c7c8ba8f4c3daf17aec7a59176ab82b9813c`）。
+- GitHub 归档（`loriYu/AO3Reader` `main`）：归档提交 `c5cda508648b5a3a9bad3a145adbec1a79c49d66`（父归档 D4 `d870c7c8ba8f4c3daf17aec7a59176ab82b9813c`）；归档目录 `_tmp-ncm2-stage2d/ncm2/`，167 文件。远端 blob：设计说明 `7efe431de35f55b0c9baf7a4a9a0a15923085fea`、交付说明 `0fcf05199e29da5020c4fbf8037108e1f66d3f2e`、修订记录 `6f4175db07f93f550c3bfecb7f036782cea73d7f`、回归日志 `9fd96561f14f950a04f8ab4f5bf5431e2eabcb5c`。
 
 ## 六、未决与待评审
 

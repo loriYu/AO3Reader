@@ -27,6 +27,17 @@ from .errors import (
 )
 from .entry import ProtectedAdapter, ProtectedEntry
 from .permit import OperationKind, Permit, PermitStatus
+from .policy import (
+    Action,
+    Category,
+    DecisionStatus,
+    Mode,
+    Scope,
+    Source,
+    Visibility,
+)
+from .context_provider import ContextProvider, ContextSnapshot, LocalModeProvider
+from .policy_gate import PolicyDecision, PolicyGate
 from .result import ExecutionResult, Outcome
 from .sec_context import SecurityContext
 from .ticket import ExecutionTicket
@@ -59,4 +70,16 @@ __all__ = [
     "Outcome",
     "SecurityContext",
     "ExecutionTicket",
+    "Action",
+    "Category",
+    "DecisionStatus",
+    "Mode",
+    "Scope",
+    "Source",
+    "Visibility",
+    "ContextProvider",
+    "ContextSnapshot",
+    "LocalModeProvider",
+    "PolicyDecision",
+    "PolicyGate",
 ]

@@ -17,7 +17,8 @@
 | 本地回填 / 微调提交 | SHA 回填 `4543d4f9108c87222c7e14fb92c207ff7e46026f`（父 `950629a…`）；概述行与编号口径微调 `0c91fa69e1eca2127640591626f530fa28193ad1`（父 `4543d4f…`） |
 | GitHub 归档提交（D4） | `d870c7c8ba8f4c3daf17aec7a59176ab82b9813c`（父归档 D3 `64de9222f0afcfc9323b197a0096caa5851ea226`；归档目录 `_tmp-ncm2-stage2d/ncm2/`，167 文件） |
 | 本轮 D5 修订提交 | `3f2de650188431b34f2093ec7d133cd90af7a8b6`（父 `39e0bd488aa95ec3dc17c47b3751ce47aa69a0e1`；4 files，+107 / -17） |
-| GitHub 归档提交（D5） | 归档后回填（父归档 D4 `d870c7c8ba8f4c3daf17aec7a59176ab82b9813c`） |
+| D5 本地后续提交 | 回填本地 SHA `741776ac1b939fc8b6d0888220dea9b340af9092`（父 `3f2de65…`）→ 回填归档 SHA `55cd1360adce3180c2f7176279ce55e1e5444b99`（父 `741776a…`）→ 概述措辞微调 `760ba995697f3e27f3ddc68d8bb6878bb6f7122e`（父 `55cd136…`，最终本地 HEAD） |
+| GitHub 归档提交（D5） | `c5cda508648b5a3a9bad3a145adbec1a79c49d66`（父归档 D4 `d870c7c8ba8f4c3daf17aec7a59176ab82b9813c`；归档目录 `_tmp-ncm2-stage2d/ncm2/`，167 文件） |
 | 变更文件 | `ncm2/docs/stage2d_批次D设计说明.md`、`ncm2/docs/stage2d_批次D交付说明.md`、`ncm2/docs/stage2d_修订记录.md`、`ncm2/docs/stage2d_pytest_result.txt` |
 | 源码 / 测试改动 | 无（`ncm2/src`、`ncm2/tests` `git status` 干净） |
 
@@ -29,6 +30,15 @@
 | `docs/stage2d_批次D交付说明.md` | `9d784a53fb814f0c7a71949f27a9f9234b3ab4e4` |
 | `docs/stage2d_修订记录.md` | `02846834f9b49f02ccad981a449337249998501b` |
 | `docs/stage2d_pytest_result.txt` | `9bdf863bb9107916de768a4e40d127ab29ad2776` |
+
+**D5 归档远端 blob SHA（`c5cda50…`）**
+
+| 文件 | blob SHA |
+| --- | --- |
+| `docs/stage2d_批次D设计说明.md` | `7efe431de35f55b0c9baf7a4a9a0a15923085fea` |
+| `docs/stage2d_批次D交付说明.md` | `0fcf05199e29da5020c4fbf8037108e1f66d3f2e` |
+| `docs/stage2d_修订记录.md` | `6f4175db07f93f550c3bfecb7f036782cea73d7f` |
+| `docs/stage2d_pytest_result.txt` | `9fd96561f14f950a04f8ab4f5bf5431e2eabcb5c` |
 
 > 历史提交（fix1 / fix2、D1 评审稿、D2 归档及更早）保留未覆盖；本轮 `git add` 严格限定 `ncm2/docs/stage2d_*`，工作区历史遗留的 M5b / M6 / NCM2 旧 docs 与 `_upload_r*` 临时件一律未纳入。
 

@@ -1,0 +1,133 @@
+"""上下文提供者契约与本地模式状态源（批次 D · D2）。
+
+承接 D5 设计稿 §6.2：
+- ``ContextProvider.snapshot()`` 返回当前权限上下文快照（模式 / 授权等级 / 可用性）；
+- 提供者抛任意异常 / 不可用 → 上层闸门按上下文不可用保守拒绝；
+- 上下文每次读取当前值，不缓存启动快照（沿用既有 ``SecurityContext.current()``
+  口径）；本批为隔离环境内存实现，模式持久化与防篡改归后续阶段（§8.6）。
+
+兼容说明：
+- 既有 ``SecurityContext`` 仍接受旧版自由字符串模式（``local`` / ``office`` /
+  ``cloud``）与 ``(mode, authorization)`` 二元组 provider 回调；本模块新增的
+  ``ContextSnapshot`` 是规范快照形态，二者通过 ``sec_context`` 增量桥接，不破坏
+  既有 M5b 签发器 / 入口契约。
+"""
+
+from __future__ import annotations
+
+import threading
+from dataclasses import dataclass, field
+from typing import Protocol, Optional
+
+from .policy import Mode
+
+# 授权等级：与既有 sec_context 口径一致（ro < rw）。
+_AUTH_LEVELS = {"ro": 0, "rw": 1}
+
+
+def normalize_mode(raw: str | None) -> Optional[Mode]:
+    """把原始模式串归一化为规范枚举；非 OFFICE / HOME 一律返回 ``None``（保守拒绝）。
+
+    旧版自由字符串（``local`` / ``cloud`` 等）不属于本批规范模式，闸门层遇到
+    无法归一化的模式按上下文不可用 / 未知模式拒绝，不默认落到放开的 HOME。
+    """
+    if raw is None:
+        return None
+    normalized = raw.strip().lower()
+    if normalized == Mode.OFFICE.value:
+        return Mode.OFFICE
+    if normalized == Mode.HOME.value:
+        return Mode.HOME
+    return None
+
+
+def normalize_authorization(raw: str | None) -> str:
+    """归一化授权等级；未知等级保守视为最低 ``ro``。"""
+    if raw is None:
+        return "ro"
+    return raw.strip().lower() if raw.strip().lower() in _AUTH_LEVELS else "ro"
+
+
+@dataclass(frozen=True)
+class ContextSnapshot:
+    """当前权限上下文的不可变快照。
+
+    Attributes
+    ----------
+    mode:
+        规范模式 ``office`` / ``home``；无法归一化时为空串。
+    authorization:
+        授权等级 ``ro`` / ``rw``。
+    available:
+        上下文是否可用；False 表示上下文缺失 / 异常，执行一律保守拒绝。
+    raw_mode:
+        提供者返回的原始模式串（调试 / 兼容留痕，不参与放行判定）。
+    """
+
+    mode: str
+    authorization: str
+    available: bool
+    raw_mode: str = ""
+
+    @property
+    def normalized_mode(self) -> Optional[Mode]:
+        """归一化后的模式枚举；不可识别返回 ``None``。"""
+        return normalize_mode(self.mode)
+
+    @property
+    def is_available(self) -> bool:
+        """快照是否可用（上下文存在且未被标记不可用）。"""
+        return self.available
+
+
+class ContextProvider(Protocol):
+    """上下文提供者契约：由 AppContext 装配注入，返回当前快照。"""
+
+    def snapshot(self) -> ContextSnapshot: ...
+
+
+class LocalModeProvider:
+    """内存模式状态源（隔离环境实现，线程安全）。
+
+    与既有 ``SecurityContext`` 的内存快照口径一致：模式 / 授权来自内存，可经
+    ``set_current`` 切换；提供者异常或被标记不可用时，``snapshot`` 收敛为
+    ``available=False``，由上层闸门保守拒绝，而不是抛出后被误当放行。
+    """
+
+    def __init__(
+        self,
+        mode: str = Mode.HOME.value,
+        authorization: str = "rw",
+        *,
+        available: bool = True,
+    ) -> None:
+        self._lock = threading.RLock()
+        self._mode = mode
+        self._authorization = normalize_authorization(authorization)
+        self._available = available
+
+    def set_current(self, mode: str, authorization: str) -> None:
+        """切换当前模式 / 授权等级（隔离测试与运行时重载使用）。"""
+        with self._lock:
+            self._mode = mode
+            self._authorization = normalize_authorization(authorization)
+
+    def set_available(self, available: bool) -> None:
+        """标记上下文可用性；置 False 后一律保守拒绝。"""
+        with self._lock:
+            self._available = available
+
+    def snapshot(self) -> ContextSnapshot:
+        """返回当前快照；内部异常收敛为不可用快照，不向闸门层抛异常。"""
+        with self._lock:
+            mode = self._mode
+            auth = self._authorization
+            available = self._available
+        normalized = normalize_mode(mode)
+        mode_value = normalized.value if normalized is not None else ""
+        return ContextSnapshot(
+            mode=mode_value,
+            authorization=auth,
+            available=available,
+            raw_mode=mode,
+        )

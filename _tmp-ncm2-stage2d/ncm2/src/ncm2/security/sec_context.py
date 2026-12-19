@@ -23,6 +23,11 @@ from __future__ import annotations
 from typing import Callable, Optional
 
 from . import errors
+from .context_provider import (
+    ContextSnapshot,
+    normalize_authorization,
+    normalize_mode,
+)
 
 # 授权等级：数字越大权限越高。未知等级保守视为最低（不覆盖任何更高要求）。
 _AUTH_LEVELS = {"ro": 0, "rw": 1}
@@ -92,3 +97,26 @@ class SecurityContext:
         不同时间点的快照上。
         """
         return _level(current_authorization) >= _level(required_authorization)
+
+    # ---- 批次 D · D2 规范快照桥接（增量，不改变既有 current() 二元组契约）----
+
+    def snapshot(self) -> ContextSnapshot:
+        """返回规范上下文快照（批次 D 策略闸门使用）。
+
+        与 ``current()`` 同一份当前值；上下文不可用 / 提供者异常时返回
+        ``available=False`` 的不可用快照，由闸门保守拒绝。既有签发器 / 入口仍
+        走 ``current()`` 二元组，行为不变。
+        """
+        try:
+            mode, authorization = self.current()
+        except errors.SecurityContextUnavailableError:
+            return ContextSnapshot(
+                mode="", authorization="ro", available=False, raw_mode=""
+            )
+        normalized = normalize_mode(mode)
+        return ContextSnapshot(
+            mode=normalized.value if normalized is not None else "",
+            authorization=normalize_authorization(authorization),
+            available=True,
+            raw_mode=mode,
+        )

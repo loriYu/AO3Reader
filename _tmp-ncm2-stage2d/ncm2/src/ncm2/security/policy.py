@@ -1,0 +1,164 @@
+"""模式权限策略枚举与默认策略矩阵（批次 D · D2 准入闸门骨架）。
+
+本模块只承载**准入层（策略闸门）**的枚举、类别归属与默认策略矩阵，回答
+"当前模式下某类别 / 动作 / 范围是否可申请"。准入结论不替代 M5b 执行层当场
+核验（设计稿 §6.1 两层闸门：准入层 + 副作用执行层）。
+
+口径承接 D5 设计稿：
+- §2.2 操作类别（LOCAL / CLOUD）与动作细分（11 类）；
+- §2.3 模式 × 动作默认矩阵（OFFICE / HOME，允许 / 受控 / 禁止）；
+- §4.1 OFFICE + EXCEPTION 例外通道硬约束（仅 SINGLE / SELECTED、对象明细非空、
+  对象数量上限、例外动作白名单仅 CLOUD_UPLOAD）。
+
+诚实边界：
+- 矩阵中的 ``RESTRICTED`` 表示"受控、需额外确认 / 分类处理"，准入层不把它当作
+  无条件允许；额外确认流程在后续阶段接入。
+- 动作与既有 5 类 ``OperationKind``（read_only_query / write / ...）的映射在 D4
+  入口要素扩展阶段接入；本模块不反向依赖许可契约层，避免层间耦合。
+- 下列取值为【设计建议】默认值，最终例外对象上限、脱敏清单等待项目负责人拍板；
+  未拍板前按保守口径（默认拒绝）处理。
+"""
+
+from __future__ import annotations
+
+import enum
+
+
+class Mode(str, enum.Enum):
+    """运行模式（设计稿 §2.1）。"""
+
+    OFFICE = "office"  # 办公模式：本地事务工作区，云端写 / 下载 / 同步 / 删除默认禁止
+    HOME = "home"      # 居家模式：云端工作区，常规云端能力仍经闸门核验
+
+
+class Category(str, enum.Enum):
+    """操作类别（设计稿 §2.2）。"""
+
+    LOCAL = "local"    # 本地事务：浏览 / 元数据写 / 本地产物 / 本地不可逆副作用
+    CLOUD = "cloud"    # 远端动作：云端只读 / 上传 / 下载 / 同步 / 移动 / 删除
+
+
+class Action(str, enum.Enum):
+    """操作类型细分（设计稿 §2.2，11 类）。"""
+
+    # ---- LOCAL 类别 ----
+    READ_LOCAL = "read_local"                # 本地浏览 / 搜索 / 筛选 / 详情 / 校验查看
+    METADATA_WRITE = "metadata_write"        # 本地元数据编辑 / 保存（隔离库 books 行）
+    LOCAL_WRITE = "local_write"               # 本地归档压包 / 本地产物生成 / 暂存写入
+    LOCAL_DESTRUCTIVE = "local_destructive"  # 本地不可逆删除 / 覆盖替换 / 归档安全替换
+
+    # ---- CLOUD 类别 ----
+    CLOUD_READ = "cloud_read"                # 云端信息只读查询（状态 / 计数 / 摘要，不落地）
+    CLOUD_UPLOAD = "cloud_upload"            # 上传 / 补传（远端写）
+    CLOUD_DOWNLOAD = "cloud_download"        # 普通云端下载：从已对接云盘拉取并落地本地
+    DOWNLOAD_BAIDU = "download_baidu"        # 百度分享下载：独立历史分享链接，独立通道
+    CLOUD_SYNC = "cloud_sync"                 # 同步 / 备份盘补缺（远端写）
+    CLOUD_MOVE = "cloud_move"                 # 服务端归类 / 旧名留档（只留档不删）
+    CLOUD_DELETE = "cloud_delete"              # 云端删除 / 清空 / 待删批量清除（远端不可逆）
+
+
+class Scope(str, enum.Enum):
+    """操作范围（设计稿 §三、维度 5）。"""
+
+    SINGLE = "single"          # 单条对象
+    SELECTED = "selected"      # 明确选定集合（明细必须非空）
+    ALL = "all"                # 全库 / 全量（仅允许 HOME 常规批量；OFFICE 例外禁止）
+
+
+class Source(str, enum.Enum):
+    """授权来源（设计稿 §三、维度 6）。"""
+
+    DEFAULT = "default"      # 默认策略权限
+    EXCEPTION = "exception"  # 受控临时例外授权（仅 OFFICE 零星选定云端动作）
+    CONFIRMED = "confirmed"  # 明确确认后的权限（高风险动作二次确认）
+
+
+class DecisionStatus(str, enum.Enum):
+    """准入判定结论档位。"""
+
+    ALLOWED = "allowed"        # 矩阵明确允许，可进入后续预览 / 执行流程
+    RESTRICTED = "restricted"  # 受控：需额外确认 / 分类处理，准入层不放行
+    DENIED = "denied"          # 拒绝：默认禁止、越权、要素不符或上下文不可用
+
+
+class Visibility(str, enum.Enum):
+    """办公模式信息呈现态建议（设计稿 §2.4 四态；仅供 UX 层参考，执行层独立兜底）。"""
+
+    VISIBLE = "visible"                  # 只读可见
+    REDACTED = "redacted"                # 脱敏可见：仅暴露身份摘要
+    HIDDEN = "hidden"                    # 不在 UI 呈现
+    EXECUTION_FORBIDDEN = "execution_forbidden"  # 即便绕过 UI 直调，执行层也拒绝
+
+
+# ---- 类别归属 ----
+
+_ACTION_CATEGORY: dict[Action, Category] = {
+    Action.READ_LOCAL: Category.LOCAL,
+    Action.METADATA_WRITE: Category.LOCAL,
+    Action.LOCAL_WRITE: Category.LOCAL,
+    Action.LOCAL_DESTRUCTIVE: Category.LOCAL,
+    Action.CLOUD_READ: Category.CLOUD,
+    Action.CLOUD_UPLOAD: Category.CLOUD,
+    Action.CLOUD_DOWNLOAD: Category.CLOUD,
+    Action.DOWNLOAD_BAIDU: Category.CLOUD,
+    Action.CLOUD_SYNC: Category.CLOUD,
+    Action.CLOUD_MOVE: Category.CLOUD,
+    Action.CLOUD_DELETE: Category.CLOUD,
+}
+
+
+def action_category(action: Action) -> Category:
+    """返回动作所属类别；动作非法由调用方在闸门层拒绝。"""
+    return _ACTION_CATEGORY[action]
+
+
+# ---- 默认策略矩阵（设计稿 §2.3）----
+# 取值 ALLOWED / RESTRICTED / DENIED。
+
+_MATRIX: dict[tuple[Mode, Action], DecisionStatus] = {
+    # OFFICE（办公模式）
+    (Mode.OFFICE, Action.READ_LOCAL): DecisionStatus.ALLOWED,
+    (Mode.OFFICE, Action.METADATA_WRITE): DecisionStatus.ALLOWED,
+    (Mode.OFFICE, Action.LOCAL_WRITE): DecisionStatus.ALLOWED,
+    (Mode.OFFICE, Action.LOCAL_DESTRUCTIVE): DecisionStatus.RESTRICTED,
+    (Mode.OFFICE, Action.CLOUD_READ): DecisionStatus.RESTRICTED,
+    (Mode.OFFICE, Action.CLOUD_UPLOAD): DecisionStatus.DENIED,
+    (Mode.OFFICE, Action.CLOUD_DOWNLOAD): DecisionStatus.DENIED,
+    (Mode.OFFICE, Action.DOWNLOAD_BAIDU): DecisionStatus.DENIED,
+    (Mode.OFFICE, Action.CLOUD_SYNC): DecisionStatus.DENIED,
+    (Mode.OFFICE, Action.CLOUD_MOVE): DecisionStatus.DENIED,
+    (Mode.OFFICE, Action.CLOUD_DELETE): DecisionStatus.DENIED,
+    # HOME（居家模式）
+    (Mode.HOME, Action.READ_LOCAL): DecisionStatus.ALLOWED,
+    (Mode.HOME, Action.METADATA_WRITE): DecisionStatus.ALLOWED,
+    (Mode.HOME, Action.LOCAL_WRITE): DecisionStatus.ALLOWED,
+    (Mode.HOME, Action.LOCAL_DESTRUCTIVE): DecisionStatus.ALLOWED,
+    (Mode.HOME, Action.CLOUD_READ): DecisionStatus.ALLOWED,
+    (Mode.HOME, Action.CLOUD_UPLOAD): DecisionStatus.ALLOWED,
+    (Mode.HOME, Action.CLOUD_DOWNLOAD): DecisionStatus.ALLOWED,
+    (Mode.HOME, Action.DOWNLOAD_BAIDU): DecisionStatus.ALLOWED,
+    (Mode.HOME, Action.CLOUD_SYNC): DecisionStatus.ALLOWED,
+    (Mode.HOME, Action.CLOUD_MOVE): DecisionStatus.ALLOWED,
+    (Mode.HOME, Action.CLOUD_DELETE): DecisionStatus.RESTRICTED,
+}
+
+
+def matrix_status(mode: Mode, action: Action) -> DecisionStatus:
+    """查默认矩阵；矩阵未覆盖的组合按保守口径拒绝。"""
+    return _MATRIX.get((mode, action), DecisionStatus.DENIED)
+
+
+# ---- OFFICE 例外通道硬约束（设计稿 §4.1，P1-3）----
+
+# 第一版例外动作白名单：仅开放选定对象的上传 / 补传；归类 / 改名 / 删除 / 同步 /
+# 下载类暂不进入例外通道。【设计建议】待拍板。
+EXCEPTION_ALLOWED_ACTIONS: frozenset[Action] = frozenset({Action.CLOUD_UPLOAD})
+
+# 例外通道允许的范围：禁止全库 / 目录 / 分类等隐式扩展。
+EXCEPTION_ALLOWED_SCOPES: frozenset[Scope] = frozenset({Scope.SINGLE, Scope.SELECTED})
+
+# 例外对象数量上限【设计建议】默认 20 条，供评审拍板；超出拒绝签发。
+DEFAULT_MAX_EXCEPTION_OBJECTS: int = 20
+
+# 例外通道不允许的范围（全库）。
+EXCEPTION_FORBIDDEN_SCOPES: frozenset[Scope] = frozenset({Scope.ALL})

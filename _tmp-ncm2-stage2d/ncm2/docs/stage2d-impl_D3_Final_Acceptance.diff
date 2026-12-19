@@ -1,0 +1,341 @@
+diff --git a/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_D3_Final_Acceptance_Matrix.md b/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_D3_Final_Acceptance_Matrix.md
+new file mode 100644
+index 0000000..80e2e24
+--- /dev/null
++++ b/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_D3_Final_Acceptance_Matrix.md
+@@ -0,0 +1,84 @@
++# D3 最终验收矩阵（D3.1e 定稿合并版）
++
++> 本文件为 D3.1e 最终验收材料合并定稿，合并 D3.1c、D3-Final-Audit（`906059e`）、D3.1d（`9065648`）三轮材料；底稿为归档目录既有 `D3_Final_Acceptance_Matrix.md`，状态与数字以当前归档 HEAD `9065648b5a7096991724160a34ace8282bc9fb82` 源码与归档日志为准。
++> 设计基线：`docs/stage2d_批次D设计说明.md`（§4 状态机、§5 持久化模型、§5.6 密钥与重启失效、§7.2 绑定项、§7.4 重启核验、§9 审计边界）。
++> 归档目录：`_tmp-ncm2-stage2d/ncm2/`；远端 `loriYu/AO3Reader` main。
++
++## 状态标签口径（本轮定稿统一用词）
++
++- 源码列：**已通过源码复核**（归档源码逐行核对）／**部分通过**／**未验证**／**不适用**。
++- 测试列：**已通过测试补证**（归档日志中存在真实运行结果）／**部分通过**／**未验证**／**不适用**。
++- 边界列：**后续阶段处理**（设计明确划归 D4/D5/D6/其他专题）／**设计允许边界**（本批模型范围外，源码与文档一致但证据未取得）。
++- 禁止把"未发现问题"写成"已通过"；源码复核、日志核对、实际运行三者分列，不混为一谈。
++
++## 一、核心授权模型矩阵（22 项）
++
++| # | 验收项 | 源码位置 / 函数 | 测试文件与用例（归档 tests/） | 源码状态 | 测试状态 | 剩余限制 / 归属 |
++| --- | --- | --- | --- | --- | --- | --- |
++| 1 | 授权申请参数合法性（模式/动作/范围/来源枚举、类别与动作一致） | `security/grant_service.py::submit_request` L215；枚举解析 `_parse_enum` L111；类别映射 `policy.py::action_category` | `test_request_to_issued_flow_binds_objects_and_digests`、`test_home_default_upload_request_ok`；OI-1 负向 `test_unknown_enum_rejected_before_write[mode/action/scope/source-*]`（4 例，`test_grant_service.py` L855） | 已通过源码复核 | 已通过测试补证 | 未知枚举在 `session()` 打开前抛 `GrantInvalidStateError` 且不落库；执行层动作复核归 D4/D5（见 #21） |
++| 2 | 一次性授权生命周期约束（仅 ONCE，TASK/TTL 拒绝，不留伪支持） | `_validate_lifecycle` L543；`SUPPORTED_LIFECYCLES={once}` L53 | `test_exception_non_once_lifecycle_rejected`（task/ttl/TASK/TTL/once-ish/None/"" 7 项）、`test_home_default_channel_rejects_non_once_and_multi_use` | 已通过源码复核 | 已通过测试补证 | 非 ONCE 写入前拒绝，不落库 |
++| 3 | 授权次数限制（max_uses=1；拒 0/负数/多次/非整数/布尔） | `_validate_max_uses` L559；布尔先于整数判定；落库固定 `SUPPORTED_MAX_USES=1` L285–286 | `test_exception_invalid_max_uses_rejected`（0/-1/2/3/1.5/True/False 7 项）、`test_home_default_channel_rejects_non_once_and_multi_use`、`test_once_single_use_normal_request_ok` | 已通过源码复核 | 已通过测试补证 | 非法次数写入前拒绝，不留可放行记录 |
++| 4 | 授权对象与对象集合完整性（明细一对多、集合/哈希/版本一致） | `_normalize_objects`、`_objects_signature/_objects_digest`、`_load_objects`、`_check_bindings`；ORM `AuthGrantObjectRow`（orm.py） | `test_verify_object_set_mismatch_rejected`、`test_verify_object_hash_mismatch_rejected`、`test_verify_object_version_mismatch_rejected`、`test_object_set_removed_blocked_by_integrity` | 已通过源码复核 | 已通过测试补证 | 集合/哈希/版本不符即 `GrantMismatchError`；明细删除一项由对象摘要检出 |
++| 5 | 授权动作及范围约束（OFFICE 例外禁 ALL、动作白名单、SINGLE=1、SELECTED≤上限） | `_validate_scope_hard_constraints` L570；白名单 `policy.py::EXCEPTION_ALLOWED_ACTIONS={CLOUD_UPLOAD}`；上限 `DEFAULT_MAX_EXCEPTION_OBJECTS=20` | `test_office_exception_all_scope_rejected`、`test_office_exception_non_upload_action_rejected`（参数化动作）、`test_office_exception_selected_over_limit_rejected`、`test_exception_objects_empty_rejected`、`test_single_scope_requires_exactly_one_object`、`test_single_scope_one_object_ok` | 已通过源码复核 | 已通过测试补证 | 例外通道服务层签发前校验；执行层（M5b）动作复核归 D4/D5（见 #21） |
++| 6 | 授权预览与参数摘要一致性（预览快照、参数规范化摘要） | `_preview_digest`、`_param_digest`；`finalize_preview`；`_check_bindings` | `test_preview_digest_changes_when_objects_change`、`test_verify_param_digest_mismatch_rejected`、`test_verify_preview_digest_mismatch_rejected` | 已通过源码复核 | 已通过测试补证 | 对象变化刷新预览摘要；执行前比对预览/参数摘要 |
++| 7 | 授权确认前完整性校验（数据不一致不得签发 ISSUED） | `confirm` L341：先 `_check_integrity` L350，再 `_assert_transition` L351；`_check_integrity` L795 | `test_protected_field_tampered_rejected`（verify 路径）；OI-2 负向 `test_confirm_rejects_tampered_pending_before_issue`（`test_grant_service.py` L872，直接调 `confirm()`，不经 verify 代替） | 已通过源码复核 | 已通过测试补证 | 顺序为"完整性 → 状态转换 → 置 ISSUED"；篡改后直接 confirm 拒绝签发，状态保持 PENDING_CONFIRM |
++| 8 | 签发后完整性保护（HMAC 载荷、状态变更重算标签） | `_integrity_payload` L772、`_write_integrity_tag` L790、`_check_integrity` L795；`compute_tag` 来自 `permit.py` | `test_tampered_record_blocked_by_integrity_tag`、`test_cross_service_integrity_rejected`、`test_protected_field_tampered_rejected`（8 字段参数化）；OI-3 `test_a_class_field_tampered_rejected[mode_snapshot/source/target_path/task_id/max_uses]`（5 例，L908） | 已通过源码复核 | 已通过测试补证 | A/B 类字段纳入载荷；状态变更后重算标签；跨签发身份拒绝；五字段逐项篡改均被完整性拒绝 |
++| 9 | 有效期不得被普通调用方延长 | `expires_at` 仅 `submit_request` 写入；纳入载荷；无公开 setter；`_assert_active_issued` 过期只读拒绝 | `test_expires_at_not_extendable_after_issue` | 已通过源码复核 | 已通过测试补证 | 篡改 `expires_at` 先被完整性拒绝；核验过期不静默回写终态 |
++| 10 | 消费次数不得被普通更新恢复 | `uses_remaining` 仅经 confirm 重置、consume 条件置 0、recover 置 0；无普通恢复路径 | `test_uses_remaining_not_restorable` | 已通过源码复核 | 已通过测试补证 | 已消费记录改回次数由完整性拒绝 |
++| 11 | 数据库原子消费（条件更新 + 影响行数，不仅依赖进程内锁） | `consume` L424：`update().where(status=issued AND uses_remaining>0)`；`result.rowcount != 1` 抛 `GrantConsumedError`；会话异常回滚 `db/database.py::session` | `test_concurrent_consume_at_most_one_success`、`test_two_independent_services_true_concurrent_consume`、`test_consume_final_db_state_unique_and_correct`、`test_bindings_mismatch_does_not_toggle_consumer` | 已通过源码复核 | 已通过测试补证 | DB 条件更新兜底；rowcount 判定竞争；绑定不符不触发占用、授权保持 ISSUED |
++| 12 | 同一 Service 实例并发竞争（至多一个成功） | 同 #11；实例内 `self._lock` RLock + DB 条件更新 | `test_concurrent_consume_at_most_one_success`（Barrier(2) 两线程，1 成功 1 `GrantConsumedError`） | 已通过源码复核 | 已通过测试补证 | 同实例多线程竞争至多一个占用 |
++| 13 | 两个独立 Service 实例并发竞争 | 双实例独立 RLock、独立内存状态；共享隔离库与完整性身份（secret/issuer_ref）；独立 Session | `test_two_independent_services_compete_at_most_one`（顺序视图唯一性）、`test_two_independent_services_true_concurrent_consume`（Barrier(2) 真并发；success/denied/unexpected 三桶分类，OperationalError 归 unexpected 不算拒绝；终态唯一） | 已通过源码复核 | 已通过测试补证 | 双实例真并发至多一个成功，终态唯一；共享同一 `Database`/Engine；跨独立 Engine、跨进程未验证（OI-4） |
++| 14 | 重启后未消费一次性授权失效 | `recover_after_restart` L496：`lifecycle=once` 且状态 ∈ {requested,pending_confirm,issued} → expired；写失效原因、`uses_remaining=0`、重算标签 | `test_recover_after_restart_expires_unconsumed`、`test_recover_matrix_invalidates_unconsumed_keeps_terminal`、`test_recovered_unconsumed_grants_not_executable` | 已通过源码复核 | 已通过测试补证 | 未消费三态重启失效；失效后不可 verify/consume/confirm |
++| 15 | 已消费/已拒绝/已撤销等终态保持 | `TERMINAL_STATUSES` L56；`_assert_transition`；恢复矩阵终态分支 | `test_recover_matrix_invalidates_unconsumed_keeps_terminal`（CONSUMED/REJECTED/REVOKED/EXPIRED/MISMATCH 保持）、`test_terminal_grant_cannot_be_rewritten`、`test_consumed_grant_not_reused_after_restart` | 已通过源码复核 | 已通过测试补证 | 终态不可被静默改写；重启不回退为可执行状态 |
++| 16 | 启动恢复自动执行（真实装配入口，非直调 recover） | `ui/app.py::__init__` L44→L48：`attach_database()` → `attach_grant_service(db)`；`context.py::attach_grant_service` L80–101 实例化 → `recover_after_restart()` → 挂槽位；入口 `main.py::create_application` | `test_full_assembly_expires_unconsumed_and_keeps_terminal`（经 `create_application([])` 完整装配）、`test_second_assembly_is_idempotent` | 已通过源码复核 | 已通过测试补证 | 恢复在真实应用装配链自动执行；非测试内直调 recover 代替 |
++| 17 | 恢复失败时失败关闭 | `attach_grant_service`：recover 异常不吞、上抛；未成功前不 `attach`；`Ncm2Application.__init__` 异常穿透，`run` 不进入可用态 | `test_recovery_failure_fails_closed`；OI-6 `test_recovery_failure_preserves_original_error_and_blocks_grant_slot`（`test_grant_startup_resilience.py` L52，完整装配链 + 干净 ctx 复刻，原始异常类型/消息保留、槽位 None） | 已通过源码复核 | 已通过测试补证 | 恢复失败阻止授权服务开放；不留可用授权服务 |
++| 18 | 授权服务开放顺序正确（恢复先于入口开放；恢复前槽位不可取用） | `app.py` L48 先于 `attach_protected_entry` L49；槽位受控注册 `_SLOTS` context.py L23–28；`attach/get` 未知槽位抛 KeyError L103–115 | `test_grant_slot_not_published_before_recovery`（恢复前/恢复期间槽位 None，恢复后就位）、`test_grant_slot_is_controlled_registration`（受控槽位 + 未知槽位 KeyError） | 已通过源码复核 | 已通过测试补证 | 恢复完成前业务取不到授权服务；授权槽位受控注册 |
++| 19 | Schema 5→6 迁移及证据边界 | `db/database.py::SCHEMA_VERSION="6"`；`create_all`；ORM 三表（orm.py）；迁移测试 `tests/test_schema_migration.py`（6 例） | `test_upgrade_preserves_legacy_tables_and_data`、`test_upgrade_creates_d3_tables_and_indexes`、`test_schema_version_advances_to_6`、`test_repeated_migration_is_idempotent`、`test_fresh_init_table_set_matches_upgraded`、`test_legacy_db_uses_isolated_path` | 已通过源码复核 | 部分通过 | 伪旧库可证明：新表/索引、样例旧数据保留、版本推进、重复迁移幂等、新旧初始化表集合一致、隔离路径；**不能证明真实历史 Schema 5 列/约束/索引一致性**（OI-5，未验证） |
++| 20 | HMAC、进程内 secret 与跨进程安全边界 | secret `secrets.token_bytes(32)`，不落库/不跨进程；`_check_integrity` 同库 `issuer_ref` 身份比对；模块 docstring 边界声明 | `test_cross_service_integrity_rejected`（跨签发身份拒绝） | 已通过源码复核 | 部分通过 | 进程内随机 secret 防业务层自造/篡改；**不防御直接改库、不提供跨进程/跨端不可抵赖**；跨重启长期密钥归 08 凭据专题（OI-9） |
++| 21 | 授权记录与任务执行结果职责分离（无 EXECUTED；结果归任务侧） | 状态集不含 executed；`CONSUMED` 永久终态；结果 `SUCCESS/FAILED/UNCERTAIN` 记 `task_results`，经 grant_id/task_id 关联，不回写授权表 | `test_grant_state_has_no_executed_status`、`test_consume_once_sets_consumed_terminal`、`test_second_consume_after_consumed_rejected` | 已通过源码复核 | 部分通过 | 授权侧不记"执行成功"；占用成功 ≠ 副作用落定；M5b 执行入口对授权记录的重验接线当前未接入，归 D4/D5（OI-7） |
++| 22 | 审计事件与 D6 职责边界 | `SecurityAuditEventRow`（orm.py）仅建结构；`src/ncm2/security/` 无审计写入路径、无 `audit_service` | 无写入侧测试（本批不提供） | 已通过源码复核 | 不适用 | 审计表结构已建；写入/脱敏/受控视图归 D6（OI-8） |
++
++## 二、P0 整改闭环复查（对照 D3.1 / D3.1b / D3.1c / D3.1d 复核意见）
++
++### P0-1 参数与生命周期约束【已通过源码复核 / 已通过测试补证】
++- 校验全部在数据库 Session 创建之前：`submit_request` 完成枚举/生命周期/次数/范围/对象校验，之后才 `with self._db.session()`。
++- 拒绝类型：布尔（`isinstance(bool)` 先判）、浮点（非 int）、非法枚举（`_parse_enum` 返回 None）、超范围值（0/负/>1）。
++- 强制一次性、单次使用：`SUPPORTED_LIFECYCLES={once}`、`SUPPORTED_MAX_USES=1`；落库固定 `max_uses/uses_remaining=1`。
++- 非法申请不产生可用记录：负向用例均断言 `service.list_grants() == []`；OI-1 未知枚举四例写入前拒绝、不落库。
++
++### P0-2 原子消费【已通过源码复核 / 已通过测试补证；跨引擎与跨进程未验证】
++- 条件更新：`WHERE status='issued' AND uses_remaining>0`；`rowcount != 1` 判竞争/已占用，回滚抛 `GrantConsumedError`。
++- 独立实例真并发：双实例 Barrier(2)，success/denied/unexpected 分类；非预期异常（含 SQLite OperationalError）不被吞作拒绝。
++- 异常分类：预期拒绝走 `GrantConsumedError`；其余异常进 `unexpected` 桶断言为空。
++- 验证范围：同进程、共享隔离库、双 Service 实例 + 独立 Session；**跨独立 Database Engine、跨进程竞争未验证**（OI-4）。
++
++### P0-3 授权完整性【已通过源码复核 / 已通过测试补证】
++- 载荷字段（`_integrity_payload` L772–788）：grant_id、mode、category、action、scope、source、lifecycle、target_drive、target_path、task_id、max_uses、expires_at、uses_remaining、snapshot_json、preview_digest、param_digest、status、issued_at、consumed_at、对象集合摘要。
++- 字段分类（文件头表）：A 类安全/绑定字段；B 类受控状态字段；C 类执行结果字段（本批授权表不含，归任务侧）。
++- 状态变更后重算标签：confirm/finalize_preview/_mark_terminal/consume/recover 均调 `_write_integrity_tag`。
++- 事务边界：标签重算与状态更新在同一 Session 事务内；会话异常 rollback（database.py）。
++- 延长有效期/恢复次数：无公开 setter；普通调用方不可延长 `expires_at`、不可恢复 `uses_remaining`。
++- OI-3 复核：mode/source/target_path/task_id/max_uses 五字段逐项篡改经 `verify()` 触发完整性拒绝，无漏保护、无绕过路径。
++- 边界：进程内 HMAC 不防直接改库（#20）。
++
++### P0-4 启动恢复【已通过源码复核 / 已通过测试补证】
++- 真实启动入口：`main.create_application → Ncm2Application.__init__`，DB 装配后先 `attach_grant_service`，再装配 protected entry 与任务恢复。
++- 开放顺序：恢复成功才挂 `grant_service` 槽位；恢复前槽位不可取。
++- 失败关闭：recover 异常上抛，不挂槽位，装配中断；OI-6 用例保留原始异常类型/消息。
++- 绕过路径：`src/` 内 `GrantService` 实例化仅 `context.py:91` 一处；无生产代码绕过装配直接 `GrantService(db)`。
++- 职责分离：授权恢复（`recover_after_restart`）与 M6 `TaskRecovery.reconcile_on_start/restore_pending` 互不替代；任务侧恢复在 `app.py` L77–78。
++
++## 三、D3.1d 补证项状态（相对 D3-Final-Audit 底稿的更新）
++
++| 补证编号 | 底稿状态 | D3.1d 结果 | 定稿状态 |
++| --- | --- | --- | --- |
++| OI-1 未知枚举写入前拒绝 | 测试盲点（待补用例） | 4 例参数化负向通过，断言抛错 + 不落库 | 已通过测试补证 |
++| OI-2 篡改 PENDING_CONFIRM 后直接 confirm() | 测试盲点（待补用例） | 1 例通过，抛 `GrantIntegrityError`，状态不置 ISSUED；未以 verify 代替 | 已通过测试补证 |
++| OI-3 A 类载荷字段逐项篡改 | 测试盲点（待补用例） | 5 例参数化通过（mode/source/target_path/task_id/max_uses） | 已通过测试补证 |
++| OI-6 迁移异常 / 恢复异常 / 清理异常 | 测试盲点（部分无覆盖） | 3 例通过：建表迁移异常失败关闭、恢复异常保留原始错误并封锁槽位、closer 异常不外抛 | 部分通过（OI-6a/6b 仍缺口，见 Open Issues） |
++
++## 四、矩阵结论摘要
++
++- 授权服务自身范围内的 P0-1～P0-4：源码闭环；归档日志内定向 97 passed、全量 406 passed / 1 skipped（数字见 `stage2d-impl_D3_Final_Evidence_Index.md` 与归档日志）。
++- 未闭环项均为设计明确划归后续阶段/专题的边界，或隔离环境内尚无法安全模拟的观察缺口，详见 `stage2d-impl_D3_Final_Open_Issues.md`。
++- 本矩阵不构成 D3 通过结论；最终放行由独立复核拍板。
+diff --git a/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_D3_Final_Acceptance_Report.md b/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_D3_Final_Acceptance_Report.md
+new file mode 100644
+index 0000000..92cff22
+--- /dev/null
++++ b/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_D3_Final_Acceptance_Report.md
+@@ -0,0 +1,96 @@
++# D3 最终验收报告（D3.1e 定稿合并版）
++
++> 阶段：D3 授权模型最终验收材料合并（证据收口，非新一轮功能开发）。
++> 核对基线：归档 HEAD `9065648b5a7096991724160a34ace8282bc9fb82`；设计稿 `docs/stage2d_批次D设计说明.md`；六轮归档链见 `stage2d-impl_D3_Final_Evidence_Index.md`。
++> 本轮动作：合并 D3.1c / D3-Final-Audit / D3.1d 三轮材料，回归档源码与归档日志逐项核对；未修改生产代码、未修改测试代码、未修改正式数据；未启动 D4–D7，未接 M5b/M6 执行链，未连真实云盘，未写正式库 / 正式目录 / 旧版 app/dev。
++
++## 一、综合结论
++
++**状态：需要补充证据后再进入 D3 最终验收。**
++
++- 未发现授权服务自身范围内的 P0 可绕过路径；P0-1～P0-4 源码闭环，归档日志内定向 97 passed、全量 406 passed / 1 skipped（407 collected）。
++- D3.1d 已关闭 OI-1 / OI-2 / OI-3 测试盲点，并补齐 OI-6 中隔离环境可模拟的迁移异常、恢复异常、清理异常三例。
++- 但以下证据尚未取得，按口径保持"未验证 / 观察缺口"，不写成已通过：OI-4 跨独立 Engine / 跨进程竞争；OI-5 真实历史 Schema 5 结构一致性；OI-6a 装配中途资源确定性回收；OI-6b 真实磁盘损坏 / 库锁端到端；OI-6d 清理链其余 closer 继续关闭的直接断言。
++- 本结论为最终验收准备意见，**不代表 D3 已通过，不关闭批次 D**；最终是否放行由 ChatGPT 独立复核拍板。
++
++## 二、审查范围与证据来源
++
++| 证据类别 | 来源 |
++| --- | --- |
++| 归档源码 | `_tmp-ncm2-stage2d/ncm2/src/`，HEAD `9065648…`，Blob 见 Evidence Index §三 |
++| 归档测试 | `tests/test_grant_service.py`、`test_grant_startup_resilience.py`、`test_schema_migration.py`、`test_zzz_grant_startup_wiring.py` |
++| 测试日志 | 归档 `docs/stage2d-impl_D3.1d_*pytest.txt`（定向 / 全量）；历史各轮日志分列见 Evidence Index §四 |
++| 设计基线 | `docs/stage2d_批次D设计说明.md` |
++| 前序材料 | 既有 `D3_Final_Acceptance_Matrix.md` / `Evidence_Chain.md` / `Test_Coverage.md` / `Open_Issues.md` / `Acceptance_Report.md`（`906059e` 归档底稿） |
++
++- 本轮整理人员未在归档侧重跑 pytest；测试结果以归档日志记录为准，源码复核结论与实际运行结论分列。
++
++## 三、已通过项目（源码复核 + 归档日志测试补证）
++
++| 类别 | 项目（对应 Matrix 编号） |
++| --- | --- |
++| 参数与生命周期 | #1 参数合法性（枚举/类别一致，写入前校验；OI-1 未知枚举负向）；#2 一次性生命周期；#3 次数限制（拒 bool/浮点/0/负/多次）；#5 动作与范围硬约束 |
++| 绑定与摘要 | #4 对象集合完整性（集合/哈希/版本）；#6 预览与参数摘要一致性 |
++| 完整性保护 | #7 confirm 前完整性校验（OI-2 直调 confirm 负向）；#8 签发后 HMAC 完整性、状态变更重算标签（OI-3 五字段逐项篡改）；#9 有效期不可延长；#10 次数不可恢复 |
++| 原子消费与并发 | #11 DB 条件更新 + rowcount 原子消费；#12 同实例并发至多一个成功；#13 双实例真并发至多一个成功、终态唯一 |
++| 重启与终态 | #14 未消费一次性授权重启失效；#15 终态保持；#16 启动恢复经真实装配路径自动执行；#17 恢复失败失败关闭；#18 授权入口开放顺序正确、槽位受控 |
++| 职责边界 | #21 授权记录与任务执行结果分离（无 EXECUTED）；#22 审计表结构就位、写入归 D6 |
++| 迁移（伪旧库边界内） | #19 新表/索引创建、样例旧数据保留、版本推进到 6、重复迁移幂等、新旧初始化表集合一致、隔离路径 |
++| 异常韧性（部分） | OI-6 迁移建表异常失败关闭；恢复异常保留原始错误并封锁授权槽位；closer 异常不外抛、上下文收尾完成 |
++
++## 四、未通过 / 缺陷结论
++
++- **无已确认的 D3 必须缺陷（P0）**：本轮核对未发现普通调用方可延长有效期、恢复次数、绕过完整性校验、绕过装配直接取授权服务、或终态被静默改写的生产路径。
++- 生产源码 `grant_service.py` blob `54e4569c…` 与 D3.1c / D3-Final-Audit 一致，D3.1d 与 D3.1e 均零改动。
++
++## 五、待补证 / 未验证项（不阻塞单进程授权模型判定，但证据未齐）
++
++| 编号 | 待补证内容 | 状态 | 建议归属 |
++| --- | --- | --- | --- |
++| OI-4 | 跨独立 Engine、跨进程竞争运行证据 | 未验证 | 并发 / 部署专题（先保持未验证） |
++| OI-5 | 取得真实历史 Schema 5 DDL/快照后补真实旧结构验证 | 未验证 | 数据迁移核对专题（先保持未验证） |
++| OI-6a | 装配中途异常 QApplication / engine 确定性自动回收 | 观察缺口 | D4 启动健壮性专题 |
++| OI-6b | 真实磁盘损坏 / 库锁端到端故障场景 | 未验证 | 后续专题 |
++| OI-6d | 清理链其余 closer 抛错后继续关闭的直接断言 | 观察缺口 | D3 测试补强（后续） |
++
++## 六、明确归属后续阶段（不在 D3 内补做）
++
++- OI-7：M5b/M6 执行层授权重验接线 → D4/D5。
++- OI-8：审计事件写入、脱敏、受控视图 → D6。
++- OI-9：跨重启长期授权密钥 / 跨端不可抵赖 → 08 凭据专题。
++- OI-10：对象摘要派生方式（结构观察，无缺陷）。
++- OI-11：版本化 ALTER/回滚迁移工具链 → 迁移工具链专题。
++
++## 七、必须维持的安全边界（本轮整理未放宽）
++
++1. `Source.EXCEPTION` 只是来源意向标签，**不是执行许可**。
++2. `ALLOWED` 不等于实际执行许可。
++3. M5b/M6 执行入口必须重新核验真实授权、对象、动作、范围、模式及 ro/rw 等约束。
++4. 实际副作用执行前必须再次验证，**不得只依赖任务创建时的检查**。
++5. `CONSUMED` 是永久终态，不能因为执行失败而复用授权。
++6. 事务回滚与进程重启是不同场景，不能混为一谈。
++7. 重启后所有未消费的一次性授权必须 `EXPIRED`。
++8. 跨进程密钥、跨端不可抵赖不属于当前单进程授权模型已经实现的能力。
++9. 不得将授权服务测试结果扩大解释为真实云端执行安全已经验收。
++
++## 八、隔离红线核查记录
++
++- 正式库 `data/Database/library.db`：本轮未连接、未修改（复现前后大小/时间戳核对一致；919,183,360 B / 2026-12-18 15:54:33）。
++- 测试库：全部 `tmp_path` 隔离 SQLite，用例结束即弃；`ncm2` 工作区无 `.db` 残留。
++- 旧版 `app/`、`dev/`、正式资料目录：未触碰。
++- 未连真实云盘；无上传/下载/MOVE/DELETE/覆盖操作；危险开关保持 False。
++- 既有测试未删除、未弱化断言；历史提交未覆盖；T01–T38 未整体标记为通过。
++
++## 九、证据材料索引
++
++- 验收矩阵：`stage2d-impl_D3_Final_Acceptance_Matrix.md`
++- 提交链与 Blob 追溯：`stage2d-impl_D3_Final_Evidence_Index.md`
++- 遗留边界与未验证事项：`stage2d-impl_D3_Final_Open_Issues.md`
++- 各轮归档日志 / diff / 交付说明：`docs/stage2d-impl_D3*`（见 Evidence Index §三、§四）
++
++## 十、下一步（待独立复核）
++
++1. ChatGPT 独立复核本批定稿材料与归档 HEAD 源码、测试、日志。
++2. 复核意见若要求补 OI-4 / OI-5 / OI-6 观察缺口：在隔离环境或对应专题环境补证，不触生产代码与红线。
++3. 复核意见若判定 OI-4 / OI-5 可作为设计边界保留，则在矩阵中维持【未验证】标注并转后续专题。
++4. 本轮在此暂停，不自行宣布 D3 通过或批次 D 关闭，不启动 D4。
+diff --git a/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_D3_Final_Evidence_Index.md b/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_D3_Final_Evidence_Index.md
+new file mode 100644
+index 0000000..89fa336
+--- /dev/null
++++ b/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_D3_Final_Evidence_Index.md
+@@ -0,0 +1,101 @@
++# D3 证据索引（D3.1e 定稿合并版）
++
++> 远端归档仓库：`loriYu/AO3Reader`，分支 `main`，归档目录 `_tmp-ncm2-stage2d/ncm2/`。
++> 本地仓库：`F:\NCM`，分支 `feat/ncm2-base`（本地链不二次推归档）。
++> 本索引所有 SHA、父提交、Blob 均来自真实 Git 记录（`git rev-parse` / `git ls-tree` / `gh api` 核对）；未取得 Git 记录的内容不登记为归档证据。
++
++## 证据类型区分（避免混淆）
++
++- **归档证据**：远端 `main` 提交对象、Tree、Blob，可经 `gh api` 独立复核。
++- **本地回填证据**：本地 `feat/ncm2-base` 提交，仅存在于本地仓库；回填内容**未推送到远端**，远端归档副本不含回填版文档。
++- **测试日志证据**：归档 `docs/` 内 pytest 控制台日志文本；记录的是对应轮次在隔离环境的真实运行结果，本轮整理人员未在归档侧重跑 pytest。
++- **本轮源码复核**：D3.1e 整理阶段对归档 HEAD 源码的逐行核对结论，不等同于新一轮测试运行。
++
++## 一、归档提交链（远端 main）【归档证据：git log / gh api 核对】
++
++| 轮次 | 归档提交 SHA | 父归档 SHA | 归档性质 | 归档日志测试统计（归档日志证据） |
++| --- | --- | --- | --- | --- |
++| D3 首版 | `2909c94e3dea37bf97c840c19be3f2bad5087297` | `c6b44a7f13d75701390157bda997b07e8ebb562d`（D2.1 归档） | 授权持久化模型 + 状态机首版 | 定向 40 passed；全量 349 passed, 1 skipped |
++| D3.1 | `82ef5055b11c732328ab13719dd2e11122d32dae` | `2909c94e3dea37bf97c840c19be3f2bad5087297` | P0-1～P0-4 定向整改 + 迁移测试 | 定向 78 passed；全量 387 passed, 1 skipped |
++| D3.1b | `52de8915f385da170a9d75ebf36b4501af825d7d` | `82ef5055b11c732328ab13719dd2e11122d32dae` | 双实例真并发补证 + 迁移边界标注 | 定向 79 passed；全量 388 passed, 1 skipped |
++| D3.1c | `54a903daf375713754032cce59dd6c33daa78e61` | `52de8915f385da170a9d75ebf36b4501af825d7d` | P0-4 授权服务启动恢复生产接线 | 定向 84 passed；全量 393 passed, 1 skipped |
++| D3-Final-Audit | `906059e3eba2eaf577aee77bd85dd47694c78a04` | `54a903daf375713754032cce59dd6c33daa78e61` | 最终验收准备五份材料（仅文档，未改生产代码） | 复用 D3.1c 复现记录 84 / 393；本轮未新增运行 |
++| D3.1d | `9065648b5a7096991724160a34ace8282bc9fb82` | `906059e3eba2eaf577aee77bd85dd47694c78a04` | OI-1/2/3/6 最小测试补证（仅测试 + 材料，未改生产源码） | 定向 97 passed, 0 skipped；全量 406 passed, 1 skipped（407 collected） |
++
++- 链校验：D3.1d 父提交 = D3-Final-Audit 归档提交 `906059e…`，与任务基线一致。
++- 归档 HEAD（D3.1e 整理时点）：`9065648b5a7096991724160a34ace8282bc9fb82`；远端 `main` 与本地归档仓库 HEAD 一致（`gh api` 核对）。
++
++## 二、本地提交链（feat/ncm2-base）【本地回填证据：git rev-parse 核对；未推归档】
++
++| 轮次 | 本地主体提交 | 主体父提交 | 本地回填提交 | 回填父提交 |
++| --- | --- | --- | --- | --- |
++| D3 首版 | `1d97b0933d7de074225a450dc9f277800863c438` | `52c38e84a9a9ca826419b7abad7d40bf22f416bb` | `68d066b4d30d10f8884d0ca7990f5a70565e1446` | `1d97b0933d7de074225a450dc9f277800863c438` |
++| D3.1 | `5cf0ef668cbb0374eee5937152006bf79ae2ce6f` | `68d066b4d30d10f8884d0ca7990f5a70565e1446` | `262f441db2f4ae9ea456dc7bb74f9a84de4f2fb2` | `5cf0ef668cbb0374eee5937152006bf79ae2ce6f` |
++| D3.1b | `37f98fd70b41ea344483a4abf24443cf23b55f80` | `262f441db2f4ae9ea456dc7bb74f9a84de4f2fb2` | `9d83ee19f4b44495791afc14064f1900bf846ce0` | `37f98fd70b41ea344483a4abf24443cf23b55f80` |
++| D3.1c | `348d5a0329633f0913265f509af6a3792f620eb2` | `9d83ee19f4b44495791afc14064f1900bf846ce0` | `def1fbbb7773e678c2b09c78810b0c92e8c7c48a` | `348d5a0329633f0913265f509af6a3792f620eb2` |
++| D3-Final-Audit | （材料随本地回填） | `def1fbbb7773e678c2b09c78810b0c92e8c7c48a` | `73ce6e177d65f414c22d6245d387aaaf6ab9538b` | `def1fbbb7773e678c2b09c78810b0c92e8c7c48a` |
++| D3.1d | `8185625110583064fe7ab86cfa149f50b7b6e3da` | `73ce6e177d65f414c22d6245d387aaaf6ab9538b` | `7e6217326ae92982f319c00e50c06224830eba80` | `8185625110583064fe7ab86cfa149f50b7b6e3da` |
++
++- 本地回填提交仅回填本地文档中的 SHA/Blob 追溯记录，**不二次推归档**；远端归档副本内的交付说明为归档时点占位版本。
++
++## 三、归档 HEAD 关键文件 Blob SHA【归档证据：git ls-tree / gh api 核对】
++
++归档 HEAD `9065648…`，目录 `_tmp-ncm2-stage2d/ncm2/`：
++
++### 生产源码（本轮 D3.1e / D3.1d 零改动）
++
++| 文件 | Blob SHA | 说明 |
++| --- | --- | --- |
++| `src/ncm2/security/grant_service.py` | `54e4569c0dc10bb5267ad63bc280f62538ff195f` | 授权服务；与 D3.1c / D3-Final-Audit 一致，D3.1d、D3.1e 未改 |
++| `src/ncm2/context.py` | `2dbb93781acf4f76bc5500cd4686fc9b4dd9fb88` | 受控槽位 + `attach_grant_service` |
++| `src/ncm2/ui/app.py` | `ba7a8a6c995671b22e2f9220422e342334b41699` | 装配顺序 DB → 授权恢复 → protected entry → 任务恢复 |
++| `src/ncm2/library/orm.py` | `28b4dde5bbc125e20e407f97e44b940f82843446` | 授权三表 ORM |
++| `src/ncm2/security/errors.py` | `f8f5d136897b8285984ee75cacf4252afcca9401` | 授权异常类型 |
++| `src/ncm2/security/policy.py` | `92f0149f01fb2c55cf58b098121415350e9a48fc` | 枚举 / 类别 / 白名单矩阵 |
++
++### 测试文件
++
++| 文件 | Blob SHA | 说明 |
++| --- | --- | --- |
++| `tests/test_grant_service.py` | `2e90e15021f8bd2f13d1f4785446c0586734320d` | D3.1d 追加 OI-1/2/3 |
++| `tests/test_grant_startup_resilience.py` | `8a47410f4b173cf3f44ff7e22a4c279d1294fd55` | D3.1d 新增，OI-6 三例 |
++| `tests/test_schema_migration.py` | `94c2969e55644e5e20bf35ccb5f78f00843be805` | Schema 5→6 伪旧库 6 例 |
++| `tests/test_zzz_grant_startup_wiring.py` | `bdeb8f87cc2c2966d59de94f62b3456ee845ffd8` | 完整装配路径 5 例 |
++
++### D3.1d 归档材料
++
++| 文件 | Blob SHA | 大小 |
++| --- | --- | --- |
++| `docs/stage2d-impl_D3.1d_grant_service_pytest.txt` | `64e264424be88caabc3bfcce44384e2ffa80a4e5` | 9469 B（定向 97 passed） |
++| `docs/stage2d-impl_D3.1d_full_pytest.txt` | `dfde5f1340b9783ed42fb674f4d38e4168b5a8e5` | 36847 B（全量 406 passed, 1 skipped） |
++| `docs/stage2d-impl_D3.1d_rectify.diff` | `a2e8afb0ec1f2b973d4796a971be28a950a689a7` | 8079 B（仅两个测试文件，不含 `ncm2/src/`） |
++| `docs/stage2d-impl_D3.1d_补证说明.md` | `2bcc90dd91d232731096c680a37d8d206b5b7434` | 7676 B（归档时点占位版 §8） |
++
++## 四、测试日志证据（按轮次分列，不叠加）【归档日志核对】
++
++| 轮次 | 定向（授权/迁移/装配/韧性） | 全量回归 | 归档日志文件 |
++| --- | --- | --- | --- |
++| D3 首版 | 40 passed | 349 passed, 1 skipped | `stage2d-impl_D3_grant_service_pytest.txt` / `stage2d-impl_D3_full_pytest.txt` |
++| D3.1 | 78 passed | 387 passed, 1 skipped | `stage2d-impl_D3.1_grant_service_pytest.txt` / `stage2d-impl_D3.1_full_pytest.txt` |
++| D3.1b | 79 passed | 388 passed, 1 skipped | `stage2d-impl_D3.1b_grant_service_pytest.txt` / `stage2d-impl_D3.1b_full_pytest.txt` |
++| D3.1c | 84 passed（7.25s） | 393 passed, 1 skipped（22.96s） | `stage2d-impl_D3.1c_grant_service_pytest.txt` / `stage2d-impl_D3.1c_full_pytest.txt` |
++| D3.1d | 97 passed, 0 skipped（7.26s） | 407 collected；406 passed, 1 skipped（22.67s） | `stage2d-impl_D3.1d_grant_service_pytest.txt` / `stage2d-impl_D3.1d_full_pytest.txt` |
++
++- 各轮数字为对应轮次归档日志记录，**不得跨轮次相加**；D3.1d 是后续补证后的结果，取代 D3.1c 作为当前授权服务测试基线。
++- 运行环境（D3.1d 日志头）：Windows-11 win32，Python 3.13.18，pytest 9.2.0（pluggy 1.7.0），解释器 `F:\NCM\rt\venv\Scripts\python.exe`，rootdir `F:\NCM\ncm2`，`QT_QPA_PLATFORM=offscreen`，隔离 `tmp_path` SQLite。
++- 唯一 skipped：`tests/test_path_guard.py::test_symlink_outside_rejected`（L81 `pytest.skip`），原因：当前环境无创建符号链接特权，WinError 1314（`pytest-of-Lori/.../escape.lnk`）；与 D3 授权无关，原状保留，未删除、未弱化。
++- 全量中另有 `test_preview_unchanged_marked_skipped` 一例用例名含 "skipped" 但结果为 PASSED，不计入 skipped 统计；summary 仅 SKIPPED [1]。
++
++## 五、归档副本与本地回填版本差异（必须明确）
++
++1. 各轮交付说明在归档推送时点，"本地主体 / 归档提交 / Blob 清单"为 `<待回填>` 占位；归档副本保留该占位版本。
++2. 本地回填提交在本地 `docs/` 回填上述 SHA 与 Blob 表；按历史归档链路口径，**回填内容不二次推归档**。
++3. 因此远端归档的交付说明 blob 为占位版；本地回填版 blob 与远端不同，属预期，**不代表远端已包含回填内容**。
++4. 生产源码一致性：除交付说明文档外，归档 HEAD 生产源码与本地主体提交一致；本地回填提交未改动任何生产代码。
++5. 本批 D3.1e 定稿文档为独立验收材料，不修改已归档生产代码；其归档提交 SHA 见本轮收尾回填记录。
++
++## 六、既有回归基线（未在本批放宽）
++
++- M5b 既有攻击链测试（自构网关 / 自造凭证 / 伪造票据 / 公开 API 边界 / 无工厂令牌）保持通过；D3 各轮归档文件清单均未触碰 `entry_point.py` / `issuer.py` / `permit.py` / `policy_gate.py`。
++- M6 既有状态机 / 调度 / 异常恢复核心未改；授权恢复与任务恢复职责分离（Matrix #21）。
++- T01–T38 属批次 D 完整测试设计范围；D3 授权服务测试通过**不代表** T01–T38 全部通过，未在本索引整体标记为通过。
+diff --git a/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_D3_Final_Open_Issues.md b/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_D3_Final_Open_Issues.md
+new file mode 100644
+index 0000000..3b121d8
+--- /dev/null
++++ b/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_D3_Final_Open_Issues.md
+@@ -0,0 +1,36 @@
++# D3 遗留边界与未验证事项（D3.1e 定稿合并版）
++
++> 分类口径：
++> - **D3 必须缺陷**：授权服务自身范围内应闭环而未闭环，阻塞 D3 验收。
++> - **当前设计允许边界**：设计明确界定不在本批防御范围，源码与文档一致，但证据尚未取得。
++> - **D4/D5 后续**：执行层 / 调度层职责，不在授权模型内。
++> - **D6 后续**：审计与合规视图职责。
++> - **其他专题**：跨阶段专题（凭据、部署并发、迁移工具链等）。
++> 原则：不得为让 D3 看起来通过而把 P0 缺陷转移到后续阶段；观察缺口不得伪装成已关闭。
++
++## 一、清单（含 D3.1d 补证后状态）
++
++| 编号 | 事项 | 现状与证据 | 为什么未验证 / 边界依据 | 是否阻塞 D3 | 归属分类 |
++| --- | --- | --- | --- | --- | --- |
++| OI-1 | 未知枚举（mode/action/scope/source）独立负向用例 | **D3.1d 已补证**：`test_unknown_enum_rejected_before_write` 4 例参数化通过，断言抛 `GrantInvalidStateError` 且 `list_grants() == []`；归档日志定向 97 passed | 已在隔离 `tmp_path` 环境取得运行证据 | 否（已关闭） | 已通过测试补证 |
++| OI-2 | `confirm()` 路径直接篡改后的完整性负向用例 | **D3.1d 已补证**：`test_confirm_rejects_tampered_pending_before_issue` 通过，直接调 `confirm()`，抛 `GrantIntegrityError`，状态保持 PENDING_CONFIRM、未置 ISSUED；未以 verify 代替 | 已在隔离环境取得运行证据 | 否（已关闭） | 已通过测试补证 |
++| OI-3 | A 类载荷字段逐项篡改负向用例 | **D3.1d 已补证**：`test_a_class_field_tampered_rejected` 5 例（mode_snapshot/source/target_path/task_id/max_uses）通过；复核五字段均在 `_integrity_payload` 内，无漏保护 / 绕过路径 | 已在隔离环境取得运行证据 | 否（已关闭） | 已通过测试补证 |
++| OI-4 | 跨独立 Database Engine 并发、跨进程竞争未验证 | 已验证：同实例多线程、双 Service 实例共享隔离库 + 独立 Session 真并发（Barrier(2) 三桶分类）。未验证：两个独立 Engine/独立连接池、两个进程同时竞争同一 grant_id | 现有测试夹具为单进程单库；SQLite 写锁 + 条件更新（rowcount）为兜底机制，但未取得跨进程 / 跨 Engine 运行证据 | 否（单进程授权模型范围内）；跨进程并发属部署/并发专题，需在真实多进程部署形态补证 | 当前设计允许边界；其他专题（并发/部署） |
++| OI-5 | 真实历史 Schema 5 结构一致性未验证 | 迁移测试为伪旧库（现行 ORM 建表 → DROP D3 三表 → 注样例 → 版本回写 5），不能证明历史真实列、约束、索引、关联关系一致；未取得真实历史 Schema 5 的 DDL 或结构快照 | 隔离环境无真实历史旧库导出；伪旧库只能覆盖新表创建 / 旧数据保留 / 版本推进 / 幂等 | 条件阻塞：若后续取得真实旧库快照，需补真实旧结构验证；当前按伪旧库边界记录，不宣称完整历史迁移验证 | 当前设计允许边界；其他专题（数据迁移核对） |
++| OI-6a | 装配中途异常时 QApplication 单例与 DB engine 的确定性自动回收 | **观察缺口**：`Ncm2Application.__init__` 在授权恢复阶段异常穿透，未触发 `context.close()` / `engine.dispose()`；D3.1d 未断言"异常后资源已回收" | 本轮不改生产代码；隔离测试未模拟 QApplication 单例泄漏与 engine 连接未释放的确定性回收路径 | 否（D3 授权判定逻辑不受影响）；启动健壮性资源清理列入后续观察 | D4 启动健壮性专题；观察缺口 |
++| OI-6b | 真实磁盘损坏 / 库锁定导致迁移或恢复中断的端到端场景 | 未在隔离环境安全模拟；D3.1d 仅以故障注入（`OperationalError` / `RuntimeError`）验证失败关闭路径 | 真实磁盘损坏、库锁端到端需可控故障注入环境，隔离 pytest 环境不具备 | 否（非 D3 授权判定逻辑） | 后续专题；未验证 |
++| OI-6c | 会话级事务异常回滚 | 既有覆盖：`tests/test_database.py::test_session_rollback_on_error`（`session()` 上下文 `except → rollback`）；与进程重启为不同场景，不混为一谈 | 既有测试已覆盖会话级回滚；重启恢复由 `recover_after_restart` 矩阵用例覆盖 | 否（既有覆盖） | 既有覆盖 |
++| OI-6d | 清理阶段 closer 抛错后其余服务继续关闭的直接断言 | **观察缺口**：D3.1d `test_close_swallows_closer_failure_and_completes` 断言 closer 异常不外抛、`is_closed=True`；未逐项断言其余 closer 仍被调用、后续服务继续关闭 | 现有用例聚焦"异常不被掩盖"，未对逆序关闭链逐服务做直接调用断言 | 否（不影响授权失败关闭判定） | D3 测试观察缺口；可后续补强 |
++| OI-7 | M5b/M6 执行层是否重新验证授权，尚未接线 | `security/` 内 entry_point/issuer/permit/policy 未引用 GrantService；执行层在签发后是否重验 grant 状态/绑定/完整性，归执行层职责 | 属执行层接线范围，不在授权模型内 | 否（授权模型内部已闭环）；属后续阶段接线与验收 | D4/D5 后续 |
++| OI-8 | 审计事件写入、脱敏、受控查看未实现 | `SecurityAuditEventRow` 仅建表结构；无写入路径、无审计服务、无脱敏/查看接口 | 设计明确归 D6 | 否（设计明确归 D6） | D6 后续 |
++| OI-9 | 进程内随机 secret 的重启 / 跨进程边界 | secret 为进程内 `secrets.token_bytes(32)`，不落库、不跨进程；本批生命周期为 ONCE，重启未消费即失效，不依赖长期密钥；跨重启长期授权的密钥方案、跨端不可抵赖不在本批防御范围 | 单进程 once 模型下不构成阻塞；长期密钥 / 跨端签名方案需独立受保护密钥机制 | 否（once 模型下不构成阻塞） | 当前设计允许边界；其他专题（08 凭据） |
++| OI-10 | 对象摘要由明细行派生，未落独立 `object_digest` 列 | `object_digest` 存于授权行；明细集合哈希由明细行 `_objects_signature` 派生，明细增删可被摘要检出 | 现有测试验证明细删除/哈希/版本不一致 | 否（现有测试覆盖；结构观察） | 当前设计允许边界 |
++| OI-11 | 迁移工具链无版本化 ALTER/回滚脚本 | 现行为 `create_all` 补建缺失表；无历史版本递进的列级 ALTER 与 down 脚本 | 本批 Schema 5→6 为补三表；后续版本演进需迁移工具链方案 | 否（本批范围外） | 当前设计允许边界；其他专题（迁移工具链） |
++
++## 二、阻塞性结论
++
++- **未发现 D3 必须缺陷（P0）遗留**：授权服务自身范围内的参数/生命周期/次数/完整性/原子消费/并发（单进程、双实例）/重启失效/终态保持/启动恢复/失败关闭/开放顺序，源码闭环，归档日志内定向 97 passed、全量 406 passed / 1 skipped。
++- **已补证关闭的测试盲点**：OI-1、OI-2、OI-3（D3.1d）；OI-6 中可在隔离环境模拟的迁移异常 / 恢复异常 / closer 异常三例已补证。
++- **需补证或边界确认后再判的项**：OI-4（跨引擎/跨进程）、OI-5（真实历史结构）——证据取得前保持"未验证"，不得在报告中写成已验证；OI-6a、OI-6b、OI-6d 为观察缺口 / 未验证，不作为已关闭项。
++- **明确归属后续阶段**：OI-7（D4/D5）、OI-8（D6）、OI-9（08 凭据专题）、OI-10/OI-11（设计边界记录）。
++- 本清单不构成 D3 通过结论；最终放行由独立复核拍板。

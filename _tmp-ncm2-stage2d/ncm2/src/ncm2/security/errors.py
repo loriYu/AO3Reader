@@ -132,3 +132,11 @@ class GrantActionNotAllowedError(GrantError):
 
 class GrantIntegrityError(GrantError):
     """授权记录完整性校验失败：字段被篡改、重构造或签发身份不符。"""
+
+
+class GrantLifecycleNotSupportedError(GrantError):
+    """授权生命周期类型非法，或当前版本不支持该生命周期（本批仅 ONCE）。"""
+
+
+class GrantUsesInvalidError(GrantError):
+    """允许次数非法：0 / 负数 / 非整数 / 超出本批支持的次数（本批仅 1 次）。"""

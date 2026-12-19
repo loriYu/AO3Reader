@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Optional, Sequence
 
-from sqlalchemy import select
+from sqlalchemy import and_, select, update
 
 from . import errors, policy
 from .permit import compute_tag
@@ -48,10 +48,35 @@ STATUS_REVOKED = "revoked"
 STATUS_EXPIRED = "expired"
 STATUS_MISMATCH = "mismatch"
 LIFECYCLE_ONCE = "once"
+# 本批仅支持一次性授权；TASK / TTL 生命周期与多次授权归后续专题，遇到即拒绝，
+# 不保留不完整的伪支持（设计稿 §3 生命周期维度为枚举预留，本批不实现）。
+SUPPORTED_LIFECYCLES = frozenset({LIFECYCLE_ONCE})
+# 本批单次授权允许次数上限（与 max_uses 绑定）；多次使用不支持。
+SUPPORTED_MAX_USES = 1
 TERMINAL_STATUSES = frozenset({
     STATUS_CONSUMED, STATUS_REJECTED, STATUS_REVOKED,
     STATUS_EXPIRED, STATUS_MISMATCH,
 })
+
+# ---- 完整性字段分类（P0-3）----
+# A 类：必须受完整性 HMAC 保护的安全 / 绑定字段，纳入 integrity_tag 载荷；
+# B 类：只能通过受控状态转换修改的业务状态字段；普通调用方不得直接更新；
+# C 类：可由任务侧更新的执行结果字段——本批 auth_grants 表不含 C 类字段，
+#   执行结果 SUCCESS / FAILED / UNCERTAIN 记于 task_results，经 grant_id / task_id
+#   关联，不回写授权表（§4.3 修订）。
+#
+# | 字段 | 分类 | 说明 |
+# | --- | --- | --- |
+# | expires_at | A + B | 授权有效期绑定要素；签发前由请求设定，签发后不可被普通调用方延长；纳入载荷 |
+# | uses_remaining | A + B | 剩余次数；初值由签发设定，只能经 consume 原子扣减，不能经普通更新恢复；纳入载荷 |
+# | snapshot_json | A | 快照包（版本号 / updated_at / 大小 / 参数摘要）；纳入载荷 |
+# | object_digest | A | 对象集合摘要（book_id/file_id/hash/size/version）；由明细行派生，纳入载荷 |
+# | preview_digest | A | 确认所绑定预览快照摘要；纳入载荷 |
+# | param_digest | A | 执行参数规范化摘要；纳入载荷 |
+# | status | B（纳入载荷） | 授权侧状态机字段，只能经受控转换推进；纳入载荷以便检出进程内状态回退篡改 |
+# | issued_at | B（纳入载荷） | 签发时间，confirm 受控写入；纳入载荷 |
+# | consumed_at | B（纳入载荷） | 占用时间，consume 受控写入；纳入载荷 |
+# | reject_reason | B | 受控失效 / 拒绝原因；不纳入 HMAC 载荷（非安全绑定要素） |
 
 
 def _utcnow() -> datetime:
@@ -228,6 +253,10 @@ class GrantService:
             if category_enum is None or category_enum is not expected_category:
                 raise errors.GrantInvalidStateError("类别与操作类型不一致")
 
+        # 生命周期 / 允许次数硬约束：全部在数据库写入前校验，非法请求不落库。
+        lifecycle_value = self._validate_lifecycle(lifecycle)
+        self._validate_max_uses(max_uses)
+
         normalized_objects = self._normalize_objects(objects)
         self._validate_scope_hard_constraints(
             mode_enum, action_enum, scope_enum, source_enum, normalized_objects,
@@ -247,14 +276,14 @@ class GrantService:
                 action=action_enum.value,
                 scope_kind=scope_enum.value,
                 source=source_enum.value,
-                lifecycle=lifecycle,
+                lifecycle=lifecycle_value,
                 target_drive=target_drive,
                 target_path=target_path,
                 status=STATUS_REQUESTED,
                 task_id=task_id,
                 expires_at=expires_at,
-                max_uses=max_uses,
-                uses_remaining=max_uses,
+                max_uses=SUPPORTED_MAX_USES,
+                uses_remaining=SUPPORTED_MAX_USES,
                 param_digest=param_digest,
                 issuer_ref=self._issuer_ref,
                 created_at=now,
@@ -310,15 +339,21 @@ class GrantService:
             return self._load_record(s, grant_id)
 
     def confirm(self, grant_id: str, *, now: datetime | None = None) -> GrantRecord:
-        """第四步：用户确认预览快照，``PENDING_CONFIRM → ISSUED``。"""
+        """第四步：用户确认预览快照，``PENDING_CONFIRM → ISSUED``。
+
+        签发前先做完整性校验：对象明细与摘要必须一致、标签不得被篡改；
+        不一致时拒绝签发，不在授权数据已不一致的情况下出 ISSUED。
+        """
         moment = now or _utcnow()
         with self._db.session() as s:
             row = self._get_row(s, grant_id)
+            self._check_integrity(row, s)
             self._assert_transition(row, STATUS_ISSUED)
             row.status = STATUS_ISSUED
             row.issued_at = moment
             row.confirmed_at = moment
             row.uses_remaining = row.max_uses
+            self._write_integrity_tag(s, row, self._load_objects(s, grant_id))
             return self._load_record(s, grant_id)
 
     # ======================================================================
@@ -347,6 +382,7 @@ class GrantService:
             self._assert_transition(row, status)
             row.status = status
             row.reject_reason = reason or row.reject_reason
+            self._write_integrity_tag(s, row, self._load_objects(s, grant_id))
             return self._load_record(s, grant_id)
 
     # ======================================================================
@@ -401,8 +437,11 @@ class GrantService:
     ) -> GrantRecord:
         """副作用前原子占用：核验通过后 ``ISSUED → CONSUMED``，写 ``consumed_at``。
 
-        校验与扣减在服务锁内完成；``CONSUMED`` 永久终态，第二次占用拒绝。
-        占用与执行结果分离：占用成功不代表副作用已成功落定。
+        原子性以数据库条件更新 + 影响行数为准（不只依赖进程内 RLock）：
+        仅当库内行仍为 ``ISSUED`` 且 ``uses_remaining > 0`` 时更新才成功，
+        ``rowcount != 1`` 判定为并发竞争 / 已被占用，回滚并抛明确错误。
+        跨 Service 实例 / 跨连接竞争由 SQLite 写锁串行化保证至多一个成功。
+        ``CONSUMED`` 永久终态；占用与执行结果分离：占用成功不代表副作用已落定。
         """
         moment = now or _utcnow()
         expected_objects = self._normalize_objects(objects)
@@ -416,40 +455,66 @@ class GrantService:
                     scope=scope, target_drive=target_drive, target_path=target_path,
                     param_digest=param_digest, preview_digest=preview_digest,
                 )
-                if row.uses_remaining <= 0:
-                    raise errors.GrantConsumedError(f"授权 {grant_id} 次数用尽 / 已占用")
-                row.status = STATUS_CONSUMED
-                row.uses_remaining = 0
-                row.consumed_at = moment
+                orm = _ORM()
+                stmt = (
+                    update(orm.AuthGrantRow)
+                    .where(
+                        and_(
+                            orm.AuthGrantRow.grant_id == grant_id,
+                            orm.AuthGrantRow.status == STATUS_ISSUED,
+                            orm.AuthGrantRow.uses_remaining > 0,
+                        )
+                    )
+                    .values(
+                        status=STATUS_CONSUMED,
+                        uses_remaining=0,
+                        consumed_at=moment,
+                    )
+                )
+                result = s.execute(stmt)
+                if result.rowcount != 1:
+                    # 并发竞争失败或授权已被占用；事务回滚，不留半消费状态。
+                    raise errors.GrantConsumedError(
+                        f"授权 {grant_id} 已被占用 / 并发竞争失败，不可再次消费"
+                    )
+                s.refresh(row)
+                self._write_integrity_tag(s, row, self._load_objects(s, grant_id))
                 return self._load_record(s, grant_id)
 
     # ======================================================================
     # 重启恢复（设计稿 §5.6.1 / §7.4）
     # ======================================================================
 
-    def recover_after_restart(self, *, now: datetime | None = None) -> int:
-        """启动恢复：未消费的一次性授权 ``ISSUED`` 一律转 ``EXPIRED``。
+    # 重启恢复矩阵（P0-4）：未消费、可被继续取用的状态重启后一律失效；
+    # 终态保持不变，不被恢复为可执行状态。
+    _RESTART_INVALIDATING = frozenset({
+        STATUS_REQUESTED,
+        STATUS_PENDING_CONFIRM,
+        STATUS_ISSUED,
+    })
 
-        - 已 ``CONSUMED`` 保持终态，不复用；
-        - ``PENDING_CONFIRM`` 预览随重启失效，一并转 ``EXPIRED``；
-        - 不自动重放关联任务；需重新执行时重新预览 / 确认 / 签发。
+    def recover_after_restart(self, *, now: datetime | None = None) -> int:
+        """启动恢复：未消费的一次性授权一律转 ``EXPIRED``，不恢复成可执行状态。
+
+        状态矩阵：
+        - ``REQUESTED`` / ``PENDING_CONFIRM`` / ``ISSUED``（未消费）→ ``EXPIRED``；
+        - ``CONSUMED`` 保持终态，不复用；
+        - ``REJECTED`` / ``REVOKED`` / ``EXPIRED`` / ``MISMATCH`` 终态保持不变；
+        - 不自动重放关联任务；需继续时重新预览 / 确认 / 签发。
 
         返回转失效的授权条数。
         """
-        moment = now or _utcnow()
         expired = 0
         with self._db.session() as s:
             stmt = select(_ORM().AuthGrantRow).where(
                 _ORM().AuthGrantRow.lifecycle == LIFECYCLE_ONCE,
-                _ORM().AuthGrantRow.status.in_([
-                    STATUS_ISSUED,
-                    STATUS_PENDING_CONFIRM,
-                ]),
+                _ORM().AuthGrantRow.status.in_(list(self._RESTART_INVALIDATING)),
             )
             for row in s.scalars(stmt).all():
                 row.status = STATUS_EXPIRED
                 row.reject_reason = "进程重启：未消费一次性授权失效，须重新预览 / 确认 / 授权"
                 row.uses_remaining = 0
+                self._write_integrity_tag(s, row, self._load_objects(s, row.grant_id))
                 expired += 1
         return expired
 
@@ -473,6 +538,34 @@ class GrantService:
     # ======================================================================
     # 内部：硬约束 / 状态 / 绑定核验
     # ======================================================================
+
+    @staticmethod
+    def _validate_lifecycle(lifecycle: Any) -> str:
+        """校验生命周期类型；本批仅 ONCE，TASK / TTL 与非法值写入前拒绝。"""
+        if isinstance(lifecycle, enum.Enum):
+            value = getattr(lifecycle, "value", lifecycle)
+        else:
+            value = lifecycle
+        if not isinstance(value, str):
+            raise errors.GrantLifecycleNotSupportedError(f"非法生命周期: {lifecycle!r}")
+        normalized = value.strip().lower()
+        if normalized not in SUPPORTED_LIFECYCLES:
+            raise errors.GrantLifecycleNotSupportedError(
+                f"生命周期 {value!r} 本批不支持（仅 ONCE）"
+            )
+        return normalized
+
+    @staticmethod
+    def _validate_max_uses(max_uses: Any) -> None:
+        """校验允许次数；本批仅 1 次。0 / 负数 / 非整数 / 多次均写入前拒绝。"""
+        if isinstance(max_uses, bool) or not isinstance(max_uses, int):
+            raise errors.GrantUsesInvalidError(f"允许次数必须为整数: {max_uses!r}")
+        if max_uses < 1:
+            raise errors.GrantUsesInvalidError(f"允许次数不得为 0 或负数: {max_uses}")
+        if max_uses > SUPPORTED_MAX_USES:
+            raise errors.GrantUsesInvalidError(
+                f"多次授权本批不支持（上限 {SUPPORTED_MAX_USES}）: {max_uses}"
+            )
 
     def _validate_scope_hard_constraints(
         self,
@@ -670,13 +763,26 @@ class GrantService:
             return (o.book_id, o.file_id, o.object_hash, o.size, o.version_snapshot)
         return sorted(a, key=key) == sorted(b, key=key)
 
+    @staticmethod
+    def _iso(dt: datetime | None) -> str:
+        if dt is None:
+            return ""
+        return _as_aware(dt).isoformat()
+
     def _integrity_payload(
         self, row: _ORM().AuthGrantRow, objects: list[GrantObject],
     ) -> str:
+        # A 类安全 / 绑定字段 + 纳入保护的 B 类受控状态字段（见文件头分类表）。
         parts = [
             row.grant_id, row.mode_snapshot, row.category, row.action, row.scope_kind,
             row.source, row.lifecycle, row.target_drive, row.target_path,
-            row.task_id or "", str(row.max_uses), row.preview_digest, row.param_digest,
+            row.task_id or "", str(row.max_uses),
+            self._iso(row.expires_at),
+            str(row.uses_remaining),
+            row.snapshot_json or "",
+            row.preview_digest, row.param_digest,
+            row.status,
+            self._iso(row.issued_at), self._iso(row.consumed_at),
             self._objects_digest(objects),
         ]
         return "\u001f".join(parts)

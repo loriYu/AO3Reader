@@ -1,0 +1,200 @@
+"""Schema 5 → 6 迁移验证（P0 整改 · 隔离数据库，禁止使用正式 library.db）。
+
+口径：
+- 先构造“真实结构的 schema 5 旧库”：既有业务表 + 样例数据，不含批次 D 三张新表，
+  schema_meta 记 5；再走当前 ``Database.create_all()`` 升级路径；
+- 核验：旧表与旧数据完整、新表 / 索引创建、版本升到 6、重复迁移安全、
+  空库初始化与升级库表集合一致；
+- 全部使用 ``tmp_path`` 隔离 SQLite，不连正式库、不写正式资料目录。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from sqlalchemy import func, inspect, select, text
+
+from ncm2.db.base import SchemaMeta
+from ncm2.db.database import SCHEMA_VERSION, Database
+from ncm2.library import orm
+from ncm2.tasks import models as task_models
+
+D3_TABLES = {"auth_grants", "auth_grant_objects", "security_audit_events"}
+
+LEGACY_TABLES = {
+    "books", "metadata_op_records", "book_files", "book_archive_entries",
+    "tasks", "task_events", "task_logs", "task_results",
+}
+
+
+def _seed_legacy_data(db: Database) -> None:
+    """向既有旧表写入样例数据（schema 5 口径）。"""
+    with db.session() as s:
+        s.add(orm.BookRow(
+            book_id="b-mig-1", title="迁移样例书", author="迁移作者",
+            sort_title="迁移样例书", sort_author="迁移作者", summary="旧数据",
+            tags="tag-a", completion="已完结", rating=5, confirmed=True,
+        ))
+        s.add(orm.MetadataOpRecord(
+            op_id="op-mig-1", op_type="tag_edit", book_id="b-mig-1",
+            title="迁移样例书", field_changes='{"tags":"tag-a"}',
+            before_json="{}", after_json='{"tags":"tag-a"}', status="ok",
+        ))
+        s.add(orm.BookFileRow(
+            file_id="f-mig-1", book_id="b-mig-1", source_path="/legacy/b.txt",
+            sha256="a" * 64, size=1024, original_name="b.txt",
+        ))
+        s.add(orm.ArchiveEntryRow(
+            entry_id="e-mig-1", book_id="b-mig-1", file_id="f-mig-1",
+            version_id="v1", version_no=1, archive_path="/archive/b.zip",
+            source_sha256="a" * 64, archive_sha256="b" * 64, size=1024,
+            kind="initial", status="verified",
+        ))
+        s.add(task_models.TaskRecord(
+            task_id="t-mig-1", task_type="archive", name="迁移样例任务",
+            status="succeeded", params_json='{"k":1}', context_json="{}",
+        ))
+    with db.session() as s:
+        s.add(task_models.TaskEvent(
+            event_id="ev-mig-1", task_id="t-mig-1", from_status="queued",
+            to_status="succeeded", event_type="status_change", message="完成",
+        ))
+        s.add(task_models.TaskLog(
+            log_id="log-mig-1", task_id="t-mig-1", level="info",
+            stage="done", message="旧任务日志",
+        ))
+        s.add(task_models.TaskResult(
+            result_id="r-mig-1", task_id="t-mig-1", outcome="SUCCESS",
+            summary="旧结果", detail_json="{}",
+        ))
+
+
+def _build_schema5_legacy_db(path: Path) -> Database:
+    """构造 schema 5 旧库：先全量建表，再移除批次 D 三表并回写版本号 5。"""
+    db = Database(path)
+    db.create_all()
+    with db.engine.connect() as conn:
+        for table in D3_TABLES:
+            conn.execute(text(f"DROP TABLE IF EXISTS {table}"))
+        conn.commit()
+    _seed_legacy_data(db)
+    with db.session() as s:
+        row = s.get(SchemaMeta, "schema_version")
+        row.value = "5"
+    return db
+
+
+def test_upgrade_preserves_legacy_tables_and_data(tmp_path: Path):
+    """升级后既有表与样例数据完整，不丢字段、不丢行。"""
+    path = tmp_path / "ncm2.db"
+    legacy = _build_schema5_legacy_db(path)
+    legacy.close()
+
+    upgraded = Database(path)
+    upgraded.create_all()
+
+    with upgraded.session() as s:
+        book = s.get(orm.BookRow, "b-mig-1")
+        assert book is not None
+        assert book.title == "迁移样例书"
+        assert book.author == "迁移作者"
+        assert book.summary == "旧数据"
+
+        op = s.get(orm.MetadataOpRecord, "op-mig-1")
+        assert op is not None and op.status == "ok"
+
+        f = s.get(orm.BookFileRow, "f-mig-1")
+        assert f is not None and f.sha256 == "a" * 64 and f.size == 1024
+
+        entry = s.get(orm.ArchiveEntryRow, "e-mig-1")
+        assert entry is not None and entry.status == "verified"
+
+        task = s.get(task_models.TaskRecord, "t-mig-1")
+        assert task is not None and task.status == "succeeded"
+        result = s.get(task_models.TaskResult, "r-mig-1")
+        assert result is not None and result.outcome == "SUCCESS"
+
+        # 旧表行数核验
+        assert s.scalar(select(func.count()).select_from(orm.BookRow)) == 1
+        assert s.scalar(select(func.count()).select_from(task_models.TaskRecord)) == 1
+    upgraded.close()
+
+
+def test_upgrade_creates_d3_tables_and_indexes(tmp_path: Path):
+    """升级后批次 D 三张新表创建，关键索引存在。"""
+    path = tmp_path / "ncm2.db"
+    legacy = _build_schema5_legacy_db(path)
+    legacy.close()
+
+    upgraded = Database(path)
+    upgraded.create_all()
+
+    inspector = inspect(upgraded.engine)
+    tables = set(inspector.get_table_names())
+    assert D3_TABLES <= tables
+
+    grant_indexes = {idx["name"] for idx in inspector.get_indexes("auth_grants")}
+    assert any("status" in name for name in grant_indexes)
+    obj_indexes = {idx["name"] for idx in inspector.get_indexes("auth_grant_objects")}
+    assert any("grant_id" in name for name in obj_indexes)
+    upgraded.close()
+
+
+def test_schema_version_advances_to_6(tmp_path: Path):
+    """升级后 schema_meta 版本记为当前版本（6）。"""
+    path = tmp_path / "ncm2.db"
+    legacy = _build_schema5_legacy_db(path)
+    legacy.close()
+
+    upgraded = Database(path)
+    upgraded.create_all()
+    with upgraded.session() as s:
+        assert s.get(SchemaMeta, "schema_version").value == SCHEMA_VERSION
+    upgraded.close()
+
+
+def test_repeated_migration_is_idempotent(tmp_path: Path):
+    """重复执行 create_all 不报错、不丢数据、版本仍为 6。"""
+    path = tmp_path / "ncm2.db"
+    legacy = _build_schema5_legacy_db(path)
+    legacy.close()
+
+    db = Database(path)
+    db.create_all()
+    db.create_all()  # 第二次重复迁移
+    db.create_all()  # 第三次
+
+    with db.session() as s:
+        assert s.get(SchemaMeta, "schema_version").value == SCHEMA_VERSION
+        assert s.get(orm.BookRow, "b-mig-1") is not None
+        assert s.scalar(select(func.count()).select_from(orm.BookRow)) == 1
+        tables = set(inspect(db.engine).get_table_names())
+        assert D3_TABLES <= tables
+    db.close()
+
+
+def test_fresh_init_table_set_matches_upgraded(tmp_path: Path):
+    """空库初始化路径与旧库升级路径的表集合一致（新旧初始化口径一致）。"""
+    fresh = Database(tmp_path / "fresh.db")
+    fresh.create_all()
+    fresh_tables = set(inspect(fresh.engine).get_table_names())
+    fresh.close()
+
+    path = tmp_path / "legacy.db"
+    legacy = _build_schema5_legacy_db(path)
+    legacy.close()
+    upgraded = Database(path)
+    upgraded.create_all()
+    upgraded_tables = set(inspect(upgraded.engine).get_table_names())
+    upgraded.close()
+
+    assert fresh_tables == upgraded_tables
+
+
+def test_legacy_db_uses_isolated_path(tmp_path: Path):
+    """迁移测试库位于隔离 tmp_path，路径为绝对路径且在临时目录下。"""
+    db = Database(tmp_path / "iso" / "ncm2.db")
+    assert db.db_path.is_absolute()
+    assert tmp_path in db.db_path.parents
+    db.close()

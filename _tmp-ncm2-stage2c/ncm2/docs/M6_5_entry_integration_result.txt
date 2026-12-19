@@ -1,0 +1,13 @@
+============================= test session starts =============================
+platform win32 -- Python 3.13.18, pytest-9.2.0, pluggy-1.7.0 -- F:\NCM\rt\venv\Scripts\python.exe
+cachedir: .pytest_cache
+rootdir: F:\NCM\ncm2
+collecting ... collected 5 items
+
+tests/test_task_entry_integration.py::test_delete_via_entry_success PASSED [ 20%]
+tests/test_task_entry_integration.py::test_no_permit_delete_rejected_file_unchanged PASSED [ 40%]
+tests/test_task_entry_integration.py::test_consumed_permit_not_reused PASSED [ 60%]
+tests/test_task_entry_integration.py::test_archive_replace_via_entry_success PASSED [ 80%]
+tests/test_task_entry_integration.py::test_task_center_does_not_depend_on_adapters PASSED [100%]
+
+============================== 5 passed in 0.74s ==============================

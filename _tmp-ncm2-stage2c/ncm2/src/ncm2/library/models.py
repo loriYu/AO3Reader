@@ -1,0 +1,264 @@
+"""只读展示记录（数据层对外传输对象）。
+
+本模块不依赖 Qt，纯数据结构；字段子集对齐旧版 v0.4.207 ``books`` 表
+（``novelcloud/db/models.py`` 的 ``Book``），仅取批次 A 本地只读浏览所需字段。
+
+口径：
+- 这些对象只用于把隔离库读取到的台账信息交给 UI 展示；不提供任何写回方法；
+- 不关联旧版回收站 / 归档 / 云端位置等写操作或后续专题字段；
+- 字段含义以旧版源码注释为准，未纳入的字段不在这里凭空补全。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+
+# 完结状态枚举（对齐旧版 constants.py：FINISHED / UNFINISHED / UNKNOWN）。
+COMPLETION_FINISHED = "已完结"
+COMPLETION_UNFINISHED = "未完结"
+COMPLETION_UNKNOWN = "未知"
+COMPLETION_VALUES: tuple[str, ...] = (
+    COMPLETION_FINISHED,
+    COMPLETION_UNFINISHED,
+    COMPLETION_UNKNOWN,
+)
+
+# 分级打星取值（对齐旧版 models.py Book.rating 注释）：
+# 0=未评/待铺底，1=待删候选，2=普通，3=重点。
+RATING_UNRATED = 0
+RATING_CANDIDATE = 1
+RATING_NORMAL = 2
+RATING_FOCUS = 3
+RATING_VALUES: tuple[int, ...] = (
+    RATING_UNRATED,
+    RATING_CANDIDATE,
+    RATING_NORMAL,
+    RATING_FOCUS,
+)
+RATING_LABELS: dict[int, str] = {
+    RATING_UNRATED: "未评",
+    RATING_CANDIDATE: "待删候选",
+    RATING_NORMAL: "普通",
+    RATING_FOCUS: "重点",
+}
+
+
+@dataclass(frozen=True)
+class BookSummary:
+    """列表行：资料列表所需的最小只读字段。"""
+
+    book_id: str
+    title: str
+    author: str
+    series: str
+    completion: str
+    rating: int
+    source_platform: str
+    body_cleaned: bool
+    confirmed: bool
+    needs_confirm: bool
+    title_flagged: bool
+    author_pending: bool
+    tags: str
+    created_at: datetime | None
+    updated_at: datetime | None
+
+
+@dataclass(frozen=True)
+class BookDetail:
+    """详情页：在列表字段之外补充只读汇总信息。"""
+
+    summary: str
+    sort_title: str
+    sort_author: str
+    base: BookSummary
+
+    @property
+    def book_id(self) -> str:
+        return self.base.book_id
+
+    @property
+    def title(self) -> str:
+        return self.base.title
+
+
+@dataclass(frozen=True)
+class TaskView:
+    """任务中心只读行：由 M6 ``TaskRepository`` 记录映射，供 UI 展示。"""
+
+    task_id: str
+    name: str
+    task_type: str
+    status: str
+    source: str
+    priority: int
+    stage: str
+    progress_done: int
+    progress_total: int
+    message: str
+    error_code: str
+    error_message: str
+    result_summary: str
+    created_at: datetime | None
+    started_at: datetime | None
+    finished_at: datetime | None
+
+
+@dataclass(frozen=True)
+class LibraryStatistics:
+    """列表页基本统计：总数与各筛选维度计数。"""
+
+    total: int
+    by_completion: dict[str, int] = field(default_factory=dict)
+    by_rating: dict[int, int] = field(default_factory=dict)
+    by_platform: dict[str, int] = field(default_factory=dict)
+
+
+# ---- 批次 B：整理预览 / 写回 / 操作记录 ----
+
+# 操作类型：单条编辑、批量改完结、批量改分级、批量加 / 移除标签、撤销。
+OP_EDIT_SINGLE = "edit_single"
+OP_BATCH_COMPLETION = "batch_completion"
+OP_BATCH_RATING = "batch_rating"
+OP_BATCH_TAGS = "batch_tags"
+OP_UNDO = "undo"
+
+# 单条变更在预览 / 执行后的状态。
+CHANGE_OK = "ok"
+CHANGE_INVALID = "invalid"
+CHANGE_NOT_FOUND = "not_found"
+CHANGE_CONFLICT = "conflict"
+CHANGE_SKIPPED = "skipped"
+
+
+@dataclass(frozen=True)
+class FieldChange:
+    """单个字段的修改前后取值（展示用；标签以文本回填比较）。"""
+
+    field: str
+    before: Any
+    after: Any
+
+    @property
+    def changed(self) -> bool:
+        return self.before != self.after
+
+
+@dataclass(frozen=True)
+class BookChange:
+    """一本资料在一次整理操作中的变更条目（预览与执行复用）。"""
+
+    book_id: str
+    title: str
+    changes: tuple[FieldChange, ...] = ()
+    status: str = CHANGE_OK
+    reason: str = ""
+    # 执行时用于乐观并发核验的更新时间快照（预览时取自当前库）。
+    expected_updated_at: datetime | None = None
+
+    @property
+    def has_change(self) -> bool:
+        return any(c.changed for c in self.changes)
+
+
+@dataclass(frozen=True)
+class PreviewResult:
+    """整理操作预览结果：只描述将要发生的变更，不落库。"""
+
+    op_type: str
+    entries: tuple[BookChange, ...] = ()
+    message: str = ""
+
+    @property
+    def total(self) -> int:
+        return len(self.entries)
+
+    @property
+    def ok_count(self) -> int:
+        return sum(1 for e in self.entries if e.status == CHANGE_OK)
+
+    @property
+    def invalid_count(self) -> int:
+        return sum(1 for e in self.entries if e.status == CHANGE_INVALID)
+
+    @property
+    def conflict_count(self) -> int:
+        return sum(1 for e in self.entries if e.status == CHANGE_CONFLICT)
+
+    @property
+    def not_found_count(self) -> int:
+        return sum(1 for e in self.entries if e.status == CHANGE_NOT_FOUND)
+
+
+@dataclass(frozen=True)
+class OpRecordView:
+    """操作记录只读视图：供操作记录页与撤销入口展示。"""
+
+    op_id: str
+    op_type: str
+    book_id: str
+    title: str
+    status: str
+    reason: str
+    field_changes: str
+    task_id: str | None
+    created_at: datetime | None
+    undone_at: datetime | None
+
+    @property
+    def can_undo(self) -> bool:
+        return self.status == CHANGE_OK and self.undone_at is None
+
+
+def _norm(value: Any) -> str:
+    return "" if value is None else str(value)
+
+
+# ---- 批次 C：归档预览 / 版本留痕 ----
+
+# 归档预览状态：ok 可归档；not_found 台账无资料；invalid 路径越界 / 目录 / 不可读；
+# missing 源文件缺失；mismatch 哈希核验不一致。
+ARCHIVE_PREVIEW_OK = "ok"
+ARCHIVE_PREVIEW_NOT_FOUND = "not_found"
+ARCHIVE_PREVIEW_INVALID = "invalid"
+ARCHIVE_PREVIEW_MISSING = "missing"
+ARCHIVE_PREVIEW_MISMATCH = "mismatch"
+
+
+@dataclass(frozen=True)
+class ArchiveChange:
+    """一次归档动作的预览 / 结果条目（只读视图，不落副本）。"""
+
+    book_id: str
+    source_path: str
+    status: str = ARCHIVE_PREVIEW_OK
+    sha256: str = ""
+    size: int = 0
+    kind: str = ""            # initial / changed / duplicate
+    version_no: int = 0
+    baseline_sha256: str = ""
+    archive_path: str = ""
+    reason: str = ""
+
+
+@dataclass(frozen=True)
+class ArchiveEntryView:
+    """归档 / 版本记录只读视图：供历史版本查询与核验结果展示。"""
+
+    entry_id: str
+    book_id: str
+    version_id: str
+    version_no: int
+    archive_path: str
+    source_sha256: str
+    archive_sha256: str
+    size: int
+    kind: str
+    status: str
+    parent_entry_id: str
+    task_id: str | None
+    note: str
+    created_at: datetime | None

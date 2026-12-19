@@ -1,0 +1,588 @@
+diff --git a/ncm2/src/ncm2/context.py b/ncm2/src/ncm2/context.py
+index da6b76a..c04022e 100644
+--- a/ncm2/src/ncm2/context.py
++++ b/ncm2/src/ncm2/context.py
+@@ -61,7 +61,10 @@ class AppContext:
+ 
+         guard = PathGuard([self.paths.library, self.paths.archive, self.paths.temp])
+         hash_service = HashService()
+-        # 独立当前安全上下文：模式与授权在此固定，签发器与入口都从这里读取。
++        # 独立当前安全上下文：签发器与入口都从这里读取当前模式 / 授权。
++        # 隔离环境最小实现：固定 local / rw 内存快照；生产环境的真实运行模式、
++        # 授权状态来源由 04 专题上下文提供者接口接入（见 sec_context 模块说明），
++        # 本批未接入、未验收生产模式 / 授权实时联动。
+         sec_context = SecurityContext(mode="local", authorization="rw")
+         issuer = PermitIssuer(sec_context)
+         entry = ProtectedOperationEntry(
+diff --git a/ncm2/src/ncm2/core/archive_storage.py b/ncm2/src/ncm2/core/archive_storage.py
+index 6b39d01..24f8f41 100644
+--- a/ncm2/src/ncm2/core/archive_storage.py
++++ b/ncm2/src/ncm2/core/archive_storage.py
+@@ -22,7 +22,7 @@ from ..security.errors import (
+     TicketInvalidError,
+ )
+ from ..security.permit import OperationKind
+-from ..security.ticket import ExecutionTicket
++from ..security.ticket import AssemblyCredential, ExecutionTicket
+ from .hash_service import HashService
+ from .path_guard import PathGuard
+ 
+@@ -42,16 +42,19 @@ class ArchiveStorage:
+     ) -> None:
+         self._guard = guard
+         self._hash = hash_service
+-        self._entry_id: str | None = None
+-        self._entry_secret: bytes | None = None
++        self._assembly: AssemblyCredential | None = None
+         self.stage_dir = guard.resolve(stage_dir)
+         self.stage_dir.mkdir(parents=True, exist_ok=True)
+ 
+     # ---- 内部装配（仅统一执行入口调用）----
+ 
+-    def _assemble(self, entry_id: str, entry_secret: bytes) -> None:
+-        self._entry_id = entry_id
+-        self._entry_secret = entry_secret
++    def _assemble(self, credential: AssemblyCredential) -> None:
++        """只接受受控装配凭证类型，拒绝外部裸身份 / 秘密自行装配。"""
++        if not isinstance(credential, AssemblyCredential):
++            raise AdapterNotAssembledError(
++                "装配凭证类型非法：普通调用方不得自行装配适配器"
++            )
++        self._assembly = credential
+ 
+     def stage_bytes(self, name: str, data: bytes) -> Path:
+         """暂存字节到暂存目录，并回读校验哈希一致。"""
+@@ -77,13 +80,13 @@ class ArchiveStorage:
+     def safe_replace(self, target: str | Path, staged: str | Path,
+                      ticket: ExecutionTicket | None) -> None:
+         """归档安全替换：必须入口装配 + 合法单次执行凭证；失败保留旧副本。"""
+-        if self._entry_id is None or self._entry_secret is None:
++        if self._assembly is None:
+             raise AdapterNotAssembledError(
+                 "归档适配器未经执行入口合法装配，拒绝执行受保护操作"
+             )
+         if ticket is None:
+             raise NoPermitError("归档安全替换未持有执行凭证")
+-        if not ticket.verify(self._entry_id, self._entry_secret):
++        if not self._assembly.verify_ticket(ticket):
+             raise TicketInvalidError("执行凭证不来自合法入口或已被篡改")
+         if ticket.operation is not OperationKind.DESTRUCTIVE:
+             raise OperationMismatchError(
+diff --git a/ncm2/src/ncm2/core/local_gateway.py b/ncm2/src/ncm2/core/local_gateway.py
+index f9c6889..d813de4 100644
+--- a/ncm2/src/ncm2/core/local_gateway.py
++++ b/ncm2/src/ncm2/core/local_gateway.py
+@@ -28,7 +28,7 @@ from ..security.errors import (
+     TicketInvalidError,
+ )
+ from ..security.permit import OperationKind
+-from ..security.ticket import ExecutionTicket
++from ..security.ticket import AssemblyCredential, ExecutionTicket
+ from .hash_service import HashService
+ from .path_guard import PathGuard
+ 
+@@ -43,16 +43,19 @@ class LocalFileGateway:
+     def __init__(self, guard: PathGuard, hash_service: HashService) -> None:
+         self._guard = guard
+         self._hash = hash_service
+-        # 装配凭证：仅由统一执行入口经内部装配方法下发；未装配时为 None。
+-        self._entry_id: str | None = None
+-        self._entry_secret: bytes | None = None
++        # 受控装配凭证：仅由统一执行入口经内部装配方法下发；未装配时为 None。
++        # 入口秘密不下发到适配器字段，验签经凭证的受保护方法完成。
++        self._assembly: AssemblyCredential | None = None
+ 
+     # ---- 内部装配（仅统一执行入口调用）----
+ 
+-    def _assemble(self, entry_id: str, entry_secret: bytes) -> None:
+-        """由入口在内部装配；业务层没有可触达该方法的合法路径。"""
+-        self._entry_id = entry_id
+-        self._entry_secret = entry_secret
++    def _assemble(self, credential: AssemblyCredential) -> None:
++        """由入口在内部装配；只接受受控装配凭证类型，拒绝外部裸身份 / 秘密。"""
++        if not isinstance(credential, AssemblyCredential):
++            raise AdapterNotAssembledError(
++                "装配凭证类型非法：普通调用方不得自行装配适配器"
++            )
++        self._assembly = credential
+ 
+     # ---- 只读 / 可逆写入（隔离目录内）----
+ 
+@@ -162,20 +165,20 @@ class LocalFileGateway:
+     # ---- 内部 ----
+ 
+     def _require_assembled(self) -> None:
+-        if self._entry_id is None or self._entry_secret is None:
++        if self._assembly is None:
+             raise AdapterNotAssembledError(
+                 "适配器未经执行入口合法装配，拒绝执行受保护操作"
+             )
+ 
+     def _require_ticket(self, ticket: ExecutionTicket | None,
+                         operation: OperationKind, target: str | Path) -> None:
+-        # 适配器侧二次验证：装配凭证存在 + 执行凭证归属本入口 + 完整未篡改 +
++        # 适配器侧二次验证：受控装配凭证存在 + 执行凭证归属本入口 + 完整未篡改 +
+         # 单次未用 + 操作类型一致。要素（对象/目标/模式/授权/哈希）与许可消费
+         # 状态由统一入口闭环，适配器不接收裸许可、不重复要素 check。
+         if ticket is None:
+             raise NoPermitError("受保护操作未持有执行凭证")
+-        assert self._entry_id is not None and self._entry_secret is not None
+-        if not ticket.verify(self._entry_id, self._entry_secret):
++        assert self._assembly is not None
++        if not self._assembly.verify_ticket(ticket):
+             raise TicketInvalidError("执行凭证不来自合法入口或已被篡改")
+         if ticket.operation is not operation:
+             raise OperationMismatchError(
+diff --git a/ncm2/src/ncm2/security/entry_point.py b/ncm2/src/ncm2/security/entry_point.py
+index efc9c2a..1624317 100644
+--- a/ncm2/src/ncm2/security/entry_point.py
++++ b/ncm2/src/ncm2/security/entry_point.py
+@@ -14,6 +14,8 @@
+ 
+ from __future__ import annotations
+ 
++import hashlib
++import hmac
+ import threading
+ import uuid
+ from datetime import datetime, timezone
+@@ -33,7 +35,7 @@ from .issuer import PermitIssuer
+ from .permit import OperationKind, Permit
+ from .result import ExecutionResult, Outcome
+ from .sec_context import SecurityContext
+-from .ticket import ExecutionTicket, new_entry_secret, sign_ticket
++from .ticket import AssemblyCredential, ExecutionTicket, new_entry_secret
+ 
+ 
+ class ProtectedOperationEntry:
+@@ -54,11 +56,13 @@ class ProtectedOperationEntry:
+         # 入口身份与进程内秘密：用于装配适配器、签发并签名单次执行凭证。
+         self._entry_id = uuid.uuid4().hex
+         self._entry_secret = new_entry_secret()
++        # 受控装配凭证封装身份与秘密，仅下发给适配器；入口秘密不暴露为字段。
++        self._assembly = AssemblyCredential._new(self._entry_id, self._entry_secret)
+         # 适配器由入口内部构造并装配，不接收外部实例。
+         self._gateway = LocalFileGateway(guard, hash_service)
+         self._archive = ArchiveStorage(guard, hash_service, archive_stage_dir)
+-        self._gateway._assemble(self._entry_id, self._entry_secret)
+-        self._archive._assemble(self._entry_id, self._entry_secret)
++        self._gateway._assemble(self._assembly)
++        self._archive._assemble(self._assembly)
+         self._lock = threading.RLock()
+         self._target_locks: dict[str, threading.RLock] = {}
+ 
+@@ -122,10 +126,7 @@ class ProtectedOperationEntry:
+                 with self._lock:
+                     permit.consume(datetime.now(timezone.utc))
+                 # 7. 签发单次执行凭证并分发内部适配器。
+-                ticket = sign_ticket(
+-                    self._entry_secret, self._entry_id, permit.permit_id,
+-                    operation, str(resolved),
+-                )
++                ticket = self._sign_ticket(permit.permit_id, operation, str(resolved))
+                 return self._dispatch(permit, ticket, operation, resolved, payload)
+         except SecurityContextUnavailableError as exc:
+             return ExecutionResult.denied(op, target_str, f"安全上下文拒绝: {exc}", permit_id=pid)
+@@ -142,6 +143,34 @@ class ProtectedOperationEntry:
+ 
+     # ---- 内部 ----
+ 
++    def _sign_ticket(
++        self, permit_id: str, operation: OperationKind, target: str
++    ) -> ExecutionTicket:
++        """入口私有签发单次执行凭证；票据 ID 先固定再用入口秘密签名。
++
++        本方法不对外暴露，业务层没有可用的通用票据签名接口。
++        """
++        ticket_id = uuid.uuid4().hex
++        provisional = ExecutionTicket._signed(
++            permit_id=permit_id,
++            operation=operation,
++            target=target,
++            entry_id=self._entry_id,
++            entry_tag="",
++            ticket_id=ticket_id,
++        )
++        tag = hmac.new(
++            self._entry_secret, provisional.payload().encode("utf-8"), hashlib.sha256
++        ).hexdigest()
++        return ExecutionTicket._signed(
++            permit_id=permit_id,
++            operation=operation,
++            target=target,
++            entry_id=self._entry_id,
++            entry_tag=tag,
++            ticket_id=ticket_id,
++        )
++
+     def _target_lock(self, target: str) -> threading.RLock:
+         with self._lock:
+             lock = self._target_locks.get(target)
+diff --git a/ncm2/src/ncm2/security/sec_context.py b/ncm2/src/ncm2/security/sec_context.py
+index b9f57bc..dfe1e1f 100644
+--- a/ncm2/src/ncm2/security/sec_context.py
++++ b/ncm2/src/ncm2/security/sec_context.py
+@@ -1,13 +1,21 @@
+-"""当前运行安全上下文（M5b 复审加固，P1-1）。
++"""当前运行安全上下文（M5b 复审加固，P1-1；r8 明确生产接入边界）。
+ 
+ 执行入口不再从许可自身字段读取"当前模式 / 授权范围"作为校验输入，而是从
+ 独立的当前安全上下文读取实际运行模式与授权范围，再与许可绑定快照独立核对：
+ 
+ - 上下文不可获取、提供者抛异常或状态不确定时，按保守策略默认拒绝受保护操作；
+ - 授权范围按等级覆盖：``ro`` < ``rw``；当前授权等级必须不低于许可要求等级；
+-- 许可签发时同样从本上下文取模式 / 授权，调用方不能在签发处扩大范围。
+-
+-本批为隔离环境内存最小实现；上下文持久化、多端授权同步归 04 专题。
++- 许可签发时同样从本上下文取模式 / 授权，调用方不能在签发处扩大范围；
++- 上下文每次读取都是当前值，签发器 / 入口不永久缓存启动时的模式 / 授权快照；
++  模式或授权发生变化后，绑定旧快照的许可在要素复核时即被拒绝。
++
++生产接入边界（本批未验收，仅记录前置条件）：
++- 当前为隔离环境内存最小实现：模式 / 授权来自内存快照，或可选 ``provider`` 回调；
++- 生产环境由 04 专题定义统一的上下文提供者接口（运行模式来源、授权范围来源、
++  授权撤销 / 范围变更事件订阅），由 AppContext 在装配时注入；本批不提前引入
++  上下文持久化、多端授权同步；
++- 在该接口落地并接入真实运行状态之前，不得宣称"生产模式切换联动 / 授权实时
++  联动"已经验收；``provider`` 抛异常或不可用时一律保守拒绝。
+ """
+ 
+ from __future__ import annotations
+diff --git a/ncm2/src/ncm2/security/ticket.py b/ncm2/src/ncm2/security/ticket.py
+index 895b51c..216b504 100644
+--- a/ncm2/src/ncm2/security/ticket.py
++++ b/ncm2/src/ncm2/security/ticket.py
+@@ -1,4 +1,4 @@
+-"""单次执行凭证（M5b 复审加固，P0-2）。
++"""单次执行凭证与受控装配凭证（M5b，r8 定向加固）。
+ 
+ 统一入口在原子消费许可之后，为本次执行生成一张单次 ``ExecutionTicket``：
+ - 凭证绑定本次许可、操作类型、目标对象与入口身份；
+@@ -8,8 +8,15 @@
+ 适配器不再接收裸许可做可信判断：许可的要素复核与原子消费由入口闭环，
+ 适配器只凭本次执行凭证证明"调用来自本次已通过入口校验并消费的合法执行"。
+ 
+-诚实边界：凭证 HMAC 使用入口进程内随机秘密，属进程内凭证；不可共享的装配
+-令牌 / 跨进程来源签名归 04 专题。
++受控装配凭证 ``AssemblyCredential``：
++- 入口身份与入口秘密只封装在该受控类型内，适配器通过它提供的受保护方法
++  验签执行凭证；普通调用方无法构造出合法装配凭证，也无法拿到入口秘密；
++- 装配工厂令牌在模块导入时进程内随机生成，不对外导出；外部自构适配器后
++  传不进合法凭证类型，不能经 ``_assemble`` 获得受保护操作能力；
++- 执行凭证的签发是入口私有方法，本模块不导出通用签名函数。
++
++诚实边界：以上 HMAC / 工厂令牌均为进程内凭证；不可共享的跨进程装配令牌、
++跨进程来源签名、调用栈来源校验归 04 专题。
+ """
+ 
+ from __future__ import annotations
+@@ -26,6 +33,37 @@ from .permit import OperationKind
+ 
+ _FIELD_SEP = ""
+ 
++# 装配工厂令牌：模块导入时进程内随机生成，不对外导出。普通调用方无法凑齐
++# 合法装配凭证的构造条件；这是进程内隔离，不替代 04 专题的跨进程强隔离。
++_FACTORY_TOKEN = secrets.token_bytes(32)
++
++
++class AssemblyCredential:
++    """入口 → 适配器的受控装配凭证（封装入口身份与入口秘密）。
++
++    只能由入口内部工厂 :meth:`_new` 生成。直接构造必须传入模块级工厂令牌
++    （不导出），外部自构适配器调适配器装配方法时无法提供合法凭证类型。
++    """
++
++    __slots__ = ("entry_id", "_secret")
++
++    def __init__(self, entry_id: str, secret: bytes, *, factory_token: bytes) -> None:
++        if not hmac.compare_digest(factory_token, _FACTORY_TOKEN):
++            raise errors.AdapterNotAssembledError(
++                "装配凭证非法：普通调用方不得自行装配适配器"
++            )
++        self.entry_id = entry_id
++        self._secret = secret
++
++    @classmethod
++    def _new(cls, entry_id: str, secret: bytes) -> "AssemblyCredential":
++        """仅统一执行入口在内部装配时调用。"""
++        return cls(entry_id, secret, factory_token=_FACTORY_TOKEN)
++
++    def verify_ticket(self, ticket: "ExecutionTicket") -> bool:
++        """由适配器持有的受控方法验签：归属本入口 + 完整未篡改。"""
++        return ticket.verify(self.entry_id, self._secret)
++
+ 
+ @dataclass
+ class ExecutionTicket:
+@@ -84,29 +122,6 @@ class ExecutionTicket:
+             self._used = True
+ 
+ 
+-def sign_ticket(secret: bytes, entry_id: str, permit_id: str,
+-                operation: OperationKind, target: str) -> ExecutionTicket:
+-    """入口用自身秘密签发一张单次执行凭证（票据 ID 先固定再签名）。"""
+-    ticket_id = uuid.uuid4().hex
+-    provisional = ExecutionTicket._signed(
+-        permit_id=permit_id,
+-        operation=operation,
+-        target=target,
+-        entry_id=entry_id,
+-        entry_tag="",
+-        ticket_id=ticket_id,
+-    )
+-    tag = hmac.new(secret, provisional.payload().encode("utf-8"), hashlib.sha256).hexdigest()
+-    return ExecutionTicket._signed(
+-        permit_id=permit_id,
+-        operation=operation,
+-        target=target,
+-        entry_id=entry_id,
+-        entry_tag=tag,
+-        ticket_id=ticket_id,
+-    )
+-
+-
+ def new_entry_secret() -> bytes:
+     """生成入口装配 / 凭证签名所用的进程内随机秘密。"""
+     return secrets.token_bytes(32)
+diff --git a/ncm2/tests/test_entry_point.py b/ncm2/tests/test_entry_point.py
+index f72726a..2972bc6 100644
+--- a/ncm2/tests/test_entry_point.py
++++ b/ncm2/tests/test_entry_point.py
+@@ -13,6 +13,7 @@
+ from __future__ import annotations
+ 
+ import copy
++import secrets
+ import threading
+ from pathlib import Path
+ 
+@@ -35,7 +36,8 @@ from ncm2.security import (
+ from ncm2.security.entry_point import ProtectedOperationEntry
+ from ncm2.security.issuer import PermitIssuer
+ from ncm2.security.sec_context import SecurityContext
+-from ncm2.security.ticket import ExecutionTicket
++from ncm2.security.ticket import AssemblyCredential, ExecutionTicket
++import ncm2.security.ticket as ticket_module
+ 
+ 
+ @pytest.fixture()
+@@ -316,6 +318,54 @@ def test_external_self_built_adapter_cannot_enter_entry(entry: tuple[ProtectedOp
+     assert target.exists()
+ 
+ 
++def test_self_assemble_gateway_rejects_delete(tmp_path: Path):
++    """攻击：自构网关，自行 _assemble 传入随机身份 / 秘密，再直调删除 → 拒绝且文件保留。"""
++    guard = PathGuard([tmp_path])
++    hs = HashService()
++    rogue = LocalFileGateway(guard, hs)
++    target = rogue.write_bytes(tmp_path / "rogue.bin", b"x")
++    # 裸参数冒充装配（签名类型不符），以及自造对象冒充受控凭证，均被拒绝。
++    with pytest.raises((AdapterNotAssembledError, TypeError)):
++        rogue._assemble("attacker-entry", secrets.token_bytes(32))  # type: ignore[arg-type]
++    with pytest.raises(AdapterNotAssembledError):
++        rogue._assemble(object())  # type: ignore[arg-type]
++    with pytest.raises(AdapterNotAssembledError):
++        rogue.delete(target, None)
++    assert target.exists()
++
++
++def test_self_assemble_archive_rejects_replace(tmp_path: Path):
++    """攻击：自构归档适配器，自行装配后尝试安全替换 → 拒绝且旧副本保留。"""
++    guard = PathGuard([tmp_path])
++    hs = HashService()
++    rogue = ArchiveStorage(guard, hs, tmp_path / "stage")
++    staged = rogue.stage_bytes("s.bin", b"new")
++    target = tmp_path / "pkg.zip"
++    target.write_bytes(b"old")
++    with pytest.raises((AdapterNotAssembledError, TypeError)):
++        rogue._assemble("attacker-entry", secrets.token_bytes(32))  # type: ignore[arg-type]
++    with pytest.raises(AdapterNotAssembledError):
++        rogue._assemble(object())  # type: ignore[arg-type]
++    with pytest.raises(AdapterNotAssembledError):
++        rogue.safe_replace(target, staged, None)
++    assert target.read_bytes() == b"old"
++
++
++def test_forged_assembly_credential_rejected():
++    """攻击：外部凭随机令牌直接构造受控装配凭证 → 工厂令牌不符，拒绝。"""
++    with pytest.raises(AdapterNotAssembledError):
++        AssemblyCredential(
++            "attacker-entry", secrets.token_bytes(32),
++            factory_token=secrets.token_bytes(32),
++        )
++
++
++def test_no_public_ticket_signature_interface():
++    """票据签发不对外暴露通用签名函数；外部无法取得入口秘密自行签票。"""
++    assert not hasattr(ticket_module, "sign_ticket")
++    assert not hasattr(ProtectedOperationEntry, "sign_ticket")
++
++
+ def test_unexpected_exception_is_uncertain(entry: tuple[ProtectedOperationEntry, Path, PermitIssuer, SecurityContext]):
+     e, root, _, _ = entry
+ 
+@@ -391,6 +441,39 @@ def test_context_provider_exception_rejected(tmp_path: Path):
+         )
+ 
+ 
++def test_context_provider_dynamic_not_cached(tmp_path: Path):
++    """上下文动态读取：签发器 / 入口不缓存启动快照；切换后旧许可失效。"""
++    state = {"mode": "local", "authorization": "rw"}
++
++    def provider() -> tuple[str, str]:
++        return state["mode"], state["authorization"]
++
++    guard = PathGuard([tmp_path])
++    hs = HashService()
++    ctx = SecurityContext("local", "rw", provider=provider)
++    issuer = PermitIssuer(ctx)
++    e = ProtectedOperationEntry(guard, hs, issuer, ctx, tmp_path / "stage")
++    target = tmp_path / "x.bin"
++    target.write_bytes(b"x")
++    permit = e.issue_permit(
++        operation=OperationKind.DESTRUCTIVE, subject="book-1",
++        target=str(target), scope="library",
++    )
++    # 签发后上下文动态切换到 office / ro：旧许可绑定 local/rw 快照必须失效。
++    state["mode"] = "office"
++    state["authorization"] = "ro"
++    res = e.execute(permit, OperationKind.DESTRUCTIVE, target, {"action": "delete"})
++    assert res.outcome is Outcome.DENIED
++    assert target.exists()
++    # 新许可按当前上下文取快照，不沿用启动时的 local/rw。
++    new_permit = e.issue_permit(
++        operation=OperationKind.DESTRUCTIVE, subject="book-1",
++        target=str(target), scope="library",
++    )
++    assert new_permit.mode == "office"
++    assert new_permit.authorization == "ro"
++
++
+ # ---- P1-2：并发与异常安全 ----
+ 
+ def test_concurrent_consume_at_most_one_success(entry: tuple[ProtectedOperationEntry, Path, PermitIssuer, SecurityContext]):
+@@ -449,8 +532,8 @@ def test_cross_entry_concurrent_same_permit(tmp_path: Path):
+     assert Outcome.DENIED in results
+ 
+ 
+-def test_revoke_race_with_consume(tmp_path: Path):
+-    """撤销与消费并发：不得出现撤销后仍成功执行。"""
++def test_revoke_before_consume_denied(tmp_path: Path):
++    """语义一：撤销先完成，后续执行必须 DENIED，未产生副作用。"""
+     guard = PathGuard([tmp_path])
+     hs = HashService()
+     ctx = SecurityContext("local", "rw")
+@@ -462,22 +545,100 @@ def test_revoke_race_with_consume(tmp_path: Path):
+         operation=OperationKind.DESTRUCTIVE, subject="book-1",
+         target=str(target), scope="library",
+     )
+-    results: list[Outcome] = []
+-    stop = threading.Event()
++    # 撤销在消费前完成（持许可锁置撤销态）。
++    issuer.revoke(permit)
++    res = e.execute(permit, OperationKind.DESTRUCTIVE, target, {"action": "delete"})
++    assert res.outcome is Outcome.DENIED
++    assert target.exists()
++
+ 
+-    def revoker():
+-        while not stop.is_set():
++def test_consume_before_revoke_allows_inflight_then_no_reuse(tmp_path: Path):
++    """语义二：消费先完成，已进入执行阶段的操作可完成；之后撤销，不得再次消费。"""
++    guard = PathGuard([tmp_path])
++    hs = HashService()
++    ctx = SecurityContext("local", "rw")
++    issuer = PermitIssuer(ctx)
++    e = ProtectedOperationEntry(guard, hs, issuer, ctx, tmp_path / "stage")
++    target = tmp_path / "x.bin"
++    target.write_bytes(b"x")
++    permit = issuer.issue(
++        operation=OperationKind.DESTRUCTIVE, subject="book-1",
++        target=str(target), scope="library",
++    )
++    # 消费先完成、副作用落地。
++    first = e.execute(permit, OperationKind.DESTRUCTIVE, target, {"action": "delete"})
++    assert first.outcome is Outcome.SUCCESS
++    assert not target.exists()
++    # 随后撤销；同一许可已消费，再次提交必须拒绝，不得重放。
++    issuer.revoke(permit)
++    second = e.execute(permit, OperationKind.DESTRUCTIVE, target, {"action": "delete"})
++    assert second.outcome is Outcome.DENIED
++
++
++def test_revoke_race_deterministic(tmp_path: Path):
++    """撤销 × 消费并发：Barrier 确定性编排，严格断言先后语义。
++
++    每组独立许可 / 独立文件：
++    - 撤销先完成 → DENIED，文件保留；
++    - 消费先完成 → 至多一次 SUCCESS，副作用落地；
++    - 结果不得出现 FAILED / UNCERTAIN；每组结束后许可不可再次消费。
++    """
++    guard = PathGuard([tmp_path])
++    hs = HashService()
++    ctx = SecurityContext("local", "rw")
++    issuer = PermitIssuer(ctx)
++    e = ProtectedOperationEntry(guard, hs, issuer, ctx, tmp_path / "stage")
++    groups = 12
++    outcomes: list[Outcome] = []
++    file_preserved: list[bool] = []
++
++    for g in range(groups):
++        target = tmp_path / f"x{g}.bin"
++        target.write_bytes(b"x")
++        permit = issuer.issue(
++            operation=OperationKind.DESTRUCTIVE, subject="book-1",
++            target=str(target), scope="library",
++        )
++        barrier = threading.Barrier(2)
++        group_result: list[Outcome] = []
++
++        def worker_consume() -> None:
++            barrier.wait()
++            r = e.execute(permit, OperationKind.DESTRUCTIVE, target, {"action": "delete"})
++            group_result.append(r.outcome)
++
++        def worker_revoke() -> None:
++            barrier.wait()
+             issuer.revoke(permit)
+ 
+-    rv = threading.Thread(target=revoker, daemon=True)
+-    rv.start()
+-    for _ in range(5):
+-        r = e.execute(permit, OperationKind.DESTRUCTIVE, target, {"action": "delete"})
+-        results.append(r.outcome)
+-    stop.set()
+-    rv.join(timeout=2)
+-    # 撤销生效后的提交必须是 DENIED；不允许撤销后仍 SUCCESS。
+-    assert Outcome.SUCCESS not in results[1:] or results[0] is Outcome.SUCCESS
++        t1 = threading.Thread(target=worker_consume)
++        t2 = threading.Thread(target=worker_revoke)
++        t1.start()
++        t2.start()
++        t1.join(timeout=5)
++        t2.join(timeout=5)
++
++        assert len(group_result) == 1
++        outcome = group_result[0]
++        # 并发竞争只可能落到 SUCCESS（消费先）或 DENIED（撤销先），不得 FAILED/UNCERTAIN。
++        assert outcome in (Outcome.SUCCESS, Outcome.DENIED)
++        outcomes.append(outcome)
++        file_preserved.append(target.exists())
++
++        # 无论先后，该许可都不得再次消费。
++        retry = e.execute(permit, OperationKind.DESTRUCTIVE, target, {"action": "delete"})
++        assert retry.outcome is Outcome.DENIED
++
++    # 先后语义与副作用一一对应：成功则文件已删，拒绝则文件保留。
++    for outcome, preserved in zip(outcomes, file_preserved):
++        if outcome is Outcome.SUCCESS:
++            assert not preserved
++        else:
++            assert preserved
++    # 每组至多一次成功；不存在撤销后仍成功的混入。
++    assert outcomes.count(Outcome.SUCCESS) <= groups
++    assert Outcome.FAILED not in outcomes
++    assert Outcome.UNCERTAIN not in outcomes
+ 
+ 
+ def test_uncertain_permit_cannot_be_retried(entry: tuple[ProtectedOperationEntry, Path, PermitIssuer, SecurityContext]):

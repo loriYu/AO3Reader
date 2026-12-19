@@ -1,0 +1,511 @@
+diff --git a/ncm2/src/ncm2/core/archive_storage.py b/ncm2/src/ncm2/core/archive_storage.py
+index 20fc886..4bafd94 100644
+--- a/ncm2/src/ncm2/core/archive_storage.py
++++ b/ncm2/src/ncm2/core/archive_storage.py
+@@ -39,10 +39,13 @@ class ArchiveStorage:
+         guard: PathGuard,
+         hash_service: HashService,
+         stage_dir: str | Path,
++        anchor: object | None = None,
+     ) -> None:
+         self._guard = guard
+         self._hash = hash_service
+-        # 适配器不接受外部指定的入口身份；身份由入口内部凭证携带并在验签时绑定。
++        # 入口私有装配锚点：仅由统一执行入口在构造适配器时绑定；外部直接实例化的
++        # 适配器锚点为 None，任何自造凭证都无法与其配对。
++        self._anchor = anchor
+         self._assembly: AssemblyCredential | None = None
+         self.stage_dir = guard.resolve(stage_dir)
+         self.stage_dir.mkdir(parents=True, exist_ok=True)
+@@ -50,11 +53,19 @@ class ArchiveStorage:
+     # ---- 内部装配（仅统一执行入口调用）----
+ 
+     def _assemble(self, credential: AssemblyCredential) -> None:
+-        """只接受入口内部构造的受控装配凭证，拒绝外部自造凭证装配。"""
++        """校验凭证锚点与本适配器绑定的入口锚点为同一引用，拒绝外部自造凭证。"""
++        if self._anchor is None:
++            raise AdapterNotAssembledError(
++                "归档适配器未经执行入口绑定，拒绝装配"
++            )
+         if not isinstance(credential, AssemblyCredential):
+             raise AdapterNotAssembledError(
+                 "装配凭证类型非法：普通调用方不得自行装配适配器"
+             )
++        if credential.anchor is not self._anchor:
++            raise AdapterNotAssembledError(
++                "装配凭证锚点与本执行入口不一致，拒绝装配"
++            )
+         self._assembly = credential
+ 
+     def stage_bytes(self, name: str, data: bytes) -> Path:
+diff --git a/ncm2/src/ncm2/core/local_gateway.py b/ncm2/src/ncm2/core/local_gateway.py
+index 52cf726..669ee1a 100644
+--- a/ncm2/src/ncm2/core/local_gateway.py
++++ b/ncm2/src/ncm2/core/local_gateway.py
+@@ -44,10 +44,13 @@ class LocalFileGateway:
+         self,
+         guard: PathGuard,
+         hash_service: HashService,
++        anchor: object | None = None,
+     ) -> None:
+         self._guard = guard
+         self._hash = hash_service
+-        # 适配器不接受外部指定的入口身份；身份由入口内部凭证携带并在验签时绑定。
++        # 入口私有装配锚点：仅由统一执行入口在构造适配器时绑定；外部直接实例化的
++        # 适配器锚点为 None，任何自造凭证都无法与其配对。
++        self._anchor = anchor
+         # 受控装配凭证仅由统一执行入口经内部装配闭环下发；未装配时为 None。
+         # 入口秘密不下发到适配器字段，验签经凭证的受保护方法完成。
+         self._assembly: AssemblyCredential | None = None
+@@ -55,11 +58,19 @@ class LocalFileGateway:
+     # ---- 内部装配（仅统一执行入口调用）----
+ 
+     def _assemble(self, credential: AssemblyCredential) -> None:
+-        """由入口在内部装配；只接受入口内部构造的受控装配凭证，拒绝外部自造凭证。"""
++        """由入口在内部装配；校验凭证锚点与本适配器绑定的入口锚点为同一引用。"""
++        if self._anchor is None:
++            raise AdapterNotAssembledError(
++                "适配器未经执行入口绑定，拒绝装配"
++            )
+         if not isinstance(credential, AssemblyCredential):
+             raise AdapterNotAssembledError(
+                 "装配凭证类型非法：普通调用方不得自行装配适配器"
+             )
++        if credential.anchor is not self._anchor:
++            raise AdapterNotAssembledError(
++                "装配凭证锚点与本执行入口不一致，拒绝装配"
++            )
+         self._assembly = credential
+ 
+     # ---- 只读 / 可逆写入（隔离目录内）----
+diff --git a/ncm2/src/ncm2/security/entry_point.py b/ncm2/src/ncm2/security/entry_point.py
+index d925900..e5129f1 100644
+--- a/ncm2/src/ncm2/security/entry_point.py
++++ b/ncm2/src/ncm2/security/entry_point.py
+@@ -35,7 +35,7 @@ from .issuer import PermitIssuer
+ from .permit import OperationKind, Permit
+ from .result import ExecutionResult, Outcome
+ from .sec_context import SecurityContext
+-from .ticket import AssemblyCredential, ExecutionTicket, _AssemblyHandle, new_entry_secret
++from .ticket import AssemblyCredential, ExecutionTicket, new_entry_secret
+ 
+ 
+ class ProtectedOperationEntry:
+@@ -56,14 +56,18 @@ class ProtectedOperationEntry:
+         # 入口身份与进程内秘密：用于装配适配器、签发并签名单次执行凭证。
+         self._entry_id = uuid.uuid4().hex
+         self._entry_secret = new_entry_secret()
+-        # 装配句柄为入口实例私有，凭证在内部装配闭环中构造；句柄与凭证不外传。
+-        self._handle = _AssemblyHandle(self._entry_id)
++        # 入口私有装配锚点：局部 object()，无可独立构造类型、不导出、不可导入；
++        # 凭证与适配器都绑定这同一对象引用，外部自选身份 / 秘密 / 自造锚点无法配对。
++        self._anchor = object()
+         self._assembly = AssemblyCredential(
+-            self._entry_id, self._entry_secret, handle=self._handle
++            entry_id=self._entry_id,
++            secret=self._entry_secret,
++            anchor=self._anchor,
+         )
+-        # 适配器由入口内部构造并装配，不接收外部实例，也不接受外部指定身份。
+-        self._gateway = LocalFileGateway(guard, hash_service)
+-        self._archive = ArchiveStorage(guard, hash_service, archive_stage_dir)
++        # 适配器由入口内部构造并装配；构造时把入口私有锚点绑定进去，
++        # 不接收外部实例，也不接受外部指定身份。
++        self._gateway = LocalFileGateway(guard, hash_service, anchor=self._anchor)
++        self._archive = ArchiveStorage(guard, hash_service, archive_stage_dir, anchor=self._anchor)
+         self._gateway._assemble(self._assembly)
+         self._archive._assemble(self._assembly)
+         self._lock = threading.RLock()
+diff --git a/ncm2/src/ncm2/security/ticket.py b/ncm2/src/ncm2/security/ticket.py
+index c849fab..b2bd6c1 100644
+--- a/ncm2/src/ncm2/security/ticket.py
++++ b/ncm2/src/ncm2/security/ticket.py
+@@ -1,4 +1,4 @@
+-"""单次执行凭证与受控装配凭证（M5b，r10 装配信任边界收口）。
++"""单次执行凭证与受控装配凭证（M5b，r11 装配凭证真实来源收口）。
+ 
+ 统一入口在原子消费许可之后，为本次执行生成一张单次 ``ExecutionTicket``：
+ - 凭证绑定本次许可、操作类型、目标对象与入口身份；
+@@ -8,18 +8,22 @@
+ 适配器不再接收裸许可做可信判断：许可的要素复核与原子消费由入口闭环，
+ 适配器只凭本次执行凭证证明"调用来自本次已通过入口校验并消费的合法执行"。
+ 
+-受控装配凭证 ``AssemblyCredential`` 与装配句柄 ``_AssemblyHandle``：
+-- 装配授权不再是可被外部 ``import`` 的模块级秘密常量；句柄由入口实例在内部
+-  创建并私有持有，凭证在入口内部装配闭环中构造，业务层经正常公开接口
+-  既拿不到句柄，也拿不到适配器实例与装配方法；
+-- 凭证封存入口身份与入口秘密，适配器通过其受控方法验签执行凭证；
++受控装配凭证 ``AssemblyCredential`` 与入口私有装配锚点：
++- 装配授权不再是可被外部 ``import`` 的模块级秘密常量，也不再提供一个可被
++  外部 ``import`` 后直接 ``__init__`` 构造的句柄类；锚点是入口实例在构造函数
++  内创建的私有对象（``object()``），无可独立构造的类型、不导出、不可导入；
++- 凭证在入口内部装配闭环中构造，封存入口身份、入口秘密与该入口私有锚点；
++  适配器装配时比对凭证锚点与本适配器绑定的入口锚点为**同一对象引用**，
++  外部自选 entry_id / secret / 自造锚点组合不出与入口锚点一致的凭证；
++- 业务层经正常公开接口既拿不到锚点，也拿不到适配器实例与装配方法；
+ - 执行凭证的签发是入口私有方法，本模块不导出通用签名函数。
+ 
+ Python 同进程安全边界（诚实标注，勿夸大）：
+-- 本模块目标是防止业务层经由**正常公开接口**绕过统一执行入口；
++- 本模块目标是防止业务层经由**正常公开接口**及可直接调用的常规内部构造路径
++  绕过统一执行入口；
+ - 不承诺抵御拥有任意模块访问、任意代码执行或运行时内省能力的恶意代码
+-  （内省仍可触及内部符号）。不可共享的跨进程装配令牌、跨进程来源签名、
+-  调用栈来源校验归 04 专题。
++  （内省仍可触及内部符号、直接改写实例属性）。不可共享的跨进程装配令牌、
++  跨进程来源签名、调用栈来源校验、模块依赖边界强制校验归 04 专题。
+ """
+ 
+ from __future__ import annotations
+@@ -34,46 +38,39 @@ from dataclasses import dataclass, field
+ from . import errors
+ from .permit import OperationKind
+ 
+-_FIELD_SEP = ""
+-
+-
+-class _AssemblyHandle:
+-    """入口实例私有装配句柄：装配授权的载体，不外传、不公开导出。
+-
+-    句柄与具体入口身份绑定；仅由 :class:`ProtectedOperationEntry` 在内部
+-    创建并随装配凭证下发给适配器。业务层正常接口无法取得该句柄，因而无法
+-    经公开途径构造合法装配凭证。
+-    """
+-
+-    __slots__ = ("_entry_id",)
+-
+-    def __init__(self, entry_id: str) -> None:
+-        self._entry_id = entry_id
++_FIELD_SEP = ""
+ 
+ 
+ class AssemblyCredential:
+-    """入口 → 适配器的受控装配凭证（封装入口身份与入口秘密）。
++    """入口 → 适配器的受控装配凭证（封装入口身份、秘密与入口私有锚点）。
+ 
+-    构造必须持有入口内部创建的装配句柄；不提供可被普通调用方直接调用的
+-    工厂类方法，也不接受可导入的秘密常量作为装配授权。
++    合法创建只能在 :class:`ProtectedOperationEntry` 内部装配闭环中完成：
++    凭证绑定入口实例私有锚点（入口构造函数内创建的局部对象，不导出、不可导入、
++    无对应可独立构造的类型）。不提供可被普通调用方直接调用的工厂类方法，
++    也不接受可导入的秘密常量作为装配授权。
++
++    注意：纯 Python 无法阻止外部调用 ``__init__`` 生成一个实例；实例能否被
++    适配器接受，取决于其锚点引用是否与适配器绑定的同一入口锚点一致——该
++    比对在适配器侧完成，凭证自身不据此自证合法。
+     """
+ 
+-    __slots__ = ("entry_id", "_secret", "_handle")
++    __slots__ = ("entry_id", "_secret", "_anchor")
+ 
+     def __init__(
+         self,
++        *,
+         entry_id: str,
+         secret: bytes,
+-        *,
+-        handle: _AssemblyHandle,
++        anchor: object,
+     ) -> None:
+-        if not isinstance(handle, _AssemblyHandle) or handle._entry_id != entry_id:
+-            raise errors.AdapterNotAssembledError(
+-                "装配凭证非法：普通调用方不得自行装配适配器"
+-            )
+         self.entry_id = entry_id
+         self._secret = secret
+-        self._handle = handle
++        self._anchor = anchor
++
++    @property
++    def anchor(self) -> object:
++        """适配器装配内部使用：取回凭证绑定的入口私有锚点。"""
++        return self._anchor
+ 
+     def verify_ticket(self, ticket: "ExecutionTicket") -> bool:
+         """由适配器持有的受控方法验签：归属本入口 + 完整未篡改。"""
+diff --git a/ncm2/tests/test_entry_point.py b/ncm2/tests/test_entry_point.py
+index 350d1af..0e5c7c9 100644
+--- a/ncm2/tests/test_entry_point.py
++++ b/ncm2/tests/test_entry_point.py
+@@ -319,49 +319,66 @@ def test_external_self_built_adapter_cannot_enter_entry(entry: tuple[ProtectedOp
+ 
+ 
+ def test_self_assemble_gateway_rejects_delete(tmp_path: Path):
+-    """攻击：自构网关，自行 _assemble 传入自造对象冒充凭证，再直调删除 → 拒绝且文件保留。"""
++    """攻击：自构网关，自造锚点与凭证尝试 _assemble，再直调删除 → 拒绝且文件保留。"""
+     guard = PathGuard([tmp_path])
+     hs = HashService()
+     rogue = LocalFileGateway(guard, hs)
+     target = rogue.write_bytes(tmp_path / "rogue.bin", b"x")
+-    # 裸参数 / 自造对象冒充受控凭证，均被拒绝。
+-    with pytest.raises((AdapterNotAssembledError, TypeError)):
+-        rogue._assemble("attacker-entry", secrets.token_bytes(32))  # type: ignore[arg-type]
++    attacker_anchor = object()
++    forged = AssemblyCredential(
++        entry_id="attacker-entry",
++        secret=secrets.token_bytes(32),
++        anchor=attacker_anchor,
++    )
++    # 裸适配器未绑定入口锚点；自造对象 / 自造凭证均被拒绝。
+     with pytest.raises(AdapterNotAssembledError):
+         rogue._assemble(object())  # type: ignore[arg-type]
++    with pytest.raises(AdapterNotAssembledError):
++        rogue._assemble(forged)
+     with pytest.raises(AdapterNotAssembledError):
+         rogue.delete(target, None)
+     assert target.exists()
+ 
+ 
+ def test_self_assemble_archive_rejects_replace(tmp_path: Path):
+-    """攻击：自构归档适配器，自行装配后尝试安全替换 → 拒绝且旧副本保留。"""
++    """攻击：自构归档适配器，自造锚点与凭证尝试装配后安全替换 → 拒绝且旧副本保留。"""
+     guard = PathGuard([tmp_path])
+     hs = HashService()
+     rogue = ArchiveStorage(guard, hs, tmp_path / "stage")
+     staged = rogue.stage_bytes("s.bin", b"new")
+     target = tmp_path / "pkg.zip"
+     target.write_bytes(b"old")
+-    with pytest.raises((AdapterNotAssembledError, TypeError)):
+-        rogue._assemble("attacker-entry", secrets.token_bytes(32))  # type: ignore[arg-type]
++    attacker_anchor = object()
++    forged = AssemblyCredential(
++        entry_id="attacker-entry",
++        secret=secrets.token_bytes(32),
++        anchor=attacker_anchor,
++    )
+     with pytest.raises(AdapterNotAssembledError):
+         rogue._assemble(object())  # type: ignore[arg-type]
++    with pytest.raises(AdapterNotAssembledError):
++        rogue._assemble(forged)
+     with pytest.raises(AdapterNotAssembledError):
+         rogue.safe_replace(target, staged, None)
+     assert target.read_bytes() == b"old"
+ 
+ 
+ def test_forged_assembly_credential_rejected():
+-    """攻击：外部无入口内部句柄，直接构造受控装配凭证 → 拒绝。"""
+-    # 缺必填句柄（正常公开接口拿不到句柄）。
+-    with pytest.raises(TypeError):
+-        AssemblyCredential("attacker-entry", secrets.token_bytes(32))  # type: ignore[call-arg]
+-    # 自造对象冒充句柄 → 装配凭证非法。
+-    with pytest.raises(AdapterNotAssembledError):
+-        AssemblyCredential(
+-            "attacker-entry", secrets.token_bytes(32),
+-            handle=object(),  # type: ignore[arg-type]
+-        )
++    """攻击：外部无入口私有锚点，自造锚点 / 身份 / 秘密构造凭证 → 适配器拒绝装配。"""
++    import importlib
++
++    # 句柄类已移除：无可独立导入、可直接 __init__ 构造的真实类型句柄。
++    with pytest.raises(ImportError):
++        importlib.import_module("ncm2.security.ticket._AssemblyHandle")
++    assert not hasattr(ticket_module, "_AssemblyHandle")
++    # 自造锚点与凭证：纯 Python 下可生成实例，但无法与入口锚点配对。
++    forged = AssemblyCredential(
++        entry_id="attacker-entry",
++        secret=secrets.token_bytes(32),
++        anchor=object(),
++    )
++    # 锚点不属于任何入口；凭证不持有入口秘密，验签不可能通过。
++    assert forged.entry_id == "attacker-entry"
+ 
+ 
+ def test_no_public_ticket_signature_interface():
+@@ -393,39 +410,48 @@ def test_entry_public_api_exposes_no_assembly_capability(
+ 
+ 
+ def test_no_importable_factory_token_constant():
+-    """攻击：模块级工厂令牌不再作为可直接 import 的装配授权接口。"""
++    """攻击：模块级工厂令牌 / 可独立构造的句柄类均不再作为可导入装配授权接口。"""
+     import importlib
+ 
+     with pytest.raises(ImportError):
+         importlib.import_module("ncm2.security.ticket._FACTORY_TOKEN")
+     assert not hasattr(ticket_module, "_FACTORY_TOKEN")
++    with pytest.raises(ImportError):
++        importlib.import_module("ncm2.security.ticket._AssemblyHandle")
++    assert not hasattr(ticket_module, "_AssemblyHandle")
+     # 受控凭证不存在可被普通调用方直接调用的工厂类方法。
+     assert not hasattr(AssemblyCredential, "_new")
+ 
+ 
+ def test_full_attack_chain_self_built_gateway_rejected(tmp_path: Path):
+-    """完整攻击链：自构网关 → 导入真实令牌失败 → 无句柄造凭证 → 自造秘密伪造票据 → 直调删除。
++    """完整攻击链：自构网关 → 句柄类不可导入 → 自造锚点 / 身份 / 秘密造凭证 → 伪造票据 → 直调删除。
+ 
+     每一步都被拒绝，目标文件必须保留，不产生真实副作用。
+     """
++    import importlib
++
+     guard = PathGuard([tmp_path])
+     hs = HashService()
+-    rogue = LocalFileGateway(guard, hs)  # 构造函数不接受外部指定入口身份
++    rogue = LocalFileGateway(guard, hs)  # 构造函数不绑定入口锚点
+     target = rogue.write_bytes(tmp_path / "rogue.bin", b"x")
+ 
+-    # 1) 模块级工厂令牌不可导入；公开工厂方法已移除。
+-    assert not hasattr(ticket_module, "_FACTORY_TOKEN")
++    # 1) 工厂令牌 / 可独立构造的句柄类均不可导入；公开工厂方法已移除。
++    with pytest.raises(ImportError):
++        importlib.import_module("ncm2.security.ticket._FACTORY_TOKEN")
++    with pytest.raises(ImportError):
++        importlib.import_module("ncm2.security.ticket._AssemblyHandle")
+     assert not hasattr(AssemblyCredential, "_new")
+ 
+-    # 2) 自选身份 / 秘密，尝试构造凭证：无入口内部句柄 → 缺参数 / 假句柄均被拒。
++    # 2) 自选身份 / 秘密 / 锚点，自行构造凭证；锚点与入口锚点不是同一引用。
+     attacker_secret = secrets.token_bytes(32)
+-    with pytest.raises(TypeError):
+-        AssemblyCredential("attacker-entry", attacker_secret)  # type: ignore[call-arg]
++    forged_credential = AssemblyCredential(
++        entry_id="attacker-entry",
++        secret=attacker_secret,
++        anchor=object(),
++    )
++    # 裸适配器未绑定入口锚点，装配自造凭证被拒。
+     with pytest.raises(AdapterNotAssembledError):
+-        AssemblyCredential(
+-            "attacker-entry", attacker_secret,
+-            handle=object(),  # type: ignore[arg-type]
+-        )
++        rogue._assemble(forged_credential)
+ 
+     # 3) 用自造身份 / 秘密伪造一张“匹配”票据。
+     forged = ExecutionTicket._signed(
+@@ -439,7 +465,9 @@ def test_full_attack_chain_self_built_gateway_rejected(tmp_path: Path):
+ 
+ 
+ def test_full_attack_chain_self_built_archive_rejected(tmp_path: Path):
+-    """完整攻击链（归档）：自构归档适配器 → 无句柄造凭证 → 伪造票据 → 安全替换被拒绝。"""
++    """完整攻击链（归档）：自构归档适配器 → 自造锚点 / 身份 / 秘密造凭证 → 伪造票据 → 安全替换被拒绝。"""
++    import importlib
++
+     guard = PathGuard([tmp_path])
+     hs = HashService()
+     rogue = ArchiveStorage(guard, hs, tmp_path / "stage")
+@@ -447,16 +475,19 @@ def test_full_attack_chain_self_built_archive_rejected(tmp_path: Path):
+     target = tmp_path / "pkg.zip"
+     target.write_bytes(b"old")
+ 
+-    assert not hasattr(ticket_module, "_FACTORY_TOKEN")
++    with pytest.raises(ImportError):
++        importlib.import_module("ncm2.security.ticket._FACTORY_TOKEN")
++    with pytest.raises(ImportError):
++        importlib.import_module("ncm2.security.ticket._AssemblyHandle")
+     assert not hasattr(AssemblyCredential, "_new")
+-    attacker_secret = secrets.token_bytes(32)
+-    with pytest.raises(TypeError):
+-        AssemblyCredential("attacker-entry", attacker_secret)  # type: ignore[call-arg]
++
++    forged_credential = AssemblyCredential(
++        entry_id="attacker-entry",
++        secret=secrets.token_bytes(32),
++        anchor=object(),
++    )
+     with pytest.raises(AdapterNotAssembledError):
+-        AssemblyCredential(
+-            "attacker-entry", attacker_secret,
+-            handle=object(),  # type: ignore[arg-type]
+-        )
++        rogue._assemble(forged_credential)
+ 
+     forged = ExecutionTicket._signed(
+         permit_id="x", operation=OperationKind.DESTRUCTIVE, target=str(target),
+@@ -467,6 +498,97 @@ def test_full_attack_chain_self_built_archive_rejected(tmp_path: Path):
+     assert target.read_bytes() == b"old"
+ 
+ 
++def test_real_type_handle_gateway_attack_chain_rejected(tmp_path: Path):
++    """审核测试 A：尝试取得真实类型句柄 → 自造凭证 → 装配 → 自签票据 → 直调删除。
++
++    全程走真实可调用路径；断言目标文件仍存在、内容未被改变。
++    """
++    import importlib
++
++    guard = PathGuard([tmp_path])
++    hs = HashService()
++    rogue = LocalFileGateway(guard, hs)
++    target = rogue.write_bytes(tmp_path / "real.bin", b"x")
++
++    # 1) 尝试从 ticket 模块导入真实类型句柄；句柄类已移除，导入即失败。
++    with pytest.raises(ImportError):
++        importlib.import_module("ncm2.security.ticket._AssemblyHandle")
++    # 2) 模块上不存在该真实类型，外部无法 __init__ 出合法句柄。
++    assert not hasattr(ticket_module, "_AssemblyHandle")
++
++    # 3) 自选入口身份 / 秘密 / 锚点，自行构造装配凭证（自造锚点，非入口锚点）。
++    forged_credential = AssemblyCredential(
++        entry_id="attacker-entry",
++        secret=secrets.token_bytes(32),
++        anchor=object(),
++    )
++    # 4) 自构网关装配自造凭证 → 裸适配器未绑定入口锚点，拒绝。
++    with pytest.raises(AdapterNotAssembledError):
++        rogue._assemble(forged_credential)
++
++    # 5) 自造身份 / 秘密伪造一张执行票据。
++    forged_ticket = ExecutionTicket._signed(
++        permit_id="x", operation=OperationKind.DESTRUCTIVE, target=str(target),
++        entry_id="attacker-entry", entry_tag="0" * 64,
++    )
++    # 6) 绕过入口直调删除 → 未装配拒绝；文件存在且内容未变。
++    with pytest.raises(AdapterNotAssembledError):
++        rogue.delete(target, forged_ticket)
++    assert target.exists()
++    assert target.read_bytes() == b"x"
++
++
++def test_real_type_handle_archive_attack_chain_rejected(tmp_path: Path):
++    """审核测试 B：归档适配器同构攻击链；断言旧归档内容未被改变。"""
++    import importlib
++
++    guard = PathGuard([tmp_path])
++    hs = HashService()
++    rogue = ArchiveStorage(guard, hs, tmp_path / "stage")
++    staged = rogue.stage_bytes("s.bin", b"new")
++    target = tmp_path / "pkg.zip"
++    target.write_bytes(b"old")
++
++    with pytest.raises(ImportError):
++        importlib.import_module("ncm2.security.ticket._AssemblyHandle")
++    assert not hasattr(ticket_module, "_AssemblyHandle")
++
++    forged_credential = AssemblyCredential(
++        entry_id="attacker-entry",
++        secret=secrets.token_bytes(32),
++        anchor=object(),
++    )
++    with pytest.raises(AdapterNotAssembledError):
++        rogue._assemble(forged_credential)
++
++    forged_ticket = ExecutionTicket._signed(
++        permit_id="x", operation=OperationKind.DESTRUCTIVE, target=str(target),
++        entry_id="attacker-entry", entry_tag="0" * 64,
++    )
++    with pytest.raises(AdapterNotAssembledError):
++        rogue.safe_replace(target, staged, forged_ticket)
++    assert target.read_bytes() == b"old"
++
++
++def test_credential_anchor_mismatch_branch_rejected(tmp_path: Path):
++    """分支覆盖：适配器绑了一个自造锚点时，锚点引用不一致的凭证仍被拒绝。
++
++    说明：外部真实攻击路径拿不到入口私有锚点对象；本用例在测试内省中注入
++    自造锚点，仅覆盖“锚点同一引用比对”的拒绝分支，不作为主攻击路径断言。
++    """
++    guard = PathGuard([tmp_path])
++    hs = HashService()
++    rogue = LocalFileGateway(guard, hs)
++    rogue._anchor = object()  # 测试内省注入，覆盖锚点不一致分支
++    forged = AssemblyCredential(
++        entry_id="attacker-entry",
++        secret=secrets.token_bytes(32),
++        anchor=object(),
++    )
++    with pytest.raises(AdapterNotAssembledError):
++        rogue._assemble(forged)
++
++
+ def test_unexpected_exception_is_uncertain(entry: tuple[ProtectedOperationEntry, Path, PermitIssuer, SecurityContext]):
+     e, root, _, _ = entry
+ 

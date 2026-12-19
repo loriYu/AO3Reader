@@ -1,0 +1,305 @@
+"""批次 C1–C3 测试：本地归档、版本留痕与一致性核验。
+
+隔离临时目录 + 隔离 SQLite；不触正式库、正式资料目录与云端。
+副本写入 / 读取全部经 M5b 统一入口；失败场景不得误报成功，也不得丢失源资料。
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from ncm2.config import Ncm2Paths
+from ncm2.core.hash_service import HashService
+from ncm2.core.path_guard import PathGuard
+from ncm2.db.database import Database
+from ncm2.library.archive_service import ArchiveService
+from ncm2.library.orm import (
+    ARCHIVE_KIND_CHANGED,
+    ARCHIVE_KIND_DUPLICATE,
+    ARCHIVE_KIND_INITIAL,
+    ARCHIVE_STATUS_MISMATCH,
+    ARCHIVE_STATUS_MISSING,
+    ARCHIVE_STATUS_VERIFIED,
+)
+from ncm2.library.seed import seed_sample
+from ncm2.security.entry_point import ProtectedOperationEntry
+from ncm2.security.issuer import PermitIssuer
+from ncm2.security.sec_context import SecurityContext
+
+BID1 = "a10000000000000000000000000001"
+BID2 = "a10000000000000000000000000002"
+GHOST = "ffffffffffffffffffffffffffffffff"
+
+
+def _paths(tmp_path: Path) -> Ncm2Paths:
+    return Ncm2Paths(
+        root=tmp_path,
+        library=tmp_path / "Library",
+        archive=tmp_path / "Archive",
+        temp=tmp_path / "Temp",
+        db_dir=tmp_path / "Database",
+        db_path=tmp_path / "Database" / "ncm2.db",
+        logs=tmp_path / "logs",
+    )
+
+
+def _make_entry(paths: Ncm2Paths, db: Database) -> ProtectedOperationEntry:
+    guard = PathGuard([paths.library, paths.archive, paths.temp])
+    hs = HashService()
+    ctx = SecurityContext(mode="local", authorization="rw")
+    issuer = PermitIssuer(ctx)
+    return ProtectedOperationEntry(guard, hs, issuer, ctx, paths.temp, database=db)
+
+
+@pytest.fixture()
+def env(tmp_path: Path):
+    paths = _paths(tmp_path)
+    paths.ensure_dirs()
+    db = Database(paths.db_path)
+    db.create_all()
+    seed_sample(db)
+    entry = _make_entry(paths, db)
+    svc = ArchiveService(db, entry, paths)
+    yield db, entry, svc, paths
+    db.close()
+
+
+def _put_source(paths: Ncm2Paths, bid: str, content: bytes) -> Path:
+    p = paths.library / f"{bid}.txt"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(content)
+    return p
+
+
+# ---- C1：正常归档 ----
+
+def test_archive_ok_copies_verified_copy_keeps_source(env):
+    db, _entry, svc, paths = env
+    source = _put_source(paths, BID1, "正文第一段\n正文第二段\n".encode("utf-8"))
+    source_bytes = source.read_bytes()
+
+    res = svc.archive(BID1, str(source))
+    assert res.ok, res.reason
+    payload = res.payload
+    assert payload["kind"] == ARCHIVE_KIND_INITIAL
+    assert payload["version_no"] == 1
+    assert payload["changed"] is True
+
+    copy = Path(payload["archive_path"])
+    assert copy.exists()
+    assert copy.read_bytes() == source_bytes
+    # 源资料未被删除或改动。
+    assert source.exists()
+    assert source.read_bytes() == source_bytes
+
+    entries = svc.list_entries(BID1)
+    assert len(entries) == 1
+    e = entries[0]
+    assert e.status == ARCHIVE_STATUS_VERIFIED
+    assert e.source_sha256 == e.archive_sha256
+    assert e.kind == ARCHIVE_KIND_INITIAL
+    assert e.version_no == 1
+
+
+def test_archive_preview_does_not_write_copy(env):
+    db, _entry, svc, paths = env
+    source = _put_source(paths, BID1, "预览不落副本".encode("utf-8"))
+    change = svc.preview_archive(BID1, str(source))
+
+    assert change.status == "ok"
+    assert change.kind == ARCHIVE_KIND_INITIAL
+    assert change.version_no == 1
+    assert list(paths.archive.rglob("*")) == []
+    assert svc.list_entries(BID1) == []
+
+
+# ---- 身份 / 路径 / 缺失拒绝 ----
+
+def test_archive_unknown_book_rejected(env):
+    db, _entry, svc, paths = env
+    source = _put_source(paths, GHOST, "x".encode())
+    res = svc.archive(GHOST, str(source))
+    assert not res.ok
+    assert res.outcome.value == "denied"
+    assert svc.list_entries(GHOST) == []
+
+
+def test_archive_missing_source_rejected(env):
+    db, _entry, svc, paths = env
+    missing = paths.library / "nope.txt"
+    res = svc.archive(BID1, str(missing))
+    assert not res.ok
+    assert res.outcome.value == "denied"
+    assert list(paths.archive.rglob("*")) == []
+
+
+def test_archive_outside_library_rejected(env):
+    db, _entry, svc, paths = env
+    # 归档目录不作为源位置。
+    outside = paths.archive / "leak.txt"
+    outside.parent.mkdir(parents=True, exist_ok=True)
+    outside.write_bytes(b"leak")
+    res = svc.archive(BID1, str(outside))
+    assert not res.ok
+    assert res.outcome.value == "denied"
+    # 未在归档目录为本资料生成副本。
+    assert not (paths.archive / BID1).exists()
+
+
+def test_archive_directory_source_rejected(env):
+    db, _entry, svc, paths = env
+    res = svc.archive(BID1, str(paths.library))
+    assert not res.ok
+    assert res.outcome.value == "denied"
+
+
+# ---- 归档前内容变化 / 并发冲突 ----
+
+def test_archive_rejects_if_source_changed_since_preview(env):
+    db, _entry, svc, paths = env
+    source = _put_source(paths, BID1, "旧内容".encode("utf-8"))
+    old_sha = HashService().hash_file(source)
+
+    source.write_bytes("新内容被改动".encode("utf-8"))
+    res = svc.archive(BID1, str(source), expected_sha256=old_sha)
+    assert not res.ok
+    assert res.outcome.value == "denied"
+    assert "变化" in res.reason
+    assert list(paths.archive.rglob("*")) == []
+
+
+# ---- 重复归档：内容未变化 ----
+
+def test_duplicate_archive_reuses_existing_copy(env):
+    db, _entry, svc, paths = env
+    source = _put_source(paths, BID1, "重复内容".encode("utf-8"))
+    first = svc.archive(BID1, str(source))
+    assert first.ok
+    first_path = first.payload["archive_path"]
+
+    second = svc.archive(BID1, str(source))
+    assert second.ok
+    assert second.payload["changed"] is False
+    assert second.payload["kind"] == ARCHIVE_KIND_DUPLICATE
+    # 复用既有副本，不新建第二份归档。
+    assert second.payload["archive_path"] == first_path
+
+    entries = svc.list_entries(BID1)
+    assert len(entries) == 2
+    dup = entries[-1]
+    assert dup.kind == ARCHIVE_KIND_DUPLICATE
+    assert dup.status == ARCHIVE_STATUS_VERIFIED
+    assert dup.archive_path == first_path
+    copies = list(paths.archive.rglob("*.txt"))
+    assert len(copies) == 1
+
+
+# ---- 多版本：内容变化产生新版本 ----
+
+def test_changed_content_creates_new_version_with_parent_link(env):
+    db, _entry, svc, paths = env
+    source = _put_source(paths, BID1, "版本一".encode("utf-8"))
+    v1 = svc.archive(BID1, str(source))
+    assert v1.ok
+    v1_entry = svc.list_entries(BID1)[0]
+
+    source.write_bytes("版本二·内容已变".encode("utf-8"))
+    v2 = svc.archive(BID1, str(source))
+    assert v2.ok, v2.reason
+    assert v2.payload["kind"] == ARCHIVE_KIND_CHANGED
+    assert v2.payload["version_no"] == 2
+
+    entries = svc.list_entries(BID1)
+    assert len(entries) == 2
+    e1, e2 = entries
+    assert e1.version_no == 1
+    assert e2.version_no == 2
+    assert e2.parent_entry_id == e1.entry_id
+    assert e1.archive_path != e2.archive_path
+    # 两份副本都保留。
+    assert Path(e1.archive_path).exists()
+    assert Path(e2.archive_path).exists()
+
+
+# ---- 归档目标已存在：未经确认不覆盖 ----
+
+def test_existing_archive_target_not_overwritten(env):
+    db, _entry, svc, paths = env
+    source = _put_source(paths, BID1, "第一版".encode("utf-8"))
+    v1 = svc.archive(BID1, str(source))
+    assert v1.ok
+
+    # 改成第二版，并在 v2 目标路径手工预置占位文件，模拟既有归档内容。
+    source.write_bytes("第二版".encode("utf-8"))
+    preview = svc.preview_archive(BID1, str(source))
+    assert preview.kind == ARCHIVE_KIND_CHANGED
+    target = paths.archive / BID1 / f"v{preview.version_no}_{preview.sha256[:8]}.txt"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes("既有归档内容，不得被覆盖".encode("utf-8"))
+
+    res = svc.archive(BID1, str(source))
+    assert not res.ok
+    assert res.outcome.value == "denied"
+    assert "已存在" in res.reason
+    assert target.read_bytes() == "既有归档内容，不得被覆盖".encode("utf-8")
+
+
+# ---- C3：一致性核验 ----
+
+def test_verify_detects_missing_copy(env):
+    db, _entry, svc, paths = env
+    source = _put_source(paths, BID1, "待核验".encode("utf-8"))
+    svc.archive(BID1, str(source))
+    entry = svc.list_entries(BID1)[0]
+    Path(entry.archive_path).unlink()
+
+    views = svc.verify_book(BID1)
+    assert views[0].status == ARCHIVE_STATUS_MISSING
+    assert "缺失" in views[0].note
+
+
+def test_verify_detects_mismatched_copy(env):
+    db, _entry, svc, paths = env
+    source = _put_source(paths, BID1, "原始正文".encode("utf-8"))
+    svc.archive(BID1, str(source))
+    entry = svc.list_entries(BID1)[0]
+    # 副本被外部改动：回读哈希应与记录不符。
+    Path(entry.archive_path).write_bytes("被篡改的副本内容".encode("utf-8"))
+
+    views = svc.verify_book(BID1)
+    assert views[0].status == ARCHIVE_STATUS_MISMATCH
+
+
+def test_verify_confirms_verified_copy(env):
+    db, _entry, svc, paths = env
+    source = _put_source(paths, BID1, "一致副本".encode("utf-8"))
+    svc.archive(BID1, str(source))
+
+    views = svc.verify_book(BID1)
+    assert views[0].status == ARCHIVE_STATUS_VERIFIED
+
+
+def test_failed_verification_not_marked_success(env):
+    db, _entry, svc, paths = env
+    source = _put_source(paths, BID1, "正文".encode("utf-8"))
+    svc.archive(BID1, str(source))
+    Path(svc.list_entries(BID1)[0].archive_path).unlink()
+
+    views = svc.verify_book(BID1)
+    # 核验失败不得标成 verified。
+    assert all(v.status != ARCHIVE_STATUS_VERIFIED for v in views)
+
+
+# ---- 隔离边界：副本只落隔离 Archive ----
+
+def test_copies_stay_inside_isolated_archive(env, tmp_path: Path):
+    db, _entry, svc, paths = env
+    source = _put_source(paths, BID1, "边界".encode("utf-8"))
+    res = svc.archive(BID1, str(source))
+    assert res.ok
+    copy = Path(res.payload["archive_path"])
+    assert tmp_path in copy.parents
+    assert paths.archive in copy.parents

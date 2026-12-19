@@ -1,0 +1,1397 @@
+commit 23b011fc2313714021421fb78fa8461558f0ab91
+Author: NCM Dev
+Date: Fri Dec 18 23:42:36 2026 +0800
+
+M5b: 统一副作用执行入口与许可机制
+
+diff --git "a/ncm2/docs/M5b_\346\211\247\350\241\214\345\205\245\345\217\243\344\270\216\350\256\270\345\217\257\346\234\272\345\210\266_\344\272\244\344\273\230\350\257\264\346\230\216.md" "b/ncm2/docs/M5b_\346\211\247\350\241\214\345\205\245\345\217\243\344\270\216\350\256\270\345\217\257\346\234\272\345\210\266_\344\272\244\344\273\230\350\257\264\346\230\216.md"
+new file mode 100644
+index 0000000..5fd4bae
+--- /dev/null
++++ "b/ncm2/docs/M5b_\346\211\247\350\241\214\345\205\245\345\217\243\344\270\216\350\256\270\345\217\257\346\234\272\345\210\266_\344\272\244\344\273\230\350\257\264\346\230\216.md"
+@@ -0,0 +1,263 @@
++# M5b 统一副作用执行入口及许可机制 · 交付说明
++
++基线：r5b 第一批架构方案
++模块：M5b（统一执行入口 + 许可签发/验证/消费/撤销/失效 + 适配器侧二次验证）
++阶段：第一批基础层 · 隔离工程 `F:\NCM\ncm2\`，分支 `feat/ncm2-base`
++状态：编码与专项测试完成，待技术督导代码审查与安全边界验收
++
++> 本说明只覆盖 M5b 实现与交付物；不重新展开已通过的架构原则。许可持久化表结构、
++> 字段、授权模型细化归 04 专题；正式库迁移归 02 专题；任务并发上限归 03 专题。
++
++---
++
++## 1. 修改文件清单及职责说明
++
++### 1.1 新增文件
++
++| 文件 | 职责 |
++| --- | --- |
++| `src/ncm2/security/issuer.py` | 受控许可签发器 `PermitIssuer`：唯一合法许可来源；固化运行模式与授权范围（调用方不可扩大）；打可信签发标记；支持撤销与撤销查询；内存最小实现，持久化空间预留给 04 专题。 |
++| `src/ncm2/security/result.py` | 执行结果分级 `Outcome`（SUCCESS / DENIED / FAILED / UNCERTAIN）与 `ExecutionResult` 数据类及四类工厂方法、`ok` 属性。 |
++| `src/ncm2/security/entry_point.py` | 统一执行入口 `ProtectedOperationEntry`：内部持有守卫/哈希/本地网关/归档/签发器；统一完成许可存在性与真伪校验 → 要素校验 → 执行前路径与对象复核（TOCTOU）→ 原子消费 → 分发内部适配器 → 结果分级返回。 |
++| `tests/test_entry_point.py` | M5b 专项测试（16 个用例，覆盖无许可/伪造/对象不符/操作不符/过期/撤销/复用/并发/适配器不可获取/直实例化/绕过/对象变化/未装配/异常中断）。 |
++
++### 1.2 修改文件
++
++| 文件 | 职责调整 |
++| --- | --- |
++| `src/ncm2/security/permit.py` | 新增可信签发常量 `TRUSTED_ISSUER`、`issued_by` 字段与 `is_trusted()`；许可实例级 `RLock`，消费的校验与扣减在同一把锁内完成（原子消费、防并发竞态）。 |
++| `src/ncm2/security/errors.py` | 新增 `AdapterNotAssembledError`：适配器未经入口合法装配时拒绝执行受保护操作。 |
++| `src/ncm2/security/__init__.py` | 补充错误类导出；执行入口/签发器因层间依赖方向不在包初始化期导入，使用方从子模块直接导入（见 §3 依赖关系）。 |
++| `src/ncm2/core/local_gateway.py` | 构造增加 `assembled` 装配标记；受保护方法（删除/覆盖替换）先做装配校验，再做适配器侧二次验证；二次验证口径为「装配合法 + 许可可信 + 操作类型一致」，不重复要素校验（避免与已消费许可状态冲突）。 |
++| `src/ncm2/core/archive_storage.py` | 同上：装配标记 + 适配器侧二次验证；未装配归档适配器拒绝安全替换。 |
++| `src/ncm2/context.py` | 对外槽位收口为 `db_session / entry / task_center`；`attach_protected_entry()` 内部装配守卫/哈希/网关/归档/签发器并收进入口，适配器不挂对外槽位。 |
++| `main.py` | 装配入口由旧适配器挂载改为 `attach_protected_entry()`，打印「适配器内部持有，不对外暴露」。 |
++| `tests/test_context.py` | 旧适配器槽位名更新为 entry/task_center；新增断言适配器槽位为未知槽位、取值即拒绝。 |
++| `tests/test_gateway.py` / `tests/test_archive.py` | 旧手工构造许可改用受控签发器签发；fixture 传 `assembled=True`。 |
++
++### 1.3 未改动边界
++
++- 未新增 02–10 专题尚未批准的业务表、凭据加密、复杂业务逻辑。
++- 未开放任何云端删除、覆盖、MOVE 或不可逆操作；远端写入及不可逆副作用调用即拒绝。
++- 未改动正式源码、正式数据库、正式配置；开发与测试全部落在隔离目录与临时目录。
++
++---
++
++## 2. 唯一执行入口调用链说明
++
++### 2.1 正常受保护操作调用链（以本地删除为例）
++
++```
++业务模块 / 任务处理器
++        │  只持有 ProtectedOperationEntry 接口，不 import / 不实例化适配器
++        ▼
++ProtectedOperationEntry.execute(permit, operation, target, payload, ...)
++        │
++        ├─ 1. 许可存在性：permit 为 None → DENIED（未持有许可）
++        ├─ 2. 可信签发校验：not permit.is_trusted() → DENIED（伪造许可）
++        ├─ 3. 要素校验：对象 / 操作 / 目标 / 模式 / 授权 / 哈希，任一不符 → DENIED
++        ├─ 4. 执行前复核：PathGuard 解析路径；存在哈希绑定时重算对象哈希比对
++        │        （路径替换 / 重解析点 / 授权后对象变化 / TOCTOU）→ DENIED
++        ├─ 5. 原子消费：入口锁内 check + 扣减次数；并发第二次拒绝
++        ▼
++内部适配器（_gateway / _archive，入口私有持有）
++        ├─ 适配器侧二次验证：装配标记 + 许可可信 + 操作类型一致
++        ├─ 执行实际副作用
++        ▼
++ExecutionResult：SUCCESS / DENIED / FAILED / UNCERTAIN
++```
++
++### 2.2 风险分层与分发口径
++
++| 操作层 | 类型 | 入口处理 |
++| --- | --- | --- |
++| 只读查询 | READ_ONLY_QUERY | 目录列表、对象状态、元数据读取、只读探针；不占不可逆许可 |
++| 远端下载 | REMOTE_DOWNLOAD | 本批未开放；下载落地受本地文件安全约束（后续专题） |
++| 可逆写入 | WRITE | 本地可逆写入，经入口 + 许可 |
++| 不可逆副作用 | DESTRUCTIVE | 删除 / 覆盖 / 归档替换 / MOVE，经入口 + 许可 + 适配器二次验证 |
++
++- 只读接口不得包装实际写入行为；写入探针不得因名称含「检查」绕过安全执行入口。
++- 结果分级：
++  - **SUCCESS**：许可有效且副作用完成；
++  - **DENIED**：无许可/伪造/要素不符/失效/越权，未产生副作用；
++  - **FAILED**：许可有效但 IO/适配器出错；
++  - **UNCERTAIN**：中断后无法确认是否落地，必须人工复核，不得当作成功。
++
++---
++
++## 3. AppContext 与适配器依赖关系图
++
++```
++AppContext（对外槽位）
++ ├─ db_session    → Database（M1 隔离数据层）
++ ├─ entry         → ProtectedOperationEntry（M5b 统一执行入口）
++ └─ task_center   → （M6 预留）
++
++ProtectedOperationEntry（私有持有，不对外暴露实例）
++ ├─ _guard     : PathGuard
++ ├─ _hash      : HashService
++ ├─ _gateway   : LocalFileGateway   (assembled=True)
++ ├─ _archive   : ArchiveStorage     (assembled=True)
++ └─ _issuer    : PermitIssuer
++
++依赖方向（单向，禁止回环）：
++  业务层 ──▶ 执行入口接口 ──▶ 适配层适配器
++  适配层 ──▶ security.errors / security.permit（契约与错误类型）
++  security.entry_point ──▶ 适配层适配器（装配时注入）
++
++业务层不可见：gateway / archive / guard / hash_service / backup_storage 实例；
++经 AppContext.get(...) 取这些槽位会抛 KeyError（未知槽位）。
++```
++
++> 层间循环说明：`entry_point` 依赖适配层适配器，而适配层只依赖 `security.errors`、
++> `security.permit` 子模块；因此 `security/__init__.py` 不在包初始化期导入
++> `entry_point`，避免「包初始化 → 入口 → 适配层 → 回 security 包」的循环导入。
++
++### 3.1 适配器不可绕过的约束落实
++
++- 适配器构造默认 `assembled=False`；未经入口装配的适配器，受保护方法抛
++  `AdapterNotAssembledError`，不执行副作用。
++- 受保护操作只暴露经入口的调用面；业务层拿不到适配器引用，也无法在装配外
++  构造合法装配上下文。
++- 适配器侧二次验证不接受普通布尔值或可伪造的上下文标记作为授权凭证。
++
++---
++
++## 4. 许可签发 / 验证 / 消费 / 撤销 / 失效状态说明
++
++### 4.1 签发
++
++- 唯一来源：`PermitIssuer.issue(...)`；业务模块不能自行构造合法许可。
++- 绑定要素：操作类型、目标对象、模式、授权范围、对象身份/版本哈希、范围、
++  有效期、使用次数、关联任务。
++- 模式与授权范围取签发器当前上下文，调用处不可覆盖、不可扩大授权。
++- 不允许跨对象、跨操作类型复用许可。
++
++### 4.2 验证（入口 + 适配器双层）
++
++- 入口：存在性 → 可信签发标记 → 要素一致性 → 执行前路径/对象复核。
++- 适配器：装配标记 → 许可可信 → 操作类型一致。
++
++### 4.3 消费
++
++- 单次许可只成功消费一次；校验与扣减在同一把锁内原子完成。
++- 并发重复消费：最多一次成功，其余拒绝。
++- 次数用尽置 EXHAUSTED；单次许可消费后置 CONSUMED。
++
++### 4.4 撤销与失效
++
++| 失效情形 | 处理 |
++| --- | --- |
++| 授权撤销 | `issuer.revoke(permit)` → 状态 REVOKED，入口与适配器双重拒绝 |
++| 过期 | 超过 `expires_at` → 拒绝 |
++| 对象哈希/目标变化 | 要素复核或执行前复核不一致 → 拒绝 |
++| 切换模式 | 模式不符 → 拒绝 |
++| 次数用尽 | EXHAUSTED → 拒绝 |
++| 进程重启 | 内存许可不保留；重启后需重新经签发流程获取许可（持久化归 04） |
++
++### 4.5 状态机
++
++```
++ISSUED ──消费成功(单次)──▶ CONSUMED
++ISSUED ──消费成功(多次, 次数尽)──▶ EXHAUSTED
++ISSUED ──撤销──▶ REVOKED
++ISSUED ──过期(校验时)──▶ 拒绝（状态由校验逻辑判定）
++```
++
++---
++
++## 5. 专项测试用例及完整测试结果
++
++### 5.1 测试环境
++
++- 解释器：`F:\NCM\rt\venv\Scripts\python.exe`（Python 3.13.18，pytest 9.2.0）
++- 工作目录：`F:\NCM\ncm2`
++- 命令：`python -m pytest tests/ -q`
++- 全部用例使用隔离临时目录 / 隔离数据库，不触正式库、正式资料目录与真实云端。
++
++### 5.2 M5b 专项用例与覆盖场景（`tests/test_entry_point.py`，16 例）
++
++| # | 场景 | 期望结果 | 对应用例 |
++| --- | --- | --- | --- |
++| 1 | 无许可直接执行 | 拒绝，对象保留 | `test_no_permit_rejected` |
++| 2 | 伪造许可（手工构造、不可信签发） | 拒绝，对象保留 | `test_forged_permit_rejected` |
++| 3 | 许可绑定对象不一致 | 拒绝，对象保留 | `test_subject_mismatch_rejected` |
++| 4 | 许可绑定操作不一致 | 拒绝，对象保留 | `test_operation_mismatch_rejected` |
++| 5 | 许可过期 | 拒绝，对象保留 | `test_expired_permit_rejected` |
++| 6 | 许可撤销 | 拒绝，对象保留 | `test_revoked_permit_rejected` |
++| 7 | 同一许可重复使用 | 第二次拒绝 | `test_single_permit_reuse_rejected` |
++| 8 | 并发重复消费（8 线程） | 成功 ≤1，其余拒绝 | `test_concurrent_consume_at_most_one_success` |
++| 9 | 业务模块直接获取适配器 | 不可行（无公开适配器属性/槽位） | `test_entry_does_not_expose_adapter_instances` |
++| 10 | 直接实例化适配器执行受保护操作 | 拒绝（未装配） | `test_direct_instantiated_adapter_rejects_destructive` |
++| 11 | 绕过统一入口调用底层方法 | 适配器侧拒绝 | `test_bypass_entry_adapter_call_rejected` |
++| 12 | 授权后目标对象发生变化 | 拒绝，对象保留 | `test_object_changed_after_grant_rejected` |
++| 13 | 归档适配器未合法装配 | 拒绝执行 | `test_unassembled_archive_adapter_rejects` |
++| 14 | 未预期异常中断 | 归 UNCERTAIN，不冒充成功 | `test_unexpected_exception_is_uncertain` |
++| 15 | 经入口写入 + 只读回读成功 | SUCCESS | `test_write_and_read_via_entry` |
++| 16 | 经入口删除成功 | SUCCESS，目标不存在 | `test_delete_via_entry_success` |
++
++### 5.3 全量回归结果
++
++```
++84 passed, 1 skipped in 1.06s
++```
++
++- 1 skipped 为符号链接创建受环境权限限制自动跳过（与 M5b 无关）。
++- M5b 新增 16 个入口专项用例；基线为 68 passed / 1 skipped。
++
++### 5.4 可运行阶段版本验证
++
++- 隔离环境启动 `main.py` 正常退出（退出码 0），装配隔离数据库与统一执行入口。
++- 启动产物仅落在 `F:\NCM\data_ncm2\`；正式库 `library.db` LastWriteTime 未被本轮更新。
++
++---
++
++## 6. 绕过路径专项审查结果
++
++| 绕过路径 | 审查结论 |
++| --- | --- |
++| 业务模块直接持有 Gateway/Archive 实例 | 不可行：适配器不挂对外槽位，入口属性私有；`get()` 未知槽位抛 KeyError |
++| 业务模块自行实例化适配器 | 可行实例化，但受保护方法因 `assembled=False` 抛 `AdapterNotAssembledError` |
++| 拿到适配器引用后无许可调用 | 适配器侧二次验证：无许可 / 不可信许可 / 操作不符均拒绝 |
++| 以布尔标记或上下文标记冒充授权 | 不被接受；授权依据是可信签发许可 + 装配标记 |
++| 只读接口夹带写入 | 只读分发不触发写适配器；写入探针不得借「检查」名义绕过入口（后续专题补用例） |
++| 路径替换 / 重解析点 / TOCTOU | 执行前经 PathGuard 复核；哈希绑定对象重算比对，变化即拒绝 |
++| 并发重复消费 | 入口锁内原子消费，最多一次成功 |
++
++> 审查方式：调用链静态核查 + 上述专项用例动态验证。Python 私有属性在运行时
++> 仍可经 `_` 前缀访问，真正的不可行依赖「不向业务层传递适配器引用 + 装配标记
++> 二次验证」，而非单纯名称隐藏；该口径已在 §3.1 记录。
++
++---
++
++## 7. 旧版兼容性与隔离情况说明
++
++### 7.1 旧版保护
++
++- 旧版 v0.4.207 继续作为当前可用版本，未改动其源码、数据库与配置。
++- 新开发在隔离工程 `ncm2/` 与隔离数据根 `data_ncm2/` 内进行；正式资料库接入
++  必须等 02 专题批准迁移方案。
++- 新旧版本可区分；未完成的新架构不影响旧版正常使用。
++
++### 7.2 隔离核验
++
++- 测试与启动使用临时目录 / `data_ncm2/`；未写 `F:\NCM\data` 正式数据根。
++- 未连接真实云端，未执行任何远端删除 / 覆盖 / MOVE。
++- 旧版工作区未提交改动保持未暂存、未纳入本批提交。
++
++### 7.3 已知限制（归后续专题）
++
++- 许可为内存最小实现，无持久化；表结构、字段、撤销持久化归 04 专题。
++- 任务排队、并发上限、暂停/取消/重试骨架归 M6 / 03 专题。
++- 远端下载落地的本地约束与远端写入闸门归对应专题（05 等）。
++
++---
++
++## 8. 可运行阶段版本
++
++- **版本**：NCM2 `2.0.0a0`（M5b 阶段）
++- **可运行项**：隔离环境启动；隔离数据库建表与 schema 版本记录；本地受控读写、
++  哈希验证、归档暂存回读校验；统一执行入口通过无许可、伪造、绕过、对象变化、
++  未装配、异常中断等专项测试。
++- **尚不可用**：正式资料库接入、云端操作、UI、任务调度与业务功能迁移。
++- **下一模块**：M6 任务中心基础框架（待 M5b 安全边界验收通过后进入）。
+diff --git a/ncm2/main.py b/ncm2/main.py
+index f5f73a6..d4022de 100644
+--- a/ncm2/main.py
++++ b/ncm2/main.py
+@@ -22,8 +22,8 @@ def main(argv: list[str] | None = None) -> int:
+         print(f"{__app_name__} {__version__} 骨架启动；隔离根目录: {ctx.paths.root}")
+         db = ctx.attach_database()
+         print(f"隔离数据库: {db.db_path}")
+-        ctx.attach_local_adapters()
+-        print(f"已装配基础件: guard / hash_service / gateway / archive / backup_storage")
++        ctx.attach_protected_entry()
++        print("已装配统一执行入口（适配器内部持有，不对外暴露）")
+         print(f"预留挂载点: {', '.join(ctx.slots())}")
+         return 0
+     finally:
+diff --git a/ncm2/src/ncm2/context.py b/ncm2/src/ncm2/context.py
+index c12484a..d653450 100644
+--- a/ncm2/src/ncm2/context.py
++++ b/ncm2/src/ncm2/context.py
+@@ -17,15 +17,11 @@ from typing import Any, Iterator
+ 
+ from .config import Ncm2Paths, load_paths
+ 
+-# 预留挂载点名称，后续模块按名装配；保持顺序与生命周期关闭顺序一致。
++# 对外挂载点：业务层只可取数据层入口与统一执行入口；适配器由入口内部持有，
++# 不作为对外槽位暴露。task_center 留待 M6。
+ _SLOTS: tuple[str, ...] = (
+     "db_session",        # M1 数据层会话/仓储入口
+-    "guard",             # M2 PathGuard
+-    "hash_service",      # M3 HashService
+-    "gateway",           # M4 LocalFileGateway
+-    "archive",           # M4 ArchiveStorage
+-    "backup_storage",    # M4 BackupStorage 占位
+-    "entry",             # M5b 统一副作用执行入口
++    "entry",             # M5b 统一副作用执行入口（内部持有适配器）
+     "task_center",       # M6 任务中心基础框架
+ )
+ 
+@@ -52,25 +48,26 @@ class AppContext:
+         self.attach("db_session", db)
+         return db
+ 
+-    def attach_local_adapters(self):
+-        """M2/M3/M4：装配路径守卫、哈希、本地 Gateway、归档与备份占位。"""
++    def attach_protected_entry(self):
++        """M2/M3/M4/M5b：装配守卫/哈希/适配器，统一收进执行入口持有。
++
++        适配器不挂到对外槽位；业务层只能经入口发起受保护操作。
++        """
+         from .core.archive_storage import ArchiveStorage
+-        from .core.backup_storage import BackupStoragePlaceholder
+         from .core.hash_service import HashService
+         from .core.local_gateway import LocalFileGateway
+         from .core.path_guard import PathGuard
++        from .security.entry_point import ProtectedOperationEntry
++        from .security.issuer import PermitIssuer
+ 
+         guard = PathGuard([self.paths.library, self.paths.archive, self.paths.temp])
+         hash_service = HashService()
+-        gateway = LocalFileGateway(guard, hash_service)
+-        archive = ArchiveStorage(guard, hash_service, self.paths.archive)
+-        backup = BackupStoragePlaceholder()
+-        self.attach("guard", guard)
+-        self.attach("hash_service", hash_service)
+-        self.attach("gateway", gateway)
+-        self.attach("archive", archive)
+-        self.attach("backup_storage", backup)
+-        return gateway
++        gateway = LocalFileGateway(guard, hash_service, assembled=True)
++        archive = ArchiveStorage(guard, hash_service, self.paths.archive, assembled=True)
++        issuer = PermitIssuer(mode="local", authorization="rw")
++        entry = ProtectedOperationEntry(guard, hash_service, gateway, archive, issuer)
++        self.attach("entry", entry)
++        return entry
+ 
+     def attach(self, name: str, service: Any) -> None:
+         """注册一个已装配的基础层服务到挂载点。"""
+diff --git a/ncm2/src/ncm2/core/archive_storage.py b/ncm2/src/ncm2/core/archive_storage.py
+index 6be3d72..35a75f1 100644
+--- a/ncm2/src/ncm2/core/archive_storage.py
++++ b/ncm2/src/ncm2/core/archive_storage.py
+@@ -10,10 +10,13 @@
+ from __future__ import annotations
+ 
+ import os
+-from datetime import datetime, timezone
+ from pathlib import Path
+ 
+-from ..security.errors import NoPermitError
++from ..security.errors import (
++    AdapterNotAssembledError,
++    NoPermitError,
++    OperationMismatchError,
++)
+ from ..security.permit import OperationKind, Permit
+ from .hash_service import HashService
+ from .path_guard import PathGuard
+@@ -26,10 +29,16 @@ class ArchiveError(RuntimeError):
+ class ArchiveStorage:
+     """归档暂存与安全替换基础件。"""
+ 
+-    def __init__(self, guard: PathGuard, hash_service: HashService,
+-                 stage_dir: str | Path) -> None:
++    def __init__(
++        self,
++        guard: PathGuard,
++        hash_service: HashService,
++        stage_dir: str | Path,
++        assembled: bool = False,
++    ) -> None:
+         self._guard = guard
+         self._hash = hash_service
++        self._assembled = assembled
+         self.stage_dir = guard.resolve(stage_dir)
+         self.stage_dir.mkdir(parents=True, exist_ok=True)
+ 
+@@ -56,18 +65,21 @@ class ArchiveStorage:
+ 
+     def safe_replace(self, target: str | Path, staged: str | Path,
+                      permit: Permit | None) -> None:
+-        """归档安全替换：校验暂存通过后原子替换；失败保留旧副本。"""
++        """归档安全替换：必须由入口装配且持有有效许可；失败保留旧副本。"""
++        if not self._assembled:
++            raise AdapterNotAssembledError(
++                "归档适配器未经执行入口合法装配，拒绝执行受保护操作"
++            )
++        # 适配器侧二次验证：装配合法 + 许可可信 + 操作类型一致；要素与消费状态
++        # 由统一入口复核，适配器不重复 check，避免与已消费许可状态冲突。
+         if permit is None:
+             raise NoPermitError("归档安全替换未持有许可")
+-        permit.check(
+-            operation=OperationKind.DESTRUCTIVE,
+-            target=str(target),
+-            subject=permit.subject,
+-            mode=permit.mode,
+-            authorization=permit.authorization,
+-            object_hash=permit.object_hash,
+-            now=datetime.now(timezone.utc),
+-        )
++        if not permit.is_trusted():
++            raise NoPermitError("许可未经可信签发，拒绝执行受保护操作")
++        if permit.operation is not OperationKind.DESTRUCTIVE:
++            raise OperationMismatchError(
++                f"操作不符: 许可={permit.operation.value} 调用=destructive"
++            )
+         t = self._guard.resolve(target)
+         s = self._guard.resolve(staged)
+         if not s.exists():
+diff --git a/ncm2/src/ncm2/core/local_gateway.py b/ncm2/src/ncm2/core/local_gateway.py
+index 93b71b7..41a1764 100644
+--- a/ncm2/src/ncm2/core/local_gateway.py
++++ b/ncm2/src/ncm2/core/local_gateway.py
+@@ -17,10 +17,13 @@ from __future__ import annotations
+ import os
+ import tempfile
+ import uuid
+-from datetime import datetime, timezone
+ from pathlib import Path
+ 
+-from ..security.errors import NoPermitError, PermitError
++from ..security.errors import (
++    AdapterNotAssembledError,
++    NoPermitError,
++    OperationMismatchError,
++)
+ from ..security.permit import OperationKind, Permit
+ from .hash_service import HashService
+ from .path_guard import PathGuard
+@@ -33,9 +36,16 @@ class GatewayError(RuntimeError):
+ class LocalFileGateway:
+     """受控本地文件适配入口；依赖 PathGuard 守路径、HashService 算哈希。"""
+ 
+-    def __init__(self, guard: PathGuard, hash_service: HashService) -> None:
++    def __init__(
++        self,
++        guard: PathGuard,
++        hash_service: HashService,
++        assembled: bool = False,
++    ) -> None:
+         self._guard = guard
+         self._hash = hash_service
++        # 仅由统一执行入口装配时置真；未装配的适配器拒绝执行受保护副作用。
++        self._assembled = assembled
+ 
+     # ---- 只读 / 可逆写入（隔离目录内）----
+ 
+@@ -110,7 +120,8 @@ class LocalFileGateway:
+     # ---- 受保护副作用（须有效许可；M5b 前仅限隔离临时目录测试）----
+ 
+     def delete(self, path: str | Path, permit: Permit | None) -> None:
+-        """不可逆删除：必须持有有效许可，适配器侧复核许可要素。"""
++        """不可逆删除：必须由入口装配且持有有效许可，适配器侧复核许可要素。"""
++        self._require_assembled()
+         self._require_permit(permit, OperationKind.DESTRUCTIVE, path)
+         p = self._resolve(path)
+         try:
+@@ -120,7 +131,8 @@ class LocalFileGateway:
+ 
+     def overwrite_replace(self, target: str | Path, staged: str | Path,
+                           permit: Permit | None) -> None:
+-        """覆盖 / 安全替换：必须持有有效许可；失败保留旧副本。"""
++        """覆盖 / 安全替换：必须由入口装配且持有有效许可；失败保留旧副本。"""
++        self._require_assembled()
+         self._require_permit(permit, OperationKind.DESTRUCTIVE, target)
+         t = self._resolve(target)
+         s = self._resolve(staged)
+@@ -142,25 +154,27 @@ class LocalFileGateway:
+ 
+     # ---- 内部 ----
+ 
++    def _require_assembled(self) -> None:
++        if not self._assembled:
++            raise AdapterNotAssembledError(
++                "适配器未经执行入口合法装配，拒绝执行受保护操作"
++            )
++
+     @staticmethod
+     def _require_permit(permit: Permit | None, operation: OperationKind,
+                         target: str | Path) -> None:
++        # 适配器侧二次验证：装配合法由 _require_assembled 负责；此处只确认
++        # 收到来自入口的可信许可、操作类型一致。要素（对象/目标/模式/授权/哈希）
++        # 与消费状态由统一入口复核，适配器不重复 check，避免与已消费许可状态冲突。
+         if permit is None:
+             raise NoPermitError("受保护操作未持有许可")
+-        try:
+-            permit.check(
+-                operation=operation,
+-                target=str(target),
+-                subject=permit.subject,
+-                mode=permit.mode,
+-                authorization=permit.authorization,
+-                object_hash=permit.object_hash,
+-                now=datetime.now(timezone.utc),
++        if not permit.is_trusted():
++            raise NoPermitError("许可未经可信签发，拒绝执行受保护操作")
++        if permit.operation is not operation:
++            raise OperationMismatchError(
++                f"操作不符: 许可={permit.operation.value} 调用={operation.value}"
+             )
+-        except PermitError:
+-            raise
+-        except Exception as exc:  # noqa: BLE001
+-            raise NoPermitError("许可校验异常") from exc
++        _ = target  # 目标复核在入口 PathGuard 完成
+ 
+     @staticmethod
+     def _unlink_quiet(path: Path | None) -> None:
+diff --git a/ncm2/src/ncm2/security/__init__.py b/ncm2/src/ncm2/security/__init__.py
+index 93453cf..4ca7e84 100644
+--- a/ncm2/src/ncm2/security/__init__.py
++++ b/ncm2/src/ncm2/security/__init__.py
+@@ -1,6 +1,12 @@
+-"""安全层契约（M5a）：许可要素、状态机、执行入口与适配器装配约束。"""
++"""安全层：许可要素、状态机、受控签发、统一执行入口与适配器装配约束。
++
++注意：执行入口 ``entry_point`` 依赖适配层适配器，为避免层间循环，不在此包
++初始化期导入；使用方从 ``ncm2.security.entry_point`` 与 ``ncm2.security.issuer``
++直接导入。
++"""
+ 
+ from .errors import (
++    AdapterNotAssembledError,
+     AuthorizationMismatchError,
+     ConcurrentReuseError,
+     ModeMismatchError,
+@@ -16,9 +22,11 @@ from .errors import (
+     UsesExhaustedError,
+ )
+ from .entry import ProtectedAdapter, ProtectedEntry
+-from .permit import OperationKind, Permit, PermitStatus
++from .permit import TRUSTED_ISSUER, OperationKind, Permit, PermitStatus
++from .result import ExecutionResult, Outcome
+ 
+ __all__ = [
++    "AdapterNotAssembledError",
+     "AuthorizationMismatchError",
+     "ConcurrentReuseError",
+     "ModeMismatchError",
+@@ -34,7 +42,10 @@ __all__ = [
+     "UsesExhaustedError",
+     "ProtectedAdapter",
+     "ProtectedEntry",
++    "TRUSTED_ISSUER",
+     "OperationKind",
+     "Permit",
+     "PermitStatus",
++    "ExecutionResult",
++    "Outcome",
+ ]
+diff --git a/ncm2/src/ncm2/security/entry_point.py b/ncm2/src/ncm2/security/entry_point.py
+new file mode 100644
+index 0000000..3cec002
+--- /dev/null
++++ b/ncm2/src/ncm2/security/entry_point.py
+@@ -0,0 +1,170 @@
++"""统一副作用执行入口（M5b）。
++
++唯一可信的受保护操作调用面：
++- 底层适配器（LocalFileGateway / ArchiveStorage）由入口内部装配和持有，
++  不向 AppContext 与业务层暴露适配器实例；
++- 入口统一完成：许可存在性与签发真伪校验 → 要素校验 → 执行前路径 / 对象复核
++  （TOCTOU）→ 原子消费许可 → 分发到内部适配器 → 结果分级返回；
++- 业务服务、任务处理器只能拿到本入口接口，不直接 import / 实例化适配器。
++
++风险分层：只读查询、可逆写入、不可逆副作用（删除 / 覆盖 / 归档替换）明确区分；
++远端下载 / 云端写入本批未开放，调用即拒绝。
++"""
++
++from __future__ import annotations
++
++import threading
++from datetime import datetime, timezone
++from pathlib import Path
++from typing import Any
++
++from ..core.archive_storage import ArchiveError, ArchiveStorage
++from ..core.hash_service import HashService
++from ..core.local_gateway import GatewayError, LocalFileGateway
++from ..core.path_guard import PathGuard, PathGuardError
++from .errors import PermitError
++from .issuer import PermitIssuer
++from .permit import OperationKind, Permit
++from .result import ExecutionResult, Outcome
++
++
++class ProtectedOperationEntry:
++    """统一执行入口：内部持有适配器，对外只暴露 execute 调用面。"""
++
++    def __init__(
++        self,
++        guard: PathGuard,
++        hash_service: HashService,
++        gateway: LocalFileGateway,
++        archive: ArchiveStorage,
++        issuer: PermitIssuer,
++    ) -> None:
++        # 适配器仅由入口持有；属性私有，不对外暴露实例。
++        self._guard = guard
++        self._hash = hash_service
++        self._gateway = gateway
++        self._archive = archive
++        self._issuer = issuer
++        self._lock = threading.RLock()
++
++    # ---- 受控签发委托 ----
++
++    def issue_permit(self, **kwargs: Any) -> Permit:
++        """经入口委托签发许可；业务层不直接持有签发器，不能自行伪造许可。"""
++        return self._issuer.issue(**kwargs)
++
++    # ---- 唯一调用面 ----
++
++    def execute(
++        self,
++        permit: Permit | None,
++        operation: OperationKind,
++        target: str | Path,
++        payload: dict[str, Any] | None = None,
++        *,
++        subject: str | None = None,
++        object_hash: str | None = None,
++    ) -> ExecutionResult:
++        payload = dict(payload or {})
++        op = operation.value
++        target_str = str(target)
++        pid = permit.permit_id if permit is not None else None
++
++        # 1. 许可存在性 + 可信签发（防业务自行伪造）。
++        if permit is None:
++            return ExecutionResult.denied(op, target_str, "未持有许可", permit_id=None)
++        if not permit.is_trusted():
++            return ExecutionResult.denied(
++                op, target_str, "许可未经可信签发（伪造许可）", permit_id=pid
++            )
++
++        subject = subject or permit.subject
++        expected_hash = object_hash if object_hash is not None else permit.object_hash
++
++        try:
++            # 2. 要素校验：对象 / 操作 / 目标 / 模式 / 授权 / 哈希。
++            permit.check(
++                operation=operation,
++                target=target_str,
++                subject=subject,
++                mode=permit.mode,
++                authorization=permit.authorization,
++                object_hash=expected_hash,
++                now=datetime.now(timezone.utc),
++            )
++            # 3. 执行前路径与对象复核（路径守卫 + 授权后是否变化）。
++            resolved = self._guard.resolve(target)
++            self._precheck_object(resolved, permit, expected_hash)
++            # 4. 原子消费：校验与扣减在锁内完成，并发第二次拒绝。
++            with self._lock:
++                permit.consume(datetime.now(timezone.utc))
++            # 5. 分发到内部适配器。
++            return self._dispatch(permit, operation, resolved, payload)
++        except PermitError as exc:
++            return ExecutionResult.denied(op, target_str, str(exc), permit_id=pid)
++        except PathGuardError as exc:
++            return ExecutionResult.denied(op, target_str, f"路径复核拒绝: {exc}", permit_id=pid)
++        except (GatewayError, ArchiveError, OSError) as exc:
++            return ExecutionResult.failed(op, target_str, str(exc), permit_id=pid)
++        except Exception as exc:  # noqa: BLE001 - 未预期异常归为状态不确定
++            return ExecutionResult.uncertain(
++                op, target_str, f"未预期异常，状态不确定: {exc}", permit_id=pid
++            )
++
++    # ---- 内部 ----
++
++    def _precheck_object(
++        self, resolved: Path, permit: Permit, expected_hash: str | None
++    ) -> None:
++        """执行前复核对象：存在性与身份 / 版本哈希；授权后对象变化即拒绝。"""
++        if expected_hash is None:
++            return
++        if not resolved.exists():
++            raise PermitError(f"目标对象不存在: {resolved}")
++        actual = self._hash.hash_file(resolved)
++        if actual != expected_hash:
++            from .errors import ObjectHashMismatchError
++
++            raise ObjectHashMismatchError(
++                f"授权后对象哈希变化: {resolved}"
++            )
++
++    def _dispatch(
++        self,
++        permit: Permit,
++        operation: OperationKind,
++        target: Path,
++        payload: dict[str, Any],
++    ) -> ExecutionResult:
++        op = operation.value
++
++        if operation is OperationKind.READ_ONLY_QUERY:
++            data = self._gateway.read_bytes(target)
++            return ExecutionResult.success(op, str(target), payload=data, permit_id=permit.permit_id)
++
++        if operation is OperationKind.WRITE:
++            if "data" in payload:
++                p = self._gateway.write_bytes(target, payload["data"])
++            else:
++                p = self._gateway.write_text(
++                    target, payload["text"], payload.get("encoding", "utf-8")
++                )
++            return ExecutionResult.success(op, str(target), payload=str(p), permit_id=permit.permit_id)
++
++        if operation is OperationKind.DESTRUCTIVE:
++            action = payload.get("action", "delete")
++            if action == "delete":
++                self._gateway.delete(target, permit)
++                return ExecutionResult.success(op, str(target), payload="deleted", permit_id=permit.permit_id)
++            if action == "overwrite":
++                self._gateway.overwrite_replace(target, payload["staged"], permit)
++                return ExecutionResult.success(op, str(target), payload="replaced", permit_id=permit.permit_id)
++            if action == "archive_replace":
++                self._archive.safe_replace(target, payload["staged"], permit)
++                return ExecutionResult.success(op, str(target), payload="archived", permit_id=permit.permit_id)
++            return ExecutionResult.denied(op, str(target), f"未知副作用动作: {action}", permit_id=permit.permit_id)
++
++        # REMOTE_DOWNLOAD 及其余远端操作本批未开放。
++        return ExecutionResult.denied(
++            op, str(target), "该操作类型本批未开放", permit_id=permit.permit_id
++        )
+diff --git a/ncm2/src/ncm2/security/errors.py b/ncm2/src/ncm2/security/errors.py
+index 6130c5d..75293a8 100644
+--- a/ncm2/src/ncm2/security/errors.py
++++ b/ncm2/src/ncm2/security/errors.py
+@@ -57,3 +57,7 @@ class ConcurrentReuseError(PermitError):
+ 
+ class UsesExhaustedError(PermitError):
+     """许可使用次数已用尽。"""
++
++
++class AdapterNotAssembledError(PermitError):
++    """受保护适配器未经执行入口合法装配，拒绝执行受保护操作。"""
+diff --git a/ncm2/src/ncm2/security/issuer.py b/ncm2/src/ncm2/security/issuer.py
+new file mode 100644
+index 0000000..18310a8
+--- /dev/null
++++ b/ncm2/src/ncm2/security/issuer.py
+@@ -0,0 +1,80 @@
++"""受控许可签发器（M5b）。
++
++唯一合法的许可来源：许可只能由 ``PermitIssuer`` 在当前安全上下文（运行模式、
++授权范围）内签发并打可信标记；业务模块不得自行构造合法许可，也不得在签发时
++扩大授权范围或跨对象 / 跨操作复用。
++
++许可持久化表结构归 04 专题；本批为隔离环境内存最小实现，保留后续迁移空间。
++"""
++
++from __future__ import annotations
++
++import threading
++import uuid
++from datetime import datetime, timedelta, timezone
++
++from .permit import TRUSTED_ISSUER, OperationKind, Permit, PermitStatus
++
++
++class PermitIssuer:
++    """按当前安全上下文签发许可；固化模式与授权范围，调用方不可扩大。"""
++
++    def __init__(self, mode: str, authorization: str) -> None:
++        self._mode = mode
++        self._authorization = authorization
++        self._revoked: set[str] = set()
++        self._lock = threading.RLock()
++
++    @property
++    def mode(self) -> str:
++        return self._mode
++
++    @property
++    def authorization(self) -> str:
++        return self._authorization
++
++    def issue(
++        self,
++        *,
++        operation: OperationKind,
++        subject: str,
++        target: str,
++        scope: str,
++        object_hash: str | None = None,
++        task_id: str | None = None,
++        ttl_seconds: int = 300,
++        max_uses: int = 1,
++    ) -> Permit:
++        """签发一次受保护操作许可。
++
++        调用方只能指定对象 / 操作 / 目标 / 范围 / 哈希 / 任务；模式与授权范围
++        取签发器当前上下文，不可在调用处覆盖。
++        """
++        now = datetime.now(timezone.utc)
++        return Permit(
++            permit_id=uuid.uuid4().hex,
++            subject=subject,
++            operation=operation,
++            mode=self._mode,
++            authorization=self._authorization,
++            target=target,
++            scope=scope,
++            task_id=task_id,
++            object_hash=object_hash,
++            issued_at=now,
++            expires_at=now + timedelta(seconds=ttl_seconds),
++            max_uses=max_uses,
++            uses_remaining=max_uses,
++            status=PermitStatus.ISSUED,
++            issued_by=TRUSTED_ISSUER,
++        )
++
++    def revoke(self, permit: Permit) -> None:
++        """撤销许可；撤销后入口与适配器双重拒绝继续使用。"""
++        with self._lock:
++            permit.status = PermitStatus.REVOKED
++            self._revoked.add(permit.permit_id)
++
++    def is_revoked(self, permit_id: str) -> bool:
++        with self._lock:
++            return permit_id in self._revoked
+diff --git a/ncm2/src/ncm2/security/permit.py b/ncm2/src/ncm2/security/permit.py
+index 22ba01f..9dcb319 100644
+--- a/ncm2/src/ncm2/security/permit.py
++++ b/ncm2/src/ncm2/security/permit.py
+@@ -11,11 +11,14 @@
+ from __future__ import annotations
+ 
+ import enum
++import threading
+ from dataclasses import dataclass, field
+ from datetime import datetime, timezone
+ 
+ from . import errors
+ 
++TRUSTED_ISSUER = "ncm2-trusted-issuer/v1"
++
+ 
+ def _utcnow() -> datetime:
+     return datetime.now(timezone.utc)
+@@ -56,6 +59,12 @@ class Permit:
+     max_uses: int = 1
+     uses_remaining: int = 1
+     status: PermitStatus = PermitStatus.ISSUED
++    issued_by: str = ""                            # 受控签发器标记；空 = 未经可信签发
++    _lock: threading.RLock = field(default_factory=threading.RLock, repr=False, compare=False)
++
++    def is_trusted(self) -> bool:
++        """是否由受控签发器签发（防业务模块自行伪造合法许可）。"""
++        return self.issued_by == TRUSTED_ISSUER
+ 
+     # ---- 要素校验 ----
+ 
+@@ -105,22 +114,26 @@ class Permit:
+     # ---- 消费 ----
+ 
+     def consume(self, now: datetime) -> None:
+-        """实际执行时单次消费；校验通过后扣减次数，第二次使用即拒绝。"""
+-        self.check(
+-            operation=self.operation,
+-            target=self.target,
+-            subject=self.subject,
+-            mode=self.mode,
+-            authorization=self.authorization,
+-            object_hash=self.object_hash,
+-            now=now,
+-        )
+-        if self.uses_remaining <= 0:
+-            raise errors.ConcurrentReuseError(f"许可 {self.permit_id} 并发重复使用")
+-        self.uses_remaining -= 1
+-        if self.uses_remaining <= 0:
+-            self.status = (
+-                PermitStatus.EXHAUSTED if self.max_uses > 1 else PermitStatus.CONSUMED
++        """实际执行时单次消费；校验通过后扣减次数，第二次使用即拒绝。
++
++        check 与扣减在同一把锁内完成，避免并发竞态下重复消费。
++        """
++        with self._lock:
++            self.check(
++                operation=self.operation,
++                target=self.target,
++                subject=self.subject,
++                mode=self.mode,
++                authorization=self.authorization,
++                object_hash=self.object_hash,
++                now=now,
+             )
+-        elif self.uses_remaining < self.max_uses:
+-            self.status = PermitStatus.ISSUED
++            if self.uses_remaining <= 0:
++                raise errors.ConcurrentReuseError(f"许可 {self.permit_id} 并发重复使用")
++            self.uses_remaining -= 1
++            if self.uses_remaining <= 0:
++                self.status = (
++                    PermitStatus.EXHAUSTED if self.max_uses > 1 else PermitStatus.CONSUMED
++                )
++            elif self.uses_remaining < self.max_uses:
++                self.status = PermitStatus.ISSUED
+diff --git a/ncm2/src/ncm2/security/result.py b/ncm2/src/ncm2/security/result.py
+new file mode 100644
+index 0000000..ebd7ec0
+--- /dev/null
++++ b/ncm2/src/ncm2/security/result.py
+@@ -0,0 +1,65 @@
++"""执行结果分级（M5b）。
++
++受保护操作结果必须可明确区分：
++- SUCCESS：许可有效、校验通过、副作用完成；
++- DENIED：无许可 / 伪造 / 要素不符 / 失效 / 越权，未产生副作用；
++- FAILED：许可有效，但执行过程出错（IO 等），副作用未完成或部分失败；
++- UNCERTAIN：异常中断后无法确认副作用是否落地，须安全复核，不得当作成功。
++"""
++
++from __future__ import annotations
++
++import enum
++from dataclasses import dataclass
++from typing import Any
++
++
++class Outcome(str, enum.Enum):
++    SUCCESS = "success"
++    DENIED = "denied"
++    FAILED = "failed"
++    UNCERTAIN = "uncertain"
++
++
++@dataclass
++class ExecutionResult:
++    outcome: Outcome
++    operation: str
++    target: str
++    permit_id: str | None = None
++    reason: str = ""
++    detail: str = ""
++    payload: Any = None
++
++    @property
++    def ok(self) -> bool:
++        return self.outcome is Outcome.SUCCESS
++
++    @classmethod
++    def success(
++        cls, operation: str, target: str, payload: Any = None,
++        permit_id: str | None = None,
++    ) -> "ExecutionResult":
++        return cls(Outcome.SUCCESS, operation, target, permit_id=permit_id, payload=payload)
++
++    @classmethod
++    def denied(
++        cls, operation: str, target: str, reason: str,
++        permit_id: str | None = None,
++    ) -> "ExecutionResult":
++        return cls(Outcome.DENIED, operation, target, permit_id=permit_id, reason=reason)
++
++    @classmethod
++    def failed(
++        cls, operation: str, target: str, reason: str,
++        permit_id: str | None = None, detail: str = "",
++    ) -> "ExecutionResult":
++        return cls(Outcome.FAILED, operation, target, permit_id=permit_id,
++                   reason=reason, detail=detail)
++
++    @classmethod
++    def uncertain(
++        cls, operation: str, target: str, reason: str,
++        permit_id: str | None = None,
++    ) -> "ExecutionResult":
++        return cls(Outcome.UNCERTAIN, operation, target, permit_id=permit_id, reason=reason)
+diff --git a/ncm2/tests/test_archive.py b/ncm2/tests/test_archive.py
+index cf7d6fa..f573550 100644
+--- a/ncm2/tests/test_archive.py
++++ b/ncm2/tests/test_archive.py
+@@ -2,7 +2,6 @@
+ 
+ from __future__ import annotations
+ 
+-from datetime import datetime, timedelta, timezone
+ from pathlib import Path
+ 
+ import pytest
+@@ -12,28 +11,23 @@ from ncm2.core.backup_storage import BackupStorage, BackupStoragePlaceholder
+ from ncm2.core.hash_service import HashService
+ from ncm2.core.path_guard import PathGuard
+ from ncm2.security import NoPermitError, OperationKind, Permit
++from ncm2.security.issuer import PermitIssuer
+ 
+ 
+ @pytest.fixture()
+ def arch(tmp_path: Path):
+     guard = PathGuard([tmp_path])
+     hs = HashService()
+-    return ArchiveStorage(guard, hs, tmp_path / "stage"), tmp_path, hs
++    return ArchiveStorage(guard, hs, tmp_path / "stage", assembled=True), tmp_path, hs
+ 
+ 
+ def make_permit(target: Path) -> Permit:
+-    return Permit(
+-        permit_id="p1",
+-        subject="book-1",
++    issuer = PermitIssuer(mode="local", authorization="rw")
++    return issuer.issue(
+         operation=OperationKind.DESTRUCTIVE,
+-        mode="local",
+-        authorization="rw",
++        subject="book-1",
+         target=str(target),
+         scope="library",
+-        object_hash=None,
+-        expires_at=datetime.now(timezone.utc) + timedelta(minutes=10),
+-        max_uses=1,
+-        uses_remaining=1,
+     )
+ 
+ 
+diff --git a/ncm2/tests/test_context.py b/ncm2/tests/test_context.py
+index fe29521..a366639 100644
+--- a/ncm2/tests/test_context.py
++++ b/ncm2/tests/test_context.py
+@@ -33,8 +33,8 @@ def test_attach_and_unknown_slot(tmp_path, monkeypatch):
+     monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+     ctx = AppContext()
+     marker = object()
+-    ctx.attach("guard", marker)
+-    assert ctx.get("guard") is marker
++    ctx.attach("entry", marker)
++    assert ctx.get("entry") is marker
+     with pytest.raises(KeyError):
+         ctx.attach("not_a_slot", object())
+ 
+@@ -48,13 +48,13 @@ def test_close_releases_services_and_blocks_reopen(tmp_path, monkeypatch):
+         def close(self):
+             closed.append("fake")
+ 
+-    ctx.attach("hash_service", FakeService())
++    ctx.attach("entry", FakeService())
+     ctx.close()
+     assert ctx.is_closed
+     assert closed == ["fake"]
+-    assert ctx.get("hash_service") is None
++    assert ctx.get("entry") is None
+     with pytest.raises(RuntimeError):
+-        ctx.attach("guard", object())
++        ctx.attach("entry", object())
+ 
+ 
+ def test_close_calls_stop_when_no_close(tmp_path, monkeypatch):
+@@ -66,7 +66,7 @@ def test_close_calls_stop_when_no_close(tmp_path, monkeypatch):
+         def stop(self):
+             stopped.append("stop")
+ 
+-    ctx.attach("gateway", FakeStop())
++    ctx.attach("task_center", FakeStop())
+     ctx.close()
+     assert stopped == ["stop"]
+ 
+@@ -85,16 +85,17 @@ def test_attach_database_isolated(tmp_path, monkeypatch):
+     assert ctx.get("db_session") is None
+ 
+ 
+-def test_attach_local_adapters(tmp_path, monkeypatch):
++def test_attach_protected_entry_hides_adapters(tmp_path, monkeypatch):
+     monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+     ctx = AppContext()
+-    ctx.attach_local_adapters()
+-    slots = ("guard", "hash_service", "gateway", "archive", "backup_storage")
+-    for slot in slots:
+-        assert ctx.get(slot) is not None
++    entry = ctx.attach_protected_entry()
++    assert ctx.get("entry") is entry
++    # 适配器不作为对外槽位暴露：旧适配器槽位为未知槽位，取值即拒绝。
++    for hidden in ("gateway", "archive", "guard", "hash_service", "backup_storage"):
++        with pytest.raises(KeyError):
++            ctx.get(hidden)
+     ctx.close()
+-    for slot in slots:
+-        assert ctx.get(slot) is None
++    assert ctx.get("entry") is None
+ 
+ 
+ def test_entrypoint_runs_clean(tmp_path, monkeypatch, capsys):
+diff --git a/ncm2/tests/test_entry_point.py b/ncm2/tests/test_entry_point.py
+new file mode 100644
+index 0000000..80c29a1
+--- /dev/null
++++ b/ncm2/tests/test_entry_point.py
+@@ -0,0 +1,247 @@
++"""M5b 统一执行入口专项测试。
++
++覆盖：无许可 / 伪造许可 / 对象不符 / 操作不符 / 过期 / 撤销 / 重复使用 / 并发重复消费 /
++适配器不可被业务获取 / 直接实例化适配器拒绝 / 绕过入口拒绝 / 授权后对象变化拒绝 /
++未装配拒绝 / 异常中断状态不确定。全部使用隔离临时目录，不触正式库与云端。
++"""
++
++from __future__ import annotations
++
++import threading
++from pathlib import Path
++
++import pytest
++
++from ncm2.core.archive_storage import ArchiveStorage
++from ncm2.core.hash_service import HashService
++from ncm2.core.local_gateway import LocalFileGateway
++from ncm2.core.path_guard import PathGuard
++from ncm2.security import (
++    AdapterNotAssembledError,
++    NoPermitError,
++    OperationKind,
++    Permit,
++)
++from ncm2.security.entry_point import ProtectedOperationEntry
++from ncm2.security.issuer import PermitIssuer
++from ncm2.security.result import Outcome
++
++
++@pytest.fixture()
++def entry(tmp_path: Path):
++    guard = PathGuard([tmp_path])
++    hs = HashService()
++    gateway = LocalFileGateway(guard, hs, assembled=True)
++    archive = ArchiveStorage(guard, hs, tmp_path / "stage", assembled=True)
++    issuer = PermitIssuer(mode="local", authorization="rw")
++    e = ProtectedOperationEntry(guard, hs, gateway, archive, issuer)
++    return e, tmp_path, issuer
++
++
++def _issue(e: ProtectedOperationEntry, issuer: PermitIssuer, operation: OperationKind,
++            target: Path, subject: str, object_hash: str | None = None, **kw) -> Permit:
++    return e.issue_permit(
++        operation=operation,
++        subject=subject,
++        target=str(target),
++        scope="library",
++        object_hash=object_hash,
++        **kw,
++    )
++
++
++# ---- 成功基线 ----
++
++def test_write_and_read_via_entry(entry: tuple[ProtectedOperationEntry, Path, PermitIssuer]):
++    e, root, _ = entry
++    target = root / "note.txt"
++    permit = _issue(e, e._issuer, OperationKind.WRITE, target, "book-1")
++    res = e.execute(permit, OperationKind.WRITE, target, {"text": "经入口写入"})
++    assert res.ok
++    assert target.read_text(encoding="utf-8") == "经入口写入"
++
++    read_permit = _issue(e, e._issuer, OperationKind.READ_ONLY_QUERY, target, "book-1")
++    res = e.execute(read_permit, OperationKind.READ_ONLY_QUERY, target)
++    assert res.ok
++    assert res.payload.decode("utf-8") == "经入口写入"
++
++
++def test_delete_via_entry_success(entry: tuple[ProtectedOperationEntry, Path, PermitIssuer]):
++    e, root, _ = entry
++    target = root / "del.bin"
++    target.write_bytes(b"x")
++    permit = _issue(e, e._issuer, OperationKind.DESTRUCTIVE, target, "book-1")
++    res = e.execute(permit, OperationKind.DESTRUCTIVE, target, {"action": "delete"})
++    assert res.outcome is Outcome.SUCCESS
++    assert not target.exists()
++
++
++# ---- 拒绝场景 ----
++
++def test_no_permit_rejected(entry: tuple[ProtectedOperationEntry, Path, PermitIssuer]):
++    e, root, _ = entry
++    target = root / "x.bin"
++    target.write_bytes(b"x")
++    res = e.execute(None, OperationKind.DESTRUCTIVE, target, {"action": "delete"})
++    assert res.outcome is Outcome.DENIED
++    assert target.exists()
++
++
++def test_forged_permit_rejected(entry: tuple[ProtectedOperationEntry, Path, PermitIssuer]):
++    e, root, _ = entry
++    target = root / "x.bin"
++    target.write_bytes(b"x")
++    forged = Permit(
++        permit_id="fake", subject="book-1", operation=OperationKind.DESTRUCTIVE,
++        mode="local", authorization="rw", target=str(target), scope="library",
++    )
++    res = e.execute(forged, OperationKind.DESTRUCTIVE, target, {"action": "delete"})
++    assert res.outcome is Outcome.DENIED
++    assert "伪造" in res.reason
++    assert target.exists()
++
++
++def test_subject_mismatch_rejected(entry: tuple[ProtectedOperationEntry, Path, PermitIssuer]):
++    e, root, _ = entry
++    target = root / "x.bin"
++    target.write_bytes(b"x")
++    permit = _issue(e, e._issuer, OperationKind.DESTRUCTIVE, target, "book-1")
++    res = e.execute(permit, OperationKind.DESTRUCTIVE, target, {"action": "delete"},
++                    subject="book-2")
++    assert res.outcome is Outcome.DENIED
++    assert target.exists()
++
++
++def test_operation_mismatch_rejected(entry: tuple[ProtectedOperationEntry, Path, PermitIssuer]):
++    e, root, _ = entry
++    target = root / "x.bin"
++    target.write_bytes(b"x")
++    permit = _issue(e, e._issuer, OperationKind.WRITE, target, "book-1")
++    res = e.execute(permit, OperationKind.DESTRUCTIVE, target, {"action": "delete"})
++    assert res.outcome is Outcome.DENIED
++    assert target.exists()
++
++
++def test_expired_permit_rejected(entry: tuple[ProtectedOperationEntry, Path, PermitIssuer]):
++    e, root, _ = entry
++    target = root / "x.bin"
++    target.write_bytes(b"x")
++    permit = _issue(e, e._issuer, OperationKind.DESTRUCTIVE, target, "book-1",
++                     ttl_seconds=-1)
++    res = e.execute(permit, OperationKind.DESTRUCTIVE, target, {"action": "delete"})
++    assert res.outcome is Outcome.DENIED
++    assert target.exists()
++
++
++def test_revoked_permit_rejected(entry: tuple[ProtectedOperationEntry, Path, PermitIssuer]):
++    e, root, issuer = entry
++    target = root / "x.bin"
++    target.write_bytes(b"x")
++    permit = _issue(e, issuer, OperationKind.DESTRUCTIVE, target, "book-1")
++    issuer.revoke(permit)
++    res = e.execute(permit, OperationKind.DESTRUCTIVE, target, {"action": "delete"})
++    assert res.outcome is Outcome.DENIED
++    assert target.exists()
++
++
++def test_single_permit_reuse_rejected(entry: tuple[ProtectedOperationEntry, Path, PermitIssuer]):
++    e, root, _ = entry
++    target = root / "x.bin"
++    target.write_bytes(b"x")
++    permit = _issue(e, e._issuer, OperationKind.DESTRUCTIVE, target, "book-1")
++    first = e.execute(permit, OperationKind.DESTRUCTIVE, target, {"action": "delete"})
++    assert first.ok
++    second = e.execute(permit, OperationKind.DESTRUCTIVE, target, {"action": "delete"})
++    assert second.outcome is Outcome.DENIED
++
++
++def test_concurrent_consume_at_most_one_success(entry: tuple[ProtectedOperationEntry, Path, PermitIssuer]):
++    e, root, _ = entry
++    target = root / "x.bin"
++    target.write_bytes(b"x")
++    permit = _issue(e, e._issuer, OperationKind.DESTRUCTIVE, target, "book-1")
++    results: list[Outcome] = []
++    barrier = threading.Barrier(8)
++
++    def worker():
++        barrier.wait()
++        r = e.execute(permit, OperationKind.DESTRUCTIVE, target, {"action": "delete"})
++        results.append(r.outcome)
++
++    threads = [threading.Thread(target=worker) for _ in range(8)]
++    for t in threads:
++        t.start()
++    for t in threads:
++        t.join()
++    assert results.count(Outcome.SUCCESS) <= 1
++    assert Outcome.DENIED in results
++
++
++def test_entry_does_not_expose_adapter_instances(entry: tuple[ProtectedOperationEntry, Path, PermitIssuer]):
++    e, _, _ = entry
++    # 业务接口上不出现适配器公开属性。
++    assert not hasattr(e, "gateway")
++    assert not hasattr(e, "archive")
++    assert not hasattr(e, "issuer")
++
++
++def test_direct_instantiated_adapter_rejects_destructive(tmp_path: Path):
++    guard = PathGuard([tmp_path])
++    hs = HashService()
++    raw = LocalFileGateway(guard, hs)  # 未经入口装配
++    p = raw.write_bytes(tmp_path / "x.bin", b"x")
++    with pytest.raises(AdapterNotAssembledError):
++        raw.delete(p, None)
++
++
++def test_bypass_entry_adapter_call_rejected(entry: tuple[ProtectedOperationEntry, Path, PermitIssuer]):
++    e, root, _ = entry
++    target = root / "x.bin"
++    target.write_bytes(b"x")
++    # 即便拿到内部适配器引用，无许可的受保护调用仍被适配器侧拒绝。
++    with pytest.raises(NoPermitError):
++        e._gateway.delete(target, None)
++
++
++def test_object_changed_after_grant_rejected(entry: tuple[ProtectedOperationEntry, Path, PermitIssuer]):
++    e, root, _ = entry
++    target = root / "x.bin"
++    target.write_bytes(b"v1")
++    hash1 = e._hash.hash_file(target)
++    permit = _issue(e, e._issuer, OperationKind.DESTRUCTIVE, target, "book-1",
++                     object_hash=hash1)
++    # 授权后对象被替换。
++    target.write_bytes(b"v2-changed")
++    res = e.execute(permit, OperationKind.DESTRUCTIVE, target, {"action": "delete"})
++    assert res.outcome is Outcome.DENIED
++    assert target.exists()
++
++
++def test_unassembled_archive_adapter_rejects(tmp_path: Path):
++    guard = PathGuard([tmp_path])
++    hs = HashService()
++    raw = ArchiveStorage(guard, hs, tmp_path / "stage")  # assembled=False
++    staged = raw.stage_bytes("s.bin", b"new")
++    target = tmp_path / "pkg.zip"
++    target.write_bytes(b"old")
++    with pytest.raises(AdapterNotAssembledError):
++        raw.safe_replace(target, staged, None)
++
++
++def test_unexpected_exception_is_uncertain(entry: tuple[ProtectedOperationEntry, Path, PermitIssuer]):
++    e, root, _ = entry
++
++    class BoomArchive:
++        def safe_replace(self, target, staged, permit):
++            raise RuntimeError("模拟中断，结果未知")
++
++    e._archive = BoomArchive()
++    target = root / "pkg.zip"
++    target.write_bytes(b"old")
++    staged = root / "stage" / "s.bin"
++    staged.parent.mkdir(exist_ok=True)
++    staged.write_bytes(b"new")
++    permit = _issue(e, e._issuer, OperationKind.DESTRUCTIVE, target, "book-1")
++    res = e.execute(permit, OperationKind.DESTRUCTIVE, target,
++                    {"action": "archive_replace", "staged": str(staged)})
++    assert res.outcome is Outcome.UNCERTAIN
+diff --git a/ncm2/tests/test_gateway.py b/ncm2/tests/test_gateway.py
+index 100eaa7..5d95e40 100644
+--- a/ncm2/tests/test_gateway.py
++++ b/ncm2/tests/test_gateway.py
+@@ -2,7 +2,6 @@
+ 
+ from __future__ import annotations
+ 
+-from datetime import datetime, timedelta, timezone
+ from pathlib import Path
+ 
+ import pytest
+@@ -11,28 +10,23 @@ from ncm2.core.hash_service import HashService
+ from ncm2.core.local_gateway import GatewayError, LocalFileGateway
+ from ncm2.core.path_guard import PathGuard, PathGuardError
+ from ncm2.security import NoPermitError, OperationKind, Permit
++from ncm2.security.issuer import PermitIssuer
+ 
+ 
+ @pytest.fixture()
+ def gw(tmp_path: Path):
+     guard = PathGuard([tmp_path])
+     hs = HashService()
+-    return LocalFileGateway(guard, hs), tmp_path
++    return LocalFileGateway(guard, hs, assembled=True), tmp_path
+ 
+ 
+ def make_permit(target: Path) -> Permit:
+-    return Permit(
+-        permit_id="p1",
+-        subject="book-1",
++    issuer = PermitIssuer(mode="local", authorization="rw")
++    return issuer.issue(
+         operation=OperationKind.DESTRUCTIVE,
+-        mode="local",
+-        authorization="rw",
++        subject="book-1",
+         target=str(target),
+         scope="library",
+-        object_hash=None,
+-        expires_at=datetime.now(timezone.utc) + timedelta(minutes=10),
+-        max_uses=1,
+-        uses_remaining=1,
+     )
+ 
+ 

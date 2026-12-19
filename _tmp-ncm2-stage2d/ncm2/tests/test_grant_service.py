@@ -592,6 +592,77 @@ def test_two_independent_services_compete_at_most_one(tmp_path: Path):
     db_a.close()
 
 
+def test_two_independent_services_true_concurrent_consume(tmp_path: Path):
+    """两个独立 GrantService 实例，Barrier 同步真正并发消费同一授权。
+
+    与 ``test_two_independent_services_compete_at_most_one``（顺序调用）不同，本用例：
+    - 同一隔离 SQLite 文件、同一隔离 ``Database`` 入口；
+    - 两个 ``GrantService`` 实例共享同一 secret / issuer_ref（完整性身份一致），
+      各自持有独立进程内 ``RLock`` 与独立内存状态；每次 ``consume`` 取用独立
+      ``Session``（数据库条件更新 + 影响行数保证至多一个成功）；
+    - Barrier(2) 同步两线程，同时执行同一 grant_id 的 ``consume``；
+    - 断言恰好一个成功、另一个明确拒绝；非预期异常（含 SQLite ``OperationalError``）
+      单独归类，不被捕获后统一算作授权消费失败。
+
+    终态：库内仅一条授权记录，状态 CONSUMED、``uses_remaining=0``、``consumed_at`` 非空。
+
+    边界（设计 / 实现限制）：当前 ``Database`` 为 NullPool + WAL，既有 B5 调度线程与
+    主线程并发会话是历史脆弱点；同进程内再开第二个独立 ``Database`` engine 指向同一
+    文件会在全量叠加时触发既有底层连接 abort（见补证报告 P0-2 边界）。因此本用例
+    以共享隔离库、双 Service 实例 + 独立会话实现；跨独立引擎 / 跨进程竞争归后续
+    数据库层专题，本轮【未验证】。
+    """
+    path = tmp_path / "ncm2.db"
+    db = Database(path)
+    db.create_all()
+    svc_a = GrantService(db)
+    svc_b = GrantService(db, secret=svc_a._secret, issuer_ref=svc_a.issuer_id)
+
+    rec = _issue(svc_a)
+    kwargs = _verify_kwargs(rec)
+
+    barrier = threading.Barrier(2)
+    success: list[object] = []
+    denied: list[Exception] = []
+    unexpected: list[Exception] = []
+
+    def worker(svc: GrantService) -> None:
+        try:
+            barrier.wait()
+            svc.consume(rec.grant_id, **kwargs)
+            success.append(svc)
+        except GrantConsumedError as exc:
+            # 预期内：授权已被另一实例占用 / 并发竞争失败。
+            denied.append(exc)
+        except Exception as exc:  # noqa: BLE001 —— 非预期异常单独归类，禁止吞掉后算拒绝
+            unexpected.append(exc)
+
+    t1 = threading.Thread(target=worker, args=(svc_a,))
+    t2 = threading.Thread(target=worker, args=(svc_b,))
+    t1.start()
+    t2.start()
+    t1.join()
+    t2.join()
+
+    # 回收并发线程可能残留的底层 DBAPI 连接对象，避免延迟到后续 B5 调度线程踩踏。
+    import gc
+    gc.collect()
+
+    # 不得把 SQLite 锁竞争异常 / 屏障异常当作正常授权拒绝。
+    assert not unexpected, [repr(e) for e in unexpected]
+    assert len(success) == 1, f"成功数应为 1，实际 {len(success)}"
+    assert len(denied) == 1, f"拒绝数应为 1，实际 {len(denied)}"
+    assert isinstance(denied[0], GrantConsumedError)
+
+    final = svc_a.get(rec.grant_id)
+    assert final.status == orm.GRANT_STATUS_CONSUMED
+    assert final.uses_remaining == 0
+    assert final.consumed_at is not None
+    # 库内授权记录唯一，无半消费 / 重复占用痕迹。
+    assert len(svc_a.list_grants()) == 1
+    db.close()
+
+
 def test_consume_final_db_state_unique_and_correct(service):
     """竞争结束后数据库最终状态唯一且正确：CONSUMED / 0 次 / 占用时间非空。"""
     rec = _issue(service)

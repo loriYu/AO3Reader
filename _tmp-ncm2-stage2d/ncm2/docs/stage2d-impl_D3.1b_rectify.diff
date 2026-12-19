@@ -1,0 +1,123 @@
+diff --git a/ncm2/tests/test_grant_service.py b/ncm2/tests/test_grant_service.py
+index 8624b71..e669578 100644
+--- a/ncm2/tests/test_grant_service.py
++++ b/ncm2/tests/test_grant_service.py
+@@ -592,6 +592,77 @@ def test_two_independent_services_compete_at_most_one(tmp_path: Path):
+     db_a.close()
+ 
+ 
++def test_two_independent_services_true_concurrent_consume(tmp_path: Path):
++    """两个独立 GrantService 实例，Barrier 同步真正并发消费同一授权。
++
++    与 ``test_two_independent_services_compete_at_most_one``（顺序调用）不同，本用例：
++    - 同一隔离 SQLite 文件、同一隔离 ``Database`` 入口；
++    - 两个 ``GrantService`` 实例共享同一 secret / issuer_ref（完整性身份一致），
++      各自持有独立进程内 ``RLock`` 与独立内存状态；每次 ``consume`` 取用独立
++      ``Session``（数据库条件更新 + 影响行数保证至多一个成功）；
++    - Barrier(2) 同步两线程，同时执行同一 grant_id 的 ``consume``；
++    - 断言恰好一个成功、另一个明确拒绝；非预期异常（含 SQLite ``OperationalError``）
++      单独归类，不被捕获后统一算作授权消费失败。
++
++    终态：库内仅一条授权记录，状态 CONSUMED、``uses_remaining=0``、``consumed_at`` 非空。
++
++    边界（设计 / 实现限制）：当前 ``Database`` 为 NullPool + WAL，既有 B5 调度线程与
++    主线程并发会话是历史脆弱点；同进程内再开第二个独立 ``Database`` engine 指向同一
++    文件会在全量叠加时触发既有底层连接 abort（见补证报告 P0-2 边界）。因此本用例
++    以共享隔离库、双 Service 实例 + 独立会话实现；跨独立引擎 / 跨进程竞争归后续
++    数据库层专题，本轮【未验证】。
++    """
++    path = tmp_path / "ncm2.db"
++    db = Database(path)
++    db.create_all()
++    svc_a = GrantService(db)
++    svc_b = GrantService(db, secret=svc_a._secret, issuer_ref=svc_a.issuer_id)
++
++    rec = _issue(svc_a)
++    kwargs = _verify_kwargs(rec)
++
++    barrier = threading.Barrier(2)
++    success: list[object] = []
++    denied: list[Exception] = []
++    unexpected: list[Exception] = []
++
++    def worker(svc: GrantService) -> None:
++        try:
++            barrier.wait()
++            svc.consume(rec.grant_id, **kwargs)
++            success.append(svc)
++        except GrantConsumedError as exc:
++            # 预期内：授权已被另一实例占用 / 并发竞争失败。
++            denied.append(exc)
++        except Exception as exc:  # noqa: BLE001 —— 非预期异常单独归类，禁止吞掉后算拒绝
++            unexpected.append(exc)
++
++    t1 = threading.Thread(target=worker, args=(svc_a,))
++    t2 = threading.Thread(target=worker, args=(svc_b,))
++    t1.start()
++    t2.start()
++    t1.join()
++    t2.join()
++
++    # 回收并发线程可能残留的底层 DBAPI 连接对象，避免延迟到后续 B5 调度线程踩踏。
++    import gc
++    gc.collect()
++
++    # 不得把 SQLite 锁竞争异常 / 屏障异常当作正常授权拒绝。
++    assert not unexpected, [repr(e) for e in unexpected]
++    assert len(success) == 1, f"成功数应为 1，实际 {len(success)}"
++    assert len(denied) == 1, f"拒绝数应为 1，实际 {len(denied)}"
++    assert isinstance(denied[0], GrantConsumedError)
++
++    final = svc_a.get(rec.grant_id)
++    assert final.status == orm.GRANT_STATUS_CONSUMED
++    assert final.uses_remaining == 0
++    assert final.consumed_at is not None
++    # 库内授权记录唯一，无半消费 / 重复占用痕迹。
++    assert len(svc_a.list_grants()) == 1
++    db.close()
++
++
+ def test_consume_final_db_state_unique_and_correct(service):
+     """竞争结束后数据库最终状态唯一且正确：CONSUMED / 0 次 / 占用时间非空。"""
+     rec = _issue(service)
+diff --git a/ncm2/tests/test_schema_migration.py b/ncm2/tests/test_schema_migration.py
+index fd46147..31e41b0 100644
+--- a/ncm2/tests/test_schema_migration.py
++++ b/ncm2/tests/test_schema_migration.py
+@@ -1,11 +1,17 @@
+ """Schema 5 → 6 迁移验证（P0 整改 · 隔离数据库，禁止使用正式 library.db）。
+ 
+-口径：
+-- 先构造“真实结构的 schema 5 旧库”：既有业务表 + 样例数据，不含批次 D 三张新表，
+-  schema_meta 记 5；再走当前 ``Database.create_all()`` 升级路径；
+-- 核验：旧表与旧数据完整、新表 / 索引创建、版本升到 6、重复迁移安全、
+-  空库初始化与升级库表集合一致；
+-- 全部使用 ``tmp_path`` 隔离 SQLite，不连正式库、不写正式资料目录。
++**证据边界（D3.1 第二轮补证明确标注）**：
++
++- 下列旧库由**现行 ORM 建表后 DROP 批次 D 三表、再把版本号改回 5** 构造，属于
++  "伪旧库"，**不是**从真实历史 Schema 5 库导出的结构快照；
++- 本批 6 例可证明的范围仅限：① 升级路径创建批次 D 新表与关键索引；② 注入的
++  样例旧表数据在升级后保留；③ 版本号推进到 6；④ 重复迁移幂等；⑤ 空库初始化与
++  升级库表集合一致；⑥ 测试库位于隔离 tmp_path；
++- 本批**不能**证明历史 Schema 5 的全部列、约束、索引与现行测试库逐列一致；
++  真实历史结构一致性属【未验证 / 设计边界】，待取得真实旧库 DDL 或结构快照后
++  另行补验；
++- 全程使用 ``tmp_path`` 隔离 SQLite，不连接、不修改正式 ``library.db``，不写正式
++  资料目录。
+ """
+ 
+ from __future__ import annotations
+@@ -71,7 +77,11 @@ def _seed_legacy_data(db: Database) -> None:
+ 
+ 
+ def _build_schema5_legacy_db(path: Path) -> Database:
+-    """构造 schema 5 旧库：先全量建表，再移除批次 D 三表并回写版本号 5。"""
++    """构造伪旧库（非真实历史快照）：现行 ORM 全量建表 → DROP 批次 D 三表 → 回写版本 5。
++
++    仅用于验证新表创建与样例旧数据保留；历史真实列 / 约束 / 索引一致性不在本用例
++    覆盖范围（见模块 docstring 证据边界）。
++    """
+     db = Database(path)
+     db.create_all()
+     with db.engine.connect() as conn:

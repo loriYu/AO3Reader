@@ -1,11 +1,17 @@
 """Schema 5 → 6 迁移验证（P0 整改 · 隔离数据库，禁止使用正式 library.db）。
 
-口径：
-- 先构造“真实结构的 schema 5 旧库”：既有业务表 + 样例数据，不含批次 D 三张新表，
-  schema_meta 记 5；再走当前 ``Database.create_all()`` 升级路径；
-- 核验：旧表与旧数据完整、新表 / 索引创建、版本升到 6、重复迁移安全、
-  空库初始化与升级库表集合一致；
-- 全部使用 ``tmp_path`` 隔离 SQLite，不连正式库、不写正式资料目录。
+**证据边界（D3.1 第二轮补证明确标注）**：
+
+- 下列旧库由**现行 ORM 建表后 DROP 批次 D 三表、再把版本号改回 5** 构造，属于
+  "伪旧库"，**不是**从真实历史 Schema 5 库导出的结构快照；
+- 本批 6 例可证明的范围仅限：① 升级路径创建批次 D 新表与关键索引；② 注入的
+  样例旧表数据在升级后保留；③ 版本号推进到 6；④ 重复迁移幂等；⑤ 空库初始化与
+  升级库表集合一致；⑥ 测试库位于隔离 tmp_path；
+- 本批**不能**证明历史 Schema 5 的全部列、约束、索引与现行测试库逐列一致；
+  真实历史结构一致性属【未验证 / 设计边界】，待取得真实旧库 DDL 或结构快照后
+  另行补验；
+- 全程使用 ``tmp_path`` 隔离 SQLite，不连接、不修改正式 ``library.db``，不写正式
+  资料目录。
 """
 
 from __future__ import annotations
@@ -71,7 +77,11 @@ def _seed_legacy_data(db: Database) -> None:
 
 
 def _build_schema5_legacy_db(path: Path) -> Database:
-    """构造 schema 5 旧库：先全量建表，再移除批次 D 三表并回写版本号 5。"""
+    """构造伪旧库（非真实历史快照）：现行 ORM 全量建表 → DROP 批次 D 三表 → 回写版本 5。
+
+    仅用于验证新表创建与样例旧数据保留；历史真实列 / 约束 / 索引一致性不在本用例
+    覆盖范围（见模块 docstring 证据边界）。
+    """
     db = Database(path)
     db.create_all()
     with db.engine.connect() as conn:

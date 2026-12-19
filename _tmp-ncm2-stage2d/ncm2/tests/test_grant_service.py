@@ -842,3 +842,74 @@ def test_recovered_unconsumed_grants_not_executable(service):
         service.confirm(pending.grant_id)
 
 
+# ======================================================================
+# D3.1d · OI-1：未知枚举要素负向（写入前拒绝，不留可用记录）
+# ======================================================================
+
+@pytest.mark.parametrize("field,bad_value", [
+    ("mode", "not_a_mode"),
+    ("action", "not_an_action"),
+    ("scope", "not_a_scope"),
+    ("source", "not_a_source"),
+])
+def test_unknown_enum_rejected_before_write(service, field, bad_value):
+    """未知 mode/action/scope/source 写入前抛授权错误，不落任何可用授权记录。"""
+    kwargs = dict(
+        mode=Mode.HOME, action=Action.CLOUD_UPLOAD, scope=Scope.SELECTED,
+        source=Source.DEFAULT, objects=[_obj("b1")], task_id="t",
+    )
+    kwargs[field] = bad_value
+    with pytest.raises(GrantInvalidStateError):
+        service.submit_request(**kwargs)
+    # 校验发生在数据库 Session 打开之前：库内无任何授权记录。
+    assert service.list_grants() == []
+
+
+# ======================================================================
+# D3.1d · OI-2：confirm 完整性负向（篡改后直接确认，拒绝签发，不置 ISSUED）
+# ======================================================================
+
+def test_confirm_rejects_tampered_pending_before_issue(service):
+    """受保护字段被改后，直接 confirm 应被完整性校验拒绝；状态保持 PENDING_CONFIRM。
+
+    不走 verify() 代替：篡改后直接调用 confirm()，确认前先做完整性校验，
+    不一致时不得签发 ISSUED，库内状态不得被推进。
+    """
+    objs = [_obj()]
+    req = service.submit_request(
+        mode=Mode.OFFICE, action=Action.CLOUD_UPLOAD, scope=Scope.SINGLE,
+        source=Source.EXCEPTION, objects=objs, task_id="t",
+    )
+    pending = service.finalize_preview(req.grant_id, objects=objs)
+    assert pending.status == orm.GRANT_STATUS_PENDING_CONFIRM
+
+    # 隔离库内直接篡改受保护绑定字段（不经 verify 路径）。
+    _tamper_row(service, pending.grant_id, target_path="/tampered-path")
+
+    with pytest.raises(GrantIntegrityError):
+        service.confirm(pending.grant_id)
+
+    after = service.get(pending.grant_id)
+    assert after.status == orm.GRANT_STATUS_PENDING_CONFIRM
+    assert after.status != orm.GRANT_STATUS_ISSUED
+
+
+# ======================================================================
+# D3.1d · OI-3：A 类载荷字段参数化篡改（mode/source/target_path/task_id/max_uses）
+# ======================================================================
+
+@pytest.mark.parametrize("column,bad_value", [
+    ("mode_snapshot", "home"),      # mode 字段
+    ("source", "confirmed"),         # source 字段
+    ("target_path", "/other/path"),  # target_path 字段
+    ("task_id", "other-task"),       # task_id 字段
+    ("max_uses", 5),                 # max_uses 字段
+])
+def test_a_class_field_tampered_rejected(service, column, bad_value):
+    """尚未单独覆盖的 A 类载荷字段被直接改库后，完整性校验拒绝。"""
+    rec = _issue(service)
+    _tamper_row(service, rec.grant_id, **{column: bad_value})
+    with pytest.raises(GrantIntegrityError):
+        service.verify(rec.grant_id, **_verify_kwargs(rec))
+
+

@@ -188,7 +188,7 @@
 | 授权来源 | `DEFAULT`（默认权限）/ `EXCEPTION`（临时例外）/ `CONFIRMED`（明确确认） | 新增授权来源字段 |
 | 授权生命周期 | `ONCE`（单次）/ `TASK`（任务生命周期）/ `TTL`（失效时间） | 复用 `expires_at / max_uses`，新增生命周期类型 |
 | 对象快照 | 内容 SHA256、版本号 / updated_at、文件大小 | 复用 `object_hash`，扩展快照包（版本 / 大小 / 更新时间） |
-| 执行状态 | `REQUESTED / PENDING_CONFIRM / ISSUED / EXECUTED / REJECTED / REVOKED / EXPIRED / CONSUMED / MISMATCH` | 授权记录状态机（§四、§五） |
+| 执行状态 | 授权侧：`REQUESTED / PENDING_CONFIRM / ISSUED / CONSUMED / REJECTED / REVOKED / EXPIRED / MISMATCH`（无 `EXECUTED`）；任务结果侧：`SUCCESS / FAILED / UNCERTAIN` | 授权记录状态机（§四、§五）；任务结果独立记录、经 `grant_id` / `task_id` 关联，不回写授权状态 |
 | 审计信息 | 发起人、时间、对象、操作、结果、拒绝原因 | 审计事件表（§九） |
 
 【设计建议】权限判定分两层，缺一不可：
@@ -248,18 +248,19 @@
 | `REQUESTED` | 已选对象 / 操作，尚未生成预览 | `PENDING_CONFIRM` / `REJECTED`（无对象 / 无操作） |
 | `PENDING_CONFIRM` | 预览快照已固化，等待用户确认 | `ISSUED`（确认）/ `REJECTED`（取消）/ `EXPIRED`（预览过期）/ `MISMATCH`（快照漂移） |
 | `ISSUED` | 已确认、已签发，待执行（尚未占用） | `CONSUMED`（副作用前原子占用成功）/ `REJECTED`（核验拒绝）/ `REVOKED`（撤销）/ `EXPIRED`（过期）/ `MISMATCH`（快照漂移） |
-| `CONSUMED` | 授权已被本次执行原子占用（单次），副作用结果待落定；**终态，不可再被占用** | —（执行结果见任务记录 `task_results` / 审计，不在授权侧改写为成功） |
-| `EXECUTED` | 本次占用对应的副作用已确认成功落定（终态，与 `CONSUMED` 成对记录） | — |
+| `CONSUMED` | 授权已被本次执行原子占用（单次）；**永久终态，不可再转移、不可再被占用** | —（执行结果见任务记录 `task_results` / 审计，授权侧不记成功、不回写为成功态） |
 | `REJECTED` | 核验不通过 / 执行被拒（终态） | — |
 | `REVOKED` | 用户撤销或系统撤销（终态） | — |
 | `EXPIRED` | 超过有效期 / 预览过期 / 重启失效（终态） | — |
 | `MISMATCH` | 对象 / 哈希 / 参数 / 版本快照漂移（终态） | — |
 
+> 【D4 修订】授权状态集合**不含 `EXECUTED`**；授权链路为 `REQUESTED → PENDING_CONFIRM → ISSUED → CONSUMED`。执行成功 / 失败 / 不确定属于任务执行结果（`SUCCESS / FAILED / UNCERTAIN`），独立记录并经 `grant_id`、`task_id` 关联，不回写授权状态、不产生授权侧成功态。
+
 【设计建议】状态转换规则：
 
 - 只有 `ISSUED` 能在副作用前转入 `CONSUMED`；占用动作在授权服务事务内完成"校验通过 → 占用置 `CONSUMED` → 写 `consumed_at`"，与既有 `Permit.consume` 同一套原子占用语义（锁内校验 + 扣减）。
-- `CONSUMED` / `EXECUTED` / `REJECTED` / `REVOKED` / `EXPIRED` / `MISMATCH` 均为终态，不可被静默改写；非法转换拒绝（口径承接 M6 状态机"非法转换拒绝"原则）。
-- 授权侧不记录"执行成功"结论：成功落定另写 `EXECUTED` 并关联任务结果；占用后副作用未落定时，授权保持 `CONSUMED`，任务侧进待核验。
+- `CONSUMED` / `REJECTED` / `REVOKED` / `EXPIRED` / `MISMATCH` 均为终态，不可被静默改写；非法转换拒绝（口径承接 M6 状态机"非法转换拒绝"原则）。
+- 授权侧不记录"执行成功"结论：成功落定只在任务侧记 `SUCCESS` 并关联 `grant_id` / `task_id`；占用后副作用未落定时，授权保持 `CONSUMED`，任务侧进待核验。
 
 ### 4.3.1 消费与执行结果的关系（P1-1 修订）【设计建议】
 
@@ -273,12 +274,22 @@
 
 ### 4.3.2 状态转换图（文字版）【设计建议】
 
+授权状态链（`CONSUMED` 为永久终态，不再转移）：
+
 ```
-REQUESTED ──▶ PENDING_CONFIRM ──确认──▶ ISSUED ──副作用前占用成功──▶ CONSUMED ──副作用确认成功──▶ EXECUTED
-    │              │                     │                            │
-    │              ├─取消/过期/漂移       ├─撤销/过期/漂移/核验拒绝      └─副作用未落定/崩溃──▶ 任务待核验（授权保持 CONSUMED，不二次占用）
+REQUESTED ──▶ PENDING_CONFIRM ──确认──▶ ISSUED ──副作用前占用成功──▶ CONSUMED（终态，不再转移）
+    │              │                     │
+    │              ├─取消/过期/漂移       ├─撤销/过期/漂移/核验拒绝
     └─无对象/无操作▶ REJECTED           └─▶ REJECTED / REVOKED / EXPIRED / MISMATCH（终态）
 ```
+
+任务执行结果（独立记录，不回写授权状态）：
+
+```
+任务执行 ──▶ SUCCESS / FAILED / UNCERTAIN（经 grant_id、task_id 关联授权与结果）
+```
+
+> 授权侧不存在 `EXECUTED` 状态；副作用成功只记任务结果 `SUCCESS`，授权保持 `CONSUMED`。
 
 ### 4.3.3 崩溃与时序说明（P1-1 修订）【设计建议】
 
@@ -286,13 +297,13 @@ REQUESTED ──▶ PENDING_CONFIRM ──确认──▶ ISSUED ──副作用
 
 1. 核验通过 → 事务内占用授权（`ISSUED→CONSUMED`，写 `consumed_at`）并提交；
 2. 占用提交后 → 适配器执行副作用（本地写 / 远端动作）；
-3. 副作用返回 → 记录任务结果；成功落定则授权关联 `EXECUTED`；失败记 `FAILED`；无法确认记 `UNCERTAIN`。
+3. 副作用返回 → 记录任务结果：成功记 `SUCCESS`，失败记 `FAILED`，无法确认记 `UNCERTAIN`；结果经 `grant_id`、`task_id` 关联授权，**不回写授权状态**，授权保持 `CONSUMED`。
 
 崩溃 / 中断落点：
 
 - **占用前崩溃**：授权仍 `ISSUED`（或未提交）；重启按未消费授权处理（§4.4、§7.4），可重新核验后占用，不构成重复消费。
 - **占用已提交、副作用前崩溃**：授权 `CONSUMED`，任务中断；重启不自动重放，转待核验，人工复核后如需重做须重新预览 / 重新授权。
-- **副作用中 / 副作用后结果记录前崩溃**：副作用是否落地无法确认 → 任务 `UNCERTAIN` / 待核验；授权保持 `CONSUMED` 不复用；不自动删除无法确认身份的文件 / 副本（承接批次 C 补偿口径）。
+- **副作用执行后、结果记录前崩溃**：副作用是否落地无法确认 → 任务 `UNCERTAIN` / 待核验；授权保持 `CONSUMED` 不复用；不自动删除无法确认身份的文件 / 副本（承接批次 C 补偿口径）。
 
 ### 4.3.4 事务边界与补偿原则（P1-1 修订）【设计建议】
 
@@ -345,7 +356,7 @@ REQUESTED ──▶ PENDING_CONFIRM ──确认──▶ ISSUED ──副作用
 | `lifecycle` | String(16) | `ONCE / TASK / TTL` |
 | `target_drive` | String(32) | 目标云盘 / 本地位置标识（按分仓规则），可空 |
 | `target_path` | Text | 目标路径 / 范围描述，可空 |
-| `status` | String(16) | §4.3 状态枚举，索引 |
+| `status` | String(16) | §4.3 授权侧状态枚举（`REQUESTED / PENDING_CONFIRM / ISSUED / CONSUMED / REJECTED / REVOKED / EXPIRED / MISMATCH`，**不含 `EXECUTED`**），索引；任务结果 `SUCCESS / FAILED / UNCERTAIN` 记于 `task_results`，不回写本字段 |
 | `task_id` | String(64) | 关联任务，索引，可空 |
 | `issued_at` | DateTime | 签发时间 |
 | `confirmed_at` | DateTime | 用户确认时间，可空 |
@@ -618,6 +629,7 @@ ContextProvider.snapshot() -> ContextSnapshot
 - 拒绝、失效、撤销、异常与成功同等记录；日志不只记录成功操作。
 - 每条事件含：发起人、时间、对象、操作类别 / 类型、目标、范围引用、快照摘要、结果、拒绝 / 失败原因、关联授权 ID / 任务 ID（字段见 §5.4 `security_audit_events`）。
 - 【设计建议】审计事件与任务日志（`task_logs`）分工：任务日志记录执行阶段进度，审计事件记录权限判定；二者可经 `task_id` 关联。
+- 【D4 修订】执行结果（`SUCCESS / FAILED / UNCERTAIN`）记于任务结果表（`task_results`），审计事件经 `grant_id`、`task_id` 关联授权与结果；审计 / 任务结果都**不回写**授权状态为成功态，授权终态仅 `CONSUMED`。
 
 ### 9.3 脱敏与保留【设计建议】
 
@@ -676,8 +688,9 @@ ContextProvider.snapshot() -> ContextSnapshot
 | T34 | 修改参数摘要拒绝 | 篡改目标云盘 / 路径 / 关键参数致 `param_digest` 漂移 | 摘要不符 → DENIED；预览 / 参数失效，须重新确认 | 例外流程 + 执行层 |
 | T35 | 多动作任务中途切 OFFICE 停止后续 | 多对象 / 多动作任务执行期间 HOME→OFFICE | 后续动作停止；已发生部分按 UNCERTAIN / FAILED 留痕；不静默补做、不扩大剩余对象 | 执行层 + 模式切换 |
 | T36 | 单动作失败不自动扩大重试范围 | 单对象动作失败后触发重试 | 重试仅限原动作原对象并重新核验；不自动扩到其他对象；换对象须重新例外确认 | 执行层 + 授权服务 |
+| T37 | 授权消费后执行成功，授权状态不回写 | 授权 `ISSUED` → 完成原子占用 → 执行副作用 → 记录成功结果 | 授权状态保持 `CONSUMED`，不转换为 `EXECUTED`；任务结果记 `SUCCESS`；审计经 `grant_id`、`task_id` 关联授权与结果；再次消费同一授权必须拒绝 | 授权服务 + 任务结果分离 |
 
-> 口径重申：T01–T36 均为实施阶段落地项，本轮**未执行、未通过**；T01–T24 保持"未执行"真实状态，不因本轮修订改标为通过。
+> 口径重申：T01–T37 均为实施阶段落地项，本轮**未执行、未通过**；T01–T24 保持"未执行"真实状态，不因本轮修订改标为通过；T37 为 D4 新增待实施测试，未宣称已执行通过。
 
 ### 10.1 既有回归基线【源码事实】
 
@@ -699,7 +712,7 @@ ContextProvider.snapshot() -> ContextSnapshot
 | `src/ncm2/security/audit_service.py` | 审计事件统一写入：事件类型、脱敏、关联授权 / 任务 | 新增 |
 | `src/ncm2/library/auth_handlers.py`（命名待定） | 云端 / 例外类任务 handler 重验接线；从 `context_json` 取授权引用，经入口核验签发 | 新增 |
 | `tests/test_policy_gate.py` | 矩阵准入、三态边界、默认拒绝测试（对应 T01–T04、T21、T30、T31） | 新增 |
-| `tests/test_grant_service.py` | 授权状态机、绑定要素、过期 / 撤销 / 漂移 / 重复消费 / 崩溃与并发测试（T05–T15、T20、T25–T29、T32–T34、T36） | 新增 |
+| `tests/test_grant_service.py` | 授权状态机、绑定要素、过期 / 撤销 / 漂移 / 重复消费 / 崩溃与并发测试（T05–T15、T20、T25–T29、T32–T34、T36、T37） | 新增 |
 | `tests/test_gate_integration.py` | 入口要素扩展核验、绕过 / 伪造拒绝、依赖边界测试（T16、T20、T24） | 新增 |
 | `tests/test_task_reauth.py` | M6 排队 / 执行 / 恢复重验与模式切换、多动作中途切换测试（T17–T19、T35） | 新增 |
 
@@ -765,7 +778,7 @@ ContextProvider.snapshot() -> ContextSnapshot
 | D0 现状调研 | 通读 M5b / M6 / 业务服务 / UI 与既有 04/05 设计稿，形成调用链与缺口清单 | 本说明 §1、§1.5（已完成） |
 | D1 设计评审（本轮） | 本说明评审：绕过路径、授权绑定、防重复消费、M6 重验、模式切换一致性、契约复用、避免无必要重构 | **评审通过前不编码**；评审意见回填本说明 |
 | D2 上下文提供者 + 策略闸门骨架 | 提供者契约与本地模式源；策略矩阵准入判定；三态状态源；异常保守拒绝 | 准入测试 T01–T04、T21、T30、T31 通过；本地链路回归全绿 |
-| D3 授权模型与持久化 | 授权 / 对象明细 / 审计三表；授权状态机；完整性摘要；一次性消费；崩溃 / 并发占用 | 授权服务测试 T05–T15、T20、T25–T29、T32–T34、T36 通过；落库可追溯 |
+| D3 授权模型与持久化 | 授权 / 对象明细 / 审计三表；授权状态机；完整性摘要；一次性消费；崩溃 / 并发占用 | 授权服务测试 T05–T15、T20、T25–T29、T32–T34、T36、T37 通过；落库可追溯 |
 | D4 入口要素扩展接入 | 上下文枚举化；许可类别 / 范围 / 来源 / 生命周期 / 快照扩展；入口要素核验 | 集成测试 T09、T10、T12、T16、T24 通过；M5b 攻击链全绿 |
 | D5 M6 重验接线 | 任务上下文授权引用；执行前重验；恢复 / 重试重验挂钩；多动作逐动作核验 | T17–T19、T35 通过；恢复不沿用失效授权 |
 | D6 模式切换与审计 | 切换活动任务检查与分类处理；UI 三态 / 脱敏接线；审计事件落库与脱敏 | T22、T23 通过；切换事件可追溯 |

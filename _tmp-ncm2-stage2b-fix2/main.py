@@ -1,0 +1,47 @@
+"""NCM 2.0 桌面入口（批次 A 只读浏览 + 批次 B 本地整理写回）。
+
+启动隔离内测桌面版本：主窗口、资料列表（搜索 / 筛选 / 排序 / 多选）、
+资料详情（只读汇总 + 本地编辑入口）、任务中心只读页、操作记录页。
+
+口径：
+- 只读写隔离库 ``F:\\NCM\\data_ncm2``，不连接正式库 / 云端；
+- 本批仅开放隔离库内本地元数据整理（标题 / 作者 / 完结 / 标签 / 简介 / 分级），
+  所有写回经 M5b 统一执行入口，批量任务经 M6 任务中心；不含上传、删除、
+  归档替换、正式数据迁移入口；
+- ``--seed`` 仅向隔离库写入内置样例资料便于内测浏览，默认不播种。
+
+装配（``create_application``）与事件循环（``main`` -> ``exec``）分离，便于
+离线测试只构造控件、不进入 Qt 事件循环。
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from typing import Sequence
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
+
+
+def create_application(argv: Sequence[str] | None = None, *, seed: bool = False):
+    """构造应用装配对象（不进入事件循环）。"""
+    from ncm2.ui.app import Ncm2Application
+
+    return Ncm2Application(argv, seed=seed)
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    seed = "--seed" in argv
+    if seed:
+        argv = [a for a in argv if a != "--seed"]
+
+    app = create_application(argv, seed=seed)
+    try:
+        return app.exec()
+    finally:
+        app.close()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

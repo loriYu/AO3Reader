@@ -1,0 +1,7 @@
+# NCM 2.0 运行依赖（随模块推进逐步补齐）。
+SQLAlchemy>=2.0   # M1 数据层
+PySide6>=6.7      # 批次 A 桌面 UI（隔离 venv 实测 6.12.0）
+# cryptography>=42  # 08 凭据专题
+# requests>=2.31    # 云端适配（M5b 之后）
+# pypinyin>=0.51    # 后续索引/命名
+# zhconv>=1.4       # 后续繁简归一

@@ -25,7 +25,6 @@ from typing import Callable, Optional
 from . import errors
 from .context_provider import (
     ContextSnapshot,
-    normalize_authorization,
     normalize_mode,
 )
 
@@ -114,9 +113,10 @@ class SecurityContext:
                 mode="", authorization="ro", available=False, raw_mode=""
             )
         normalized = normalize_mode(mode)
+        auth_value = (authorization or "").strip().lower()
         return ContextSnapshot(
             mode=normalized.value if normalized is not None else "",
-            authorization=normalize_authorization(authorization),
+            authorization=auth_value,
             available=True,
             raw_mode=mode,
         )

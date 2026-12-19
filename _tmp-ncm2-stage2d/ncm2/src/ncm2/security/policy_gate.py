@@ -38,6 +38,8 @@ CODE_UNKNOWN_CATEGORY = "UNKNOWN_CATEGORY"
 CODE_UNKNOWN_ACTION = "UNKNOWN_ACTION"
 CODE_UNKNOWN_SCOPE = "UNKNOWN_SCOPE"
 CODE_UNKNOWN_SOURCE = "UNKNOWN_SOURCE"
+CODE_UNKNOWN_AUTHORIZATION = "UNKNOWN_AUTHORIZATION"
+CODE_READONLY_INSUFFICIENT = "READONLY_INSUFFICIENT"
 CODE_CATEGORY_ACTION_MISMATCH = "CATEGORY_ACTION_MISMATCH"
 CODE_DEFAULT_DENY = "DEFAULT_DENY"
 CODE_RESTRICTED_CONTROLLED = "RESTRICTED_CONTROLLED"
@@ -89,11 +91,15 @@ def _parse_enum(value: Any, enum_cls: type[enum.Enum]) -> Optional[enum.Enum]:
 class PolicyGate:
     """准入策略闸门：基于当前上下文快照与默认矩阵给出准入结论。
 
+    运行模式与授权等级**只**来自注入的 ``ContextProvider``；``decide`` 不接收
+    调用方传入的模式 / 授权覆盖参数，普通调用方无法通过参数把实际 OFFICE
+    改成 HOME（或反向）。Provider 缺失 / 异常 / 不可用时按上下文不可用保守
+    拒绝。测试切换模式通过注入不同的 ``LocalModeProvider`` 实现。
+
     Parameters
     ----------
     provider:
-        上下文提供者（可选）；未注入且 ``decide`` 未显式传模式时，按上下文
-        不可用保守拒绝。
+        上下文提供者（必需）；未注入时按上下文不可用保守拒绝。
     max_exception_objects:
         OFFICE 例外 SELECTED 对象数量上限【设计建议，默认 20，待拍板】。
     """
@@ -107,22 +113,10 @@ class PolicyGate:
         self._provider = provider
         self._max_exception_objects = max_exception_objects
 
-    # ---- 快照获取 ----
+    # ---- 快照获取（唯一来源：注入的 Provider）----
 
-    def _resolve_snapshot(
-        self, mode: Optional[str], authorization: Optional[str]
-    ) -> tuple[Optional[ContextSnapshot], Optional[str]]:
+    def _resolve_snapshot(self) -> tuple[Optional[ContextSnapshot], Optional[str]]:
         """返回 (快照, 拒绝原因码)；上下文不可用返回 (None, CODE_CONTEXT_UNAVAILABLE)。"""
-        if mode is not None:
-            return (
-                ContextSnapshot(
-                    mode=mode.strip().lower(),
-                    authorization=(authorization or "ro").strip().lower(),
-                    available=True,
-                    raw_mode=mode,
-                ),
-                None,
-            )
         if self._provider is None:
             return None, CODE_CONTEXT_UNAVAILABLE
         try:
@@ -143,14 +137,14 @@ class PolicyGate:
         scope: Any = policy.Scope.SINGLE,
         source: Any = policy.Source.DEFAULT,
         object_count: Optional[int] = None,
-        mode: Optional[str] = None,
-        authorization: Optional[str] = None,
     ) -> PolicyDecision:
         """判定本次申请是否可准入。
 
-        不产生副作用；拒绝时携带原因码与呈现态建议，供上层留痕与 UX 参考。
+        运行模式与授权等级只取自注入 Provider 的当前快照；本方法不接收
+        模式 / 授权覆盖参数。不产生副作用；拒绝时携带原因码与呈现态建议，
+        供上层留痕与 UX 参考。
         """
-        snapshot, snap_code = self._resolve_snapshot(mode, authorization)
+        snapshot, snap_code = self._resolve_snapshot()
         if snap_code is not None or snapshot is None:
             return self._denied(
                 reason="当前安全上下文缺失或不可用，按保守策略拒绝",
@@ -176,6 +170,25 @@ class PolicyGate:
                 reason_code=CODE_UNKNOWN_ACTION,
                 action=action, scope=scope, source=source,
                 category=category, snapshot=snapshot, object_count=object_count,
+            )
+
+        # 授权等级门槛（P1-2）：空 / 未知 / 非法等级保守拒绝；ro 仅可申请
+        # 只读动作，写动作需 rw。等级门槛先于模式矩阵与例外通道判定。
+        rank = policy.authorization_rank(snapshot.authorization)
+        if rank is None:
+            return self._denied(
+                reason=f"授权等级无法识别: {snapshot.authorization!r}，保守拒绝",
+                reason_code=CODE_UNKNOWN_AUTHORIZATION,
+                action=action, scope=scope, source=source,
+                category=category, snapshot=snapshot, object_count=object_count,
+            )
+        if rank < policy.AUTH_RW_RANK and not policy.is_readonly_action(action_enum):
+            return self._denied(
+                reason="当前为只读授权（ro），该动作需要读写授权（rw），拒绝准入",
+                reason_code=CODE_READONLY_INSUFFICIENT,
+                action=action_enum, scope=scope,
+                source=source, category=category, snapshot=snapshot,
+                object_count=object_count,
             )
 
         scope_enum = _parse_enum(scope, policy.Scope)

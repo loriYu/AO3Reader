@@ -103,14 +103,16 @@ class LocalModeProvider:
     ) -> None:
         self._lock = threading.RLock()
         self._mode = mode
-        self._authorization = normalize_authorization(authorization)
+        # 授权等级原样保留；合法性由闸门按严格口径判定（非法 / 空等级拒绝），
+        # 不在提供者层静默降级为 ro，避免等级缺失被当成只读放行写动作。
+        self._authorization = authorization.strip().lower()
         self._available = available
 
     def set_current(self, mode: str, authorization: str) -> None:
         """切换当前模式 / 授权等级（隔离测试与运行时重载使用）。"""
         with self._lock:
             self._mode = mode
-            self._authorization = normalize_authorization(authorization)
+            self._authorization = authorization.strip().lower()
 
     def set_available(self, available: bool) -> None:
         """标记上下文可用性；置 False 后一律保守拒绝。"""

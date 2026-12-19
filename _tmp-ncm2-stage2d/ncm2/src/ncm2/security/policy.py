@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import enum
+from typing import Optional
 
 
 class Mode(str, enum.Enum):
@@ -110,6 +111,39 @@ _ACTION_CATEGORY: dict[Action, Category] = {
 def action_category(action: Action) -> Category:
     """返回动作所属类别；动作非法由调用方在闸门层拒绝。"""
     return _ACTION_CATEGORY[action]
+
+
+# ---- 授权等级门槛（D2.1，P1-2；与既有 sec_context ro < rw 语义一致）----
+
+AUTH_RO = "ro"  # 只读：仅可申请只读动作
+AUTH_RW = "rw"  # 读写：可申请写动作（仍受模式矩阵 / 受控约束）
+
+_AUTH_LEVEL_RANK: dict[str, int] = {AUTH_RO: 0, AUTH_RW: 1}
+AUTH_RW_RANK: int = _AUTH_LEVEL_RANK[AUTH_RW]
+
+# 只读动作：浏览 / 只读查询，不产生本地或远端写入副作用。
+READONLY_ACTIONS: frozenset[Action] = frozenset(
+    {Action.READ_LOCAL, Action.CLOUD_READ}
+)
+
+
+def authorization_rank(level: str | None) -> Optional[int]:
+    """返回授权等级序号；空串 / 未知 / 非法等级返回 ``None``（保守拒绝）。
+
+    与 ``sec_context.covers`` 不同：本函数不把非法等级静默降级为 ``ro``，
+    非法等级在闸门层一律拒绝，避免"等级缺失被当成最低只读"放行写动作。
+    """
+    if level is None:
+        return None
+    normalized = level.strip().lower()
+    if not normalized:
+        return None
+    return _AUTH_LEVEL_RANK.get(normalized)
+
+
+def is_readonly_action(action: Action) -> bool:
+    """该动作是否为只读动作（不产生写入副作用）。"""
+    return action in READONLY_ACTIONS
 
 
 # ---- 默认策略矩阵（设计稿 §2.3）----

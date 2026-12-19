@@ -110,4 +110,21 @@ F:\NCM\rt\venv\Scripts\python.exe -m pytest tests/ -q
 - 正式库 `library.db` 保持 919,183,360 B、mtime 2026-12-18 15:54:33，未变。
 - `git add` 限定本批 `ncm2/src/ncm2/security/` 与 `ncm2/tests/test_policy_gate.py`、本批 docs；旧版 `app/`、`dev/` 与历史遗留未跟踪件不纳入。
 - 本地主体提交：`c866a8f04ac2ed8f4a520ccb24a1232741899aeb`（父提交 `72485036fe431b91ef99a1de5702eefb674d6310`；9 files，+1167）。
-- GitHub 归档提交、父归档与远端 blob 清单见归档后回填。
+- GitHub 归档提交：`60f95bd90bf61bd73933107583665a1621194ca1`（父归档 D5 `c5cda508648b5a3a9bad3a145adbec1a79c49d66`；归档目录 `_tmp-ncm2-stage2d/ncm2/`，174 文件；本批 12 项变更：7 新增 + 5 修改，+1181 / -3）。提交页：https://github.com/loriYu/AO3Reader/commit/60f95bd90bf61bd73933107583665a1621194ca1
+- 归档快照同时把 D5 归档后本地回填的三份设计稿文档（设计说明 / 交付说明 / 修订记录）同步到远端，使归档与本地一致；`stage2d_pytest_result.txt` blob 未变。
+
+**归档时点远端 blob SHA（`60f95bd…`）**
+
+| 文件 | blob SHA |
+| --- | --- |
+| `src/ncm2/security/policy.py` | `ecb2441befd55d4f01bd36f8671b294ffabd9d08` |
+| `src/ncm2/security/context_provider.py` | `1287a2d2e34b61030778e7b487dd9011d0d4ac75` |
+| `src/ncm2/security/policy_gate.py` | `1174347cada16ab6e182bacf5d2f0070d9553b18` |
+| `src/ncm2/security/sec_context.py` | `2ae5c47f9e8dbb35d8a691f03ef70101ba2249ab` |
+| `src/ncm2/security/__init__.py` | `60331d6904725057ca2450c16ecac6eeff54988b` |
+| `tests/test_policy_gate.py` | `a1f50866034a6388ac06d2a93ecc3365cc4317b5` |
+| `docs/stage2d-impl_D2_policy_gate_pytest.txt` | `78df10a248f77a62c0762763b6776b0a8a8e628b` |
+| `docs/stage2d-impl_D2_full_pytest.txt` | `21ed898e32505940f7e57362a1fb89ca602b049a` |
+| `docs/stage2d-impl_D2_策略闸门交付说明.md`（归档时点占位版） | `ddd4f1bb3f4da0519e66e6d097f581c83e99ce2c` |
+
+> 按既有归档流程：远端归档为归档时点版本，交付说明在归档后回填本提交链 SHA；本地回填再出一个本地提交，不二次推归档。归档 blob 表中交付说明对应归档时点占位版本，回填后本地 blob 以本地提交为准。

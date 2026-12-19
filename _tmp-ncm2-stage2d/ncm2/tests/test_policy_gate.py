@@ -33,7 +33,9 @@ from ncm2.security.policy_gate import (
     CODE_EXCEPTION_SINGLE_COUNT,
     CODE_EXCEPTION_SCOPE_ALL_FORBIDDEN,
     CODE_RESTRICTED_CONTROLLED,
+    CODE_READONLY_INSUFFICIENT,
     CODE_UNKNOWN_ACTION,
+    CODE_UNKNOWN_AUTHORIZATION,
     CODE_UNKNOWN_MODE,
     CODE_UNKNOWN_SCOPE,
     CODE_UNKNOWN_SOURCE,
@@ -237,19 +239,89 @@ def test_context_unavailable_when_provider_raises():
 
 
 def test_context_unavailable_when_no_provider_and_no_mode():
-    """调用方既未提供提供者也未显式传模式：不得自动放行。"""
+    """调用方未注入提供者：不得自动放行。"""
     gate = PolicyGate()
     decision = gate.decide(action=Action.METADATA_WRITE)
     assert not decision.allowed
     assert decision.reason_code == CODE_CONTEXT_UNAVAILABLE
 
 
-def test_explicit_mode_bypasses_provider():
-    """显式传入模式时按该模式判定（测试 / 受控装配路径）。"""
-    gate = PolicyGate(LocalModeProvider("home"))
-    decision = gate.decide(action=Action.CLOUD_UPLOAD, mode="office")
+# ---- D2.1 P1-1：运行模式必须来自 Provider，不可被参数覆盖 ----
+
+def test_decide_has_no_mode_or_authorization_override_params():
+    """decide 公开 API 不保留 mode / authorization 覆盖参数（堵绕过通道）。"""
+    import inspect
+
+    params = inspect.signature(PolicyGate.decide).parameters
+    assert "mode" not in params
+    assert "authorization" not in params
+
+
+def test_office_provider_cannot_be_forced_to_home():
+    """Provider 为 OFFICE，调用方无法把模式改成 HOME 放行上传。"""
+    gate = _gate("office", "rw")
+    decision = gate.decide(action=Action.CLOUD_UPLOAD)
     assert not decision.allowed
+    assert decision.reason_code == CODE_DEFAULT_DENY
     assert decision.mode == "office"
+
+
+def test_home_provider_cannot_be_forced_to_office():
+    """Provider 为 HOME，按 HOME 判定；无法强制改成 OFFICE 口径拒绝。"""
+    gate = _gate("home", "rw")
+    decision = gate.decide(action=Action.CLOUD_UPLOAD)
+    assert decision.allowed
+    assert decision.mode == "home"
+
+
+def test_unavailable_provider_rejected_even_if_caller_claims_mode():
+    """Provider 不可用时，即便调用方想给模式也不放行（无覆盖参数）。"""
+    gate = PolicyGate(LocalModeProvider("office", available=False))
+    decision = gate.decide(action=Action.READ_LOCAL)
+    assert not decision.allowed
+    assert decision.reason_code == CODE_CONTEXT_UNAVAILABLE
+
+
+# ---- D2.1 P1-2：ro/rw 授权等级参与准入 ----
+
+def test_office_ro_read_local_allowed():
+    """OFFICE + ro + 本地只读：允许。"""
+    decision = _gate("office", "ro").decide(action=Action.READ_LOCAL)
+    assert decision.allowed
+
+
+def test_office_ro_metadata_write_denied():
+    """OFFICE + ro + 元数据写：等级不足拒绝。"""
+    decision = _gate("office", "ro").decide(action=Action.METADATA_WRITE)
+    assert not decision.allowed
+    assert decision.reason_code == CODE_READONLY_INSUFFICIENT
+
+
+def test_home_ro_cloud_upload_denied():
+    """HOME + ro + 云端上传：等级不足拒绝（不因 HOME 矩阵允许就放行）。"""
+    decision = _gate("home", "ro").decide(action=Action.CLOUD_UPLOAD)
+    assert not decision.allowed
+    assert decision.reason_code == CODE_READONLY_INSUFFICIENT
+
+
+def test_home_rw_cloud_upload_allowed():
+    """HOME + rw + 云端上传：准入允许（仍须执行层当场核验）。"""
+    decision = _gate("home", "rw").decide(action=Action.CLOUD_UPLOAD)
+    assert decision.allowed
+
+
+def test_unknown_authorization_denied():
+    """未知 / 非法授权等级保守拒绝，不降级为 ro 放行。"""
+    decision = _gate("home", "superuser").decide(action=Action.READ_LOCAL)
+    assert not decision.allowed
+    assert decision.reason_code == CODE_UNKNOWN_AUTHORIZATION
+
+
+def test_empty_authorization_denied():
+    """空授权等级保守拒绝。"""
+    decision = _gate("home", "").decide(action=Action.READ_LOCAL)
+    assert not decision.allowed
+    assert decision.reason_code == CODE_UNKNOWN_AUTHORIZATION
 
 
 # ---- 上下文提供者 / 快照与既有契约兼容 ----

@@ -21,7 +21,7 @@ from sqlalchemy.pool import NullPool
 
 from .base import Base, SchemaMeta
 
-SCHEMA_VERSION = "5"  # C1：新增 book_files / book_archive_entries 归档与版本留痕表
+SCHEMA_VERSION = "6"  # D3：新增 auth_grants / auth_grant_objects 授权记录与审计空表 security_audit_events
 
 
 def _sqlite_pragmas(dbapi_connection, _record) -> None:

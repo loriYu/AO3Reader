@@ -1,0 +1,729 @@
+"""受控例外授权服务（批次 D · D3：授权模型与持久化）。
+
+承接 D5 设计稿 §4 授权状态机、§5 持久化数据模型、§7.2 完整绑定项：
+
+- 授权生命周期：``REQUESTED → PENDING_CONFIRM → ISSUED → CONSUMED``；
+  ``REJECTED / REVOKED / EXPIRED / MISMATCH`` 为终态，**不含 ``EXECUTED``**；
+- 一次授权严格绑定：明确对象 + 操作类型 + 范围 + 目标云盘 / 路径 + 预览摘要 +
+  参数规范化摘要 + 对象哈希 / 版本 / 大小快照；
+- 一次性授权（``lifecycle=ONCE``，``max_uses=1``）在副作用前原子占用，
+  ``CONSUMED`` 永久终态，不可重复消费；并发第二次拒绝；
+- 进程重启后未消费的一次性授权一律转 ``EXPIRED``，不复用、不自动重放；
+- 完整性凭证为进程内 HMAC（随机 32B secret，不落库、不跨进程），仅防进程内
+  业务层自造 / 篡改授权记录；不防御直接改库（设计稿 §5.6.3 诚实边界）。
+
+边界（D3 不越界）：
+- 本服务只落授权意图、范围与占用状态；当场执行许可（``Permit``）仍由签发器在
+  执行前核验通过后签发，授权记录不替代许可凭证（§5.5）；
+- M5b 执行入口要素复核归 D4，M6 任务重验 / 恢复挂钩归 D5，审计事件落库归 D6；
+- 不连接真实云盘，不写正式库 / 正式资料目录。
+"""
+
+from __future__ import annotations
+
+import enum
+import hashlib
+import hmac as hmac_mod
+import json
+import secrets
+import threading
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Any, Optional, Sequence
+
+from sqlalchemy import select
+
+from . import errors, policy
+from .permit import compute_tag
+
+# 授权侧状态常量（与 ``library.orm`` 映射同源字符串；本地副本用于解除
+# security → library 的包级导入环，ORM 行类在方法内延迟导入）。
+STATUS_REQUESTED = "requested"
+STATUS_PENDING_CONFIRM = "pending_confirm"
+STATUS_ISSUED = "issued"
+STATUS_CONSUMED = "consumed"
+STATUS_REJECTED = "rejected"
+STATUS_REVOKED = "revoked"
+STATUS_EXPIRED = "expired"
+STATUS_MISMATCH = "mismatch"
+LIFECYCLE_ONCE = "once"
+TERMINAL_STATUSES = frozenset({
+    STATUS_CONSUMED, STATUS_REJECTED, STATUS_REVOKED,
+    STATUS_EXPIRED, STATUS_MISMATCH,
+})
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _as_aware(dt: datetime | None) -> datetime | None:
+    """SQLite 读回的 datetime 为 naive；统一按 UTC 归一化为 aware 再比较。"""
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+_orm_cache: Any = None
+
+
+def _ORM() -> Any:
+    """延迟导入 ORM 模块并缓存，解除 security → library 的包级导入环。
+
+    运行时方法内取用映射类；模块加载期不反向初始化 library 包，避免
+    library → writer → security.entry_point → security 包初始化的循环。
+    """
+    global _orm_cache
+    if _orm_cache is None:
+        from ..library import orm as _orm
+        _orm_cache = _orm
+    return _orm_cache
+
+
+def _parse_enum(value: Any, enum_cls: type[enum.Enum]) -> Optional[enum.Enum]:
+    """接受枚举实例或大小写不敏感字符串；非法返回 ``None``。"""
+    if isinstance(value, enum_cls):
+        return value
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        for member in enum_cls:
+            if member.value == normalized:
+                return member
+    return None
+
+
+@dataclass(frozen=True)
+class GrantObject:
+    """授权绑定的单个对象快照（book_id / file_id + 哈希 / 大小 / 版本）。"""
+
+    book_id: str
+    file_id: str = ""
+    object_hash: str = ""
+    size: int = 0
+    version_snapshot: str = ""
+
+
+@dataclass(frozen=True)
+class GrantRecord:
+    """授权记录只读视图（不可变；运行态在库行内）。"""
+
+    grant_id: str
+    mode: str
+    category: str
+    action: str
+    scope: str
+    source: str
+    lifecycle: str
+    target_drive: str
+    target_path: str
+    status: str
+    task_id: str | None
+    issued_at: datetime | None
+    confirmed_at: datetime | None
+    consumed_at: datetime | None
+    expires_at: datetime | None
+    max_uses: int
+    uses_remaining: int
+    preview_digest: str
+    param_digest: str
+    snapshot_json: str
+    issuer_ref: str
+    reject_reason: str
+    created_at: datetime | None
+    objects: tuple[GrantObject, ...] = field(default_factory=tuple)
+
+
+# 状态转换白名单（设计稿 §4.3）；终态不可被静默改写。
+_ALLOWED_TRANSITIONS: dict[str, frozenset[str]] = {
+    STATUS_REQUESTED: frozenset({
+        STATUS_PENDING_CONFIRM,
+        STATUS_REJECTED,
+        STATUS_REVOKED,
+        STATUS_EXPIRED,
+    }),
+    STATUS_PENDING_CONFIRM: frozenset({
+        STATUS_ISSUED,
+        STATUS_REJECTED,
+        STATUS_REVOKED,
+        STATUS_EXPIRED,
+        STATUS_MISMATCH,
+    }),
+    STATUS_ISSUED: frozenset({
+        STATUS_CONSUMED,
+        STATUS_REJECTED,
+        STATUS_REVOKED,
+        STATUS_EXPIRED,
+        STATUS_MISMATCH,
+    }),
+}
+
+
+class GrantService:
+    """受控例外授权服务：签发、绑定、状态机、一次性占用与重启失效。"""
+
+    def __init__(
+        self,
+        db: Any,
+        *,
+        max_exception_objects: int = policy.DEFAULT_MAX_EXCEPTION_OBJECTS,
+        secret: bytes | None = None,
+        issuer_ref: str | None = None,
+    ) -> None:
+        self._db = db
+        self._max_objects = max_exception_objects
+        # 进程内随机秘密与签发身份；不对外暴露、不落库、不进入业务字段 / 日志。
+        self._secret: bytes = secret if secret is not None else secrets.token_bytes(32)
+        self._issuer_ref: str = issuer_ref or uuid.uuid4().hex
+        self._lock = threading.RLock()
+
+    @property
+    def issuer_id(self) -> str:
+        return self._issuer_ref
+
+    # ======================================================================
+    # 签发流程：请求 → 预览固化 → 确认签发
+    # ======================================================================
+
+    def submit_request(
+        self,
+        *,
+        mode: Any,
+        action: Any,
+        scope: Any,
+        source: Any,
+        objects: Sequence[GrantObject | dict[str, Any]],
+        category: Any = None,
+        target_drive: str = "",
+        target_path: str = "",
+        task_id: str | None = None,
+        lifecycle: str = LIFECYCLE_ONCE,
+        max_uses: int = 1,
+        expires_at: datetime | None = None,
+        params: dict[str, Any] | None = None,
+    ) -> GrantRecord:
+        """第一步 / 第二步：登记授权请求（``REQUESTED``）并校验绑定要素。
+
+        只登记意图与范围，不生成预览摘要、不签发可用授权；对象明细在此绑定。
+        未知枚举要素 / 例外硬约束不符一律保守拒绝，不落可放行的请求。
+        """
+        mode_enum = _parse_enum(mode, policy.Mode)
+        action_enum = _parse_enum(action, policy.Action)
+        scope_enum = _parse_enum(scope, policy.Scope)
+        source_enum = _parse_enum(source, policy.Source)
+        if mode_enum is None:
+            raise errors.GrantInvalidStateError(f"未知运行模式: {mode!r}")
+        if action_enum is None:
+            raise errors.GrantInvalidStateError(f"未知操作类型: {action!r}")
+        if scope_enum is None:
+            raise errors.GrantInvalidStateError(f"未知范围: {scope!r}")
+        if source_enum is None:
+            raise errors.GrantInvalidStateError(f"未知授权来源: {source!r}")
+
+        expected_category = policy.action_category(action_enum)
+        if category is not None:
+            category_enum = _parse_enum(category, policy.Category)
+            if category_enum is None or category_enum is not expected_category:
+                raise errors.GrantInvalidStateError("类别与操作类型不一致")
+
+        normalized_objects = self._normalize_objects(objects)
+        self._validate_scope_hard_constraints(
+            mode_enum, action_enum, scope_enum, source_enum, normalized_objects,
+        )
+
+        grant_id = uuid.uuid4().hex
+        now = _utcnow()
+        param_digest = self._param_digest(params) if params else ""
+        target_drive = target_drive or ""
+        target_path = target_path or ""
+
+        with self._db.session() as s:
+            row = _ORM().AuthGrantRow(
+                grant_id=grant_id,
+                mode_snapshot=mode_enum.value,
+                category=expected_category.value,
+                action=action_enum.value,
+                scope_kind=scope_enum.value,
+                source=source_enum.value,
+                lifecycle=lifecycle,
+                target_drive=target_drive,
+                target_path=target_path,
+                status=STATUS_REQUESTED,
+                task_id=task_id,
+                expires_at=expires_at,
+                max_uses=max_uses,
+                uses_remaining=max_uses,
+                param_digest=param_digest,
+                issuer_ref=self._issuer_ref,
+                created_at=now,
+            )
+            s.add(row)
+            self._insert_objects(s, grant_id, normalized_objects)
+            s.flush()
+            self._write_integrity_tag(s, row, normalized_objects)
+            return self._load_record(s, grant_id)
+
+    def finalize_preview(
+        self,
+        grant_id: str,
+        *,
+        objects: Sequence[GrantObject | dict[str, Any]],
+        snapshot_json: str = "",
+        params: dict[str, Any] | None = None,
+        target_drive: str | None = None,
+        target_path: str | None = None,
+    ) -> GrantRecord:
+        """第三步：固化预览快照，请求转 ``PENDING_CONFIRM``。
+
+        重新绑定对象明细并计算预览摘要 / 参数摘要；对象集合、哈希、版本任一
+        变化即替换旧明细并刷新摘要，不在确认时静默沿用旧预览。
+        """
+        normalized_objects = self._normalize_objects(objects)
+        with self._db.session() as s:
+            row = self._get_row(s, grant_id)
+            self._assert_transition(row, STATUS_PENDING_CONFIRM)
+
+            if target_drive is not None:
+                row.target_drive = target_drive or ""
+            if target_path is not None:
+                row.target_path = target_path or ""
+
+            mode_enum = _parse_enum(row.mode_snapshot, policy.Mode)
+            action_enum = _parse_enum(row.action, policy.Action)
+            scope_enum = _parse_enum(row.scope_kind, policy.Scope)
+            self._validate_scope_hard_constraints(
+                mode_enum, action_enum, scope_enum,
+                _parse_enum(row.source, policy.Source), normalized_objects,
+            )
+
+            self._replace_objects(s, grant_id, normalized_objects)
+            row.preview_digest = self._preview_digest(
+                row.mode_snapshot, row.action, row.scope_kind,
+                row.target_drive, row.target_path, normalized_objects,
+            )
+            row.param_digest = self._param_digest(params) if params else row.param_digest
+            row.snapshot_json = snapshot_json or ""
+            row.status = STATUS_PENDING_CONFIRM
+            self._write_integrity_tag(s, row, normalized_objects)
+            return self._load_record(s, grant_id)
+
+    def confirm(self, grant_id: str, *, now: datetime | None = None) -> GrantRecord:
+        """第四步：用户确认预览快照，``PENDING_CONFIRM → ISSUED``。"""
+        moment = now or _utcnow()
+        with self._db.session() as s:
+            row = self._get_row(s, grant_id)
+            self._assert_transition(row, STATUS_ISSUED)
+            row.status = STATUS_ISSUED
+            row.issued_at = moment
+            row.confirmed_at = moment
+            row.uses_remaining = row.max_uses
+            return self._load_record(s, grant_id)
+
+    # ======================================================================
+    # 失效 / 撤销 / 漂移 / 拒绝
+    # ======================================================================
+
+    def revoke(self, grant_id: str, reason: str) -> GrantRecord:
+        """撤销授权（用户 / 系统）；终态授权不可再改写。"""
+        return self._mark_terminal(grant_id, STATUS_REVOKED, reason)
+
+    def reject(self, grant_id: str, reason: str) -> GrantRecord:
+        """核验不通过 / 执行被拒，转 ``REJECTED`` 终态。"""
+        return self._mark_terminal(grant_id, STATUS_REJECTED, reason)
+
+    def mark_mismatch(self, grant_id: str, reason: str) -> GrantRecord:
+        """对象 / 哈希 / 参数 / 版本快照漂移，转 ``MISMATCH`` 终态。"""
+        return self._mark_terminal(grant_id, STATUS_MISMATCH, reason)
+
+    def expire(self, grant_id: str, reason: str) -> GrantRecord:
+        """过期 / 预览过期 / 重启失效，转 ``EXPIRED`` 终态。"""
+        return self._mark_terminal(grant_id, STATUS_EXPIRED, reason)
+
+    def _mark_terminal(self, grant_id: str, status: str, reason: str) -> GrantRecord:
+        with self._db.session() as s:
+            row = self._get_row(s, grant_id)
+            self._assert_transition(row, status)
+            row.status = status
+            row.reject_reason = reason or row.reject_reason
+            return self._load_record(s, grant_id)
+
+    # ======================================================================
+    # 核验与一次性占用
+    # ======================================================================
+
+    def verify(
+        self,
+        grant_id: str,
+        *,
+        task_id: str | None,
+        objects: Sequence[GrantObject | dict[str, Any]],
+        action: Any,
+        scope: Any,
+        target_drive: str,
+        target_path: str,
+        param_digest: str,
+        preview_digest: str,
+        now: datetime | None = None,
+    ) -> GrantRecord:
+        """执行前只读核验：存在、ISSUED、未过期 / 未消费 / 未撤销、绑定项逐项一致。
+
+        不占用授权；任一不符即抛对应拒绝错误，不产生副作用。完整绑定项口径见
+        设计稿 §7.2。
+        """
+        moment = now or _utcnow()
+        expected_objects = self._normalize_objects(objects)
+        with self._db.session() as s:
+            row = self._get_row(s, grant_id)
+            self._check_integrity(row, s)
+            self._assert_active_issued(row, moment)
+            self._check_bindings(
+                s, row, task_id=task_id, objects=expected_objects, action=action,
+                scope=scope, target_drive=target_drive, target_path=target_path,
+                param_digest=param_digest, preview_digest=preview_digest,
+            )
+            return self._load_record(s, grant_id)
+
+    def consume(
+        self,
+        grant_id: str,
+        *,
+        task_id: str | None,
+        objects: Sequence[GrantObject | dict[str, Any]],
+        action: Any,
+        scope: Any,
+        target_drive: str,
+        target_path: str,
+        param_digest: str,
+        preview_digest: str,
+        now: datetime | None = None,
+    ) -> GrantRecord:
+        """副作用前原子占用：核验通过后 ``ISSUED → CONSUMED``，写 ``consumed_at``。
+
+        校验与扣减在服务锁内完成；``CONSUMED`` 永久终态，第二次占用拒绝。
+        占用与执行结果分离：占用成功不代表副作用已成功落定。
+        """
+        moment = now or _utcnow()
+        expected_objects = self._normalize_objects(objects)
+        with self._lock:
+            with self._db.session() as s:
+                row = self._get_row(s, grant_id)
+                self._check_integrity(row, s)
+                self._assert_active_issued(row, moment)
+                self._check_bindings(
+                    s, row, task_id=task_id, objects=expected_objects, action=action,
+                    scope=scope, target_drive=target_drive, target_path=target_path,
+                    param_digest=param_digest, preview_digest=preview_digest,
+                )
+                if row.uses_remaining <= 0:
+                    raise errors.GrantConsumedError(f"授权 {grant_id} 次数用尽 / 已占用")
+                row.status = STATUS_CONSUMED
+                row.uses_remaining = 0
+                row.consumed_at = moment
+                return self._load_record(s, grant_id)
+
+    # ======================================================================
+    # 重启恢复（设计稿 §5.6.1 / §7.4）
+    # ======================================================================
+
+    def recover_after_restart(self, *, now: datetime | None = None) -> int:
+        """启动恢复：未消费的一次性授权 ``ISSUED`` 一律转 ``EXPIRED``。
+
+        - 已 ``CONSUMED`` 保持终态，不复用；
+        - ``PENDING_CONFIRM`` 预览随重启失效，一并转 ``EXPIRED``；
+        - 不自动重放关联任务；需重新执行时重新预览 / 确认 / 签发。
+
+        返回转失效的授权条数。
+        """
+        moment = now or _utcnow()
+        expired = 0
+        with self._db.session() as s:
+            stmt = select(_ORM().AuthGrantRow).where(
+                _ORM().AuthGrantRow.lifecycle == LIFECYCLE_ONCE,
+                _ORM().AuthGrantRow.status.in_([
+                    STATUS_ISSUED,
+                    STATUS_PENDING_CONFIRM,
+                ]),
+            )
+            for row in s.scalars(stmt).all():
+                row.status = STATUS_EXPIRED
+                row.reject_reason = "进程重启：未消费一次性授权失效，须重新预览 / 确认 / 授权"
+                row.uses_remaining = 0
+                expired += 1
+        return expired
+
+    # ======================================================================
+    # 查询
+    # ======================================================================
+
+    def get(self, grant_id: str) -> Optional[GrantRecord]:
+        with self._db.session() as s:
+            return self._load_record(s, grant_id)
+
+    def list_grants(self, *, status: str | None = None) -> list[GrantRecord]:
+        with self._db.session() as s:
+            stmt = select(_ORM().AuthGrantRow).order_by(
+                _ORM().AuthGrantRow.created_at.asc(), _ORM().AuthGrantRow.grant_id.asc(),
+            )
+            if status is not None:
+                stmt = stmt.where(_ORM().AuthGrantRow.status == status)
+            return [self._load_record(s, row.grant_id) for row in s.scalars(stmt).all()]
+
+    # ======================================================================
+    # 内部：硬约束 / 状态 / 绑定核验
+    # ======================================================================
+
+    def _validate_scope_hard_constraints(
+        self,
+        mode: policy.Mode,
+        action: policy.Action,
+        scope: policy.Scope,
+        source: policy.Source,
+        objects: list[GrantObject],
+    ) -> None:
+        """例外通道硬约束（§4.1）：服务层签发前校验；执行层复核归 D4。"""
+        is_exception = source is policy.Source.EXCEPTION and mode is policy.Mode.OFFICE
+        if scope is policy.Scope.ALL:
+            if is_exception:
+                raise errors.GrantScopeForbiddenError("OFFICE 例外禁止全库 / 目录 / 分类范围")
+            # HOME 常规批量 ALL 不展开对象明细。
+            return
+        if not objects:
+            raise errors.GrantObjectsEmptyError("SINGLE / SELECTED 范围对象明细必须非空")
+        if is_exception:
+            if action not in policy.EXCEPTION_ALLOWED_ACTIONS:
+                raise errors.GrantActionNotAllowedError(
+                    f"动作 {action.value} 不在第一版例外白名单内"
+                )
+            if scope is policy.Scope.SINGLE and len(objects) != 1:
+                raise errors.GrantScopeForbiddenError("SINGLE 范围必须恰好绑定 1 个对象")
+            if scope is policy.Scope.SELECTED and len(objects) > self._max_objects:
+                raise errors.GrantObjectLimitError(
+                    f"例外对象数量 {len(objects)} 超出上限 {self._max_objects}"
+                )
+
+    def _assert_transition(self, row: _ORM().AuthGrantRow, target: str) -> None:
+        if row.status in TERMINAL_STATUSES:
+            raise errors.GrantInvalidStateError(
+                f"授权 {row.grant_id} 已处终态 {row.status}，不可改写"
+            )
+        if target == row.status:
+            # 同态刷新：预览在确认前可重新固化（对象 / 快照变化后重算摘要），
+            # 不视为跨状态转换。
+            return
+        allowed = _ALLOWED_TRANSITIONS.get(row.status, frozenset())
+        if target not in allowed:
+            raise errors.GrantInvalidStateError(
+                f"授权 {row.grant_id} 状态 {row.status} 不可转 {target}"
+            )
+
+    def _assert_active_issued(self, row: _ORM().AuthGrantRow, now: datetime) -> None:
+        if row.status == STATUS_CONSUMED:
+            raise errors.GrantConsumedError(f"授权 {row.grant_id} 已消费，不可再次使用")
+        if row.status == STATUS_REVOKED:
+            raise errors.GrantRevokedError(f"授权 {row.grant_id} 已撤销")
+        if row.status == STATUS_EXPIRED:
+            raise errors.GrantExpiredError(f"授权 {row.grant_id} 已失效")
+        if row.status == STATUS_MISMATCH:
+            raise errors.GrantMismatchError(f"授权 {row.grant_id} 快照漂移，已失效")
+        if row.status == STATUS_REJECTED:
+            raise errors.GrantInvalidStateError(f"授权 {row.grant_id} 已被拒绝")
+        if row.status != STATUS_ISSUED:
+            raise errors.GrantInvalidStateError(f"授权 {row.grant_id} 状态 {row.status} 不可执行")
+        expires_at = _as_aware(row.expires_at)
+        if expires_at is not None and now > expires_at:
+            # 核验发现过期：只读拒绝，不在当前核验事务内回写终态（避免异常回滚
+            # 把落库状态一并撤回）；重启恢复 / 显式 expire 才落 EXPIRED 终态。
+            raise errors.GrantExpiredError(f"授权 {row.grant_id} 已过期")
+
+    def _check_bindings(
+        self,
+        s: Any,
+        row: _ORM().AuthGrantRow,
+        *,
+        task_id: str | None,
+        objects: list[GrantObject],
+        action: Any,
+        scope: Any,
+        target_drive: str,
+        target_path: str,
+        param_digest: str,
+        preview_digest: str,
+    ) -> None:
+        action_enum = _parse_enum(action, policy.Action)
+        scope_enum = _parse_enum(scope, policy.Scope)
+        if action_enum is None or action_enum.value != row.action:
+            raise errors.GrantMismatchError("操作类型与授权绑定不符")
+        if scope_enum is None or scope_enum.value != row.scope_kind:
+            raise errors.GrantMismatchError("范围与授权绑定不符")
+        if row.task_id is not None and row.task_id != (task_id or ""):
+            raise errors.GrantMismatchError("任务 ID 与授权绑定不符，授权不跨任务复用")
+        if row.target_drive != (target_drive or ""):
+            raise errors.GrantMismatchError("目标云盘与授权绑定不符")
+        if row.target_path != (target_path or ""):
+            raise errors.GrantMismatchError("目标路径与授权绑定不符")
+        if row.param_digest != (param_digest or ""):
+            raise errors.GrantMismatchError("执行参数摘要与授权快照不符")
+        if row.preview_digest != (preview_digest or ""):
+            raise errors.GrantMismatchError("预览摘要与授权快照不符")
+
+        bound = self._load_objects(s, row.grant_id)
+        if not self._objects_equal(bound, objects):
+            raise errors.GrantMismatchError("对象集合 / 哈希 / 版本与授权快照不符")
+
+    # ======================================================================
+    # 内部：对象明细 / 摘要 / 完整性
+    # ======================================================================
+
+    @staticmethod
+    def _normalize_objects(
+        objects: Sequence[GrantObject | dict[str, Any]],
+    ) -> list[GrantObject]:
+        normalized: list[GrantObject] = []
+        for item in objects:
+            if isinstance(item, GrantObject):
+                obj = item
+            else:
+                obj = GrantObject(
+                    book_id=str(item.get("book_id", "")),
+                    file_id=str(item.get("file_id") or ""),
+                    object_hash=str(item.get("object_hash") or ""),
+                    size=int(item.get("size") or 0),
+                    version_snapshot=str(item.get("version_snapshot") or ""),
+                )
+            if not obj.book_id:
+                continue
+            normalized.append(obj)
+        return normalized
+
+    @staticmethod
+    def _objects_signature(objects: list[GrantObject]) -> str:
+        ordered = sorted(objects, key=lambda o: (o.book_id, o.file_id))
+        return "\u001f".join(
+            f"{o.book_id}|{o.file_id}|{o.object_hash}|{o.size}|{o.version_snapshot}"
+            for o in ordered
+        )
+
+    @classmethod
+    def _objects_digest(cls, objects: list[GrantObject]) -> str:
+        return hashlib.sha256(cls._objects_signature(objects).encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _param_digest(params: dict[str, Any]) -> str:
+        canonical = json.dumps(params, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    @classmethod
+    def _preview_digest(
+        cls, mode: str, action: str, scope: str,
+        target_drive: str, target_path: str, objects: list[GrantObject],
+    ) -> str:
+        parts = [mode, action, scope, target_drive or "", target_path or "",
+                 cls._objects_digest(objects)]
+        return hashlib.sha256("\u001f".join(parts).encode("utf-8")).hexdigest()
+
+    def _insert_objects(
+        self, s: Any, grant_id: str, objects: list[GrantObject],
+    ) -> None:
+        for obj in objects:
+            s.add(_ORM().AuthGrantObjectRow(
+                row_id=uuid.uuid4().hex,
+                grant_id=grant_id,
+                book_id=obj.book_id,
+                file_id=obj.file_id,
+                object_hash=obj.object_hash,
+                size=obj.size,
+                version_snapshot=obj.version_snapshot,
+                matched=True,
+            ))
+
+    def _replace_objects(
+        self, s: Any, grant_id: str, objects: list[GrantObject],
+    ) -> None:
+        old = s.scalars(
+            select(_ORM().AuthGrantObjectRow).where(
+                _ORM().AuthGrantObjectRow.grant_id == grant_id
+            )
+        ).all()
+        for row in old:
+            s.delete(row)
+        self._insert_objects(s, grant_id, objects)
+
+    def _load_objects(self, s: Any, grant_id: str) -> list[GrantObject]:
+        rows = s.scalars(
+            select(_ORM().AuthGrantObjectRow)
+            .where(_ORM().AuthGrantObjectRow.grant_id == grant_id)
+            .order_by(_ORM().AuthGrantObjectRow.book_id.asc())
+        ).all()
+        return [
+            GrantObject(
+                book_id=r.book_id, file_id=r.file_id, object_hash=r.object_hash,
+                size=r.size, version_snapshot=r.version_snapshot,
+            )
+            for r in rows
+        ]
+
+    @staticmethod
+    def _objects_equal(a: list[GrantObject], b: list[GrantObject]) -> bool:
+        def key(o: GrantObject) -> tuple[str, str, str, int, str]:
+            return (o.book_id, o.file_id, o.object_hash, o.size, o.version_snapshot)
+        return sorted(a, key=key) == sorted(b, key=key)
+
+    def _integrity_payload(
+        self, row: _ORM().AuthGrantRow, objects: list[GrantObject],
+    ) -> str:
+        parts = [
+            row.grant_id, row.mode_snapshot, row.category, row.action, row.scope_kind,
+            row.source, row.lifecycle, row.target_drive, row.target_path,
+            row.task_id or "", str(row.max_uses), row.preview_digest, row.param_digest,
+            self._objects_digest(objects),
+        ]
+        return "\u001f".join(parts)
+
+    def _write_integrity_tag(
+        self, s: Any, row: _ORM().AuthGrantRow, objects: list[GrantObject],
+    ) -> None:
+        row.integrity_tag = compute_tag(self._secret, self._integrity_payload(row, objects))
+
+    def _check_integrity(self, row: _ORM().AuthGrantRow, s: Any) -> None:
+        if row.issuer_ref != self._issuer_ref:
+            raise errors.GrantIntegrityError("授权签发身份不符 / 跨签发器复用")
+        objects = self._load_objects(s, row.grant_id)
+        expected = compute_tag(self._secret, self._integrity_payload(row, objects))
+        if not hmac_mod.compare_digest(expected, row.integrity_tag or ""):
+            raise errors.GrantIntegrityError("授权记录完整性校验失败：字段被篡改或重构造")
+
+    def _get_row(self, s: Any, grant_id: str) -> _ORM().AuthGrantRow:
+        row = s.get(_ORM().AuthGrantRow, grant_id)
+        if row is None:
+            raise errors.GrantNotFoundError(f"授权记录不存在: {grant_id}")
+        return row
+
+    def _load_record(self, s: Any, grant_id: str) -> GrantRecord:
+        row = s.get(_ORM().AuthGrantRow, grant_id)
+        if row is None:
+            raise errors.GrantNotFoundError(f"授权记录不存在: {grant_id}")
+        objects = tuple(
+            GrantObject(
+                book_id=r.book_id, file_id=r.file_id, object_hash=r.object_hash,
+                size=r.size, version_snapshot=r.version_snapshot,
+            )
+            for r in s.scalars(
+                select(_ORM().AuthGrantObjectRow)
+                .where(_ORM().AuthGrantObjectRow.grant_id == grant_id)
+                .order_by(_ORM().AuthGrantObjectRow.book_id.asc())
+            ).all()
+        )
+        return GrantRecord(
+            grant_id=row.grant_id, mode=row.mode_snapshot, category=row.category,
+            action=row.action, scope=row.scope_kind, source=row.source,
+            lifecycle=row.lifecycle, target_drive=row.target_drive,
+            target_path=row.target_path, status=row.status, task_id=row.task_id,
+            issued_at=row.issued_at, confirmed_at=row.confirmed_at,
+            consumed_at=row.consumed_at, expires_at=row.expires_at,
+            max_uses=row.max_uses, uses_remaining=row.uses_remaining,
+            preview_digest=row.preview_digest, param_digest=row.param_digest,
+            snapshot_json=row.snapshot_json, issuer_ref=row.issuer_ref,
+            reject_reason=row.reject_reason, created_at=row.created_at, objects=objects,
+        )

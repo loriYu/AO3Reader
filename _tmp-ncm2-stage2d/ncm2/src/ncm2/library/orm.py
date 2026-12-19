@@ -129,3 +129,110 @@ class ArchiveEntryRow(Base):
     task_id: Mapped[str] = mapped_column(String(64), default="", index=True)
     note: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now())
+
+
+# ---- 批次 D · D3：受控例外授权记录（设计稿 §5.2 / §5.3）----
+
+# 授权侧状态机（设计稿 §4.3，不含 EXECUTED）。任务执行结果 SUCCESS / FAILED /
+# UNCERTAIN 记于任务结果表，不回写本字段、不产生授权侧成功态。
+GRANT_STATUS_REQUESTED = "requested"
+GRANT_STATUS_PENDING_CONFIRM = "pending_confirm"
+GRANT_STATUS_ISSUED = "issued"
+GRANT_STATUS_CONSUMED = "consumed"
+GRANT_STATUS_REJECTED = "rejected"
+GRANT_STATUS_REVOKED = "revoked"
+GRANT_STATUS_EXPIRED = "expired"
+GRANT_STATUS_MISMATCH = "mismatch"
+
+# 一次性授权：max_uses=1，副作用前原子占用，CONSUMED 永久终态。
+GRANT_LIFECYCLE_ONCE = "once"
+
+# 终态：不可被静默改写，非法转换拒绝。
+GRANT_TERMINAL_STATUSES = frozenset({
+    GRANT_STATUS_CONSUMED,
+    GRANT_STATUS_REJECTED,
+    GRANT_STATUS_REVOKED,
+    GRANT_STATUS_EXPIRED,
+    GRANT_STATUS_MISMATCH,
+})
+
+
+class AuthGrantRow(Base):
+    """``auth_grants`` 授权记录主表（D3 持久化，隔离库）。
+
+    授权记录是"授权意图与范围"的留痕与核验依据；当场执行许可（``Permit``）仍由
+    签发器在执行前核验通过后签发，授权记录不替代许可凭证（设计稿 §5.5）。
+    """
+
+    __tablename__ = "auth_grants"
+
+    grant_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    mode_snapshot: Mapped[str] = mapped_column(String(16), default="")
+    category: Mapped[str] = mapped_column(String(16), default="")
+    action: Mapped[str] = mapped_column(String(32), default="")
+    scope_kind: Mapped[str] = mapped_column(String(16), default="")
+    source: Mapped[str] = mapped_column(String(16), default="")
+    lifecycle: Mapped[str] = mapped_column(String(16), default=GRANT_LIFECYCLE_ONCE)
+    target_drive: Mapped[str] = mapped_column(String(32), default="")
+    target_path: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(16), index=True, default=GRANT_STATUS_REQUESTED)
+    task_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    issued_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    max_uses: Mapped[int] = mapped_column(Integer, default=1)
+    uses_remaining: Mapped[int] = mapped_column(Integer, default=1)
+    preview_digest: Mapped[str] = mapped_column(String(64), default="")
+    param_digest: Mapped[str] = mapped_column(String(64), default="")
+    snapshot_json: Mapped[str] = mapped_column(Text, default="")
+    issuer_ref: Mapped[str] = mapped_column(String(64), default="")
+    integrity_tag: Mapped[str] = mapped_column(String(64), default="")
+    reject_reason: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now())
+
+
+class AuthGrantObjectRow(Base):
+    """``auth_grant_objects`` 授权绑定对象明细（一对多，D3）。
+
+    ``SINGLE / SELECTED`` 必须有非空明细行；``ALL`` 不展开明细（仅 HOME 常规批量，
+    OFFICE 例外禁止 ALL）。明细集合与任务参数对象集合在签发前与执行前逐一对齐。
+    """
+
+    __tablename__ = "auth_grant_objects"
+
+    row_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    grant_id: Mapped[str] = mapped_column(String(64), index=True)
+    book_id: Mapped[str] = mapped_column(String(32), index=True)
+    file_id: Mapped[str] = mapped_column(String(32), default="")
+    object_hash: Mapped[str] = mapped_column(String(64), default="")
+    size: Mapped[int] = mapped_column(Integer, default=0)
+    version_snapshot: Mapped[str] = mapped_column(String(64), default="")
+    matched: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class SecurityAuditEventRow(Base):
+    """``security_audit_events`` 安全审计 / 拦截事件表（D3 仅建表结构）。
+
+    按设计稿 §5.4 落表；**写入、脱敏、受控审计视图归 D6**（``audit_service``），
+    本批不提供任何审计事件写入路径。敏感凭据不得进入本表任何字段。
+    """
+
+    __tablename__ = "security_audit_events"
+
+    event_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    event_type: Mapped[str] = mapped_column(String(32), index=True, default="")
+    mode: Mapped[str] = mapped_column(String(16), default="")
+    actor: Mapped[str] = mapped_column(String(64), default="")
+    grant_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    task_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    subject: Mapped[str] = mapped_column(String(64), default="")
+    category: Mapped[str] = mapped_column(String(16), default="")
+    action: Mapped[str] = mapped_column(String(32), default="")
+    target: Mapped[str] = mapped_column(Text, default="")
+    scope_ref: Mapped[str] = mapped_column(Text, default="")
+    snapshot_digest: Mapped[str] = mapped_column(String(64), default="")
+    result: Mapped[str] = mapped_column(String(16), default="")
+    reason: Mapped[str] = mapped_column(Text, default="")
+    detail_json: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, index=True, default=lambda: datetime.now())

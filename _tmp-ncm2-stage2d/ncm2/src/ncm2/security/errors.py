@@ -81,3 +81,54 @@ class TicketInvalidError(PermitError):
 
 class TargetExistsError(PermitError):
     """创建式写入目标已存在：拒绝覆盖，不修改原文件。"""
+
+
+# ---- 批次 D · D3：受控例外授权服务错误 ----
+
+
+class GrantError(PermitError):
+    """授权记录校验 / 状态转换失败基类。"""
+
+
+class GrantNotFoundError(GrantError):
+    """授权记录不存在。"""
+
+
+class GrantInvalidStateError(GrantError):
+    """授权状态非法：当前状态不允许该转换，或对终态授权做改写。"""
+
+
+class GrantConsumedError(GrantError):
+    """授权已被单次消费，不可再次使用。"""
+
+
+class GrantRevokedError(GrantError):
+    """授权已被撤销。"""
+
+
+class GrantExpiredError(GrantError):
+    """授权已超过有效期 / 预览过期 / 重启失效。"""
+
+
+class GrantMismatchError(GrantError):
+    """对象 / 哈希 / 参数 / 版本快照漂移，授权失效。"""
+
+
+class GrantScopeForbiddenError(GrantError):
+    """例外范围越权：OFFICE 例外禁止 ALL，或范围与动作 / 对象数不符。"""
+
+
+class GrantObjectLimitError(GrantError):
+    """例外对象数量超出上限。"""
+
+
+class GrantObjectsEmptyError(GrantError):
+    """SINGLE / SELECTED 范围对象明细为空。"""
+
+
+class GrantActionNotAllowedError(GrantError):
+    """动作不在例外通道白名单内。"""
+
+
+class GrantIntegrityError(GrantError):
+    """授权记录完整性校验失败：字段被篡改、重构造或签发身份不符。"""

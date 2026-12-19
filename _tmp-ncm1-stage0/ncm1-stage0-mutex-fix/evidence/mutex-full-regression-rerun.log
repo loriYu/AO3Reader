@@ -1,0 +1,91 @@
+........................................................................ [  9%]
+........................................................................ [ 18%]
+........................................................................ [ 27%]
+........................................................................ [ 36%]
+........................................................................ [ 45%]
+........................................................................ [ 54%]
+........................................................................ [ 64%]
+........................................................................ [ 73%]
+........................................................................ [ 82%]
+.......s................................................................ [ 91%]
+..................F...............................................       [100%]
+================================== FAILURES ===================================
+_________________ test_renamed_book_goes_back_to_upload_queue _________________
+
+ctx = <novelcloud.app.AppContext object at 0x000002029C9FEC10>
+
+    def test_renamed_book_goes_back_to_upload_queue(ctx):
+        book_id, path, _ = seed(ctx)
+        ctx.library.update_book_info(book_id, "改名之后的书名", "佚名", "已完结",
+                                    safety=ctx.safety, rename_local=True)
+        files = ctx.upload.pending_files(book_id)
+>       assert files, "书改了名、云端还是旧名副本，必须重新排进待上传"
+E       AssertionError: 书改了名、云端还是旧名副本，必须重新排进待上传
+E       assert []
+
+tests\test_upload_name.py:73: AssertionError
+------------------------------ Captured log call ------------------------------
+INFO     novelcloud:logs.py:112 [safety] move 改名之书 - 佚名.txt → <isolation_tmp>\pytest-1606\test_renamed_book_goes_back_to0\data\Library\改名之书\改名之后的书名 - 佚名.txt
+INFO     novelcloud:logs.py:112 [library] edit_book 编辑《改名之书》by 佚名 → 《改名之后的书名》by 佚名（已完结）
+============================== warnings summary ===============================
+tests/test_body_clean.py::test_clean_and_sync_uploads_and_replaces
+tests/test_body_clean.py::test_clean_and_sync_archive_failure_keeps_going
+tests/test_body_clean.py::test_clean_sync_many_collects_results
+tests/test_body_clean.py::test_clean_sync_many_isolates_upload_failure
+tests/test_body_clean.py::test_cleanup_deletes_old_cloud_after_verified_upload
+tests/test_rating_mark.py::test_mark_body_cleaned_sets_flag
+  <app_root>/novelcloud\modules\library.py:1924: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    book.body_cleaned_at = datetime.utcnow()
+
+tests/test_confirm_gate.py: 3 warnings
+tests/test_device_sync.py: 13 warnings
+tests/test_merge.py: 6 warnings
+tests/test_novelcloud.py: 7 warnings
+  <app_root>/novelcloud\core\tasks.py:571: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    cutoff = datetime.utcnow() - timedelta(hours=max(1, int(recent_hours)))
+
+tests/test_confirm_gate.py: 3 warnings
+tests/test_device_sync.py: 13 warnings
+tests/test_merge.py: 6 warnings
+tests/test_novelcloud.py: 7 warnings
+  <app_root>/novelcloud\core\logs.py:91: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    cutoff = datetime.utcnow() - timedelta(days=int(retain_days))
+
+tests/test_confirm_gate.py: 3 warnings
+tests/test_merge.py: 6 warnings
+tests/test_novelcloud.py: 6 warnings
+tests/test_webdav.py: 2 warnings
+  <app_root>/novelcloud\core\tasks.py:624: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    record.started_at = datetime.utcnow()
+
+tests/test_confirm_gate.py: 3 warnings
+tests/test_merge.py: 5 warnings
+tests/test_novelcloud.py: 5 warnings
+tests/test_webdav.py: 2 warnings
+  <app_root>/novelcloud\core\tasks.py:680: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    finished_at=datetime.utcnow(),
+
+tests/test_merge.py::test_merge_all_unreadable_fails_without_output
+  <app_root>/novelcloud\core\tasks.py:671: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    finished_at=datetime.utcnow(),
+
+tests/test_purge_queue.py::test_process_purge_marks_done
+tests/test_purge_queue.py::test_process_purge_failure_marks_failed
+tests/test_purge_queue.py::test_process_purge_cloud_kept_marks_failed
+  <app_root>/novelcloud\modules\purge_queue.py:296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    row.processed_at = datetime.utcnow()
+
+tests/test_task_cancel.py::test_cancel_hanging_task_takes_effect[pending]
+  <app_root>/novelcloud\core\tasks.py:157: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    record.finished_at = datetime.utcnow()
+
+tests/test_task_cancel.py::test_cancel_hanging_task_takes_effect[waiting_password]
+tests/test_task_cancel.py::test_cancel_hanging_task_takes_effect[waiting_confirm]
+tests/test_task_cancel.py::test_retry_after_cancel
+  <app_root>/novelcloud\core\tasks.py:162: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    record.finished_at = datetime.utcnow()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/test_upload_name.py::test_renamed_book_goes_back_to_upload_queue
+1 failed, 784 passed, 1 skipped, 104 warnings in 71.79s (0:01:11)

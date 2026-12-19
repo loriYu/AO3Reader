@@ -1,0 +1,12 @@
+.                                                                        [100%]
+============================== warnings summary ===============================
+tests/test_webdav.py::test_upload_pipeline_end_to_end
+  <app_root>/novelcloud\core\tasks.py:624: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    record.started_at = datetime.utcnow()
+
+tests/test_webdav.py::test_upload_pipeline_end_to_end
+  <app_root>/novelcloud\core\tasks.py:680: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    finished_at=datetime.utcnow(),
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+1 passed, 2 warnings in 3.21s

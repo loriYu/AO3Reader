@@ -1,0 +1,15 @@
+NCM 2.0 批次 D 设计阶段 — 既有基线回归日志（非新增安全测试执行）
+
+时间：2026-12-19 14:40:35 +08:00
+工作目录：F:\NCM\ncm2
+解释器：F:\NCM\rt\venv\Scripts\python.exe（Python 3.13.18，pytest 9.2.0）
+环境变量：QT_QPA_PLATFORM=offscreen
+命令：python -m pytest tests/ -q
+
+结果：266 passed, 1 skipped in 15.17s
+
+口径说明：
+- 批次 D 当前为设计与评审阶段，未进入编码；本轮 src/ 与 tests/ 源码零改动（git status 可核）。
+- 本日志仅为设计动作未破坏既有代码的基线回归证据；既有基线与批次 C fix2 归档一致（266 passed / 1 skipped）。
+- 设计说明 §十 列出的 T01–T24 安全测试用例为评审通过后实施阶段落地项，本阶段未执行、未宣称通过。
+- 测试在隔离库 / 隔离临时目录运行；未连接正式数据库，未修改正式资料目录，未产生云端副作用。

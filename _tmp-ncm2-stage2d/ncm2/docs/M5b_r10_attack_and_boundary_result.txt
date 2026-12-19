@@ -1,0 +1,19 @@
+============================= test session starts =============================
+platform win32 -- Python 3.13.18, pytest-9.2.0, pluggy-1.7.0 -- F:\NCM\rt\venv\Scripts\python.exe
+cachedir: .pytest_cache
+rootdir: F:\NCM\ncm2
+collecting ... collected 46 items / 35 deselected / 11 selected
+
+tests/test_entry_point.py::test_forged_permit_rejected PASSED            [  9%]
+tests/test_entry_point.py::test_forged_trusted_marker_rejected PASSED    [ 18%]
+tests/test_entry_point.py::test_forged_ticket_rejected PASSED            [ 27%]
+tests/test_entry_point.py::test_self_assemble_gateway_rejects_delete PASSED [ 36%]
+tests/test_entry_point.py::test_self_assemble_archive_rejects_replace PASSED [ 45%]
+tests/test_entry_point.py::test_forged_assembly_credential_rejected PASSED [ 54%]
+tests/test_entry_point.py::test_no_public_ticket_signature_interface PASSED [ 63%]
+tests/test_entry_point.py::test_entry_public_api_exposes_no_assembly_capability PASSED [ 72%]
+tests/test_entry_point.py::test_no_importable_factory_token_constant PASSED [ 81%]
+tests/test_entry_point.py::test_full_attack_chain_self_built_gateway_rejected PASSED [ 90%]
+tests/test_entry_point.py::test_full_attack_chain_self_built_archive_rejected PASSED [100%]
+
+====================== 11 passed, 35 deselected in 0.21s ======================

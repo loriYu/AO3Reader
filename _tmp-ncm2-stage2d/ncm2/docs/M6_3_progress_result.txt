@@ -1,0 +1,14 @@
+============================= test session starts =============================
+platform win32 -- Python 3.13.18, pytest-9.2.0, pluggy-1.7.0 -- F:\NCM\rt\venv\Scripts\python.exe
+cachedir: .pytest_cache
+rootdir: F:\NCM\ncm2
+collecting ... collected 6 items
+
+tests/test_progress.py::test_update_progress_and_snapshot PASSED         [ 16%]
+tests/test_progress.py::test_terminal_task_rejects_progress_update PASSED [ 33%]
+tests/test_progress.py::test_progress_count_validation PASSED            [ 50%]
+tests/test_progress.py::test_record_failure_writes_error_and_result PASSED [ 66%]
+tests/test_progress.py::test_handler_updates_progress_through_repo PASSED [ 83%]
+tests/test_progress.py::test_progress_snapshot_empty_result PASSED       [100%]
+
+============================== 6 passed in 0.72s ==============================

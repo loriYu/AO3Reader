@@ -1,0 +1,155 @@
+diff --git a/ncm2/src/ncm2/core/archive_storage.py b/ncm2/src/ncm2/core/archive_storage.py
+index 4bafd94..a855a17 100644
+--- a/ncm2/src/ncm2/core/archive_storage.py
++++ b/ncm2/src/ncm2/core/archive_storage.py
+@@ -39,13 +39,12 @@ class ArchiveStorage:
+         guard: PathGuard,
+         hash_service: HashService,
+         stage_dir: str | Path,
+-        anchor: object | None = None,
+     ) -> None:
+         self._guard = guard
+         self._hash = hash_service
+-        # 入口私有装配锚点：仅由统一执行入口在构造适配器时绑定；外部直接实例化的
+-        # 适配器锚点为 None，任何自造凭证都无法与其配对。
+-        self._anchor = anchor
++        # 入口私有装配锚点：不由适配器构造参数接收，仅由统一执行入口在内部闭环
++        # 绑定；外部直接实例化的适配器锚点为 None，任何自造凭证都无法与其配对。
++        self._anchor: object | None = None
+         self._assembly: AssemblyCredential | None = None
+         self.stage_dir = guard.resolve(stage_dir)
+         self.stage_dir.mkdir(parents=True, exist_ok=True)
+diff --git a/ncm2/src/ncm2/core/local_gateway.py b/ncm2/src/ncm2/core/local_gateway.py
+index 669ee1a..4fb1805 100644
+--- a/ncm2/src/ncm2/core/local_gateway.py
++++ b/ncm2/src/ncm2/core/local_gateway.py
+@@ -44,13 +44,12 @@ class LocalFileGateway:
+         self,
+         guard: PathGuard,
+         hash_service: HashService,
+-        anchor: object | None = None,
+     ) -> None:
+         self._guard = guard
+         self._hash = hash_service
+-        # 入口私有装配锚点：仅由统一执行入口在构造适配器时绑定；外部直接实例化的
+-        # 适配器锚点为 None，任何自造凭证都无法与其配对。
+-        self._anchor = anchor
++        # 入口私有装配锚点：不由适配器构造参数接收，仅由统一执行入口在内部闭环
++        # 绑定；外部直接实例化的适配器锚点为 None，任何自造凭证都无法与其配对。
++        self._anchor: object | None = None
+         # 受控装配凭证仅由统一执行入口经内部装配闭环下发；未装配时为 None。
+         # 入口秘密不下发到适配器字段，验签经凭证的受保护方法完成。
+         self._assembly: AssemblyCredential | None = None
+diff --git a/ncm2/src/ncm2/security/entry_point.py b/ncm2/src/ncm2/security/entry_point.py
+index e5129f1..e38b2f0 100644
+--- a/ncm2/src/ncm2/security/entry_point.py
++++ b/ncm2/src/ncm2/security/entry_point.py
+@@ -64,10 +64,12 @@ class ProtectedOperationEntry:
+             secret=self._entry_secret,
+             anchor=self._anchor,
+         )
+-        # 适配器由入口内部构造并装配；构造时把入口私有锚点绑定进去，
+-        # 不接收外部实例，也不接受外部指定身份。
+-        self._gateway = LocalFileGateway(guard, hash_service, anchor=self._anchor)
+-        self._archive = ArchiveStorage(guard, hash_service, archive_stage_dir, anchor=self._anchor)
++        # 适配器由入口内部构造；适配器构造函数不接收外部锚点参数，锚点由入口在
++        # 内部闭环写入适配器内部字段，再下发装配凭证。外部实例化的适配器无锚点绑定。
++        self._gateway = LocalFileGateway(guard, hash_service)
++        self._archive = ArchiveStorage(guard, hash_service, archive_stage_dir)
++        self._gateway._anchor = self._anchor
++        self._archive._anchor = self._anchor
+         self._gateway._assemble(self._assembly)
+         self._archive._assemble(self._assembly)
+         self._lock = threading.RLock()
+diff --git a/ncm2/tests/test_entry_point.py b/ncm2/tests/test_entry_point.py
+index 0e5c7c9..54d6618 100644
+--- a/ncm2/tests/test_entry_point.py
++++ b/ncm2/tests/test_entry_point.py
+@@ -330,7 +330,9 @@ def test_self_assemble_gateway_rejects_delete(tmp_path: Path):
+         secret=secrets.token_bytes(32),
+         anchor=attacker_anchor,
+     )
+-    # 裸适配器未绑定入口锚点；自造对象 / 自造凭证均被拒绝。
++    # 裸适配器未绑定入口锚点：构造函数不收锚点参数，自造锚点无法写入适配器。
++    assert rogue._anchor is None
++    # 自造对象 / 两端相同的自造锚点凭证，均无法装配。
+     with pytest.raises(AdapterNotAssembledError):
+         rogue._assemble(object())  # type: ignore[arg-type]
+     with pytest.raises(AdapterNotAssembledError):
+@@ -354,6 +356,7 @@ def test_self_assemble_archive_rejects_replace(tmp_path: Path):
+         secret=secrets.token_bytes(32),
+         anchor=attacker_anchor,
+     )
++    assert rogue._anchor is None
+     with pytest.raises(AdapterNotAssembledError):
+         rogue._assemble(object())  # type: ignore[arg-type]
+     with pytest.raises(AdapterNotAssembledError):
+@@ -589,6 +592,68 @@ def test_credential_anchor_mismatch_branch_rejected(tmp_path: Path):
+         rogue._assemble(forged)
+ 
+ 
++def test_self_supplied_same_anchor_gateway_attack_rejected(tmp_path: Path):
++    """审核 A/D：自造适配器 + 自造凭证 + 两端完全相同的自造锚点对象，仍不得装配。
++
++    适配器构造函数不接收锚点参数，自造锚点无法写入适配器；即使凭证携带的
++    锚点对象与攻击者自造的对象是同一引用，裸适配器也未绑定入口锚点，装配拒绝。
++    伪造票据直调删除被拒，目标文件存在且内容不变。
++    """
++    guard = PathGuard([tmp_path])
++    hs = HashService()
++    rogue = LocalFileGateway(guard, hs)
++    target = rogue.write_bytes(tmp_path / "same-anchor.bin", b"x")
++
++    # 攻击者自选的锚点对象，凭证与适配器侧（若可传）都使用同一对象。
++    attacker_anchor = object()
++    forged_credential = AssemblyCredential(
++        entry_id="attacker-entry",
++        secret=secrets.token_bytes(32),
++        anchor=attacker_anchor,
++    )
++    # 适配器构造不收锚点；裸适配器锚点为 None，未被攻击者锚点绑定。
++    assert rogue._anchor is None
++    with pytest.raises(AdapterNotAssembledError):
++        rogue._assemble(forged_credential)
++
++    forged_ticket = ExecutionTicket._signed(
++        permit_id="x", operation=OperationKind.DESTRUCTIVE, target=str(target),
++        entry_id="attacker-entry", entry_tag="0" * 64,
++    )
++    with pytest.raises(AdapterNotAssembledError):
++        rogue.delete(target, forged_ticket)
++    assert target.exists()
++    assert target.read_bytes() == b"x"
++
++
++def test_self_supplied_same_anchor_archive_attack_rejected(tmp_path: Path):
++    """审核 B/D：归档适配器同构：自造相同锚点两端配对仍不得装配，旧归档不变。"""
++    guard = PathGuard([tmp_path])
++    hs = HashService()
++    rogue = ArchiveStorage(guard, hs, tmp_path / "stage")
++    staged = rogue.stage_bytes("s.bin", b"new")
++    target = tmp_path / "pkg.zip"
++    target.write_bytes(b"old")
++
++    attacker_anchor = object()
++    forged_credential = AssemblyCredential(
++        entry_id="attacker-entry",
++        secret=secrets.token_bytes(32),
++        anchor=attacker_anchor,
++    )
++    assert rogue._anchor is None
++    with pytest.raises(AdapterNotAssembledError):
++        rogue._assemble(forged_credential)
++
++    forged_ticket = ExecutionTicket._signed(
++        permit_id="x", operation=OperationKind.DESTRUCTIVE, target=str(target),
++        entry_id="attacker-entry", entry_tag="0" * 64,
++    )
++    with pytest.raises(AdapterNotAssembledError):
++        rogue.safe_replace(target, staged, forged_ticket)
++    assert target.read_bytes() == b"old"
++
++
+ def test_unexpected_exception_is_uncertain(entry: tuple[ProtectedOperationEntry, Path, PermitIssuer, SecurityContext]):
+     e, root, _, _ = entry
+ 

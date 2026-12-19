@@ -11,6 +11,8 @@
 
 | 路径 | 用途 |
 |---|---|
+| `main.py` | 桌面入口：`create_application`（离线装配，不进事件循环）与 `main`（exec）分离；`--seed` 仅向隔离库播种样例，默认不播种 |
+| `requirements.txt` | 运行依赖清单（SQLAlchemy、PySide6）；云端/凭据/拼音/繁简依赖注释占位，未启用 |
 | `stage2a_批次A交付说明.md` | 环境核对、文件清单、核心接口、测试验收对照、真实 GUI 验证、隔离核对、未完成项 |
 | `stage2a_pytest_result.txt` | 全量 pytest verbose 原始日志（172 passed / 1 skipped） |
 | `src/ncm2/library/` | 只读数据层：models（传输对象/枚举）、orm（books 只读映射）、reader（查询/筛选/排序/统计）、tasks_reader（M6 只读适配）、seed（隔离样例播种） |

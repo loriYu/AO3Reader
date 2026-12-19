@@ -70,7 +70,7 @@
 ### 全量回归
 
 - 原始日志：`docs/stage2c_pytest_result.txt`
-- 结果：**246 passed, 1 skipped in 13.22s**（批次 B 基线 226 passed / 1 skipped + 本批新增 20 例）。
+- 结果：**246 passed, 1 skipped in 13.82s**（批次 B 基线 226 passed / 1 skipped + 本批新增 20 例；原始日志见 `docs/stage2c_pytest_result.txt`）。
 
 ## 四、归档目录与文件清单（本批提交内）
 
@@ -100,9 +100,10 @@ ncm2/
 | 项 | 状态 |
 | --- | --- |
 | 正式库 `F:\NCM\data\Database\library.db` | 919,183,360 字节，2026-12-18 15:54:33，本批未连接、未写入、未迁移 |
-| 隔离库 `F:\NCM\data_ncm2\Database\ncm2.db` | 184,320 字节，2026-12-19 13:15:32；`create_all` 落地新表，`schema_version=5`，三张业务新表初始 0 行 |
+| 隔离库 `F:\NCM\data_ncm2\Database\ncm2.db` | 184,320 字节，2026-12-19 13:15:32；`create_all` 落地新表，`schema_version=5`；两张新表 `book_files` / `book_archive_entries` 初始 0 行 |
 | 隔离库表清单 | `books, book_files, book_archive_entries, metadata_op_records, schema_meta, task_events, task_logs, task_results, tasks` |
-| 旧版 `app/novelcloud/`、`dev/` | 工作区残留改动时间戳为 12-16 ~ 12-18，早于本批（12-19）；本轮 `git add` 严格限定 `ncm2/` 路径，未纳入、未修改任何旧版文件 |
+| 隔离业务目录 | 隔离 `Library/`、`Archive/`、`logs/`、`Temp/` 均为空目录；测试副本落在用例临时目录，未在隔离业务目录留业务数据 |
+| 旧版 `app/novelcloud/`、`dev/` | 工作区残留改动时间戳为 12-16 ~ 12-18，早于本批（12-19）；本轮 `git add` 严格限定 `ncm2/` 路径，未纳入、未修改任何旧版文件；归档仓库禁区检查（Sources/Resources/samples/ipa-out/app/dev 等）为空 |
 | 云端动作 | 未接入云盘账户；无上传 / 下载 / 同步 / 云端删除；无回收站 / 批量清理 |
 | 文件副作用 | 源读取、副本写入、（既有）覆盖替换全部经 M5b 统一入口；归档服务未直连 `LocalFileGateway` / `ArchiveStorage` 适配器 |
 

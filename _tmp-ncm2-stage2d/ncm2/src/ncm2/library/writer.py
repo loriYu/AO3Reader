@@ -142,6 +142,7 @@ class LibraryWriter:
         op_type: str = OP_EDIT_SINGLE, task_id: str | None = None,
         expected_updated_at: str | None = None,
         binding: AuthorizationBinding | None = None,
+        batch_ctx: Any = None,
     ) -> ExecutionResult:
         """单条写回：取当前快照 → 入口持久化核验 / 分发；适配器事务内再核验。
 
@@ -149,6 +150,9 @@ class LibraryWriter:
         当场凭证由入口内部签发，业务层不再内存直签。``binding`` 缺省仅在显式
         隔离测试形态（``isolated_test=True``）下兼容 M5b 旧当场凭证链；生产形态
         无绑定快照时入口 fail-closed 拒绝。
+
+        ``batch_ctx`` 为整批授权占用后的受控批次上下文（D5-R2 P0）：传入时本条目
+        在批次上下文内执行，持久化授权已在批次开始前整批占用一次，不再逐本 consume。
 
         若调用方传入 ``expected_updated_at``（来自上一次确认过的预览快照），先在
         编排层比对当前库快照：已被后续修改则拒绝覆盖并要求重新预览；不传时维持
@@ -178,6 +182,15 @@ class LibraryWriter:
                 OperationKind.METADATA_WRITE.value, book_id, "；".join(errors)
             )
         if not normalized:
+            # B1 空变更：无资料写入、无操作记录副作用。生产形态先做持久化授权
+            # 只读核验（不占用、不消费）：核验通过再返回无变更结果；缺授权 / 伪造 /
+            # 撤销 / 过期 / 漂移一律拒绝。隔离旧链维持既有兼容行为。
+            if binding is not None:
+                denied = self._entry.verify_grant_only(
+                    OperationKind.METADATA_WRITE, binding
+                )
+                if denied is not None:
+                    return denied
             return ExecutionResult.success(
                 OperationKind.METADATA_WRITE.value, book_id,
                 payload={"book_id": book_id, "changed": False, "fields": []},
@@ -196,10 +209,16 @@ class LibraryWriter:
             "op_type": op_type,
             "task_id": task_id,
         }
-        result = self._entry.execute(
-            permit, OperationKind.METADATA_WRITE, book_id, payload,
-            subject=book_id, binding=binding,
-        )
+        if batch_ctx is not None:
+            result = self._entry.execute_in_batch(
+                batch_ctx, OperationKind.METADATA_WRITE, book_id, payload,
+                subject=book_id,
+            )
+        else:
+            result = self._entry.execute(
+                permit, OperationKind.METADATA_WRITE, book_id, payload,
+                subject=book_id, binding=binding,
+            )
         return result
 
     def _compatible_permit(
@@ -257,6 +276,17 @@ class LibraryWriter:
         results: list[dict[str, Any]] = []
         total = len(book_ids)
         scope_missing = scope is None or not scope
+
+        # 生产形态（携带持久化绑定）：批次开始前整批核验授权并原子占用一次，
+        # 产出受控批次上下文；批次内逐本在同一上下文执行，不再逐本 consume。
+        # 隔离旧链（binding 为空）不进入批量占用，逐本回退既有当场凭证链。
+        batch_ctx: Any = None
+        batch_denied: ExecutionResult | None = None
+        if binding is not None and not scope_missing:
+            batch_ctx, batch_denied = self._entry.begin_batch(
+                OperationKind.METADATA_WRITE, binding,
+            )
+
         for index, book_id in enumerate(book_ids, start=1):
             if scope_missing:
                 # 缺少已确认预览的有效范围白名单：拒绝整批，不退回旧路径。
@@ -265,6 +295,19 @@ class LibraryWriter:
                     "ok": False,
                     "outcome": "denied",
                     "reason": "批量写回缺少已确认预览范围白名单，拒绝写入",
+                    "changed": False,
+                })
+                if on_progress is not None:
+                    on_progress(index, total)
+                continue
+
+            if batch_denied is not None:
+                # 整批授权核验 / 占用失败：整批拒绝，不逐本尝试、不产生写入副作用。
+                results.append({
+                    "book_id": book_id,
+                    "ok": False,
+                    "outcome": "denied",
+                    "reason": f"整批授权拒绝: {batch_denied.reason}",
                     "changed": False,
                 })
                 if on_progress is not None:
@@ -287,7 +330,7 @@ class LibraryWriter:
 
             res = self.apply_edit(
                 book_id, draft, op_type=op_type, task_id=task_id,
-                expected_updated_at=snapshot, binding=binding,
+                expected_updated_at=snapshot, binding=binding, batch_ctx=batch_ctx,
             )
             results.append({
                 "book_id": book_id,

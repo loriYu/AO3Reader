@@ -1,0 +1,17 @@
+
+==== test_d5_three_paths_chain.py ====
+...................                                                      [100%]
+19 passed in 5.69s
+
+==== test_ui_app.py ====
+........                                                                 [100%]
+8 passed in 1.85s
+
+==== test_ui_b5.py ====
+.....                                                                    [100%]
+5 passed in 2.08s
+
+==== test_ui_preview_consistency.py ====
+............                                                             [100%]
+12 passed in 2.44s
+

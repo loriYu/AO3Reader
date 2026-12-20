@@ -398,8 +398,11 @@ def test_entry_public_api_exposes_no_assembly_capability(
     """公开 API 边界：业务层经正常接口只持有入口，拿不到适配器 / 凭证 / 句柄 / 装配签票。"""
     e, _, _, _ = entry
     public = [a for a in dir(e) if not a.startswith("_")]
-    # 公开调用面仅为签发委托与执行入口。
-    assert set(public) <= {"issue_permit", "execute"}
+    # 公开调用面：签发委托、单次执行入口、批量受控执行入口与只读核验入口。
+    assert set(public) <= {
+        "issue_permit", "execute",
+        "begin_batch", "execute_in_batch", "verify_grant_only",
+    }
     # 不存在返回适配器 / 凭证 / 句柄 / 装配 / 签票的公开方法或属性。
     for name in (
         "gateway", "archive", "assembly", "handle", "assemble",

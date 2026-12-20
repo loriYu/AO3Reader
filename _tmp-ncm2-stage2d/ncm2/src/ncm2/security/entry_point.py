@@ -31,6 +31,7 @@ from .action_mapping import is_side_effect, map_action
 from .errors import (
     AuthorizationMismatchError,
     GrantError,
+    ObjectMismatchError,
     PermitError,
     SecurityContextUnavailableError,
 )
@@ -127,6 +128,93 @@ class ProtectedOperationEntry:
             object_hash=object_hash,
             task_id=binding.task_id,
         )
+
+    # ---- 批量受控执行上下文（D5-R2 · P0）----
+
+    class _BatchContext:
+        """一次整批授权占用后的受控执行上下文（入口内部，业务层不可自造）。
+
+        由 :meth:`begin_batch` 在整批核验 + 原子占用一次成功后构造；上下文持有
+        已核验绑定快照、授权对象 book_id 集合与入口锚点归属。批次内逐对象执行
+        都经 :meth:`execute_in_batch` 回到本入口核验归属与对象集合，不再逐本
+        重复消费持久化授权；业务层拿不到本句柄的签发 / 占用接口，不能拆子授权。
+        """
+
+        __slots__ = ("_anchor", "binding", "operation", "object_ids", "_lock")
+
+        def __init__(
+            self, anchor: object, binding: AuthorizationBinding,
+            operation: OperationKind, object_ids: frozenset[str],
+        ) -> None:
+            self._anchor = anchor
+            self.binding = binding
+            self.operation = operation
+            self.object_ids = object_ids
+            self._lock = threading.RLock()
+
+        def ensure_object(self, book_id: str) -> None:
+            """核验单对象属于授权整批集合；越界 / 替换 / 扩大即拒绝。"""
+            if book_id not in self.object_ids:
+                raise ObjectMismatchError(
+                    f"对象 {book_id} 不在授权整批集合内，拒绝写入"
+                )
+
+    def begin_batch(
+        self,
+        operation: OperationKind,
+        binding: AuthorizationBinding | None,
+    ) -> tuple["ProtectedOperationEntry._BatchContext | None", ExecutionResult | None]:
+        """整批授权核验 + 一次原子占用，返回受控批次上下文。
+
+        一次性授权模型（ONCE / max_uses=1）下，整批对象集合、动作、范围、目标、
+        双摘要在批次开始前核验一次，授权在锁内条件更新占用一次（``ISSUED →
+        CONSUMED``）；占用成功后批次内逐对象在同一上下文执行，不再逐本 consume。
+
+        任一核验 / 占用失败即返回拒绝结果，不产生任何写入副作用；业务层不得在
+        本方法之外自行占用授权或拼装批次上下文。
+        """
+        op = operation.value
+        side_effect = is_side_effect(operation)
+
+        if side_effect:
+            if self._grant_service is not None:
+                denied = self._authorize_grant(operation, binding)
+                if denied is not None:
+                    return None, denied
+            elif not self._isolated_test:
+                return None, ExecutionResult.denied(
+                    op, "",
+                    "生产模式未装配持久化授权服务，拒绝批量写 / 副作用；"
+                    "旧当场凭证链不得作为生产放行",
+                    permit_id=None,
+                )
+
+        if binding is None:
+            return None, ExecutionResult.denied(
+                op, "", "缺少持久化授权绑定：整批受保护写须持授权记录", permit_id=None,
+            )
+
+        object_ids = frozenset(o.book_id for o in binding.normalized_objects())
+        if not object_ids:
+            return None, ExecutionResult.denied(
+                op, "", "授权对象集合为空，拒绝整批执行", permit_id=None,
+            )
+
+        try:
+            with self._lock:
+                # 整批二次只读核验 + 原子占用一次；并发竞争 / 已占用由服务层抛错。
+                self._reverify_consume_grant(binding)
+        except GrantError as exc:
+            return None, ExecutionResult.denied(
+                op, "", f"整批授权占用失败: {exc}", permit_id=None,
+            )
+        except PermitError as exc:
+            return None, ExecutionResult.denied(
+                op, "", f"整批授权核验拒绝: {exc}", permit_id=None,
+            )
+
+        ctx = self._BatchContext(self._anchor, binding, operation, object_ids)
+        return ctx, None
 
     # ---- 唯一调用面 ----
 
@@ -239,6 +327,103 @@ class ProtectedOperationEntry:
             return ExecutionResult.uncertain(
                 op, target_str, f"未预期异常，状态不确定: {exc}", permit_id=pid
             )
+
+    def execute_in_batch(
+        self,
+        batch_ctx: _BatchContext,
+        operation: OperationKind,
+        target: str | Path,
+        payload: dict[str, Any] | None = None,
+        *,
+        subject: str | None = None,
+        object_hash: str | None = None,
+    ) -> ExecutionResult:
+        """批次上下文内逐对象执行：归属 + 对象集合核验后签发当场凭证并分发。
+
+        持久化授权已在 :meth:`begin_batch` 整批核验并占用一次；本方法只做：
+        入口锚点归属核验、批次动作一致性、单对象归属授权集合、当场凭证要素
+        校验与单次分发。**不再回库核验 / 重复消费持久化授权**；对象越界、上下文
+        跨入口复用、动作不符一律 fail-closed，不产生副作用。
+        """
+        payload = dict(payload or {})
+        op = operation.value
+        target_str = str(target)
+
+        # 1. 上下文归属：必须由本入口构造；跨入口 / 自造句柄锚点不符即拒绝。
+        if not isinstance(batch_ctx, self._BatchContext) or batch_ctx._anchor is not self._anchor:
+            return ExecutionResult.denied(
+                op, target_str, "批次上下文不属于本执行入口，拒绝执行", permit_id=None,
+            )
+        # 2. 批次动作一致性：上下文绑定动作须与本次分发一致。
+        if batch_ctx.operation is not operation:
+            return ExecutionResult.denied(
+                op, target_str, "批次动作与上下文绑定动作不符", permit_id=None,
+            )
+        # 3. 单对象归属授权整批集合（防替换 / 扩大 / 集合漂移绕过）。
+        book_id = target_str
+        try:
+            batch_ctx.ensure_object(book_id)
+        except PermitError as exc:
+            return ExecutionResult.denied(op, target_str, str(exc), permit_id=None)
+
+        binding = batch_ctx.binding
+        permit = self._issue_internal_permit(
+            binding, operation, target_str, subject or book_id, object_hash,
+        )
+        pid = permit.permit_id
+        subject = subject or permit.subject
+        expected_hash = object_hash if object_hash is not None else permit.object_hash
+
+        try:
+            ctx_mode, ctx_auth = self._context.current()
+            if not self._context.covers(permit.authorization, ctx_auth):
+                raise AuthorizationMismatchError(
+                    f"当前授权 {ctx_auth} 不覆盖许可要求 {permit.authorization}"
+                )
+            permit.check(
+                operation=operation,
+                target=target_str,
+                subject=subject,
+                mode=ctx_mode,
+                authorization=ctx_auth,
+                object_hash=expected_hash,
+                now=datetime.now(timezone.utc),
+            )
+            is_db_op = operation is OperationKind.METADATA_WRITE
+            resolved = Path(target_str) if is_db_op else self._guard.resolve(target)
+            if not is_db_op:
+                self._precheck_object(resolved, permit, expected_hash)
+
+            with self._target_lock(str(resolved)):
+                # 持久化授权已在 begin_batch 整批占用；此处只消费当场单次凭证。
+                with self._lock:
+                    permit.consume(datetime.now(timezone.utc))
+                ticket = self._sign_ticket(permit.permit_id, operation, str(resolved))
+                return self._dispatch(permit, ticket, operation, resolved, payload)
+        except SecurityContextUnavailableError as exc:
+            return ExecutionResult.denied(op, target_str, f"安全上下文拒绝: {exc}", permit_id=pid)
+        except PermitError as exc:
+            return ExecutionResult.denied(op, target_str, str(exc), permit_id=pid)
+        except PathGuardError as exc:
+            return ExecutionResult.denied(op, target_str, f"路径复核拒绝: {exc}", permit_id=pid)
+        except (GatewayError, ArchiveError, MetadataGatewayError, OSError) as exc:
+            return ExecutionResult.failed(op, target_str, str(exc), permit_id=pid)
+        except Exception as exc:  # noqa: BLE001 - 未预期异常归为状态不确定
+            return ExecutionResult.uncertain(
+                op, target_str, f"未预期异常，状态不确定: {exc}", permit_id=pid
+            )
+
+    def verify_grant_only(
+        self,
+        operation: OperationKind,
+        binding: AuthorizationBinding | None,
+    ) -> ExecutionResult | None:
+        """持久化授权只读核验（不占用、不消费）；通过返回 ``None``，否则拒绝结果。
+
+        供无副作用路径（如空变更）在早退前完成授权有效性 / 绑定一致性核验：
+        核验通过不占用一次性授权；缺授权 / 伪造 / 撤销 / 过期 / 漂移一律拒绝。
+        """
+        return self._authorize_grant(operation, binding)
 
     # ---- 内部 ----
 

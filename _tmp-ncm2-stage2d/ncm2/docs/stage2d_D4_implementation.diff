@@ -1,0 +1,767 @@
+diff --git a/ncm2/src/ncm2/context.py b/ncm2/src/ncm2/context.py
+index 2dbb937..6ff128c 100644
+--- a/ncm2/src/ncm2/context.py
++++ b/ncm2/src/ncm2/context.py
+@@ -70,9 +70,11 @@ class AppContext:
+         # 本批未接入、未验收生产模式 / 授权实时联动。
+         sec_context = SecurityContext(mode="local", authorization="rw")
+         issuer = PermitIssuer(sec_context)
++        # D4：把已装配的持久化授权服务注入执行入口；写 / 副作用经其核验 / 占用。
++        grant_service = self.get("grant_service")
+         entry = ProtectedOperationEntry(
+             guard, hash_service, issuer, sec_context, self.paths.archive,
+-            database=database,
++            database=database, grant_service=grant_service,
+         )
+         self.attach("entry", entry)
+         return entry
+diff --git a/ncm2/src/ncm2/library/archive_service.py b/ncm2/src/ncm2/library/archive_service.py
+index a83016d..9dde66d 100644
+--- a/ncm2/src/ncm2/library/archive_service.py
++++ b/ncm2/src/ncm2/library/archive_service.py
+@@ -75,10 +75,13 @@ class ArchiveService:
+         db: Database,
+         entry: ProtectedOperationEntry | None,
+         paths: Any,
++        grant_service: Any = None,
+     ) -> None:
+         self._db = db
+         self._entry = entry
+         self._paths = paths
++        # D4 持久化授权服务槽位（口径同 LibraryWriter）。
++        self._grant_service = grant_service
+         self._guard = PathGuard([paths.library, paths.archive, paths.temp])
+         self._hash = HashService()
+ 
+diff --git a/ncm2/src/ncm2/library/writer.py b/ncm2/src/ncm2/library/writer.py
+index a13abfc..978fd96 100644
+--- a/ncm2/src/ncm2/library/writer.py
++++ b/ncm2/src/ncm2/library/writer.py
+@@ -44,9 +44,17 @@ def _iso(value: datetime | None) -> str | None:
+ class LibraryWriter:
+     """整理操作编排服务：预览 / 写回 / 撤销 / 记录查询。"""
+ 
+-    def __init__(self, db: Database, entry: ProtectedOperationEntry | None = None) -> None:
++    def __init__(
++        self,
++        db: Database,
++        entry: ProtectedOperationEntry | None = None,
++        grant_service: Any = None,
++    ) -> None:
+         self._db = db
+         self._entry = entry
++        # D4 持久化授权服务槽位：编排层经其签发 / 核验授权记录。本批保留既有
++        # 当场凭证过渡路径；业务层内存直签的彻底收口随任务链 / 授权确认落地（D5）。
++        self._grant_service = grant_service
+ 
+     # ---- 草稿规范化与校验（纯函数，不写库）----
+ 
+diff --git a/ncm2/src/ncm2/security/__init__.py b/ncm2/src/ncm2/security/__init__.py
+index 4864918..f238276 100644
+--- a/ncm2/src/ncm2/security/__init__.py
++++ b/ncm2/src/ncm2/security/__init__.py
+@@ -40,6 +40,7 @@ from .errors import (
+     UsesExhaustedError,
+ )
+ from .entry import ProtectedAdapter, ProtectedEntry
++from .grant_binding import AuthorizationBinding
+ from .grant_service import GrantObject, GrantRecord, GrantService
+ from .permit import OperationKind, Permit, PermitStatus
+ from .policy import (
+@@ -92,6 +93,7 @@ __all__ = [
+     "UsesExhaustedError",
+     "ProtectedAdapter",
+     "ProtectedEntry",
++    "AuthorizationBinding",
+     "GrantObject",
+     "GrantRecord",
+     "GrantService",
+diff --git a/ncm2/src/ncm2/security/action_mapping.py b/ncm2/src/ncm2/security/action_mapping.py
+new file mode 100644
+index 0000000..c63e013
+--- /dev/null
++++ b/ncm2/src/ncm2/security/action_mapping.py
+@@ -0,0 +1,57 @@
++"""Action ↔ OperationKind 单一映射表（D4 事项 A）。
++
++复核 R-1 约束：
++- 11 类 ``Action`` 逐项映射到 5 类 ``OperationKind`` 或未开放占位；
++- 允许多对一，但持久化授权核验始终按**原始 Action** 比对 ``GrantRecord.action``，
++  ``OperationKind`` 只负责入口分发定位，不替代授权语义；
++- ``READ_LOCAL`` 与 ``CLOUD_READ`` 虽都映射 ``READ_ONLY_QUERY``，但类别
++  LOCAL / CLOUD 不同，持久化核验按 category + action 区分，不混淆；
++- ``CLOUD_DOWNLOAD`` 与 ``DOWNLOAD_BAIDU`` 虽都映射 ``REMOTE_DOWNLOAD``，
++  原始 Action 分别保留、分别核验；
++- 本批云端写 / 删 / 同步 / 移动适配器未开放，映射到 ``None``，分发仍拒绝"未开放"；
++- 未知 Action / 未知 OperationKind / 无法映射一律拒绝；
++- 本表只维护一份，准入层与执行侧共用，不得各自维护可漂移副本。
++"""
++
++from __future__ import annotations
++
++from typing import Optional
++
++from .permit import OperationKind
++from .policy import Action
++
++
++# Action -> 已开放分发层；``None`` 表示本批未开放（远端适配器未落地）。
++ACTION_TO_KIND: dict[Action, Optional[OperationKind]] = {
++    Action.READ_LOCAL: OperationKind.READ_ONLY_QUERY,
++    Action.METADATA_WRITE: OperationKind.METADATA_WRITE,
++    Action.LOCAL_WRITE: OperationKind.WRITE,
++    Action.LOCAL_DESTRUCTIVE: OperationKind.DESTRUCTIVE,
++    Action.CLOUD_READ: OperationKind.READ_ONLY_QUERY,
++    Action.CLOUD_UPLOAD: None,
++    Action.CLOUD_DOWNLOAD: OperationKind.REMOTE_DOWNLOAD,
++    Action.DOWNLOAD_BAIDU: OperationKind.REMOTE_DOWNLOAD,
++    Action.CLOUD_SYNC: None,
++    Action.CLOUD_MOVE: None,
++    Action.CLOUD_DELETE: None,
++}
++
++# 本批落地、需占用持久化授权记录的写 / 副作用分发层。
++_SIDE_EFFECT_KINDS = frozenset({
++    OperationKind.METADATA_WRITE,
++    OperationKind.WRITE,
++    OperationKind.DESTRUCTIVE,
++    OperationKind.REMOTE_DOWNLOAD,
++})
++
++
++def map_action(action: object) -> Optional[OperationKind]:
++    """返回动作分发层；未知 Action 或未开放动作返回 ``None``（保守拒绝）。"""
++    if not isinstance(action, Action):
++        return None
++    return ACTION_TO_KIND.get(action)
++
++
++def is_side_effect(operation: OperationKind) -> bool:
++    """该 OperationKind 是否为需占用持久化授权的写 / 副作用。"""
++    return operation in _SIDE_EFFECT_KINDS
+diff --git a/ncm2/src/ncm2/security/entry_point.py b/ncm2/src/ncm2/security/entry_point.py
+index 64ce317..26d5364 100644
+--- a/ncm2/src/ncm2/security/entry_point.py
++++ b/ncm2/src/ncm2/security/entry_point.py
+@@ -27,11 +27,14 @@ from ..core.hash_service import HashService
+ from ..core.local_gateway import GatewayError, LocalFileGateway
+ from ..core.metadata_gateway import MetadataGateway, MetadataGatewayError
+ from ..core.path_guard import PathGuard, PathGuardError
++from .action_mapping import is_side_effect, map_action
+ from .errors import (
+     AuthorizationMismatchError,
++    GrantError,
+     PermitError,
+     SecurityContextUnavailableError,
+ )
++from .grant_binding import AuthorizationBinding
+ from .issuer import PermitIssuer
+ from .permit import OperationKind, Permit
+ from .result import ExecutionResult, Outcome
+@@ -50,11 +53,15 @@ class ProtectedOperationEntry:
+         context: SecurityContext,
+         archive_stage_dir: str | Path,
+         database: Any = None,
++        grant_service: Any = None,
+     ) -> None:
+         self._guard = guard
+         self._hash = hash_service
+         self._issuer = issuer
+         self._context = context
++        # D4：持久化授权服务（GrantService）。生产装配链注入；未注入时本入口为
++        # M5b 契约层隔离形态，仅保留既有当场凭证核验链（不代表生产放行）。
++        self._grant_service = grant_service
+         # 入口身份与进程内秘密：用于装配适配器、签发并签名单次执行凭证。
+         self._entry_id = uuid.uuid4().hex
+         self._entry_secret = new_entry_secret()
+@@ -100,11 +107,13 @@ class ProtectedOperationEntry:
+         *,
+         subject: str | None = None,
+         object_hash: str | None = None,
++        binding: AuthorizationBinding | None = None,
+     ) -> ExecutionResult:
+         payload = dict(payload or {})
+         op = operation.value
+         target_str = str(target)
+         pid = permit.permit_id if permit is not None else None
++        side_effect = is_side_effect(operation)
+ 
+         # 1. 许可存在性 + 签发器真伪 / 完整性复核（防伪造、防篡改、防跨签发器复用）。
+         if permit is None:
+@@ -114,6 +123,13 @@ class ProtectedOperationEntry:
+                 op, target_str, "许可未经可信签发或已被篡改（伪造许可）", permit_id=pid
+             )
+ 
++        # 2. 持久化授权记录首次只读核验（D4）。仅生产装配了授权服务的入口强制；
++        #    写 / 副作用必须携带绑定快照；只读不占写授权记录。
++        if self._grant_service is not None and side_effect:
++            denied = self._authorize_grant(operation, binding)
++            if denied is not None:
++                return denied
++
+         subject = subject or permit.subject
+         expected_hash = object_hash if object_hash is not None else permit.object_hash
+ 
+@@ -145,6 +161,11 @@ class ProtectedOperationEntry:
+                 self._precheck_object(resolved, permit, expected_hash)
+             # 5. 同一目标串行，避免两个许可并发改同一对象产生竞态。
+             with self._target_lock(str(resolved)):
++                # 5b. 副作用前二次只读核验 + 持久化记录原子占用（D4）：锁内重读记录
++                #     状态 / 绑定，未被撤销 / 过期 / 漂移后再条件更新占用；占用失败
++                #     不产生副作用。仅生产装配了授权服务且为写 / 副作用时执行。
++                if self._grant_service is not None and side_effect and binding is not None:
++                    self._reverify_consume_grant(binding)
+                 # 6. 原子消费：校验与扣减在许可自身锁内完成，并发第二次拒绝。
+                 with self._lock:
+                     permit.consume(datetime.now(timezone.utc))
+@@ -166,6 +187,70 @@ class ProtectedOperationEntry:
+ 
+     # ---- 内部 ----
+ 
++    def _authorize_grant(
++        self, operation: OperationKind, binding: AuthorizationBinding | None,
++    ) -> ExecutionResult | None:
++        """持久化授权首次只读核验；通过返回 ``None``，否则返回拒绝结果。"""
++        op = operation.value
++        if binding is None:
++            return ExecutionResult.denied(
++                op, "", "缺少持久化授权绑定：受保护副作用须持授权记录", permit_id=None,
++            )
++        if not binding.grant_id:
++            return ExecutionResult.denied(op, "", "授权记录句柄为空", permit_id=None)
++        mapped = map_action(binding.action)
++        if mapped is None:
++            return ExecutionResult.denied(
++                op, "", f"动作 {binding.action.value} 本批未开放 / 无法映射", permit_id=None,
++            )
++        if mapped is not operation:
++            return ExecutionResult.denied(
++                op, "", "授权动作与本次分发层不一致", permit_id=None,
++            )
++        try:
++            self._grant_service.verify(
++                binding.grant_id,
++                task_id=binding.task_id,
++                objects=binding.normalized_objects(),
++                action=binding.action,
++                scope=binding.scope,
++                target_drive=binding.target_drive,
++                target_path=binding.target_path,
++                param_digest=binding.param_digest,
++                preview_digest=binding.preview_digest,
++            )
++        except GrantError as exc:
++            return ExecutionResult.denied(
++                op, "", f"持久化授权核验失败: {exc}", permit_id=None,
++            )
++        return None
++
++    def _reverify_consume_grant(self, binding: AuthorizationBinding) -> None:
++        """锁内二次只读核验后原子占用持久化记录；任一不符抛 ``GrantError``。"""
++        self._grant_service.verify(
++            binding.grant_id,
++            task_id=binding.task_id,
++            objects=binding.normalized_objects(),
++            action=binding.action,
++            scope=binding.scope,
++            target_drive=binding.target_drive,
++            target_path=binding.target_path,
++            param_digest=binding.param_digest,
++            preview_digest=binding.preview_digest,
++        )
++        # 数据库条件更新原子占用；并发竞争 / 已占用由服务层抛 GrantConsumedError。
++        self._grant_service.consume(
++            binding.grant_id,
++            task_id=binding.task_id,
++            objects=binding.normalized_objects(),
++            action=binding.action,
++            scope=binding.scope,
++            target_drive=binding.target_drive,
++            target_path=binding.target_path,
++            param_digest=binding.param_digest,
++            preview_digest=binding.preview_digest,
++        )
++
+     def _sign_ticket(
+         self, permit_id: str, operation: OperationKind, target: str
+     ) -> ExecutionTicket:
+diff --git a/ncm2/src/ncm2/security/grant_binding.py b/ncm2/src/ncm2/security/grant_binding.py
+new file mode 100644
+index 0000000..97f0d65
+--- /dev/null
++++ b/ncm2/src/ncm2/security/grant_binding.py
+@@ -0,0 +1,60 @@
++"""持久化授权绑定快照（D4 事项 B）。
++
++入口执行前凭本快照向 ``GrantService`` 逐项核验 / 原子占用。快照由唯一任务提交
++入口在授权记录 ``confirm`` 成功后构造；业务调用方不得自行拼装授权上下文。
++
++字段与 ``GrantService.verify / consume`` 参数一一对应；本快照只是入口与授权服务
++之间的传值载体，不复制 ``GrantRecord`` 全部持久化字段（R-2：不扩展当场凭证）。
++"""
++
++from __future__ import annotations
++
++from dataclasses import dataclass
++from typing import Optional, Sequence, Tuple
++
++from .grant_service import GrantObject
++from .policy import Action, Scope
++
++
++@dataclass(frozen=True)
++class AuthorizationBinding:
++    """一次受保护副作用所对应的持久化授权绑定快照。"""
++
++    grant_id: str
++    action: Action
++    scope: Scope
++    task_id: Optional[str]
++    objects: Tuple[GrantObject, ...]
++    target_drive: str
++    target_path: str
++    param_digest: str
++    preview_digest: str
++
++    def normalized_objects(self) -> list[GrantObject]:
++        """返回对象明细列表（供 verify / consume 传参）。"""
++        return list(self.objects)
++
++    @staticmethod
++    def from_objects(
++        *,
++        grant_id: str,
++        action: Action,
++        scope: Scope,
++        task_id: Optional[str],
++        objects: Sequence[GrantObject],
++        target_drive: str = "",
++        target_path: str = "",
++        param_digest: str = "",
++        preview_digest: str = "",
++    ) -> "AuthorizationBinding":
++        return AuthorizationBinding(
++            grant_id=grant_id,
++            action=action,
++            scope=scope,
++            task_id=task_id,
++            objects=tuple(objects),
++            target_drive=target_drive or "",
++            target_path=target_path or "",
++            param_digest=param_digest or "",
++            preview_digest=preview_digest or "",
++        )
+diff --git a/ncm2/src/ncm2/ui/app.py b/ncm2/src/ncm2/ui/app.py
+index ba7a8a6..35400cd 100644
+--- a/ncm2/src/ncm2/ui/app.py
++++ b/ncm2/src/ncm2/ui/app.py
+@@ -54,9 +54,10 @@ class Ncm2Application:
+ 
+         self.library_reader = LibraryReader(db)
+         self.task_reader = TaskReader(db)
+-        self.writer = LibraryWriter(db, entry)
++        grant_service = self.context.get("grant_service")
++        self.writer = LibraryWriter(db, entry, grant_service)
+         # 批次 C：本地归档服务与批量归档任务 handler（文件副作用经 M5b，记录落隔离库）。
+-        self.archive_service = ArchiveService(db, entry, self.context.paths)
++        self.archive_service = ArchiveService(db, entry, self.context.paths, grant_service)
+         self.repo = TaskRepository(db)
+         self.scheduler = TaskScheduler(self.repo, entry=entry)
+         self.scheduler.register(
+diff --git a/ncm2/tests/test_d4_grant_entry.py b/ncm2/tests/test_d4_grant_entry.py
+new file mode 100644
+index 0000000..7a8ed23
+--- /dev/null
++++ b/ncm2/tests/test_d4_grant_entry.py
+@@ -0,0 +1,391 @@
++"""批次 D · D4 执行入口持久化授权接线定向测试（隔离环境，不连真实云盘）。
++
++覆盖复核 R-1/R-2/R-3 落地口径：
++- 注入真实 ``GrantService``（隔离临时库）的执行入口，写 / 副作用必须携带持久化授权
++  绑定；核验 / 占用失败一律 ``DENIED``，适配器无副作用；
++- Action↔OperationKind 单一映射：多对一保留原始 Action，未开放云端动作拒绝；
++- 合法授权记录仅能占用一次；已消费 / 过期 / 对象漂移 / 动作不符 / 目标漂移 /
++  跨任务 / 摘要漂移拒绝；只读不占写授权记录；并发至多一次成功。
++
++口径：全部使用 ``tmp_path`` 隔离库与隔离目录；不写正式库 / 正式资料目录；不接真实
++云盘。内存当场凭证（``Permit``）仍由入口签发，持久化记录是其上游核验闸门（R-2）。
++"""
++
++from __future__ import annotations
++
++import threading
++import uuid
++from datetime import datetime, timedelta, timezone
++from pathlib import Path
++
++import pytest
++
++from ncm2.db.database import Database
++from ncm2.security import (
++    Action,
++    AuthorizationBinding,
++    GrantObject,
++    GrantService,
++    Mode,
++    OperationKind,
++    Outcome,
++    Scope,
++    SecurityContext,
++    Source,
++)
++from ncm2.security.action_mapping import ACTION_TO_KIND, map_action
++from ncm2.security.entry_point import ProtectedOperationEntry
++from ncm2.core.hash_service import HashService
++from ncm2.core.path_guard import PathGuard
++from ncm2.security.issuer import PermitIssuer
++
++
++@pytest.fixture()
++def wired(tmp_path: Path):
++    db = Database(tmp_path / "ncm2.db")
++    db.create_all()
++    svc = GrantService(db)
++    guard = PathGuard([tmp_path])
++    hs = HashService()
++    ctx = SecurityContext(mode="local", authorization="rw")
++    issuer = PermitIssuer(ctx)
++    entry = ProtectedOperationEntry(
++        guard, hs, issuer, ctx, tmp_path / "stage",
++        database=db, grant_service=svc,
++    )
++    yield entry, svc, db, tmp_path
++    db.close()
++
++
++def _obj(book_id: str = "book-1", object_hash: str = "", size: int = 4,
++         version_snapshot: str = "v1") -> GrantObject:
++    return GrantObject(
++        book_id=book_id, file_id="", object_hash=object_hash,
++        size=size, version_snapshot=version_snapshot,
++    )
++
++
++def _issue_record(
++    svc: GrantService,
++    *,
++    action: Action = Action.LOCAL_WRITE,
++    scope: Scope = Scope.SELECTED,
++    task_id: str = "task-1",
++    target_drive: str = "local",
++    target_path: str = "/local",
++    objects: list[GrantObject] | None = None,
++    params: dict | None = None,
++    expires_at: datetime | None = None,
++) -> object:
++    objs = objects or [_obj()]
++    rec = svc.submit_request(
++        mode=Mode.HOME, action=action, scope=scope, source=Source.DEFAULT,
++        objects=objs, task_id=task_id, target_drive=target_drive,
++        target_path=target_path, params=params, expires_at=expires_at,
++    )
++    rec = svc.finalize_preview(
++        rec.grant_id, objects=objs, params=params, snapshot_json='{"version":1}',
++    )
++    return svc.confirm(rec.grant_id)
++
++
++def _binding(rec, **overrides) -> AuthorizationBinding:
++    kw = dict(
++        grant_id=rec.grant_id,
++        action=Action(rec.action),
++        scope=Scope(rec.scope),
++        task_id=rec.task_id,
++        objects=list(rec.objects),
++        target_drive=rec.target_drive,
++        target_path=rec.target_path,
++        param_digest=rec.param_digest,
++        preview_digest=rec.preview_digest,
++    )
++    kw.update(overrides)
++    return AuthorizationBinding.from_objects(**kw)
++
++
++def _permit(entry, operation: OperationKind, target: Path, subject: str = "book-1"):
++    return entry.issue_permit(
++        operation=operation, subject=subject, target=str(target), scope="library",
++    )
++
++
++# ======================================================================
++# 映射完整性（R-1）
++# ======================================================================
++
++def test_action_map_covers_all_eleven_actions():
++    """11 类 Action 全部在单一映射表内；未知 Action 返回 None。"""
++    assert set(ACTION_TO_KIND) == set(Action)
++    assert len(ACTION_TO_KIND) == 11
++    assert map_action("not-an-action") is None
++    assert map_action(None) is None
++
++
++def test_read_local_and_cloud_read_distinct_by_category():
++    """本地 / 云端只读虽都映射 READ_ONLY_QUERY，但类别不同，原始 Action 保留。"""
++    assert map_action(Action.READ_LOCAL) is OperationKind.READ_ONLY_QUERY
++    assert map_action(Action.CLOUD_READ) is OperationKind.READ_ONLY_QUERY
++    # 原始 Action 未被映射层抹掉：记录核验按原始 Action 比对。
++    assert Action.READ_LOCAL is not Action.CLOUD_READ
++
++
++def test_cloud_download_channels_keep_distinct_action():
++    """两条下载通道都映射 REMOTE_DOWNLOAD，但原始 Action 分别保留。"""
++    assert map_action(Action.CLOUD_DOWNLOAD) is OperationKind.REMOTE_DOWNLOAD
++    assert map_action(Action.DOWNLOAD_BAIDU) is OperationKind.REMOTE_DOWNLOAD
++    assert Action.CLOUD_DOWNLOAD is not Action.DOWNLOAD_BAIDU
++
++
++def test_unopened_cloud_actions_map_to_none():
++    """未开放云端动作映射 None，分发层保守拒绝。"""
++    for action in (Action.CLOUD_UPLOAD, Action.CLOUD_SYNC,
++                   Action.CLOUD_MOVE, Action.CLOUD_DELETE):
++        assert map_action(action) is None
++
++
++# ======================================================================
++# 持久化授权核验（注入真实 GrantService）
++# ======================================================================
++
++def test_legitimate_grant_allows_write_then_consumes(wired):
++    """合法记录：首次写入成功，记录占用 CONSUMED；二次执行拒绝。"""
++    entry, svc, _db, root = wired
++    target = root / "note.txt"
++    rec = _issue_record(svc, target_path=str(target))
++    binding = _binding(rec)
++
++    permit = _permit(entry, OperationKind.WRITE, target)
++    body = "经授权写入".encode("utf-8")
++    res = entry.execute(
++        permit, OperationKind.WRITE, target, {"data": body}, binding=binding,
++    )
++    assert res.ok, res.reason
++    assert target.read_bytes() == body
++    assert svc.get(rec.grant_id).status == "consumed"
++
++    # 同一已消费记录二次执行：拒绝，不重复占用、不产生副作用。
++    permit2 = _permit(entry, OperationKind.WRITE, target)
++    res2 = entry.execute(
++        permit2, OperationKind.WRITE, target, {"data": b"again"}, binding=binding,
++    )
++    assert res2.outcome is Outcome.DENIED
++    assert target.read_bytes() == body
++
++
++def test_side_effect_without_binding_denied(wired):
++    """装配了授权服务的入口，写 / 副作用不带绑定快照：拒绝，文件不落盘。"""
++    entry, _svc, _db, root = wired
++    target = root / "no-binding.txt"
++    permit = _permit(entry, OperationKind.WRITE, target)
++    res = entry.execute(permit, OperationKind.WRITE, target, {"data": b"x"})
++    assert res.outcome is Outcome.DENIED
++    assert not target.exists()
++
++
++def test_unknown_grant_id_denied(wired):
++    """伪造 / 不存在的 grant_id：拒绝，无副作用。"""
++    entry, svc, _db, root = wired
++    target = root / "forged.txt"
++    rec = _issue_record(svc, target_path=str(target))
++    binding = _binding(rec, grant_id=uuid.uuid4().hex)
++    permit = _permit(entry, OperationKind.WRITE, target)
++    res = entry.execute(permit, OperationKind.WRITE, target, {"data": b"x"}, binding=binding)
++    assert res.outcome is Outcome.DENIED
++    assert not target.exists()
++
++
++def test_consumed_grant_denied(wired):
++    """已消费记录再次执行：拒绝。"""
++    entry, svc, _db, root = wired
++    target = root / "consumed.txt"
++    rec = _issue_record(svc, target_path=str(target))
++    # 先在服务层原子占用。
++    svc.consume(
++        rec.grant_id, task_id=rec.task_id, objects=list(rec.objects),
++        action=rec.action, scope=rec.scope, target_drive=rec.target_drive,
++        target_path=rec.target_path, param_digest=rec.param_digest,
++        preview_digest=rec.preview_digest,
++    )
++    binding = _binding(rec)
++    permit = _permit(entry, OperationKind.WRITE, target)
++    res = entry.execute(permit, OperationKind.WRITE, target, {"data": b"x"}, binding=binding)
++    assert res.outcome is Outcome.DENIED
++    assert not target.exists()
++
++
++def test_expired_grant_denied(wired):
++    """过期记录：拒绝。"""
++    entry, svc, _db, root = wired
++    target = root / "expired.txt"
++    rec = _issue_record(
++        svc, target_path=str(target),
++        expires_at=datetime.now(timezone.utc) - timedelta(minutes=1),
++    )
++    binding = _binding(rec)
++    permit = _permit(entry, OperationKind.WRITE, target)
++    res = entry.execute(permit, OperationKind.WRITE, target, {"data": b"x"}, binding=binding)
++    assert res.outcome is Outcome.DENIED
++    assert not target.exists()
++
++
++def test_object_set_drift_denied(wired):
++    """对象集合与记录明细不符：拒绝。"""
++    entry, svc, _db, root = wired
++    target = root / "obj-drift.txt"
++    rec = _issue_record(svc, target_path=str(target), objects=[_obj("book-1")])
++    binding = _binding(rec, objects=[_obj("book-OTHER")])
++    permit = _permit(entry, OperationKind.WRITE, target)
++    res = entry.execute(permit, OperationKind.WRITE, target, {"data": b"x"}, binding=binding)
++    assert res.outcome is Outcome.DENIED
++    assert not target.exists()
++
++
++def test_action_mismatch_denied(wired):
++    """授权动作与本次分发层不一致：拒绝。"""
++    entry, svc, _db, root = wired
++    target = root / "action-mismatch.txt"
++    rec = _issue_record(svc, action=Action.LOCAL_WRITE, target_path=str(target))
++    # 绑定动作改为本地不可逆，但本次按 WRITE 分发：映射 / 动作不符。
++    binding = _binding(rec, action=Action.LOCAL_DESTRUCTIVE)
++    permit = _permit(entry, OperationKind.WRITE, target)
++    res = entry.execute(permit, OperationKind.WRITE, target, {"data": b"x"}, binding=binding)
++    assert res.outcome is Outcome.DENIED
++    assert not target.exists()
++
++
++def test_target_drift_denied(wired):
++    """目标云盘 / 路径与授权绑定不符：拒绝。"""
++    entry, svc, _db, root = wired
++    target = root / "target-drift.txt"
++    rec = _issue_record(svc, target_path=str(target))
++    binding = _binding(rec, target_path="/elsewhere")
++    permit = _permit(entry, OperationKind.WRITE, target)
++    res = entry.execute(permit, OperationKind.WRITE, target, {"data": b"x"}, binding=binding)
++    assert res.outcome is Outcome.DENIED
++    assert not target.exists()
++
++
++def test_cross_task_rejected(wired):
++    """授权绑定任务与当前任务不符：拒绝，不跨任务复用。"""
++    entry, svc, _db, root = wired
++    target = root / "cross-task.txt"
++    rec = _issue_record(svc, task_id="task-1", target_path=str(target))
++    binding = _binding(rec, task_id="task-OTHER")
++    permit = _permit(entry, OperationKind.WRITE, target)
++    res = entry.execute(permit, OperationKind.WRITE, target, {"data": b"x"}, binding=binding)
++    assert res.outcome is Outcome.DENIED
++    assert not target.exists()
++
++
++def test_param_digest_drift_denied(wired):
++    """参数 / 预览摘要被篡改：拒绝。"""
++    entry, svc, _db, root = wired
++    target = root / "digest.txt"
++    rec = _issue_record(svc, target_path=str(target), params={"k": 1})
++    binding = _binding(rec, param_digest="0" * 64)
++    permit = _permit(entry, OperationKind.WRITE, target)
++    res = entry.execute(permit, OperationKind.WRITE, target, {"data": b"x"}, binding=binding)
++    assert res.outcome is Outcome.DENIED
++    assert not target.exists()
++
++
++def test_unopened_cloud_action_denied(wired):
++    """云端未开放动作：映射 None，入口拒绝，不产生本地副作用。"""
++    entry, svc, _db, root = wired
++    target = root / "cloud.txt"
++    rec = _issue_record(
++        svc, action=Action.CLOUD_UPLOAD, target_drive="cloud", target_path="/upload",
++    )
++    binding = _binding(rec)
++    permit = _permit(entry, OperationKind.WRITE, target)
++    res = entry.execute(permit, OperationKind.WRITE, target, {"data": b"x"}, binding=binding)
++    assert res.outcome is Outcome.DENIED
++    assert not target.exists()
++
++
++def test_read_only_does_not_require_grant(wired):
++    """本地只读不占写授权记录；注入服务的入口仍可只读放行。"""
++    entry, _svc, _db, root = wired
++    target = root / "read.txt"
++    target.write_bytes(b"hello")
++    permit = _permit(entry, OperationKind.READ_ONLY_QUERY, target)
++    res = entry.execute(permit, OperationKind.READ_ONLY_QUERY, target)
++    assert res.ok
++    assert res.payload == b"hello"
++
++
++def test_concurrent_side_effect_at_most_one_success(wired):
++    """同一合法记录并发执行：至多一次占用成功，第二次拒绝。"""
++    entry, svc, _db, root = wired
++    target = root / "concurrent.txt"
++    rec = _issue_record(svc, target_path=str(target))
++    binding = _binding(rec)
++
++    results: list[Outcome] = []
++    barrier = threading.Barrier(2)
++
++    def worker() -> None:
++        permit = _permit(entry, OperationKind.WRITE, target)
++        barrier.wait()
++        res = entry.execute(
++            permit, OperationKind.WRITE, target, {"data": b"c"}, binding=binding,
++        )
++        results.append(res.outcome)
++
++    t1 = threading.Thread(target=worker)
++    t2 = threading.Thread(target=worker)
++    t1.start(); t2.start(); t1.join(); t2.join()
++
++    assert results.count(Outcome.SUCCESS) <= 1
++    assert Outcome.DENIED in results
++
++
++def test_revoked_grant_denied(wired):
++    """已撤销记录：入口核验拒绝，不产生副作用。"""
++    entry, svc, _db, root = wired
++    target = root / "revoked.txt"
++    rec = _issue_record(svc, target_path=str(target))
++    svc.revoke(rec.grant_id, "测试撤销")
++    binding = _binding(rec)
++    permit = _permit(entry, OperationKind.WRITE, target)
++    res = entry.execute(permit, OperationKind.WRITE, target, {"data": b"x"}, binding=binding)
++    assert res.outcome is Outcome.DENIED
++    assert not target.exists()
++
++
++def test_failed_side_effect_keeps_grant_consumed_no_reuse(wired):
++    """副作用失败 / 不确定：授权保持 CONSUMED 终态，不回滚、不复用。"""
++    entry, svc, _db, root = wired
++    target = root / "pkg.zip"
++    target.write_bytes(b"old")
++    staged = root / "stage" / "s.bin"
++    staged.parent.mkdir(parents=True, exist_ok=True)
++    staged.write_bytes(b"new")
++
++    class BoomArchive:
++        def safe_replace(self, t, staged_path, ticket):
++            raise RuntimeError("模拟中断，结果未知")
++
++    entry._archive = BoomArchive()
++
++    rec = _issue_record(
++        svc, action=Action.LOCAL_DESTRUCTIVE, target_path=str(target),
++    )
++    binding = _binding(rec)
++    permit = _permit(entry, OperationKind.DESTRUCTIVE, target)
++    first = entry.execute(
++        permit, OperationKind.DESTRUCTIVE, target,
++        {"action": "archive_replace", "staged": str(staged)}, binding=binding,
++    )
++    assert first.outcome is Outcome.UNCERTAIN
++    # 占用已落库：记录 CONSUMED，不因副作用失败而回滚为 ISSUED。
++    assert svc.get(rec.grant_id).status == "consumed"
++
++    permit2 = _permit(entry, OperationKind.DESTRUCTIVE, target)
++    second = entry.execute(
++        permit2, OperationKind.DESTRUCTIVE, target,
++        {"action": "archive_replace", "staged": str(staged)}, binding=binding,
++    )
++    assert second.outcome is Outcome.DENIED

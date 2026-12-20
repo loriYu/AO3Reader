@@ -1,0 +1,66 @@
+........................................................................ [ 16%]
+Fatal Python error: Aborted
+
+Thread 0x000020c0 (most recent call first):
+  File "源码根目录/src/ncm2/db/database.py", line 67 in session
+  File "<stdlib>/Lib/contextlib.py", line 141 in __enter__
+  File "源码根目录/src/ncm2/tasks/repository.py", line 361 in update_progress
+  File "源码根目录/src/ncm2/library/archive_service.py", line 591 in handler
+  File "源码根目录/src/ncm2/tasks/scheduler.py", line 249 in _execute
+  File "<stdlib>/Lib/concurrent/futures/thread.py", line 59 in run
+  File "<stdlib>/Lib/concurrent/futures/thread.py", line 93 in _worker
+  File "<stdlib>/Lib/threading.py", line 995 in run
+  File "<stdlib>/Lib/threading.py", line 1044 in _bootstrap_inner
+  File "<stdlib>/Lib/threading.py", line 1015 in _bootstrap
+
+Thread 0x00005424 (most recent call first):
+  File "<stdlib>/Lib/threading.py", line 363 in wait
+  File "<stdlib>/Lib/queue.py", line 210 in get
+  File "源码根目录/src/ncm2/tasks/scheduler.py", line 188 in _pump_loop
+  File "<stdlib>/Lib/threading.py", line 995 in run
+  File "<stdlib>/Lib/threading.py", line 1044 in _bootstrap_inner
+  File "<stdlib>/Lib/threading.py", line 1015 in _bootstrap
+
+Current thread 0x000073d8 (most recent call first):
+  File "<site-packages>/sqlalchemy/orm/session.py", line 5408 in __call__
+  File "源码根目录/src/ncm2/db/database.py", line 68 in session
+  File "<stdlib>/Lib/contextlib.py", line 141 in __enter__
+  File "源码根目录/src/ncm2/tasks/repository.py", line 67 in get
+  File "源码根目录/tests/test_d5_grant_task_chain.py", line 80 in _wait
+  File "源码根目录/tests/test_d5_grant_task_chain.py", line 183 in test_archive_full_chain_success
+  File "<site-packages>/_pytest/python.py", line 187 in pytest_pyfunc_call
+  File "<site-packages>/pluggy/_execution.py", line 147 in _multicall
+  File "<site-packages>/pluggy/_manager.py", line 183 in _hookexec
+  File "<site-packages>/pluggy/_caller.py", line 197 in __call__
+  File "<site-packages>/_pytest/python.py", line 1798 in runtest
+  File "<site-packages>/_pytest/runner.py", line 184 in pytest_runtest_call
+  File "<site-packages>/pluggy/_execution.py", line 147 in _multicall
+  File "<site-packages>/pluggy/_manager.py", line 183 in _hookexec
+  File "<site-packages>/pluggy/_caller.py", line 197 in __call__
+  File "<site-packages>/_pytest/runner.py", line 250 in <lambda>
+  File "<site-packages>/_pytest/runner.py", line 361 in from_call
+  File "<site-packages>/_pytest/runner.py", line 249 in call_and_report
+  File "<site-packages>/_pytest/runner.py", line 139 in runtestprotocol
+  File "<site-packages>/_pytest/runner.py", line 118 in pytest_runtest_protocol
+  File "<site-packages>/pluggy/_execution.py", line 147 in _multicall
+  File "<site-packages>/pluggy/_manager.py", line 183 in _hookexec
+  File "<site-packages>/pluggy/_caller.py", line 197 in __call__
+  File "<site-packages>/_pytest/main.py", line 411 in pytest_runtestloop
+  File "<site-packages>/pluggy/_execution.py", line 147 in _multicall
+  File "<site-packages>/pluggy/_manager.py", line 183 in _hookexec
+  File "<site-packages>/pluggy/_caller.py", line 197 in __call__
+  File "<site-packages>/_pytest/main.py", line 387 in _main
+  File "<site-packages>/_pytest/main.py", line 333 in wrap_session
+  File "<site-packages>/_pytest/main.py", line 380 in pytest_cmdline_main
+  File "<site-packages>/pluggy/_execution.py", line 147 in _multicall
+  File "<site-packages>/pluggy/_manager.py", line 183 in _hookexec
+  File "<site-packages>/pluggy/_caller.py", line 197 in __call__
+  File "<site-packages>/_pytest/config/__init__.py", line 262 in _main
+  File "<site-packages>/_pytest/config/__init__.py", line 286 in _console_main
+  File "<site-packages>/pytest/__main__.py", line 9 in <module>
+  File "<frozen runpy>", line 88 in _run_code
+  File "<frozen runpy>", line 203 in _run_module_as_main
+
+Extension modules: sqlalchemy.util._collections_cy, sqlalchemy.util._immutabledict_cy, sqlalchemy.sql._util_cy, sqlalchemy.sql._cache_key_cy, sqlalchemy.engine._processors_cy, sqlalchemy.engine._util_cy, sqlalchemy.engine._row_cy, sqlalchemy.engine._result_cy, shiboken6.Shiboken, PySide6.QtCore, PySide6.QtGui, PySide6.QtWidgets (total: 12)
+.....
+EXIT=3

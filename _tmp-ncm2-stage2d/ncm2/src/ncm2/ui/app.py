@@ -21,7 +21,7 @@ from ..library.reader import LibraryReader
 from ..library.seed import seed_sample
 from ..library.tasks_reader import TaskReader
 from ..library.writer import LibraryWriter
-from ..tasks import TaskRecovery, TaskRepository, TaskScheduler
+from ..tasks import GrantedTaskService, TaskRecovery, TaskRepository, TaskScheduler
 from .main_window import MainWindow
 from .theme import ThemeController
 
@@ -54,13 +54,20 @@ class Ncm2Application:
 
         self.library_reader = LibraryReader(db)
         self.task_reader = TaskReader(db)
-        self.writer = LibraryWriter(db, entry)
+        grant_service = self.context.get("grant_service")
+        self.writer = LibraryWriter(db, entry, grant_service)
         # 批次 C：本地归档服务与批量归档任务 handler（文件副作用经 M5b，记录落隔离库）。
-        self.archive_service = ArchiveService(db, entry, self.context.paths)
+        self.archive_service = ArchiveService(db, entry, self.context.paths, grant_service)
         self.repo = TaskRepository(db)
         self.scheduler = TaskScheduler(self.repo, entry=entry)
+        # D5 唯一可信任务提交入口：授权确认 → 绑定句柄落 context_json → 入队；
+        # handler 经其重建持久化授权绑定。
+        self.grant_tasks = GrantedTaskService(
+            self.repo, grant_service, scheduler=self.scheduler
+        )
         self.scheduler.register(
-            "archive-books", build_archive_handler(self.archive_service, self.repo)
+            "archive-books",
+            build_archive_handler(self.archive_service, self.repo, self.grant_tasks),
         )
 
         # 先创建主窗口并注册各类任务 handler，再启动调度器；避免启动后入队的
@@ -70,6 +77,7 @@ class Ncm2Application:
         self.window = MainWindow(
             self.library_reader, self.task_reader,
             writer=self.writer, repo=self.repo, scheduler=self.scheduler,
+            grant_tasks=self.grant_tasks,
         )
 
         # 启动恢复：归位未完成任务（PENDING→QUEUED；RUNNING/CANCEL_REQUESTED→

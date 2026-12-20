@@ -35,6 +35,8 @@ from ..core.hash_service import HashService
 from ..core.path_guard import PathGuard, PathGuardError
 from ..db.database import Database
 from ..security.entry_point import ProtectedOperationEntry
+from ..security.grant_binding import AuthorizationBinding
+from ..security.grant_service import GrantObject
 from ..security.permit import OperationKind
 from ..security.result import ExecutionResult
 from .models import (
@@ -75,12 +77,42 @@ class ArchiveService:
         db: Database,
         entry: ProtectedOperationEntry | None,
         paths: Any,
+        grant_service: Any = None,
     ) -> None:
         self._db = db
         self._entry = entry
         self._paths = paths
+        # D4 持久化授权服务槽位（口径同 LibraryWriter）。
+        self._grant_service = grant_service
         self._guard = PathGuard([paths.library, paths.archive, paths.temp])
         self._hash = HashService()
+
+    # ---- 授权凭证兼容（D5）----
+
+    def _compatible_permit(
+        self,
+        binding: AuthorizationBinding | None,
+        operation: OperationKind,
+        subject: str,
+        target: str,
+        scope: str,
+        *,
+        task_id: str | None = None,
+        object_hash: str | None = None,
+    ) -> Any:
+        """持久化形态交入口内部签发；隔离测试形态才兼容旧当场凭证链。
+
+        生产形态（已装配授权服务）下不进入旧直签分支；无 ``binding`` 时当场凭证
+        留空，由入口在持久化核验阶段 fail-closed 拒绝。
+        """
+        if binding is not None:
+            return None
+        if getattr(self._entry, "_isolated_test", False):
+            return self._entry.issue_permit(
+                operation=operation, subject=subject, target=target,
+                scope=scope, task_id=task_id, object_hash=object_hash,
+            )
+        return None
 
     # ---- 前置核验（只读）----
 
@@ -173,8 +205,14 @@ class ArchiveService:
         *,
         task_id: str | None = None,
         expected_sha256: str | None = None,
+        binding: AuthorizationBinding | None = None,
     ) -> ExecutionResult:
-        """归档单条资料；副本写入与回读校验经 M5b，留痕落隔离库。"""
+        """归档单条资料；副本写入与回读校验经 M5b，留痕落隔离库。
+
+        持久化链同 :class:`LibraryWriter`：写步骤 ``binding`` 由可信入口重建后传入；
+        缺省仅隔离测试形态兼容旧当场凭证链，生产形态无绑定快照时入口 fail-closed。
+        源字节读取为只读查询，不占用写授权记录。
+        """
         if self._entry is None:
             return ExecutionResult.denied(
                 OperationKind.WRITE.value, book_id, "安全执行入口未装配"
@@ -263,13 +301,13 @@ class ArchiveService:
 
         # 2) 经入口创建式写入归档副本：目标存在性检查与创建在受控适配器内部、
         #    同一目标锁范围完成；已存在即拒绝，不修改原文件。本服务不做 exists 预检。
-        write_permit = self._entry.issue_permit(
-            operation=OperationKind.WRITE, subject=book_id,
-            target=str(archive_path), scope="archive", task_id=task_id,
+        write_permit = self._compatible_permit(
+            binding, OperationKind.WRITE, book_id, str(archive_path), "archive",
+            task_id=task_id,
         )
         write_result = self._entry.execute(
             write_permit, OperationKind.WRITE, str(archive_path),
-            payload={"data": data, "create_only": True}, subject=book_id,
+            payload={"data": data, "create_only": True}, subject=book_id, binding=binding,
         )
         if not write_result.ok:
             return write_result
@@ -531,12 +569,15 @@ class ArchiveService:
         )
 
 
-def build_archive_handler(svc: ArchiveService, repo: Any):
-    """构造 ``archive-books`` 批量归档任务 handler（C4）。
+def build_archive_handler(svc: ArchiveService, repo: Any, grant_tasks: Any = None):
+    """构造 ``archive-books`` 批量归档任务 handler（C4 / D5 授权链）。
 
     逐条经归档服务执行：进度 / 失败原因 / 结果留痕到 M6；单条失败不阻断其余条目；
     执行前检查取消请求，收到取消即中断，不自动重放。参数（ids 与源路径映射）持久化
     在任务记录中，恢复时读原始 ``params_json``，不重新生成预览或快照。
+
+    ``grant_tasks``（:class:`GrantedTaskService`）注入后，handler 执行前经其可信
+    重建授权绑定；未注入时保留隔离测试旧当场凭证链，不作为生产形态。
     """
     from ..tasks.status import TaskStatus
 
@@ -548,6 +589,13 @@ def build_archive_handler(svc: ArchiveService, repo: Any):
         source_paths: dict[str, str] = params.get("source_paths") or {}
         total = len(book_ids)
         repo.update_progress(task.task_id, stage="本地归档", done=0, total=total)
+
+        binding: AuthorizationBinding | None = None
+        if grant_tasks is not None:
+            def _provider(_t: Any) -> list[GrantObject]:
+                return [GrantObject(book_id=bid) for bid in book_ids]
+
+            binding = grant_tasks.resolve_binding(task, object_provider=_provider)
 
         results: list[dict[str, Any]] = []
         done = 0
@@ -562,7 +610,9 @@ def build_archive_handler(svc: ArchiveService, repo: Any):
                     "reason": "缺少源文件路径", "kind": "", "archive_path": "",
                 })
             else:
-                res = svc.archive(book_id, path, task_id=task.task_id)
+                res = svc.archive(
+                    book_id, path, task_id=task.task_id, binding=binding,
+                )
                 payload = res.payload or {}
                 results.append({
                     "book_id": book_id, "ok": res.ok, "outcome": res.outcome.value,

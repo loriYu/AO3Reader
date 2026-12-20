@@ -23,3 +23,7 @@ class InvalidTransitionError(TaskError):
 
 class TerminalTaskError(TaskError):
     """终态任务被要求重新启动 / 继续执行 / 再次转换。"""
+
+
+class GrantRefConflictError(TaskError):
+    """任务授权句柄（grant_id）已绑定，禁止覆盖 / 替换。"""

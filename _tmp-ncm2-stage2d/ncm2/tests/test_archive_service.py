@@ -57,7 +57,7 @@ def _make_entry(paths: Ncm2Paths, db: Database) -> ProtectedOperationEntry:
     hs = HashService()
     ctx = SecurityContext(mode="local", authorization="rw")
     issuer = PermitIssuer(ctx)
-    return ProtectedOperationEntry(guard, hs, issuer, ctx, paths.temp, database=db)
+    return ProtectedOperationEntry(guard, hs, issuer, ctx, paths.temp, database=db, isolated_test=True)
 
 
 @pytest.fixture()

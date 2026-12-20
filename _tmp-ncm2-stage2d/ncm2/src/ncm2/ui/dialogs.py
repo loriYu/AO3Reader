@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 
 from PySide6.QtWidgets import (
     QComboBox,
@@ -67,10 +67,14 @@ class EditBookDialog(QDialog):
 
     def __init__(
         self, writer: LibraryWriter, detail: BookDetail, parent: QWidget | None = None,
+        on_save: Callable[[str, dict[str, Any], str | None], bool] | None = None,
     ) -> None:
         super().__init__(parent)
         self._writer = writer
         self._detail = detail
+        # 生产形态由外层编排（经可信任务入口登记授权 → 确认入队）；未注入回调时
+        # 回退隔离旧链直调 writer，仅用于隔离测试形态兼容。
+        self._on_save_callback = on_save
         self._book_id = detail.base.book_id
         # 已确认预览的快照：变更条目 + 预览时的草稿副本 + 乐观并发快照。
         self._last_preview: BookChange | None = None
@@ -208,9 +212,24 @@ class EditBookDialog(QDialog):
             QMessageBox.warning(self, "预览已失效", "表单内容已与上次预览不一致，请重新预览。")
             return
         # 闸门 3：写回只使用已确认预览的草稿与并发快照，不替换为另一份 draft。
+        draft = dict(self._preview_draft)
+        expected = self._last_preview.expected_updated_at
+        if self._on_save_callback is not None:
+            try:
+                accepted = self._on_save_callback(self._book_id, draft, expected)
+            except Exception as exc:  # 授权链路异常：不产生副作用，回到待预览状态
+                QMessageBox.warning(self, "保存失败", str(exc) or "授权链路异常，未受理写回")
+                self._invalidate_preview()
+                return
+            if accepted:
+                self.accept()
+            else:
+                QMessageBox.warning(self, "保存失败", "授权链路未受理本次写回。")
+                self._invalidate_preview()
+            return
         result = self._writer.apply_edit(
-            self._book_id, self._preview_draft,
-            expected_updated_at=self._last_preview.expected_updated_at,
+            self._book_id, draft,
+            expected_updated_at=expected,
         )
         if result.ok:
             self.accept()

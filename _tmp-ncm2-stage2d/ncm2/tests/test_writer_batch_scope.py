@@ -42,6 +42,7 @@ def _make_entry(root: Path, db: Database) -> ProtectedOperationEntry:
     issuer = PermitIssuer(ctx)
     return ProtectedOperationEntry(
         guard, HashService(), issuer, ctx, root / "stage", database=db,
+        isolated_test=True,
     )
 
 

@@ -33,7 +33,7 @@ def _make_entry(root: Path) -> ProtectedOperationEntry:
     hs = HashService()
     ctx = SecurityContext(mode="local", authorization="rw")
     issuer = PermitIssuer(ctx)
-    return ProtectedOperationEntry(guard, hs, issuer, ctx, root / "stage")
+    return ProtectedOperationEntry(guard, hs, issuer, ctx, root / "stage", isolated_test=True)
 
 
 def _wait(repo: TaskRepository, task_id: str, status: TaskStatus, timeout: float = 3.0):

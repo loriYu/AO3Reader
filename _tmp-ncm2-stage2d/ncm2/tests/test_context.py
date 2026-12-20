@@ -90,7 +90,7 @@ def test_attach_database_isolated(tmp_path, monkeypatch):
 def test_attach_protected_entry_hides_adapters(tmp_path, monkeypatch):
     monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
     ctx = AppContext()
-    entry = ctx.attach_protected_entry()
+    entry = ctx.attach_protected_entry(isolated_test=True)
     assert ctx.get("entry") is entry
     # 适配器不作为对外槽位暴露：旧适配器槽位为未知槽位，取值即拒绝。
     for hidden in ("gateway", "archive", "guard", "hash_service", "backup_storage"):

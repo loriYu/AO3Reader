@@ -19,6 +19,7 @@ from typing import Any, Sequence
 
 from ..db.database import Database
 from ..security.entry_point import ProtectedOperationEntry
+from ..security.grant_binding import AuthorizationBinding
 from ..security.permit import OperationKind
 from ..security.result import ExecutionResult
 from . import tags as tags_mod
@@ -44,9 +45,17 @@ def _iso(value: datetime | None) -> str | None:
 class LibraryWriter:
     """整理操作编排服务：预览 / 写回 / 撤销 / 记录查询。"""
 
-    def __init__(self, db: Database, entry: ProtectedOperationEntry | None = None) -> None:
+    def __init__(
+        self,
+        db: Database,
+        entry: ProtectedOperationEntry | None = None,
+        grant_service: Any = None,
+    ) -> None:
         self._db = db
         self._entry = entry
+        # D5 持久化授权服务槽位：写 / 副作用的当场凭证由入口在持久化核验通过后
+        # 内部签发；业务层不再内存直签，旧当场凭证链仅隔离测试形态兼容。
+        self._grant_service = grant_service
 
     # ---- 草稿规范化与校验（纯函数，不写库）----
 
@@ -132,8 +141,14 @@ class LibraryWriter:
         self, book_id: str, draft: dict[str, Any], *,
         op_type: str = OP_EDIT_SINGLE, task_id: str | None = None,
         expected_updated_at: str | None = None,
+        binding: AuthorizationBinding | None = None,
     ) -> ExecutionResult:
-        """单条写回：取当前快照 → 签发许可 → 入口分发；适配器事务内再核验。
+        """单条写回：取当前快照 → 入口持久化核验 / 分发；适配器事务内再核验。
+
+        持久化链（生产形态）：``binding`` 由任务提交入口经可信重建器构造后传入，
+        当场凭证由入口内部签发，业务层不再内存直签。``binding`` 缺省仅在显式
+        隔离测试形态（``isolated_test=True``）下兼容 M5b 旧当场凭证链；生产形态
+        无绑定快照时入口 fail-closed 拒绝。
 
         若调用方传入 ``expected_updated_at``（来自上一次确认过的预览快照），先在
         编排层比对当前库快照：已被后续修改则拒绝覆盖并要求重新预览；不传时维持
@@ -168,11 +183,8 @@ class LibraryWriter:
                 payload={"book_id": book_id, "changed": False, "fields": []},
             )
 
-        permit = self._entry.issue_permit(
-            operation=OperationKind.METADATA_WRITE,
-            subject=book_id,
-            target=book_id,
-            scope="metadata",
+        permit = self._compatible_permit(
+            binding, OperationKind.METADATA_WRITE, book_id, book_id, "metadata",
             task_id=task_id,
         )
         payload = {
@@ -186,9 +198,33 @@ class LibraryWriter:
         }
         result = self._entry.execute(
             permit, OperationKind.METADATA_WRITE, book_id, payload,
-            subject=book_id,
+            subject=book_id, binding=binding,
         )
         return result
+
+    def _compatible_permit(
+        self,
+        binding: AuthorizationBinding | None,
+        operation: OperationKind,
+        subject: str,
+        target: str,
+        scope: str,
+        *,
+        task_id: str | None = None,
+    ) -> Any:
+        """持久化形态交入口内部签发；隔离测试形态才兼容旧当场凭证链。
+
+        生产形态（已装配授权服务）下不进入旧直签分支；无 ``binding`` 时当场凭证
+        留空，由入口在持久化核验阶段 fail-closed 拒绝。
+        """
+        if binding is not None:
+            return None
+        if getattr(self._entry, "_isolated_test", False):
+            return self._entry.issue_permit(
+                operation=operation, subject=subject, target=target,
+                scope=scope, task_id=task_id,
+            )
+        return None
 
     # ---- 批量整理（B3：逐条经入口，区分成功 / 失败 / 跳过）----
 
@@ -201,6 +237,7 @@ class LibraryWriter:
         task_id: str | None = None,
         on_progress=None,
         scope: dict[str, str] | None = None,
+        binding: AuthorizationBinding | None = None,
     ) -> list[dict[str, Any]]:
         """对用户明确选中的资料逐条写回。
 
@@ -250,7 +287,7 @@ class LibraryWriter:
 
             res = self.apply_edit(
                 book_id, draft, op_type=op_type, task_id=task_id,
-                expected_updated_at=snapshot,
+                expected_updated_at=snapshot, binding=binding,
             )
             results.append({
                 "book_id": book_id,
@@ -269,8 +306,15 @@ class LibraryWriter:
         with self._db.session() as s:
             return s.get(MetadataOpRecord, op_id)
 
-    def undo(self, op_id: str, *, task_id: str | None = None) -> ExecutionResult:
-        """受控撤销：先核验记录与现状，再经入口恢复 before 快照。"""
+    def undo(
+        self, op_id: str, *, task_id: str | None = None,
+        binding: AuthorizationBinding | None = None,
+    ) -> ExecutionResult:
+        """受控撤销：先核验记录与现状，再经入口恢复 before 快照。
+
+        持久化链同 :meth:`apply_edit`：``binding`` 由可信入口重建后传入；缺省仅
+        隔离测试形态兼容旧当场凭证链，生产形态无绑定快照时入口 fail-closed。
+        """
         if self._entry is None:
             return ExecutionResult.denied(
                 OperationKind.METADATA_WRITE.value, op_id, "安全执行入口未装配"
@@ -297,12 +341,9 @@ class LibraryWriter:
                     OperationKind.METADATA_WRITE.value, record.book_id, "资料不存在"
                 )
 
-        permit = self._entry.issue_permit(
-            operation=OperationKind.METADATA_WRITE,
-            subject=record.book_id,
-            target=record.book_id,
-            scope="metadata",
-            task_id=task_id,
+        permit = self._compatible_permit(
+            binding, OperationKind.METADATA_WRITE, record.book_id, record.book_id,
+            "metadata", task_id=task_id,
         )
         payload = {
             "action": "undo",
@@ -313,7 +354,7 @@ class LibraryWriter:
         }
         return self._entry.execute(
             permit, OperationKind.METADATA_WRITE, record.book_id, payload,
-            subject=record.book_id,
+            subject=record.book_id, binding=binding,
         )
 
     # ---- 记录查询（B4）----

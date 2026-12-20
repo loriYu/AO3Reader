@@ -92,7 +92,7 @@ def test_assembled_adapter_without_ticket_rejects(tmp_path: Path):
 
     ctx = SecurityContext(mode="local", authorization="rw")
     issuer = PermitIssuer(ctx)
-    entry = ProtectedOperationEntry(guard, hs, issuer, ctx, tmp_path / "stage")
+    entry = ProtectedOperationEntry(guard, hs, issuer, ctx, tmp_path / "stage", isolated_test=True)
     g = entry._gateway
     p = g.write_bytes(tmp_path / "x.bin", b"x")
     with pytest.raises(NoPermitError):

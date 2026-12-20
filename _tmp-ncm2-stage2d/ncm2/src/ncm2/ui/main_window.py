@@ -19,6 +19,8 @@ from PySide6.QtWidgets import (
 
 from ..library.reader import LibraryReader
 from ..library.tasks_reader import TaskReader
+from ..security import Action, GrantObject, Mode, Scope, Source
+from ..tasks.repository import TaskRepository
 from .dialogs import BatchEditDialog, EditBookDialog
 from .pages import DetailPage, LibraryPage, RecordsPage, TasksPage
 
@@ -47,6 +49,7 @@ class MainWindow(QMainWindow):
         writer=None,
         repo=None,
         scheduler=None,
+        grant_tasks=None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -58,6 +61,7 @@ class MainWindow(QMainWindow):
         self._writer = writer
         self._repo = repo
         self._scheduler = scheduler
+        self._grant_tasks = grant_tasks
         self._current_detail = None
 
         central = QWidget()
@@ -85,7 +89,7 @@ class MainWindow(QMainWindow):
         self.library_page = LibraryPage(library_reader)
         self.detail_page = DetailPage()
         self.tasks_page = TasksPage(task_reader)
-        self.records_page = RecordsPage(writer) if writer is not None else None
+        self.records_page = RecordsPage(writer, on_undo=self._submit_undo) if writer is not None else None
         self.stack.addWidget(self.library_page)
         self.stack.addWidget(self.detail_page)
         self.stack.addWidget(self.tasks_page)
@@ -100,6 +104,8 @@ class MainWindow(QMainWindow):
 
         if self._scheduler is not None:
             self._scheduler.register("batch-metadata", self._batch_handler)
+            self._scheduler.register("meta-edit", self._meta_edit_handler)
+            self._scheduler.register("undo", self._undo_handler)
 
         self.nav.setCurrentRow(0)
 
@@ -129,7 +135,9 @@ class MainWindow(QMainWindow):
     def _on_edit_detail(self) -> None:
         if self._writer is None or self._current_detail is None:
             return
-        dialog = EditBookDialog(self._writer, self._current_detail, self)
+        dialog = EditBookDialog(
+            self._writer, self._current_detail, self, on_save=self._submit_meta_edit,
+        )
         if dialog.exec():
             self._open_detail(self._current_detail.base.book_id)
             self.library_page.refresh()
@@ -145,17 +153,97 @@ class MainWindow(QMainWindow):
         op_type, draft, ids, scope = dialog.result_values()
         self._submit_batch(op_type, draft, ids, scope)
 
+    def _binding_for(self, task, book_ids: list[str]):
+        """按当前任务记录与实际对象集合重建持久化绑定快照；旧隔离形态无授权服务时返回 None。"""
+        if self._grant_tasks is None:
+            return None
+        return self._grant_tasks.resolve_binding(
+            task,
+            object_provider=lambda _t: [GrantObject(book_id=b) for b in book_ids],
+        )
+
+    def _register_and_enqueue(
+        self, *, task_type: str, name: str, params: dict, book_ids: list[str],
+        target_path: str, scope: Scope,
+    ) -> None:
+        """经唯一可信入口登记授权 → 确认入队；隔离旧链由调用方回退直调。"""
+        objects = [GrantObject(book_id=b) for b in book_ids]
+        _task, pending = self._grant_tasks.register_request(
+            task_type=task_type, name=name, params=params,
+            action=Action.METADATA_WRITE, scope=scope, source=Source.CONFIRMED,
+            objects=objects, target_drive="local", target_path=target_path, mode=Mode.HOME,
+        )
+        self._grant_tasks.confirm_and_enqueue(pending.grant_id)
+
+    def _submit_meta_edit(self, book_id: str, draft: dict, expected_updated_at: str | None = None) -> bool:
+        """单条编辑提交：生产形态经可信任务入口登记授权 → 确认入队；隔离旧链回退直调。"""
+        if self._grant_tasks is None:
+            result = self._writer.apply_edit(book_id, draft, expected_updated_at=expected_updated_at)
+            return result.ok
+        params = {"book_id": book_id, "draft": draft, "expected_updated_at": expected_updated_at}
+        self._register_and_enqueue(
+            task_type="meta-edit", name=f"编辑资料 · {book_id}", params=params,
+            book_ids=[book_id], target_path=book_id, scope=Scope.SINGLE,
+        )
+        return True
+
+    def _submit_undo(self, op_id: str) -> bool:
+        """撤销提交：先核验记录存在，生产形态经可信任务入口登记授权 → 确认入队。"""
+        record = self._writer.get_record(op_id)
+        if record is None:
+            return False
+        book_id = record.book_id
+        if self._grant_tasks is None:
+            return self._writer.undo(op_id).ok
+        params = {"op_id": op_id, "book_id": book_id}
+        self._register_and_enqueue(
+            task_type="undo", name=f"撤销修改 · {book_id}", params=params,
+            book_ids=[book_id], target_path=book_id, scope=Scope.SINGLE,
+        )
+        return True
+
     def _submit_batch(self, op_type: str, draft: dict, book_ids: list[str], scope: dict | None = None) -> None:
         if self._scheduler is None or self._repo is None:
             QMessageBox.information(self, "任务中心未就绪", "批量整理需要任务中心支持。")
             return
         # 参数（含待改取值 draft、有效写回范围与各条目并发快照）持久化进任务记录，
         # handler 可自包含执行 / 恢复；恢复时读原始 params，不重新生成预览或快照。
-        self._scheduler.submit(
-            task_type="batch-metadata",
-            name=f"批量整理 · {op_type}",
-            params={"ids": book_ids, "op": op_type, "draft": draft, "scope": scope or {}},
+        params = {"ids": book_ids, "op": op_type, "draft": draft, "scope": scope or {}}
+        if self._grant_tasks is None:
+            self._scheduler.submit(
+                task_type="batch-metadata",
+                name=f"批量整理 · {op_type}",
+                params=params,
+            )
+            return
+        self._register_and_enqueue(
+            task_type="batch-metadata", name=f"批量整理 · {op_type}", params=params,
+            book_ids=book_ids, target_path=",".join(book_ids), scope=Scope.SELECTED,
         )
+
+    def _meta_edit_handler(self, task, entry) -> dict:
+        params = TaskRepository.params(task)
+        book_id = str(params["book_id"])
+        draft = params.get("draft") or {}
+        expected = params.get("expected_updated_at")
+        binding = self._binding_for(task, [book_id])
+        res = self._writer.apply_edit(
+            book_id, draft, task_id=task.task_id,
+            expected_updated_at=expected, binding=binding,
+        )
+        if not res.ok:
+            raise PermissionError(res.reason)
+        return {"summary": f"元数据写回 {book_id}"}
+
+    def _undo_handler(self, task, entry) -> dict:
+        params = TaskRepository.params(task)
+        op_id = str(params["op_id"])
+        book_id = str(params["book_id"])
+        binding = self._binding_for(task, [book_id])
+        res = self._writer.undo(op_id, task_id=task.task_id, binding=binding)
+        if not res.ok:
+            raise PermissionError(res.reason)
+        return {"summary": f"撤销修改 {op_id}"}
 
     def _batch_handler(self, task, entry) -> dict:
         import json
@@ -186,9 +274,10 @@ class MainWindow(QMainWindow):
             ]
         else:
             scope = params.get("scope") or {}
+            binding = self._binding_for(task, book_ids)
             results = self._writer.apply_batch(
                 book_ids, draft, op_type, task_id=task.task_id,
-                on_progress=on_progress, scope=scope,
+                on_progress=on_progress, scope=scope, binding=binding,
             )
         ok = sum(1 for r in results if r["ok"])
         changed = sum(1 for r in results if r["changed"])

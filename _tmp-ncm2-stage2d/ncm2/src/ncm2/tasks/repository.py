@@ -18,7 +18,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db.database import Database
-from .errors import InvalidTransitionError, TaskNotFoundError, TerminalTaskError
+from .errors import (
+    GrantRefConflictError,
+    InvalidTransitionError,
+    TaskNotFoundError,
+    TerminalTaskError,
+)
 from .models import TaskEvent, TaskLog, TaskRecord, TaskResult
 from .status import TaskStatus, can_transition, is_terminal
 
@@ -184,6 +189,30 @@ class TaskRepository:
                 created_at=now,
             )
             s.add(event)
+            return record
+
+    # ---- 授权句柄绑定（D5 唯一可信入口调用）----
+
+    def attach_grant_ref(self, task_id: str, grant_id: str) -> TaskRecord:
+        """把授权句柄 ``grant_id`` 写入任务 ``context_json``。
+
+        仅由任务提交入口在授权记录 ``confirm`` 成功后调用；任务已存在授权句柄
+        时拒绝覆盖，防止业务调用方在任务落库后替换 / 伪造授权上下文。
+        """
+        grant_id = (grant_id or "").strip()
+        if not grant_id:
+            raise ValueError("grant_id 不能为空")
+        with self._db.session() as s:
+            record = s.get(TaskRecord, task_id)
+            if record is None:
+                raise TaskNotFoundError(task_id)
+            ctx = _load(record.context_json)
+            if ctx.get("grant_id"):
+                raise GrantRefConflictError(
+                    f"任务 {task_id} 已绑定授权句柄 {ctx['grant_id']}，禁止替换"
+                )
+            ctx["grant_id"] = grant_id
+            record.context_json = _dumps(ctx)
             return record
 
     # ---- 结果 / 日志 ----

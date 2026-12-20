@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, Callable
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -63,9 +63,15 @@ def _summary(field_changes: str) -> str:
 class RecordsPage(QWidget):
     """本地整理操作记录页。"""
 
-    def __init__(self, writer: LibraryWriter, parent: QWidget | None = None) -> None:
+    def __init__(
+        self, writer: LibraryWriter, parent: QWidget | None = None,
+        on_undo: Callable[[str], bool] | None = None,
+    ) -> None:
         super().__init__(parent)
         self._writer = writer
+        # 生产形态由外层编排（经可信任务入口登记授权 → 确认入队）；未注入回调时
+        # 回退隔离旧链直调 writer，仅用于隔离测试形态兼容。
+        self._on_undo_callback = on_undo
         self._records: list = []
         self._build_ui()
         self.refresh()
@@ -139,6 +145,19 @@ class RecordsPage(QWidget):
             self, "确认撤销", f"撤销《{rec.title or rec.book_id}》的本次修改？"
         )
         if confirm != QMessageBox.StandardButton.Yes:
+            return
+        if self._on_undo_callback is not None:
+            try:
+                accepted = self._on_undo_callback(rec.op_id)
+            except Exception as exc:  # 授权链路异常：不产生副作用，回到记录页
+                QMessageBox.warning(self, "撤销失败", str(exc) or "授权链路异常，未受理撤销")
+                self.refresh()
+                return
+            if accepted:
+                QMessageBox.information(self, "已受理", "撤销已提交，结果可在任务中心查看。")
+            else:
+                QMessageBox.warning(self, "撤销失败", "授权链路未受理本次撤销。")
+            self.refresh()
             return
         result = self._writer.undo(rec.op_id)
         if result.ok:

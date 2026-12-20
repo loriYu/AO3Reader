@@ -27,11 +27,14 @@ from ..core.hash_service import HashService
 from ..core.local_gateway import GatewayError, LocalFileGateway
 from ..core.metadata_gateway import MetadataGateway, MetadataGatewayError
 from ..core.path_guard import PathGuard, PathGuardError
+from .action_mapping import is_side_effect, map_action
 from .errors import (
     AuthorizationMismatchError,
+    GrantError,
     PermitError,
     SecurityContextUnavailableError,
 )
+from .grant_binding import AuthorizationBinding
 from .issuer import PermitIssuer
 from .permit import OperationKind, Permit
 from .result import ExecutionResult, Outcome
@@ -50,11 +53,20 @@ class ProtectedOperationEntry:
         context: SecurityContext,
         archive_stage_dir: str | Path,
         database: Any = None,
+        grant_service: Any = None,
+        *,
+        isolated_test: bool = False,
     ) -> None:
         self._guard = guard
         self._hash = hash_service
         self._issuer = issuer
         self._context = context
+        # D4：持久化授权服务（GrantService）。生产装配链先挂载授权服务再注入入口。
+        # 生产模式（``isolated_test=False``）下服务缺失即 fail-closed：写 / 副作用
+        # 一律拒绝，不得退回旧当场凭证链放行。``isolated_test=True`` 仅供 M5b 契约层
+        # 隔离测试显式标注，保留旧当场凭证核验链，不作为生产默认形态。
+        self._grant_service = grant_service
+        self._isolated_test = isolated_test
         # 入口身份与进程内秘密：用于装配适配器、签发并签名单次执行凭证。
         self._entry_id = uuid.uuid4().hex
         self._entry_secret = new_entry_secret()
@@ -86,8 +98,35 @@ class ProtectedOperationEntry:
     # ---- 受控签发委托 ----
 
     def issue_permit(self, **kwargs: Any) -> Permit:
-        """经入口委托签发许可；业务层不直接持有签发器，不能自行伪造许可。"""
+        """经入口委托签发许可（**仅限显式隔离测试形态**）。
+
+        D5 收口后，生产持久化链的当场凭证由入口在持久化核验通过后内部签发，
+        业务层不得调用本方法直签；保留它仅为兼容 ``isolated_test=True`` 的
+        M5b 契约层隔离测试，不作为生产放行路径。
+        """
         return self._issuer.issue(**kwargs)
+
+    def _issue_internal_permit(
+        self,
+        binding: AuthorizationBinding,
+        operation: OperationKind,
+        target: str,
+        subject: str | None,
+        object_hash: str | None,
+    ) -> Permit:
+        """持久化核验通过后，由入口内部签发单次当场凭证（D5）。
+
+        要素取自已核验的绑定快照；模式 / 授权范围仍由签发器按当前安全上下文
+        固化，业务调用方不可在签发处扩大范围。
+        """
+        return self._issuer.issue(
+            operation=operation,
+            subject=subject or binding.subject,
+            target=target,
+            scope=binding.scope.value,
+            object_hash=object_hash,
+            task_id=binding.task_id,
+        )
 
     # ---- 唯一调用面 ----
 
@@ -100,20 +139,51 @@ class ProtectedOperationEntry:
         *,
         subject: str | None = None,
         object_hash: str | None = None,
+        binding: AuthorizationBinding | None = None,
     ) -> ExecutionResult:
         payload = dict(payload or {})
         op = operation.value
         target_str = str(target)
-        pid = permit.permit_id if permit is not None else None
+        side_effect = is_side_effect(operation)
 
-        # 1. 许可存在性 + 签发器真伪 / 完整性复核（防伪造、防篡改、防跨签发器复用）。
-        if permit is None:
-            return ExecutionResult.denied(op, target_str, "未持有许可", permit_id=None)
-        if not self._issuer.verify(permit):
-            return ExecutionResult.denied(
-                op, target_str, "许可未经可信签发或已被篡改（伪造许可）", permit_id=pid
+        # 持久化授权形态：已装配授权服务的写 / 副作用必须携带绑定快照；当场凭证
+        # 由入口在持久化核验通过后内部签发，业务层不持签发动作、不自行构造许可。
+        persisted = self._grant_service is not None and side_effect and binding is not None
+
+        # 1. 持久化授权记录首次只读核验（D4）。仅写 / 副作用强制：
+        #    - 已装配授权服务：必须携带绑定快照并经持久化记录核验；只读不占写授权。
+        #    - 生产模式未装配授权服务：fail-closed，拒绝写 / 副作用，不退回旧当场
+        #      凭证链放行。
+        #    - 显式隔离测试模式（``isolated_test``）：保留 M5b 旧当场凭证链。
+        if side_effect:
+            if self._grant_service is not None:
+                denied = self._authorize_grant(operation, binding)
+                if denied is not None:
+                    return denied
+            elif not self._isolated_test:
+                return ExecutionResult.denied(
+                    op, target_str,
+                    "生产模式未装配持久化授权服务，拒绝写 / 副作用；"
+                    "旧当场凭证链不得作为生产放行",
+                    permit_id=None,
+                )
+
+        # 2. 当场凭证：持久化形态由入口内部签发；隔离测试形态沿用外部传入凭证。
+        if persisted:
+            permit = self._issue_internal_permit(
+                binding, operation, target_str, subject, object_hash
             )
+        else:
+            # 许可存在性 + 签发器真伪 / 完整性复核（防伪造、防篡改、防跨签发器复用）。
+            if permit is None:
+                return ExecutionResult.denied(op, target_str, "未持有许可", permit_id=None)
+            if not self._issuer.verify(permit):
+                return ExecutionResult.denied(
+                    op, target_str, "许可未经可信签发或已被篡改（伪造许可）",
+                    permit_id=permit.permit_id,
+                )
 
+        pid = permit.permit_id
         subject = subject or permit.subject
         expected_hash = object_hash if object_hash is not None else permit.object_hash
 
@@ -145,6 +215,12 @@ class ProtectedOperationEntry:
                 self._precheck_object(resolved, permit, expected_hash)
             # 5. 同一目标串行，避免两个许可并发改同一对象产生竞态。
             with self._target_lock(str(resolved)):
+                # 5b. 副作用前二次只读核验 + 持久化记录原子占用（D4）：锁内重读记录
+                #     状态 / 绑定，未被撤销 / 过期 / 漂移后再条件更新占用；占用失败
+                #     不产生副作用。已装配授权服务且携带绑定快照时执行；生产缺服务
+                #     已在首次核验 fail-closed，不会到达此处。
+                if self._grant_service is not None and side_effect and binding is not None:
+                    self._reverify_consume_grant(binding)
                 # 6. 原子消费：校验与扣减在许可自身锁内完成，并发第二次拒绝。
                 with self._lock:
                     permit.consume(datetime.now(timezone.utc))
@@ -165,6 +241,70 @@ class ProtectedOperationEntry:
             )
 
     # ---- 内部 ----
+
+    def _authorize_grant(
+        self, operation: OperationKind, binding: AuthorizationBinding | None,
+    ) -> ExecutionResult | None:
+        """持久化授权首次只读核验；通过返回 ``None``，否则返回拒绝结果。"""
+        op = operation.value
+        if binding is None:
+            return ExecutionResult.denied(
+                op, "", "缺少持久化授权绑定：受保护副作用须持授权记录", permit_id=None,
+            )
+        if not binding.grant_id:
+            return ExecutionResult.denied(op, "", "授权记录句柄为空", permit_id=None)
+        mapped = map_action(binding.action)
+        if mapped is None:
+            return ExecutionResult.denied(
+                op, "", f"动作 {binding.action.value} 本批未开放 / 无法映射", permit_id=None,
+            )
+        if mapped is not operation:
+            return ExecutionResult.denied(
+                op, "", "授权动作与本次分发层不一致", permit_id=None,
+            )
+        try:
+            self._grant_service.verify(
+                binding.grant_id,
+                task_id=binding.task_id,
+                objects=binding.normalized_objects(),
+                action=binding.action,
+                scope=binding.scope,
+                target_drive=binding.target_drive,
+                target_path=binding.target_path,
+                param_digest=binding.param_digest,
+                preview_digest=binding.preview_digest,
+            )
+        except GrantError as exc:
+            return ExecutionResult.denied(
+                op, "", f"持久化授权核验失败: {exc}", permit_id=None,
+            )
+        return None
+
+    def _reverify_consume_grant(self, binding: AuthorizationBinding) -> None:
+        """锁内二次只读核验后原子占用持久化记录；任一不符抛 ``GrantError``。"""
+        self._grant_service.verify(
+            binding.grant_id,
+            task_id=binding.task_id,
+            objects=binding.normalized_objects(),
+            action=binding.action,
+            scope=binding.scope,
+            target_drive=binding.target_drive,
+            target_path=binding.target_path,
+            param_digest=binding.param_digest,
+            preview_digest=binding.preview_digest,
+        )
+        # 数据库条件更新原子占用；并发竞争 / 已占用由服务层抛 GrantConsumedError。
+        self._grant_service.consume(
+            binding.grant_id,
+            task_id=binding.task_id,
+            objects=binding.normalized_objects(),
+            action=binding.action,
+            scope=binding.scope,
+            target_drive=binding.target_drive,
+            target_path=binding.target_path,
+            param_digest=binding.param_digest,
+            preview_digest=binding.preview_digest,
+        )
 
     def _sign_ticket(
         self, permit_id: str, operation: OperationKind, target: str

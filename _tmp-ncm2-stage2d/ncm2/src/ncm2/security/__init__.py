@@ -40,6 +40,7 @@ from .errors import (
     UsesExhaustedError,
 )
 from .entry import ProtectedAdapter, ProtectedEntry
+from .grant_binding import AuthorizationBinding
 from .grant_service import GrantObject, GrantRecord, GrantService
 from .permit import OperationKind, Permit, PermitStatus
 from .policy import (
@@ -92,6 +93,7 @@ __all__ = [
     "UsesExhaustedError",
     "ProtectedAdapter",
     "ProtectedEntry",
+    "AuthorizationBinding",
     "GrantObject",
     "GrantRecord",
     "GrantService",

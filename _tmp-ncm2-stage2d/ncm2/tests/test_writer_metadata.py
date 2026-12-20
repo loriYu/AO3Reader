@@ -36,6 +36,7 @@ def _make_entry(root: Path, db: Database) -> ProtectedOperationEntry:
     issuer = PermitIssuer(ctx)
     return ProtectedOperationEntry(
         guard, hs, issuer, ctx, root / "stage", database=db,
+        isolated_test=True,
     )
 
 
@@ -181,6 +182,7 @@ def test_metadata_adapter_not_assembled_denied(tmp_path: Path):
     entry = ProtectedOperationEntry(
         PathGuard([tmp_path]), HashService(), PermitIssuer(SecurityContext(mode="local", authorization="rw")),
         SecurityContext(mode="local", authorization="rw"), tmp_path / "stage",
+        isolated_test=True,
     )
     permit = entry.issue_permit(
         operation=OperationKind.METADATA_WRITE, subject=BID1, target=BID1, scope="metadata",

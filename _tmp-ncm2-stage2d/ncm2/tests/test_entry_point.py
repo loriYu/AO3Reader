@@ -46,7 +46,7 @@ def entry(tmp_path: Path):
     hs = HashService()
     ctx = SecurityContext(mode="local", authorization="rw")
     issuer = PermitIssuer(ctx)
-    e = ProtectedOperationEntry(guard, hs, issuer, ctx, tmp_path / "stage")
+    e = ProtectedOperationEntry(guard, hs, issuer, ctx, tmp_path / "stage", isolated_test=True)
     return e, tmp_path, issuer, ctx
 
 
@@ -718,7 +718,7 @@ def test_context_provider_exception_rejected(tmp_path: Path):
     hs = HashService()
     ctx = SecurityContext("local", "rw", provider=broken_provider)
     issuer = PermitIssuer(ctx)
-    e = ProtectedOperationEntry(guard, hs, issuer, ctx, tmp_path / "stage")
+    e = ProtectedOperationEntry(guard, hs, issuer, ctx, tmp_path / "stage", isolated_test=True)
     target = tmp_path / "x.bin"
     target.write_bytes(b"x")
     # provider 在签发阶段就会抛异常：构造许可即被上下文拒绝。
@@ -740,7 +740,7 @@ def test_context_provider_dynamic_not_cached(tmp_path: Path):
     hs = HashService()
     ctx = SecurityContext("local", "rw", provider=provider)
     issuer = PermitIssuer(ctx)
-    e = ProtectedOperationEntry(guard, hs, issuer, ctx, tmp_path / "stage")
+    e = ProtectedOperationEntry(guard, hs, issuer, ctx, tmp_path / "stage", isolated_test=True)
     target = tmp_path / "x.bin"
     target.write_bytes(b"x")
     permit = e.issue_permit(
@@ -774,7 +774,7 @@ def test_execution_reads_context_snapshot_once(tmp_path: Path):
     hs = HashService()
     ctx = SecurityContext("local", "rw", provider=provider)
     issuer = PermitIssuer(ctx)
-    e = ProtectedOperationEntry(guard, hs, issuer, ctx, tmp_path / "stage")
+    e = ProtectedOperationEntry(guard, hs, issuer, ctx, tmp_path / "stage", isolated_test=True)
     target = tmp_path / "x.bin"
     target.write_bytes(b"x")
     permit = e.issue_permit(
@@ -800,7 +800,7 @@ def test_context_change_next_execution_reads_new_snapshot(tmp_path: Path):
     hs = HashService()
     ctx = SecurityContext("local", "rw", provider=provider)
     issuer = PermitIssuer(ctx)
-    e = ProtectedOperationEntry(guard, hs, issuer, ctx, tmp_path / "stage")
+    e = ProtectedOperationEntry(guard, hs, issuer, ctx, tmp_path / "stage", isolated_test=True)
     target = tmp_path / "x.bin"
     target.write_bytes(b"x")
     # 切换前签发，绑定 local/rw 快照。
@@ -846,8 +846,8 @@ def test_cross_entry_concurrent_same_permit(tmp_path: Path):
     hs = HashService()
     ctx = SecurityContext("local", "rw")
     issuer = PermitIssuer(ctx)
-    e1 = ProtectedOperationEntry(guard, hs, issuer, ctx, tmp_path / "stage1")
-    e2 = ProtectedOperationEntry(guard, hs, issuer, ctx, tmp_path / "stage2")
+    e1 = ProtectedOperationEntry(guard, hs, issuer, ctx, tmp_path / "stage1", isolated_test=True)
+    e2 = ProtectedOperationEntry(guard, hs, issuer, ctx, tmp_path / "stage2", isolated_test=True)
     target = tmp_path / "x.bin"
     target.write_bytes(b"x")
     permit = issuer.issue(
@@ -880,7 +880,7 @@ def test_revoke_before_consume_denied(tmp_path: Path):
     hs = HashService()
     ctx = SecurityContext("local", "rw")
     issuer = PermitIssuer(ctx)
-    e = ProtectedOperationEntry(guard, hs, issuer, ctx, tmp_path / "stage")
+    e = ProtectedOperationEntry(guard, hs, issuer, ctx, tmp_path / "stage", isolated_test=True)
     target = tmp_path / "x.bin"
     target.write_bytes(b"x")
     permit = issuer.issue(
@@ -900,7 +900,7 @@ def test_consume_before_revoke_allows_inflight_then_no_reuse(tmp_path: Path):
     hs = HashService()
     ctx = SecurityContext("local", "rw")
     issuer = PermitIssuer(ctx)
-    e = ProtectedOperationEntry(guard, hs, issuer, ctx, tmp_path / "stage")
+    e = ProtectedOperationEntry(guard, hs, issuer, ctx, tmp_path / "stage", isolated_test=True)
     target = tmp_path / "x.bin"
     target.write_bytes(b"x")
     permit = issuer.issue(
@@ -929,7 +929,7 @@ def test_revoke_race_deterministic(tmp_path: Path):
     hs = HashService()
     ctx = SecurityContext("local", "rw")
     issuer = PermitIssuer(ctx)
-    e = ProtectedOperationEntry(guard, hs, issuer, ctx, tmp_path / "stage")
+    e = ProtectedOperationEntry(guard, hs, issuer, ctx, tmp_path / "stage", isolated_test=True)
     groups = 12
     outcomes: list[Outcome] = []
     file_preserved: list[bool] = []

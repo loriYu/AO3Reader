@@ -5,11 +5,13 @@ M6-1 落地：任务实体、九态状态机、持久化与基础仓储；M6-2 �
 """
 
 from .errors import (
+    GrantRefConflictError,
     InvalidTransitionError,
     TaskError,
     TaskNotFoundError,
     TerminalTaskError,
 )
+from .grant_task_service import GrantTaskError, GrantedTaskService
 from .recovery import TaskRecovery, REVIEW_STATUSES
 from .repository import TaskRepository, ACTIVE_STATUSES
 from .scheduler import TaskScheduler
@@ -22,6 +24,9 @@ __all__ = [
     "TaskStatus",
     "ACTIVE_STATUSES",
     "REVIEW_STATUSES",
+    "GrantedTaskService",
+    "GrantTaskError",
+    "GrantRefConflictError",
     "TaskError",
     "TaskNotFoundError",
     "InvalidTransitionError",

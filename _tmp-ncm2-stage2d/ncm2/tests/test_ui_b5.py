@@ -36,7 +36,7 @@ def _assemble(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
     ctx = AppContext()
     db = ctx.attach_database()
-    ctx.attach_protected_entry(db)
+    ctx.attach_protected_entry(db, isolated_test=True)
     entry = ctx.get("entry")
     seed_sample(db)
     reader = LibraryReader(db)

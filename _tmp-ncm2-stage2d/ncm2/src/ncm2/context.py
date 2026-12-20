@@ -50,11 +50,15 @@ class AppContext:
         self.attach("db_session", db)
         return db
 
-    def attach_protected_entry(self, database=None):
+    def attach_protected_entry(self, database=None, *, isolated_test: bool = False):
         """M2/M3/M4/M5b：装配守卫/哈希/上下文/签发器，适配器由入口内部装配持有。
 
         适配器不挂到对外槽位；业务层只能经入口发起受保护操作。
         传入隔离库后装配元数据写适配器（批次 B）；不传则元数据写分发即拒绝。
+
+        D4 fail-closed：生产装配（``isolated_test=False``）要求授权服务已先挂载；
+        未挂载即装配期拒绝，不留下"缺服务却可放行副作用"的入口实例。隔离测试
+        须显式传 ``isolated_test=True``，保留 M5b 旧当场凭证链，不作为生产默认。
         """
         from .core.hash_service import HashService
         from .core.path_guard import PathGuard
@@ -70,9 +74,16 @@ class AppContext:
         # 本批未接入、未验收生产模式 / 授权实时联动。
         sec_context = SecurityContext(mode="local", authorization="rw")
         issuer = PermitIssuer(sec_context)
+        # D4：把已装配的持久化授权服务注入执行入口；写 / 副作用经其核验 / 占用。
+        grant_service = self.get("grant_service")
+        if grant_service is None and not isolated_test:
+            raise RuntimeError(
+                "生产装配：授权服务未先挂载，拒绝装配可放行写 / 副作用的执行入口"
+            )
         entry = ProtectedOperationEntry(
             guard, hash_service, issuer, sec_context, self.paths.archive,
-            database=database,
+            database=database, grant_service=grant_service,
+            isolated_test=isolated_test,
         )
         self.attach("entry", entry)
         return entry

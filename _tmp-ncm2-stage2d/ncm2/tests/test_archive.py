@@ -50,7 +50,7 @@ def test_assembled_archive_without_ticket_rejects(tmp_path: Path):
 
     ctx = SecurityContext(mode="local", authorization="rw")
     issuer = PermitIssuer(ctx)
-    entry = ProtectedOperationEntry(guard, hs, issuer, ctx, tmp_path / "stage")
+    entry = ProtectedOperationEntry(guard, hs, issuer, ctx, tmp_path / "stage", isolated_test=True)
     a = entry._archive
     target = tmp_path / "pkg.zip"
     target.write_bytes(b"old")

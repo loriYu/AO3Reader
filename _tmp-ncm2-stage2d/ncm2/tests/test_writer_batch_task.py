@@ -34,6 +34,7 @@ def _entry(root: Path, db: Database):
     from ncm2.security.entry_point import ProtectedOperationEntry
     return ProtectedOperationEntry(
         guard, HashService(), issuer, ctx, root / "stage", database=db,
+        isolated_test=True,
     )
 
 

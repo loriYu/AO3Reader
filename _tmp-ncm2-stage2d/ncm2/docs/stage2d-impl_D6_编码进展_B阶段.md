@@ -193,3 +193,95 @@
 
 > 本地 Windows 全量非 UI 为 494 passed / 1 skipped，7 failed 为 journal 落盘档 Windows
 > 平台 EPERM 已知现象（见第七节），归档 Linux 环境全量 502 全绿。
+
+## 十一、并发测试补强归档（`bef21a4`，场景 A 强握手 + 场景 C 批次真并发）
+
+> 状态：**D6-B 并发测试补强完成，待 ChatGPT 最终独立复核**。ChatGPT 最终批准 D6-B 前，
+> 不得进入 D6-C。本轮不重新设计 D6-B、不扩大整改范围；生产源码零改动。
+
+### 11.1 本轮范围与生产边界
+
+- 上一轮定向整改（`9e1fd61`）已由独立复核确认：单对象 `execute` 与批次 `execute_in_batch`
+  的版本核对、授权二次核验占用、当场许可消费、STARTED 持久化登记，均在同一
+  `mode_registry.lock` 临界区内完成；业务 `_dispatch` 留在锁外。本轮**不重新修改上述生产代码**。
+- 本轮仅在独立测试文件 `tests/test_d6_mode_switch.py` 补强两个确定性并发用例；fixture 移除
+  上一轮临时的观测子类与诊断输出。未为测试改动生产锁语义、未新增生产环境绕过开关。
+- 生产 `src/ncm2/security/entry_point.py` 哈希回到 `9e1fd61` 基线（`582077bd9f88` / 47496），
+  与归档基线逐字节一致。
+
+### 11.2 场景 A：单对象持锁强握手（`test_entry_action_holds_lock_through_qualification_handshake`，L756）
+
+确定性握手序列（Event 显式同步，不用 sleep 判定竞争成立）：
+
+1. 动作线程进入资格登记临界区、`_version_fresh` 版本核对通过后，在锁内设暂停点
+   （`inside_reached` 置位）并等待 `release_inside` 放行；
+2. 切换线程先置 `about_to_lock`（已到达 `switch_to` 取锁调用前一步，证明线程确实跑到取锁点，
+   而非仅启动），再调用 `registry.switch_to(...)`；
+3. 主线程在动作持锁窗口内判定：`switched` 未置位（切换尚未从 `switch_to` 返回、未生效）；
+   非阻塞探测 `registry.lock.acquire(blocking=False)` 返回 False（定序锁仍被动作线程持有，
+   切换线程阻塞在取锁上）；原始版本字段 `_mode_version == 0`（旧版本未被递增）；
+4. 放行 `release_inside`：动作完成许可消费 + STARTED 持久化登记、退出临界区后，切换才生效。
+
+断言证据：
+
+- 动作取得资格时仍是旧版本：`entry.version_at_enter == 0`；
+- STARTED 可靠持久化：意图记录唯一、`status == "recorded"`、`mode_version == "0"`；
+- 副作用分发仅一次：`len(entry.dispatch_calls) == 1`；授权一次性占用 `consumed`；
+- 放行后版本正确递增：`registry.current_version() == 1`；
+- 线程异常经 `thread_error` 列表传回主线程，`join` 后断言无异常。
+
+### 11.3 场景 C：批次路径真正并发竞争（`test_batch_action_holds_lock_through_qualification_handshake`，L844）
+
+- 经真实 `begin_batch()` 建立批次上下文，保留 D5 整批授权一次性占用模型（授权 `consumed`，
+  不在此回滚 ONCE / max_uses=1）；
+- 批次对象进入 `execute_in_batch` 版本核对 + STARTED 登记临界区后锁内暂停；切换线程竞争
+  同一把注册表定序锁被阻塞；放行后批次先完成 STARTED 登记，切换随后完成；
+- 顺序口径另由既有 `test_batch_switch_wins_stale_object_rejected`（L717）覆盖：切换先发生、
+  旧版本批次对象被拒，授权不占用、许可不消费、STARTED 未登记、`_dispatch` 零调用。
+
+断言证据：
+
+- 批次先取得资格：`res.ok`、`dispatch_calls == 1`（锁外分发一次，无重复分发 / 未登记启动）；
+- STARTED 绑定旧版本：`version_at_enter == 0`、意图 `recorded`、`mode_version == "0"`；
+- 放行后版本 `current_version() == 1`；整批授权保持 `consumed`，不擅自回滚 ONCE。
+
+### 11.4 可重复性说明
+
+- 同步原语：`threading.Event`（`inside_reached` / `about_to_lock` / `switched` /
+  `release_inside`）+ 非阻塞锁探测 `acquire(blocking=False)`；不使用 `time.sleep` 作为竞争
+  成立依据；所有等待设显式 timeout（事件 3.0s、阻塞窗口 0.5s、join 5.0s），不永久挂起。
+- 切换线程在取锁前一步发信号，证明其已尝试获取同一把锁；主线程以事件未置位 + 非阻塞探测
+  False + 原始版本号三者互证切换被阻塞在临界区外。
+- 线程内任何异常均追加到 `thread_error`，主线程 join 后断言为空，不静默吞掉。
+
+### 11.5 归档与一致性核验
+
+- 源码/测试 commit SHA：`bef21a4df806aa4d075338d0a05fa7880a0f4662`。
+- 父提交 SHA：`7a36c3dffd80f9b16930631b2a9b051deb535d8a`（上一轮台账 / 日志补号提交）。
+- 归档分支：`main`；本轮仅 1 个测试文件改动（1 file changed, 198 insertions(+), 2 deletions(-)）。
+
+| 文件 | sha256 前 12 | 字节 | 说明 |
+| --- | --- | --- | --- |
+| `src/ncm2/security/entry_point.py` | `582077bd9f88` | 47496 | 生产零改动，回到 `9e1fd61` 基线 |
+| `tests/test_d6_mode_switch.py` | `f835f01f9769` | 38503 | 两新并发用例 + fixture 去观测子类 |
+
+### 11.6 归档 Linux 复测（隔离临时库 / 隔离 journal，Python 3.12.11 / pytest 9.2.0）
+
+| 批次 | 范围 | 结果 | 归档日志 |
+| --- | --- | --- | --- |
+| D6-B 定向 | `test_d6_mode_switch.py`（21 用例） | 21 passed | `docs/stage2d-impl_D6-B_reinforce_directed_result.txt` |
+| 相关回归 | D4 入口 / D6 闸门 / 审计链 / 审计服务 / D5 链路 / 并发 / 批次 / 空变更 | 121 passed | `docs/stage2d-impl_D6-B_reinforce_thread_result.txt` |
+| 全量非 UI 回归 | `tests/` 排除三 UI 文件与 Qt 三路径链 | 504 passed | `docs/stage2d-impl_D6-B_reinforce_base_result.txt` |
+| Qt 三路径链（单独进程） | `test_d5_three_paths_chain.py` | 19 passed | `docs/stage2d-impl_D6-B_reinforce_qt3paths_result.txt` |
+| UI 三文件（单独进程） | `test_ui_app.py` / `test_ui_b5.py` / `test_ui_preview_consistency.py` | 25 passed | `docs/stage2d-impl_D6-B_reinforce_ui_result.txt` |
+
+> 本地 Windows（Python 3.13.18）全量非 UI 为 496 passed / 1 skipped，7 failed 为 journal 落盘档
+> Windows 平台 EPERM 已知现象（见第七节）；归档 Linux 环境全量 504 全绿。Qt / UI 用例均与非 UI
+> 分进程执行，未混跑。
+
+### 11.7 延续未决与挂账
+
+- D6-C（CONFIRMED 一次性凭证防重放）、D6-D/E/F（四态 UI 接线 / 回归 / 归档）未开始，待 D6-B
+  最终复核批准后按既定顺序推进。
+- D5 十项挂账全部保留，不自动销账；挂账项 7（Qt/PySide6 混跑 EXIT=3）根因未查明，继续保留。
+- 本轮未连接真实云盘、未写正式库、未触碰缤纷云；未执行正式迁移 / 上传 / 删除 / 覆盖。

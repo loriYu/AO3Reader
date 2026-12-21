@@ -55,6 +55,7 @@ class ProtectedOperationEntry:
         archive_stage_dir: str | Path,
         database: Any = None,
         grant_service: Any = None,
+        audit_service: Any = None,
         *,
         isolated_test: bool = False,
     ) -> None:
@@ -67,6 +68,10 @@ class ProtectedOperationEntry:
         # 一律拒绝，不得退回旧当场凭证链放行。``isolated_test=True`` 仅供 M5b 契约层
         # 隔离测试显式标注，保留旧当场凭证核验链，不作为生产默认形态。
         self._grant_service = grant_service
+        # D6：审计服务（AuditService）。生产形态受保护写在执行前必须取得可靠持久化
+        # 提交（库 / journal 三档，R4-1）；服务缺失或三档均不可用时 fail-closed
+        # 阻断副作用。隔离测试形态（``isolated_test``）保留既有兼容豁免。
+        self._audit_service = audit_service
         self._isolated_test = isolated_test
         # 入口身份与进程内秘密：用于装配适配器、签发并签名单次执行凭证。
         self._entry_id = uuid.uuid4().hex
@@ -186,6 +191,12 @@ class ProtectedOperationEntry:
         side_effect = is_side_effect(operation)
 
         if side_effect:
+            if not self._isolated_test and self._audit_service is None:
+                return None, ExecutionResult.denied(
+                    op, "",
+                    "生产模式未装配审计服务，拒绝批量写 / 副作用；审计不可用不得放行",
+                    permit_id=None,
+                )
             if self._grant_service is not None:
                 denied = self._authorize_grant(operation, binding)
                 if denied is not None:
@@ -253,6 +264,12 @@ class ProtectedOperationEntry:
         #      凭证链放行。
         #    - 显式隔离测试模式（``isolated_test``）：保留 M5b 旧当场凭证链。
         if side_effect:
+            if not self._isolated_test and self._audit_service is None:
+                return ExecutionResult.denied(
+                    op, target_str,
+                    "生产模式未装配审计服务，拒绝写 / 副作用；审计不可用不得放行",
+                    permit_id=None,
+                )
             if self._grant_service is not None:
                 denied = self._authorize_grant(operation, binding)
                 if denied is not None:
@@ -283,6 +300,7 @@ class ProtectedOperationEntry:
         pid = permit.permit_id
         subject = subject or permit.subject
         expected_hash = object_hash if object_hash is not None else permit.object_hash
+        audit_handle: Any = None
 
         try:
             # 2. 独立当前上下文：本次执行只读一次快照，模式 / 授权同一份；
@@ -302,6 +320,13 @@ class ProtectedOperationEntry:
                 object_hash=expected_hash,
                 now=datetime.now(timezone.utc),
             )
+            # D6 · 执行前审计：副作用前先可靠持久化执行意图（R4-1 三档来源）；
+            # 审计库与 journal 均未持久化提交时阻断副作用，零写入。
+            audit_handle, audit_denied = self._open_audit_intent(
+                operation, target_str, binding, ctx_mode, permit,
+            )
+            if audit_denied is not None:
+                return audit_denied
             # 4. 执行前对象复核：文件操作走路径守卫 + 哈希；元数据写以 book_id 为目标，
             #    不经过文件路径守卫（记录存在性 / 并发核验由适配器在事务内完成）。
             is_db_op = operation is OperationKind.METADATA_WRITE
@@ -321,18 +346,30 @@ class ProtectedOperationEntry:
                 # 6. 原子消费：校验与扣减在许可自身锁内完成，并发第二次拒绝。
                 with self._lock:
                     permit.consume(datetime.now(timezone.utc))
+                # 6b. 启动资格登记（STARTED ≠ 副作用落地，R4-3）：取得资格不等于物理
+                #     副作用已落地；崩溃恢复以实际痕迹核对为准，不凭 STARTED 推断成功。
+                if audit_handle is not None:
+                    self._audit_service.mark_started(audit_handle.intent_id)
                 # 7. 签发单次执行凭证并分发内部适配器。
                 ticket = self._sign_ticket(permit.permit_id, operation, str(resolved))
-                return self._dispatch(permit, ticket, operation, resolved, payload)
+                result = self._dispatch(permit, ticket, operation, resolved, payload)
+                # 8. 业务结果回写意图记录；业务结果与审计状态两维分离记账（R4 §3.3）。
+                self._close_audit_intent(audit_handle, result.outcome, result.reason)
+                return result
         except SecurityContextUnavailableError as exc:
+            self._close_audit_intent(audit_handle, Outcome.DENIED, f"安全上下文拒绝: {exc}")
             return ExecutionResult.denied(op, target_str, f"安全上下文拒绝: {exc}", permit_id=pid)
         except PermitError as exc:
+            self._close_audit_intent(audit_handle, Outcome.DENIED, str(exc))
             return ExecutionResult.denied(op, target_str, str(exc), permit_id=pid)
         except PathGuardError as exc:
+            self._close_audit_intent(audit_handle, Outcome.DENIED, f"路径复核拒绝: {exc}")
             return ExecutionResult.denied(op, target_str, f"路径复核拒绝: {exc}", permit_id=pid)
         except (GatewayError, ArchiveError, MetadataGatewayError, OSError) as exc:
+            self._close_audit_intent(audit_handle, Outcome.FAILED, str(exc))
             return ExecutionResult.failed(op, target_str, str(exc), permit_id=pid)
         except Exception as exc:  # noqa: BLE001 - 未预期异常归为状态不确定
+            self._close_audit_intent(audit_handle, Outcome.UNCERTAIN, f"未预期异常，状态不确定: {exc}")
             return ExecutionResult.uncertain(
                 op, target_str, f"未预期异常，状态不确定: {exc}", permit_id=pid
             )
@@ -382,6 +419,7 @@ class ProtectedOperationEntry:
         pid = permit.permit_id
         subject = subject or permit.subject
         expected_hash = object_hash if object_hash is not None else permit.object_hash
+        audit_handle: Any = None
 
         try:
             ctx_mode, ctx_auth = self._context.current()
@@ -398,6 +436,12 @@ class ProtectedOperationEntry:
                 object_hash=expected_hash,
                 now=datetime.now(timezone.utc),
             )
+            # 批次逐对象执行：每个对象在副作用前单独持久化执行意图（R4 §4.2.2 第 6 条）。
+            audit_handle, audit_denied = self._open_audit_intent(
+                operation, target_str, binding, ctx_mode, permit,
+            )
+            if audit_denied is not None:
+                return audit_denied
             is_db_op = operation is OperationKind.METADATA_WRITE
             resolved = Path(target_str) if is_db_op else self._guard.resolve(target)
             if not is_db_op:
@@ -407,17 +451,26 @@ class ProtectedOperationEntry:
                 # 持久化授权已在 begin_batch 整批占用；此处只消费当场单次凭证。
                 with self._lock:
                     permit.consume(datetime.now(timezone.utc))
+                if audit_handle is not None:
+                    self._audit_service.mark_started(audit_handle.intent_id)
                 ticket = self._sign_ticket(permit.permit_id, operation, str(resolved))
-                return self._dispatch(permit, ticket, operation, resolved, payload)
+                result = self._dispatch(permit, ticket, operation, resolved, payload)
+                self._close_audit_intent(audit_handle, result.outcome, result.reason)
+                return result
         except SecurityContextUnavailableError as exc:
+            self._close_audit_intent(audit_handle, Outcome.DENIED, f"安全上下文拒绝: {exc}")
             return ExecutionResult.denied(op, target_str, f"安全上下文拒绝: {exc}", permit_id=pid)
         except PermitError as exc:
+            self._close_audit_intent(audit_handle, Outcome.DENIED, str(exc))
             return ExecutionResult.denied(op, target_str, str(exc), permit_id=pid)
         except PathGuardError as exc:
+            self._close_audit_intent(audit_handle, Outcome.DENIED, f"路径复核拒绝: {exc}")
             return ExecutionResult.denied(op, target_str, f"路径复核拒绝: {exc}", permit_id=pid)
         except (GatewayError, ArchiveError, MetadataGatewayError, OSError) as exc:
+            self._close_audit_intent(audit_handle, Outcome.FAILED, str(exc))
             return ExecutionResult.failed(op, target_str, str(exc), permit_id=pid)
         except Exception as exc:  # noqa: BLE001 - 未预期异常归为状态不确定
+            self._close_audit_intent(audit_handle, Outcome.UNCERTAIN, f"未预期异常，状态不确定: {exc}")
             return ExecutionResult.uncertain(
                 op, target_str, f"未预期异常，状态不确定: {exc}", permit_id=pid
             )
@@ -433,6 +486,60 @@ class ProtectedOperationEntry:
         核验通过不占用一次性授权；缺授权 / 伪造 / 撤销 / 过期 / 漂移一律拒绝。
         """
         return self._authorize_grant(operation, binding)
+
+    # ---- 内部：审计生命周期（D6 · R4 §3.1 / §3.4）----
+
+    def _open_audit_intent(
+        self,
+        operation: OperationKind,
+        target_str: str,
+        binding: AuthorizationBinding | None,
+        ctx_mode: str,
+        permit: Permit | None,
+    ) -> tuple[Any, ExecutionResult | None]:
+        """副作用前持久化执行意图（三档可靠来源，R4-1）。
+
+        返回 ``(handle, None)`` 表示意图已可靠持久化；``(None, denied)`` 表示
+        执行前审计不可用（审计库与 journal 均未取得可靠持久化提交），必须
+        阻断副作用、零写入，且不伪造一条已持久化记录。隔离测试形态保留既有
+        兼容豁免，不强制装配审计服务。
+        """
+        audit = self._audit_service
+        if audit is None or self._isolated_test:
+            return None, None
+        # 只读查询不是受保护写副作用，不登记执行前意图，也不因审计不可用阻断。
+        if operation is OperationKind.READ_ONLY_QUERY:
+            return None, None
+        object_summary = (
+            [o.book_id for o in binding.normalized_objects()]
+            if binding else [target_str]
+        )
+        handle = audit.begin_intent(
+            task_id=binding.task_id if binding else None,
+            grant_id=binding.grant_id if binding else None,
+            source="entry",
+            action=operation.value,
+            category=binding.scope.value if binding else "",
+            mode_snapshot=ctx_mode,
+            object_summary=object_summary,
+            preview_digest=binding.preview_digest if binding else "",
+            detail={"target": target_str},
+        )
+        if not handle.persisted:
+            return None, ExecutionResult.denied(
+                operation.value, target_str,
+                "执行前审计不可用（审计库与 journal 均未取得可靠持久化提交），拒绝副作用",
+                permit_id=permit.permit_id if permit is not None else None,
+            )
+        return handle, None
+
+    def _close_audit_intent(
+        self, handle: Any, outcome: Outcome, reason: str = "",
+    ) -> None:
+        """业务结果回写意图记录；业务结果与审计状态两维分离记账（R4 §3.3）。"""
+        if handle is None or self._audit_service is None:
+            return
+        self._audit_service.complete_intent(handle.intent_id, outcome, reason=reason)
 
     # ---- 内部 ----
 

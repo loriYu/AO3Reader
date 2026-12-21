@@ -62,12 +62,17 @@ class ContextSnapshot:
         上下文是否可用；False 表示上下文缺失 / 异常，执行一律保守拒绝。
     raw_mode:
         提供者返回的原始模式串（调试 / 兼容留痕，不参与放行判定）。
+    mode_version:
+        当前模式版本号（R4-2）：模式切换在同一同步边界内原子更新 mode 并递增
+        版本；启动资格在同一边界内核对该版本。快照不可变，读取时不与后续
+        切换交错。
     """
 
     mode: str
     authorization: str
     available: bool
     raw_mode: str = ""
+    mode_version: int = 0
 
     @property
     def normalized_mode(self) -> Optional[Mode]:
@@ -107,10 +112,18 @@ class LocalModeProvider:
         # 不在提供者层静默降级为 ro，避免等级缺失被当成只读放行写动作。
         self._authorization = authorization.strip().lower()
         self._available = available
+        # 模式版本号（R4-2）：每次切换在同一同步边界内随 mode 原子递增；外部
+        # 不可读到新旧 mode 与旧 / 新版本错配的中间组合。
+        self._mode_version = 0
 
     def set_current(self, mode: str, authorization: str) -> None:
-        """切换当前模式 / 授权等级（隔离测试与运行时重载使用）。"""
+        """切换当前模式 / 授权等级（隔离测试与运行时重载使用）。
+
+        mode 与版本号在同一锁内原子更新：先递增版本再落新模式，外部快照要么
+        读到旧版本旧模式，要么读到新版本新模式，不出现错配中间态。
+        """
         with self._lock:
+            self._mode_version += 1
             self._mode = mode
             self._authorization = authorization.strip().lower()
 
@@ -119,12 +132,18 @@ class LocalModeProvider:
         with self._lock:
             self._available = available
 
+    def current_version(self) -> int:
+        """返回当前模式版本号（与 snapshot 同一份锁内取值口径）。"""
+        with self._lock:
+            return self._mode_version
+
     def snapshot(self) -> ContextSnapshot:
         """返回当前快照；内部异常收敛为不可用快照，不向闸门层抛异常。"""
         with self._lock:
             mode = self._mode
             auth = self._authorization
             available = self._available
+            version = self._mode_version
         normalized = normalize_mode(mode)
         mode_value = normalized.value if normalized is not None else ""
         return ContextSnapshot(
@@ -132,4 +151,5 @@ class LocalModeProvider:
             authorization=auth,
             available=available,
             raw_mode=mode,
+            mode_version=version,
         )

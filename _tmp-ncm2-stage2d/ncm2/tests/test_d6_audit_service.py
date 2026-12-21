@@ -1,0 +1,207 @@
+"""D6-A · 审计落库 / 三档可靠来源 / 两维分离 / 补写恢复定向测试（隔离环境）。
+
+口径（R4 §3 / §8.2）：
+- 执行前审计三档：库可用→意图落库；库故障但 journal 落盘并取得提交确认→等效执行前
+  审计；库与 journal 均不可用→阻断，不伪造已持久化记录；
+- 业务结果 × 审计状态两维分离：审计写入失败不把已确认业务成功降为 UNCERTAIN；
+- 补写幂等去重、不重执行业务副作用；UNCERTAIN 不自动重跑；
+- 脱敏：凭据 / 令牌 / 邮箱 / 站点标识命中项占位；受控查询不暴露凭据原文。
+
+全程 ``tmp_path`` 隔离 SQLite 与本地 journal 目录，不连接真实云盘、不写正式库、
+不触碰缤纷云。
+"""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+from pathlib import Path
+
+import pytest
+
+from ncm2.db.database import Database
+from ncm2.library.seed import seed_sample
+from ncm2.security import AuditService, Outcome
+
+
+class _BrokenDB:
+    """模拟审计库不可用：任何会话取用都抛 OSError。"""
+
+    @contextmanager
+    def session(self):
+        raise OSError("simulated audit database unavailable")
+        yield  # pragma: no cover
+
+
+def _fresh_db(tmp_path: Path) -> Database:
+    db = Database(tmp_path / "ncm2.db")
+    db.create_all()
+    seed_sample(db)
+    return db
+
+
+def test_intent_persisted_to_db_and_success_recorded(tmp_path: Path):
+    """库可用：意图落库后执行；业务成功 → 审计 RECORDED，落 EXEC_SUCCESS。"""
+    db = _fresh_db(tmp_path)
+    audit = AuditService(db)
+
+    handle = audit.begin_intent(
+        task_id="t-1", grant_id="g-1", source="default", action="metadata_write",
+        category="local", mode_snapshot="home", object_summary=["b1"],
+    )
+    assert handle.persisted is True
+    assert handle.medium == "db"
+    assert handle.intent_id
+
+    audit.mark_started(handle.intent_id, mode_version="1")
+    state = audit.complete_intent(handle.intent_id, Outcome.SUCCESS)
+    assert state == "recorded"
+
+    events = audit.list_events(task_id="t-1")
+    assert len(events) == 1
+    assert events[0]["event_type"] == "EXEC_SUCCESS"
+    assert events[0]["result"] == "success"
+    db.close()
+
+
+def test_db_failure_journal_ok_is_equivalent_pre_audit(tmp_path: Path):
+    """库故障、journal 落盘成功：等效执行前审计，意图可从 journal 恢复。"""
+    journal = tmp_path / "journal"
+    audit = AuditService(_BrokenDB(), journal_dir=journal)
+
+    handle = audit.begin_intent(
+        task_id="t-2", grant_id="g-2", action="metadata_write",
+        object_summary=["b2"],
+    )
+    assert handle.persisted is True
+    assert handle.medium == "journal"
+    assert (journal / "audit_intents.jsonl").exists()
+
+    # 重启：新服务实例扫描同一 journal，未闭环条目可被识别。
+    reopened = AuditService(_BrokenDB(), journal_dir=journal)
+    pending = reopened.list_pending_repair()
+    assert any(p["intent_id"] == handle.intent_id for p in pending)
+
+
+def test_db_and_journal_both_unavailable_blocks_without_forged_record(tmp_path: Path):
+    """库与 journal 均不可用：阻断，不伪造已持久化意图记录。"""
+    audit = AuditService(_BrokenDB(), journal_dir=None)
+    handle = audit.begin_intent(task_id="t-3", action="metadata_write")
+
+    assert handle.persisted is False
+    assert handle.medium == "unavailable"
+    assert handle.intent_id == ""
+    # 不得留下任何意图文件 / 记录。
+    assert not (tmp_path / "journal").exists()
+
+
+def test_two_dimensions_separated_success_not_downgraded_on_audit_failure(tmp_path: Path):
+    """审计写入失败：业务 SUCCESS 不被降为 UNCERTAIN，审计状态 PENDING_REPAIR。"""
+    audit = AuditService(None, journal_dir=tmp_path / "journal")  # 无库 → 执行后审计不可用
+    handle = audit.begin_intent(task_id="t-4", grant_id="g-4", action="metadata_write")
+    assert handle.persisted is True  # 意图经 journal 可靠持久化
+
+    state = audit.complete_intent(handle.intent_id, Outcome.SUCCESS)
+    assert state == "pending_repair"
+
+    intent = audit._get_intent(handle.intent_id)  # noqa: SLF001 - 内部取值断言
+    assert intent["outcome"] == "success"
+    assert intent["audit_state"] == "pending_repair"
+    # 业务结果未被改成 uncertain；审计维度独立留痕。
+    assert intent["outcome"] != "uncertain"
+    # 审计库不可用，无结果事件落库。
+    assert audit.list_events() == []
+
+
+def test_repair_replay_is_idempotent_no_duplicate_event(tmp_path: Path):
+    """同一意图补写多次只落一条结果事件；不重复产生业务副作用（本方法只记账）。"""
+    db = _fresh_db(tmp_path)
+    audit = AuditService(db)
+    handle = audit.begin_intent(task_id="t-5", action="metadata_write")
+
+    # 首轮回写失败（无库场景在另一例覆盖；这里先制造待补写：直接标记待补写）。
+    audit._update_intent(  # noqa: SLF001
+        handle.intent_id, status="repair_pending", outcome="success",
+        audit_state="pending_repair",
+    )
+
+    first = audit.replay_repair(handle.intent_id, verified_outcome=Outcome.SUCCESS)
+    second = audit.replay_repair(handle.intent_id, verified_outcome=Outcome.SUCCESS)
+    assert first is True
+    assert second is True  # 幂等返回，不重复落事件
+
+    events = audit.list_events(task_id="t-5")
+    assert len(events) == 1
+    assert events[0]["event_type"] == "EXEC_SUCCESS"
+    db.close()
+
+
+def test_uncertain_not_auto_retried(tmp_path: Path):
+    """无法确认副作用结果：记 UNCERTAIN，不自动重跑，不新增成功事件。"""
+    db = _fresh_db(tmp_path)
+    audit = AuditService(db)
+    handle = audit.begin_intent(task_id="t-6", action="metadata_write")
+    audit._update_intent(  # noqa: SLF001
+        handle.intent_id, status="repair_pending", outcome="uncertain",
+        audit_state="pending_repair",
+    )
+
+    result = audit.replay_repair(handle.intent_id, verified_outcome=Outcome.UNCERTAIN)
+    assert result is False
+    intent = audit._get_intent(handle.intent_id)  # noqa: SLF001
+    assert intent["status"] == "uncertain"
+    assert audit.list_events(task_id="t-6") == []
+    db.close()
+
+
+def test_sensitive_fields_redacted_in_audit_view(tmp_path: Path):
+    """凭据 / 令牌 / 邮箱 / 站点标识在审计视图中以 <redacted> 占位。"""
+    db = _fresh_db(tmp_path)
+    audit = AuditService(db)
+    audit.record_event(
+        "PERMISSION_DENIED", task_id="t-7", action="metadata_write",
+        target="secret.txt",
+        reason="password=hunter2 登录失败，联系 user@example.invalid 复核",
+        detail={"token": "abcdef123", "site": "example.invalid"},
+    )
+    events = audit.list_events(task_id="t-7")
+    assert len(events) == 1
+    view = events[0]
+    blob = view["reason"] + view["target"] + view["detail_json"]
+    # 凭据键值对与邮箱被占位；裸站点名本轮不在脱敏清单（保守限定，待拍板）。
+    assert "hunter2" not in blob
+    assert "user@" not in blob
+    assert "abcdef123" not in blob
+    assert "<redacted>" in blob
+    db.close()
+
+
+def test_controlled_query_filters_by_task_and_grant(tmp_path: Path):
+    """受控查询按 task_id / grant_id 过滤；不返回无关事件。"""
+    db = _fresh_db(tmp_path)
+    audit = AuditService(db)
+    audit.record_event("EXEC_SUCCESS", task_id="t-8", grant_id="g-8", action="metadata_write")
+    audit.record_event("EXEC_FAILURE", task_id="t-9", grant_id="g-9", action="metadata_write")
+
+    by_task = audit.list_events(task_id="t-8")
+    assert [e["task_id"] for e in by_task] == ["t-8"]
+    by_grant = audit.list_events(grant_id="g-9")
+    assert [e["grant_id"] for e in by_grant] == ["g-9"]
+    db.close()
+
+
+def test_reboot_records_pending_repair_from_db(tmp_path: Path):
+    """重启后从库表扫描识别待补写意图（任务 / 对象 / 后续实际痕迹受控核对依据）。"""
+    db = _fresh_db(tmp_path)
+    audit = AuditService(db)
+    handle = audit.begin_intent(task_id="t-10", grant_id="g-10", action="metadata_write")
+    audit.complete_intent(handle.intent_id, Outcome.FAILED)
+    # 模拟结果回写失败：置待补写。
+    audit._update_intent(  # noqa: SLF001
+        handle.intent_id, status="repair_pending", audit_state="pending_repair",
+    )
+    db.close()
+
+    reopened = AuditService(_fresh_db(tmp_path))
+    pending = reopened.list_pending_repair()
+    assert any(p["intent_id"] == handle.intent_id and p["task_id"] == "t-10" for p in pending)
+    reopened._db.close()

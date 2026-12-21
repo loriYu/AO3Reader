@@ -23,6 +23,7 @@ import pytest
 from ncm2.db.database import Database
 from ncm2.security import (
     Action,
+    AuditService,
     AuthorizationBinding,
     GrantObject,
     GrantService,
@@ -51,7 +52,7 @@ def wired(tmp_path: Path):
     issuer = PermitIssuer(ctx)
     entry = ProtectedOperationEntry(
         guard, hs, issuer, ctx, tmp_path / "stage",
-        database=db, grant_service=svc,
+        database=db, grant_service=svc, audit_service=AuditService(db),
     )
     yield entry, svc, db, tmp_path
     db.close()
@@ -403,6 +404,7 @@ def _bare_entry(root: Path, *, isolated_test: bool) -> ProtectedOperationEntry:
     issuer = PermitIssuer(ctx)
     return ProtectedOperationEntry(
         guard, hs, issuer, ctx, root / "stage", isolated_test=isolated_test,
+        audit_service=AuditService(),
     )
 
 

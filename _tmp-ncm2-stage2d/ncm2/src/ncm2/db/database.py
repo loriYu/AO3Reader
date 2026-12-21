@@ -21,7 +21,7 @@ from sqlalchemy.pool import NullPool
 
 from .base import Base, SchemaMeta
 
-SCHEMA_VERSION = "6"  # D3：新增 auth_grants / auth_grant_objects 授权记录与审计空表 security_audit_events
+SCHEMA_VERSION = "7"  # D6：新增 audit_intents 执行意图 / outbox 持久化记录（审计补写恢复来源）
 
 
 def _sqlite_pragmas(dbapi_connection, _record) -> None:

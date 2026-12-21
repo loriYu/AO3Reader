@@ -38,6 +38,7 @@ from ncm2.library.seed import seed_sample
 from ncm2.library.writer import LibraryWriter
 from ncm2.security import (
     Action,
+    AuditService,
     GrantMismatchError,
     GrantNotFoundError,
     GrantObject,
@@ -112,7 +113,7 @@ def chain(tmp_path: Path):
     # 生产形态：注入真实授权服务，不显式隔离测试标记；旧当场凭证链不作为生产放行。
     entry = ProtectedOperationEntry(
         guard, hs, issuer, sec_ctx, paths.temp,
-        database=db, grant_service=grant_service,
+        database=db, grant_service=grant_service, audit_service=AuditService(db),
     )
 
     repo = TaskRepository(db)

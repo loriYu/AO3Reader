@@ -27,6 +27,8 @@ from ncm2.library import orm
 from ncm2.tasks import models as task_models
 
 D3_TABLES = {"auth_grants", "auth_grant_objects", "security_audit_events"}
+D6_TABLES = {"audit_intents"}
+ALL_BATCH_D_TABLES = D3_TABLES | D6_TABLES
 
 LEGACY_TABLES = {
     "books", "metadata_op_records", "book_files", "book_archive_entries",
@@ -85,13 +87,13 @@ def _build_schema5_legacy_db(path: Path) -> Database:
     db = Database(path)
     db.create_all()
     with db.engine.connect() as conn:
-        for table in D3_TABLES:
+        for table in ALL_BATCH_D_TABLES:
             conn.execute(text(f"DROP TABLE IF EXISTS {table}"))
         conn.commit()
     _seed_legacy_data(db)
     with db.session() as s:
         row = s.get(SchemaMeta, "schema_version")
-        row.value = "5"
+        row.value = "6"
     return db
 
 
@@ -142,12 +144,14 @@ def test_upgrade_creates_d3_tables_and_indexes(tmp_path: Path):
 
     inspector = inspect(upgraded.engine)
     tables = set(inspector.get_table_names())
-    assert D3_TABLES <= tables
+    assert ALL_BATCH_D_TABLES <= tables
 
     grant_indexes = {idx["name"] for idx in inspector.get_indexes("auth_grants")}
     assert any("status" in name for name in grant_indexes)
     obj_indexes = {idx["name"] for idx in inspector.get_indexes("auth_grant_objects")}
     assert any("grant_id" in name for name in obj_indexes)
+    intent_indexes = {idx["name"] for idx in inspector.get_indexes("audit_intents")}
+    assert any("status" in name for name in intent_indexes)
     upgraded.close()
 
 
@@ -180,7 +184,7 @@ def test_repeated_migration_is_idempotent(tmp_path: Path):
         assert s.get(orm.BookRow, "b-mig-1") is not None
         assert s.scalar(select(func.count()).select_from(orm.BookRow)) == 1
         tables = set(inspect(db.engine).get_table_names())
-        assert D3_TABLES <= tables
+        assert ALL_BATCH_D_TABLES <= tables
     db.close()
 
 

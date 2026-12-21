@@ -36,6 +36,7 @@ from ncm2.library.seed import seed_sample
 from ncm2.library.writer import LibraryWriter
 from ncm2.security import (
     Action,
+    AuditService,
     GrantObject,
     GrantService,
     Mode,
@@ -80,7 +81,7 @@ def chain(tmp_path: Path):
     issuer = PermitIssuer(sec_ctx)
     entry = ProtectedOperationEntry(
         guard, hs, issuer, sec_ctx, paths.temp,
-        database=db, grant_service=grant_service,
+        database=db, grant_service=grant_service, audit_service=AuditService(db),
     )
 
     repo = TaskRepository(db)

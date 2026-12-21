@@ -236,3 +236,63 @@ class SecurityAuditEventRow(Base):
     reason: Mapped[str] = mapped_column(Text, default="")
     detail_json: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, index=True, default=lambda: datetime.now())
+
+
+# ---- 批次 D · D6：审计执行意图 / outbox 持久化记录 ----
+
+# 意图记录生命周期（状态字段承接"执行中 / 待补写"，不新增审计事件类型）。
+# STATED：执行意图已可靠持久化，副作用尚未启动；
+# STARTED：已取得本次动作启动资格（不等于物理副作用落地，见 R4-3）；
+# RECORDED：结果审计已落库，闭环；
+# REPAIR_PENDING：结果回写失败，持久层保留待补写记录（不依赖内存标记）；
+# UNCERTAIN：无法确认副作用是否落地，转安全核查，不自动重跑。
+AUDIT_INTENT_STATED = "stated"
+AUDIT_INTENT_STARTED = "started"
+AUDIT_INTENT_RECORDED = "recorded"
+AUDIT_INTENT_REPAIR_PENDING = "repair_pending"
+AUDIT_INTENT_UNCERTAIN = "uncertain"
+
+# 审计落库维度（与业务结果四态独立记账，互不改写；R4 §3.3）。
+AUDIT_STATE_RECORDED = "recorded"
+AUDIT_STATE_MISSING = "missing"
+AUDIT_STATE_PENDING_REPAIR = "pending_repair"
+
+# 执行前审计可靠持久化来源（R4-1 三档等效关系）。
+AUDIT_MEDIUM_DB = "db"
+AUDIT_MEDIUM_JOURNAL = "journal"
+AUDIT_MEDIUM_UNAVAILABLE = "unavailable"
+
+
+class AuditIntentRow(Base):
+    """``audit_intents`` 执行意图 / outbox 记录（D6 审计补写恢复来源）。
+
+    副作用启动前先落一条可靠持久化意图记录，承载任务、授权、动作、对象摘要、
+    预览摘要、模式与版本快照等补写 / 受控核对要素；业务结果回写失败时记录
+    仍保留在持久层（``REPAIR_PENDING``），进程退出后不丢失，重启扫描后按
+    任务 / 对象 / 实际副作用痕迹受控核对、幂等补写，补写不重执行业务副作用。
+
+    本记录的 ``outcome``（业务结果）与 ``audit_state``（审计落库维度）为两个
+    独立维度，分别记录、分别断言，不得互相改写。
+    """
+
+    __tablename__ = "audit_intents"
+
+    intent_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    task_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    grant_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    source: Mapped[str] = mapped_column(String(16), default="")
+    action: Mapped[str] = mapped_column(String(32), default="")
+    category: Mapped[str] = mapped_column(String(16), default="")
+    mode_snapshot: Mapped[str] = mapped_column(String(16), default="")
+    mode_version: Mapped[str] = mapped_column(String(16), default="")
+    object_summary: Mapped[str] = mapped_column(Text, default="")
+    preview_digest: Mapped[str] = mapped_column(String(64), default="")
+    status: Mapped[str] = mapped_column(String(20), index=True, default=AUDIT_INTENT_STATED)
+    outcome: Mapped[str] = mapped_column(String(16), default="")
+    audit_state: Mapped[str] = mapped_column(String(16), index=True, default=AUDIT_STATE_MISSING)
+    event_id: Mapped[str] = mapped_column(String(64), default="")
+    medium: Mapped[str] = mapped_column(String(16), default="")
+    detail_json: Mapped[str] = mapped_column(Text, default="")
+    recovery_note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, index=True, default=lambda: datetime.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now())

@@ -32,6 +32,17 @@
 >   完整链。代际为进程内内存信号，重启边界由既有「进程重启后未消费一次性授权一律
 >   转 EXPIRED」规则兜底，不依赖代际持久化跨进程。
 >
+> **生产代际接线核验收口（第十二节）**：前几轮代际绑定已在服务层与执行层落地，但
+> 生产签发链是否把「可信 ModeRegistry 当前代际」真实带进 `PENDING_CONFIRM → ISSUED`
+> 未获独立证实。本轮核查：src 内 `GrantService.confirm()` 唯一生产调用点为编排服务
+> `GrantedTaskService.confirm_and_enqueue()`，此前调用未传 `mode_version`，代际只由
+> 测试辅助函数手工传入。本轮在编排层补齐接线：签发前从注入的可信注册表当前快照取
+> 代际（上下文不可用 / 模式不可归一 fail-closed），再 `confirm(grant_id,
+> mode_version=...)`；生产形态（非隔离）缺少可信来源时拒绝签发，不静默退化成无代际
+> 可执行 ISSUED 授权；版本号只来自注册表可信快照，不接受调用方自造版本。生产真实
+> 模式来源（SecurityContext 生产统一上下文提供者）仍属挂账①，本轮不越界接生产 UI
+> 上下文、不做 D6-D。
+>
 > 红线遵守：不接真实云盘、不写正式库、不触碰缤纷云；不执行正式迁移 / 上传 / 删除 /
 > 覆盖；不改 D5 ONCE / max_uses=1 与整批授权消费模型；不重做 D5 授权模型；不修改
 > D6-A / D6-B 已通过实现；不提前实现 D6-D 的 UI 三态接线；不新增阶段、不加设计轮次。
@@ -92,6 +103,36 @@
 | `tests/test_d6_mode_switch.py` | `117ba25fdd5e` | 41531 | LF | 配套签名 / 绑代际 |
 
 未改动：`confirm_service.py`（凭证状态机 / 一次性消费）、`mode_registry.py`（D6-B 版本栅栏定序）、`audit_service.py`（D6-A 审计门禁）、`policy.py`（矩阵判定）、`orm.py`（授权 / 凭证表结构）；D6-A / D6-B / D5 既有持久化、阻断、并发线性化与一次性消费模型零改动。
+
+### 1.4 生产代际接线核验收口改动（编排层接可信 registry 代际，未提交前基线 `05510ed`）
+
+| 文件 | 性质 | 说明 |
+| --- | --- | --- |
+| `src/ncm2/tasks/grant_task_service.py` | 增量修改 | `GrantedTaskService.__init__` 新增可选 `mode_registry` / `isolated_test`；新增 `_issued_mode_version()`：注册表装配时读当前快照，上下文不可用或模式不可归一到 HOME / OFFICE 即抛 `GrantTaskError` fail-closed，返回 `str(snap.mode_version)`；注册表未装配时隔离测试形态返回 `None`（既有兼容豁免），生产形态抛 `GrantTaskError`，不得静默退化成无代际可执行 ISSUED。`confirm_and_enqueue` 签发前取可信代际并 `confirm(grant_id, mode_version=mode_version)`。版本号只来自注册表可信快照，不接受调用方自造版本 |
+| `tests/test_d6_c_workflow_version.py` | 新增 | 5 例真实工作流代际接线测试（见第四节） |
+| `tests/test_d5_grant_task_chain.py` | 配套修改 | fixture 实例化补 `isolated_test=True`（隔离临时库测试形态，豁免代际绑定；无 registry 装配） |
+| `tests/test_d5_r2_batch_grant.py` | 配套修改 | 同上 |
+| `tests/test_d5_r2_empty_change.py` | 配套修改 | 同上 |
+| `tests/test_d5_r3_empty_change_production.py` | 配套修改 | 同上 |
+| `tests/test_d5_task_chain_concurrency.py` | 配套修改 | 同上 |
+| `tests/test_d5_three_paths_chain.py` | 配套修改 | 同上 |
+| `tests/test_d6_audit_chain.py` | 配套修改 | 同上 |
+| `tests/test_d6_permission_denied_audit.py` | 配套修改 | 同上（无 scheduler 参数） |
+
+| 文件 | sha256 前 12 | 字节 | 行尾 | 说明 |
+| --- | --- | --- | --- | --- |
+| `src/ncm2/tasks/grant_task_service.py` | `c7578cedc50b` | 9045 | LF | 编排层接可信 registry 代际 + 生产缺来源 fail-closed |
+| `tests/test_d6_c_workflow_version.py` | `1657e92d69f7` | 11449 | LF | 5 例真实工作流代际接线测试 |
+| `tests/test_d5_grant_task_chain.py` | `880c38f1df2b` | 23238 | LF | fixture 隔离标注 |
+| `tests/test_d5_r2_batch_grant.py` | `2a068062f3d6` | 22733 | LF | fixture 隔离标注 |
+| `tests/test_d5_r2_empty_change.py` | `49fa4628184c` | 13223 | LF | fixture 隔离标注 |
+| `tests/test_d5_r3_empty_change_production.py` | `a2ea6caa97eb` | 13398 | LF | fixture 隔离标注 |
+| `tests/test_d5_task_chain_concurrency.py` | `f96722315e96` | 11664 | LF | fixture 隔离标注 |
+| `tests/test_d5_three_paths_chain.py` | `2f7d544145d8` | 27669 | CRLF | fixture 隔离标注（行尾保持既有 CRLF） |
+| `tests/test_d6_audit_chain.py` | `46a282dead14` | 7413 | LF | fixture 隔离标注 |
+| `tests/test_d6_permission_denied_audit.py` | `025cb4a3ffa4` | 14075 | LF | fixture 隔离标注 |
+
+未改动：`confirm_service.py`（凭证状态机 / 一次性消费）、`grant_service.py`（代际绑定 / 比对 / 受控失效）、`mode_registry.py`（D6-B 版本栅栏定序）、`audit_service.py`（D6-A 审计门禁）、`policy.py`（矩阵判定）、`orm.py`（授权 / 凭证表结构）、`entry_point.py`（执行入口收口）；D6-A / D6-B / D5 既有持久化、阻断、并发线性化与一次性消费模型零改动。生产装配 `ui/app.py` 本轮未接 `mode_registry`（挂账①：生产统一上下文提供者未开放），见第八节挂账说明。
 
 | 文件 | sha256 前 12 | 字节 | 说明 |
 | --- | --- | --- | --- |
@@ -277,6 +318,29 @@ fixture `env` 为生产形态全链路：真实 `Database`（隔离临时库）+
 测试均检查真实执行入口与副作用计数（目标文件存在 / 内容、授权与凭证状态、审计事件），
 不只测确认服务返回值。线程异常经 `errors` 列表传回主线程并断言为空；等待设显式 timeout。
 
+### 4.1 生产工作流代际接线测试（`tests/test_d6_c_workflow_version.py`，5 用例）
+
+fixture `chain` 为生产形态全链路：真实 `Database`（隔离临时库）+ `GrantService` /
+`AuditService` / `ConfirmService` / `ModeRegistry`（HOME / rw / available）桥接
+`SecurityContext` + `ProtectedOperationEntry` + `TaskRepository` / `TaskScheduler`，
+编排入口 `GrantedTaskService` 注入 `mode_registry=registry`。授权链走真实
+`register_request → confirm_and_enqueue`（`submit_request → finalize_preview →
+confirm`），不直接调用测试辅助手工传版本。
+
+| 用例 | 覆盖要点 |
+| --- | --- |
+| `test_workflow_issue_binds_trusted_version` | 经完整工作流签发：授权 `issued`，`snapshot_json.mode_version=="0"`（registry 初始代际）；任务 QUEUED |
+| `test_workflow_roundtrip_old_grant_not_revived` | HOME 签发 → OFFICE → HOME 往返后旧授权不凭字符串相等复活；`execute` DENIED；目标文件保留；授权 EXPIRED / 1、凭证 ISSUED / 1；无 STARTED 意图 |
+| `test_production_missing_registry_rejects_issue` | 生产形态（`isolated_test=False`）未装配注册表：`confirm_and_enqueue` 抛 `GrantTaskError`；授权非 `issued`、任务非 QUEUED（缺可信来源不得签发可执行 ISSUED） |
+| `test_cannot_omit_version_for_executable_grant` | 同上生产形态：授权非 `issued`，快照包 `mode_version is None`，不能靠省略代际取得可执行授权 |
+| `test_reapply_after_roundtrip_executes_once` | 往返后旧授权先被拒转 EXPIRED；重新走完整工作流，新授权按当前代际 `"2"` 签发；新凭证 `execute` 成功删除、新授权 CONSUMED、新凭证 CONSUMED / 0；旧授权仍 EXPIRED、旧凭证 ISSUED / 1 不可复用 |
+
+> 调用链证据（源码事实）：src 内 `GrantService.confirm()` 唯一生产调用点为
+> `grant_task_service.py:153`（`confirm_and_enqueue`）；UI 编排链
+> `main_window._register_and_enqueue`（L171 `register_request` → L176
+> `confirm_and_enqueue`）。无绕过工作流直调 `confirm` 的生产路径；版本号只来自
+> 注册表可信快照，不经 UI / 请求参数 / 测试代码自造。
+
 ## 五、归档 Linux 复测（隔离临时库 / 隔离 journal，Python 3.12.11 / pytest 9.2.0）
 
 | 批次 | 范围 | 结果 | 归档日志 |
@@ -320,6 +384,19 @@ fixture `env` 为生产形态全链路：真实 `Database`（隔离临时库）+
 > Qt / UI 与非 UI 分进程执行，未混跑；本地 Windows 平台 journal 落盘 EPERM 为已知基线
 > （见 D5 挂账项 7 既有说明），归档 Linux 环境全量 547 全绿。
 
+### 5.4 生产代际接线核验收口复测（编排层接可信 registry 代际后，隔离临时库 / 隔离 journal）
+
+| 批次 | 范围 | 结果 | 归档日志 |
+| --- | --- | --- | --- |
+| D6-C 定向 | `test_d6_c_confirm.py`（43）+ `test_d6_c_workflow_version.py`（5） | 48 passed | `docs/stage2d-impl_D6-C_生产代际接线核验_directed_result.txt` |
+| D4/D5/D6 相关回归 | D4 入口 / D5 链路 / D5-R2 批次 / 空变更 / 并发 / D6 审计链 / 审计服务 / 入口闸门 / 模式切换 / 版本 / 拒绝审计 / D6-C 专项 / 工作流代际 / 迁移 | 176 passed | `docs/stage2d-impl_D6-C_生产代际接线核验_thread_result.txt` |
+| 全量非 UI 回归 | `tests/` 排除三 UI 文件与 Qt 三路径链 | 552 passed | `docs/stage2d-impl_D6-C_生产代际接线核验_base_result.txt` |
+| Qt 三路径链（单独进程） | `test_d5_three_paths_chain.py` | 19 passed | `docs/stage2d-impl_D6-C_生产代际接线核验_qt3paths_result.txt` |
+| UI 三文件（单独进程） | `test_ui_app.py` / `test_ui_b5.py` / `test_ui_preview_consistency.py` | 8 + 5 + 12 = 25 passed | `docs/stage2d-impl_D6-C_生产代际接线核验_ui_app_result.txt` / `..._ui_b5_result.txt` / `..._ui_preview_consistency_result.txt` |
+
+> Qt / UI 与非 UI 分进程执行，未混跑；归档 Linux 环境全量 552 全绿。既有 D6-C 43 例
+> 全部保留回归，未通过删减 / 放宽断言让新测试通过。
+
 ## 六、提交归档
 
 **首轮（已推送 origin/main）**
@@ -352,6 +429,16 @@ fixture `env` 为生产形态全链路：真实 `Database`（隔离临时库）+
 - 父提交 SHA：`3ada50242cece9673583af053f3495e0decdb76b`（模式重验轮台账）。
 - 归档分支：`main`。生产源码仅本轮列示 4 个文件增量；未改动 D5 ONCE / max_uses=1 与整批
   一次性消费模型、D6-A 审计门禁、D6-B 版本栅栏、确认服务一次性消费、授权 / 凭证表结构。
+
+**生产代际接线核验收口（待提交，父提交 `05510ed75fc76840fdbe7c03145a462529263863`）**
+
+- 源码 / 测试 commit SHA：`dbb8266`（`grant_task_service.py` /
+  `test_d6_c_workflow_version.py` / 8 个 fixture 隔离标注配套测试）。
+- 台账 / 日志 commit SHA：本提交（台账文档 + `生产代际接线核验_*` 分组复测日志），见 git log。
+- 父提交 SHA：`05510ed75fc76840fdbe7c03145a462529263863`（模式安全边界收口轮台账）。
+- 归档分支：`main`。生产源码仅 `grant_task_service.py` 编排层增量；未改动 D5 ONCE /
+  max_uses=1 与整批一次性消费模型、D6-A 审计门禁、D6-B 版本栅栏、确认服务一次性消费、
+  授权 / 凭证表结构、服务层代际绑定 / 比对 / 受控失效实现。
 
 ## 七、R4 模式矩阵逐项对照与本轮收口（定向核对）
 
@@ -462,3 +549,16 @@ HMAC 完整性校验；任务 / 授权 / 动作 / 范围 / 对象摘要 / 预览
      （延续分布式并发挂账项 4）。
 9. 本轮未连接真实云盘、未写正式库、未触碰缤纷云；未执行正式迁移 / 上传 / 删除 / 覆盖；
    未开始 D6-D，待 ChatGPT 明确批准后再进入下一阶段。
+10. **生产统一上下文提供者未开放（延续挂账①）**：生产装配链 `ui/context.py`
+    `attach_protected_entry` 当前以固定 `SecurityContext(mode="local", ...)` 装配，未创建
+    / 注入 `ModeRegistry`；`ui/app.py:65` 构造 `GrantedTaskService` 未传 `mode_registry`，
+    `isolated_test` 取默认 `False`（生产形态）。本轮编排层已具备接收可信注册表与
+    fail-closed 闭环：生产形态缺可信来源时在 `confirm_and_enqueue` 拒绝签发，不静默退
+    化成无代际可执行 ISSUED；生产真实模式来源（HOME/OFFICE 实时上下文）待挂账①开放后
+    由统一上下文提供者接入注册表并注入编排入口，本轮不越界接生产 UI 上下文、不提前做
+    D6-D 三态接线。
+11. **生产 confirm 调用点核查结论（源码事实）**：src 内 `GrantService.confirm()` 唯一
+    生产调用点为 `grant_task_service.py:153`；UI 编排链 `main_window._register_and_enqueue`
+    经 `register_request → confirm_and_enqueue`，无绕过工作流直调 `confirm` 的生产路径；
+    不存在传入调用方自造版本 / 默认 None 落可执行 ISSUED 的生产路径（隔离测试形态豁免
+    除外，`isolated_test=True` 仅标注于隔离临时库测试 fixture）。

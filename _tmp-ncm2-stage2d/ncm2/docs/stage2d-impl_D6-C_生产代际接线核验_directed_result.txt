@@ -1,0 +1,6 @@
+# D6-C 生产代际接线核验 · 定向测试（test_d6_c_confirm.py + test_d6_c_workflow_version.py）
+# 环境：vm Linux Python 3.12.11 pytest 9.2.0 PySide6 6.12.1 SQLAlchemy 2.1.9；隔离临时库 / 隔离 journal；未接真实云盘、未写正式库、未触碰缤纷云
+# 命令：QT_QPA_PLATFORM=offscreen python3 -m pytest tests/test_d6_c_confirm.py tests/test_d6_c_workflow_version.py -q
+
+................................................                         [100%]
+48 passed in 10.70s

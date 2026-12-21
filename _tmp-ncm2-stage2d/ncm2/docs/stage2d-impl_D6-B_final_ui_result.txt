@@ -1,0 +1,5 @@
+# D6-B 最终并发证据补充 · UI 三文件单独进程
+# 命令: pytest tests/test_ui_app.py tests/test_ui_b5.py tests/test_ui_preview_consistency.py -q
+
+.........................                                                [100%]
+25 passed in 5.68s

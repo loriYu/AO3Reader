@@ -1,0 +1,6 @@
+# D6-B 最终并发证据补充 · D4/D5/D6 相关回归
+# 命令: pytest tests/test_d4_grant_entry.py tests/test_d5_grant_task_chain.py tests/test_d5_r2_batch_grant.py tests/test_d5_r2_empty_change.py tests/test_d5_r3_empty_change_production.py tests/test_d5_task_chain_concurrency.py tests/test_d6_audit_chain.py tests/test_d6_audit_service.py tests/test_d6_entry_audit_gate.py tests/test_d6_permission_denied_audit.py tests/test_d6_mode_version.py tests/test_d6_mode_switch.py -q
+
+........................................................................ [ 59%]
+.................................................                        [100%]
+121 passed in 22.26s

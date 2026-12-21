@@ -285,3 +285,83 @@
   最终复核批准后按既定顺序推进。
 - D5 十项挂账全部保留，不自动销账；挂账项 7（Qt/PySide6 混跑 EXIT=3）根因未查明，继续保留。
 - 本轮未连接真实云盘、未写正式库、未触碰缤纷云；未执行正式迁移 / 上传 / 删除 / 覆盖。
+
+## 十二、最终并发证据补充归档（`b715e6b`，锁代理观测真正进入底层 acquire）
+
+> 状态：**D6-B 最终并发证据补充完成，待 ChatGPT 最终验收**。ChatGPT 最终批准 D6-B 前，
+> 不得进入 D6-C。本轮生产源码零改动，不重新设计 D6-B、不扩大整改范围。
+
+### 12.1 上一轮证据缺口与本轮整改
+
+- 上一轮（`bef21a4`）场景 A/C 的 `about_to_lock` 事件在 `registry.switch_to()` 调用**之前**发出，
+  只能证明切换线程运行到调用前一步，**不能严格证明其已进入同一把锁的 `acquire` 操作**。
+- 本轮在 `tests/test_d6_mode_switch.py` 新增测试专用锁代理 `_LockProxy`：
+  - 构造接收原有底层 `threading.RLock` 与 `lock_attempted` Event；
+  - `acquire(blocking, timeout)` **先在进入底层取锁调用时 `set()` 事件**，再委托 `self._inner.acquire(...)`；
+  - `release()` / `__enter__` / `__exit__` / `_is_owned()` 全部委托底层 RLock，上下文管理器语义不变；
+  - 代理仅包装同一把底层锁，**不另造锁代替**；不新增生产环境绕过开关、不改生产锁语义。
+- fixture `wired_entry` 在**入口装配之前**替换 `registry._lock = _LockProxy(registry._lock, lock_attempted)`，
+  使入口 `self._mode_lock` 与注册表 `switch_to` 内部 `with self._lock` 共用同一代理、同一底层 RLock；
+  代理随 fixture 函数级重建，测试结束随 registry 丢弃，不跨用例残留。
+
+### 12.2 两个观测口径的区分（关键）
+
+- **线程已发出请求（旧 `about_to_lock`，已废弃）**：信号在调用 `switch_to` 前置位，仅证明线程跑到调用前一步，
+  不证明已接触锁；本轮已从两个并发用例移除该信号。
+- **已进入底层锁 acquire（本轮 `lock_attempted`）**：信号由代理 `acquire()` 发出，即切换线程真正调用到
+  定序锁代理的取锁方法、并即将阻塞在底层 RLock 上；主线程等待该事件作为“切换已竞争同一把锁”的证据。
+
+### 12.3 场景覆盖与同一性断言
+
+- 场景 A `test_entry_action_holds_lock_through_qualification_handshake`（单对象 `execute`）：
+  动作线程在锁内持锁暂停 → 切换线程经代理进入底层 acquire 被阻塞 → 主线程等待 `lock_attempted`，
+  互证切换未完成（`switched` 未置位）、非阻塞探测 `acquire(blocking=False)` 返回 False、原始版本号 `_mode_version == 0`；
+  放行后动作先完成许可消费 + STARTED 持久化登记并退出临界区，切换随后完成、版本递增到 1。
+- 场景 C `test_batch_action_holds_lock_through_qualification_handshake`（真实 `begin_batch` + `execute_in_batch`）：
+  同一握手口径；保留 D5 整批授权一次性占用模型，不回滚 ONCE / max_uses=1；不因整批已占用而绕过版本栅栏。
+- 既有顺序测试 `test_batch_switch_wins_stale_object_rejected` 保留：切换先发生、旧版本批次对象被拒，
+  授权不占用、许可不消费、STARTED 未登记、`_dispatch` 零调用。
+- 两个并发用例均加同一性断言：
+  `entry._mode_lock is registry._lock`（同一代理实例）与
+  `entry._mode_lock._inner is registry._lock._inner`（同一把底层 RLock）。
+
+### 12.4 断言证据（两场景一致）
+
+- STARTED 记录唯一：`len(intents) == 1`，`status == "recorded"`，`mode_version == "0"`；
+- 分发仅一次：`len(entry.dispatch_calls) == 1`，业务 `_dispatch` 留在锁外；
+- 授权消费符合 D5：单对象 `consumed`；批次整批保持 `consumed`，不擅自回滚 ONCE；
+- 取得资格时为旧版本：`version_at_enter == 0`；放行后 `current_version() == 1`；
+- 无未登记启动；线程异常经 `thread_error` 传回主线程，`join` 后断言为空，不静默吞掉；
+- 同步原语为 `Event` + 非阻塞锁探测，不使用 `sleep` 判定竞争成立；等待均设显式 timeout，不永久挂起。
+
+### 12.5 归档与一致性核验
+
+- 源码/测试 commit SHA：`b715e6ba6724d2686fd83f3034acd55555cb8d41`。
+- 父提交 SHA：`f28b42ac9a0b4747e08c4bbbd906a25bf914c4b1`（上一轮台账 / 日志提交）。
+- 归档分支：`main`；本轮仅 1 个测试文件改动，生产源码零改动。
+
+| 文件 | sha256 前 12 | 字节 | 说明 |
+| --- | --- | --- | --- |
+| `src/ncm2/security/entry_point.py` | `582077bd9f88` | 47496 | 生产零改动，基线未变 |
+| `tests/test_d6_mode_switch.py` | `72bd0c473a5f` | 40871 | `_LockProxy` 代理 + 两用例同一性断言与 acquire 观测 |
+
+### 12.6 归档 Linux 复测（隔离临时库 / 隔离 journal，Python 3.12.11 / pytest 9.2.0）
+
+| 批次 | 范围 | 结果 | 归档日志 |
+| --- | --- | --- | --- |
+| D6-B 定向 | `test_d6_mode_switch.py`（21 用例） | 21 passed | `docs/stage2d-impl_D6-B_final_directed_result.txt` |
+| 相关回归 | D4 入口 / D6 闸门 / 审计链 / 审计服务 / D5 链路 / 并发 / 批次 / 空变更 | 121 passed | `docs/stage2d-impl_D6-B_final_thread_result.txt` |
+| 全量非 UI 回归 | `tests/` 排除三 UI 文件与 Qt 三路径链 | 504 passed | `docs/stage2d-impl_D6-B_final_base_result.txt` |
+| Qt 三路径链（单独进程） | `test_d5_three_paths_chain.py` | 19 passed | `docs/stage2d-impl_D6-B_final_qt3paths_result.txt` |
+| UI 三文件（单独进程） | `test_ui_app.py` / `test_ui_b5.py` / `test_ui_preview_consistency.py` | 25 passed | `docs/stage2d-impl_D6-B_final_ui_result.txt` |
+
+> 本地 Windows（Python 3.13.18）全量非 UI 为 496 passed / 1 skipped，7 failed 为 journal 落盘档
+> Windows 平台 EPERM 已知现象（见第七节）；归档 Linux 环境全量 504 全绿。Qt / UI 与非 UI 分进程执行，未混跑。
+
+### 12.7 延续未决与挂账
+
+- D6-C、D6-D/E/F 未开始，待 D6-B 最终复核批准后按既定顺序推进。
+- D5 十项挂账全部保留，不自动销账；挂账项 7（Qt/PySide6 混跑 EXIT=3）根因未查明，继续保留；
+  本地 Windows 竞争窗口内 `current_version()` / `snapshot()` 读数假象根因未定性，用例已规避为只读原始
+  `_mode_version` 字段，Linux 不复现，不据此销账。
+- 本轮未连接真实云盘、未写正式库、未触碰缤纷云；未执行正式迁移 / 上传 / 删除 / 覆盖。

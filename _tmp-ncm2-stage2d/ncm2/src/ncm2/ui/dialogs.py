@@ -68,10 +68,12 @@ class EditBookDialog(QDialog):
     def __init__(
         self, writer: LibraryWriter, detail: BookDetail, parent: QWidget | None = None,
         on_save: Callable[[str, dict[str, Any], str | None], bool] | None = None,
+        presentation: object | None = None,
     ) -> None:
         super().__init__(parent)
         self._writer = writer
         self._detail = detail
+        self._pres = presentation
         # 生产形态由外层编排（经可信任务入口登记授权 → 确认入队）；未注入回调时
         # 回退隔离旧链直调 writer，仅用于隔离测试形态兼容。
         self._on_save_callback = on_save
@@ -187,7 +189,11 @@ class EditBookDialog(QDialog):
             return
         self.preview_label.setText(f"将修改 {len(change.changes)} 个字段：")
         for c in change.changes:
-            self.preview_list.addItem(QListWidgetItem(f"{c.field}：{c.before!r} → {c.after!r}"))
+            if self._pres is not None:
+                item_text = f"{c.field}：{self._pres.change_summary(None)}"
+            else:
+                item_text = f"{c.field}：{c.before!r} → {c.after!r}"
+            self.preview_list.addItem(QListWidgetItem(item_text))
 
     def _on_preview(self) -> None:
         change = self._writer.preview_edit(self._book_id, self._draft())
@@ -248,10 +254,12 @@ class BatchEditDialog(QDialog):
 
     def __init__(
         self, writer: LibraryWriter, book_ids: Sequence[str], parent: QWidget | None = None,
+        presentation: object | None = None,
     ) -> None:
         super().__init__(parent)
         self._writer = writer
         self._book_ids = list(book_ids)
+        self._pres = presentation
         # 已确认预览的完整绑定：操作类型 / 取值草稿 / 有效写回范围 / 各条目并发快照。
         self._preview: PreviewResult | None = None
         self._preview_op: str | None = None
@@ -267,7 +275,11 @@ class BatchEditDialog(QDialog):
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
         top = QHBoxLayout()
-        top.addWidget(QLabel(f"已选 {len(self._book_ids)} 本资料"))
+        if self._pres is not None:
+            self.selection_label = QLabel("已选资料")
+        else:
+            self.selection_label = QLabel(f"已选 {len(self._book_ids)} 本资料")
+        top.addWidget(self.selection_label)
         top.addStretch(1)
         root.addLayout(top)
 
@@ -356,16 +368,25 @@ class BatchEditDialog(QDialog):
         result = self._writer.preview_batch(ids, op, draft)
         self.preview_list.clear()
         for entry in result.entries:
-            line = f"[{entry.status}] {entry.title or entry.book_id}"
-            if entry.changes:
-                line += "：" + "、".join(f"{c.field}" for c in entry.changes)
-            if entry.reason:
-                line += f"（{entry.reason}）"
+            if self._pres is not None:
+                label = self._pres.mask_label(entry.title or entry.book_id)
+                line = f"[{entry.status}] {label}"
+                if entry.changes:
+                    line += "：" + "、".join(f"{c.field}" for c in entry.changes)
+            else:
+                line = f"[{entry.status}] {entry.title or entry.book_id}"
+                if entry.changes:
+                    line += "：" + "、".join(f"{c.field}" for c in entry.changes)
+                if entry.reason:
+                    line += f"（{entry.reason}）"
             self.preview_list.addItem(QListWidgetItem(line))
-        self.preview_label.setText(
-            f"共 {result.total} 条：可变更 {result.ok_count}，"
-            f"无效 {result.invalid_count}，不存在 {result.not_found_count}"
-        )
+        if self._pres is not None:
+            self.preview_label.setText(self._pres.stat_line(result.total))
+        else:
+            self.preview_label.setText(
+                f"共 {result.total} 条：可变更 {result.ok_count}，"
+                f"无效 {result.invalid_count}，不存在 {result.not_found_count}"
+            )
         # 有可变更条目才固化为可确认预览。写回范围白名单只收预览状态为有效
         # （CHANGE_OK）的条目；不存在 / 无效 / 无变化对象不进入实际写回范围。
         if result.ok_count > 0:

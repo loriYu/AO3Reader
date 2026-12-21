@@ -40,10 +40,16 @@ _COLUMNS = (
 class TasksPage(QWidget):
     """任务中心只读展示页。"""
 
-    def __init__(self, reader: TaskReader, parent: QWidget | None = None) -> None:
+    def __init__(self, reader: TaskReader, parent: QWidget | None = None,
+                 presentation: object | None = None) -> None:
         super().__init__(parent)
         self._reader = reader
+        self._pres = presentation
         self._build_ui()
+        self.refresh()
+
+    def refresh_presentation(self) -> None:
+        """隐私模式 / 准入结论变化后由主窗口触发刷新（D6-D）。"""
         self.refresh()
 
     def _build_ui(self) -> None:
@@ -93,10 +99,17 @@ class TasksPage(QWidget):
             row = self.table.rowCount()
             self.table.insertRow(row)
             progress = self._progress(task.progress_done, task.progress_total)
-            error = " · ".join(p for p in (task.error_code, task.error_message) if p) or "—"
+            if self._pres is not None:
+                name = self._pres.mask_label(task.name)
+                summary = self._pres.mask_label(task.result_summary or task.message)
+                error_msg = self._pres.mask_label(task.error_message)
+                error = " · ".join(p for p in (task.error_code, error_msg) if p) or "—"
+            else:
+                error = " · ".join(p for p in (task.error_code, task.error_message) if p) or "—"
+                name, summary = task.name, task.result_summary or task.message or "—"
             values = (
-                task.name, task.task_type, task.status, task.stage or "—", progress,
-                task.result_summary or task.message or "—", error,
+                name, task.task_type, task.status, task.stage or "—", progress,
+                summary or "—", error,
                 _fmt_time(task.created_at), _fmt_time(task.started_at),
                 _fmt_time(task.finished_at),
             )
@@ -104,7 +117,10 @@ class TasksPage(QWidget):
                 item = QTableWidgetItem(str(value))
                 item.setFlags(item.flags() & ~Qt.ItemIsEditable)
                 self.table.setItem(row, col, item)
-        self.stat_label.setText(f"共 {len(tasks)} 个任务")
+        if self._pres is not None:
+            self.stat_label.setText(self._pres.stat_line(len(tasks)))
+        else:
+            self.stat_label.setText(f"共 {len(tasks)} 个任务")
 
     @staticmethod
     def _progress(done: int, total: int) -> str:

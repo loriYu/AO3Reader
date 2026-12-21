@@ -19,6 +19,8 @@ from PySide6.QtWidgets import (
 
 from ...library.models import BookDetail, RATING_LABELS
 from ...library.tags import parse_tags, tags_to_text
+from ...security import Action, Category, Scope
+from ..presentation import ENTRY_UNAVAILABLE, is_entry_enabled, is_entry_visible
 
 
 def _fmt_time(value) -> str:
@@ -36,10 +38,30 @@ class DetailPage(QWidget):
     back_requested = Signal()
     edit_requested = Signal()
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None,
+                 presentation: object | None = None) -> None:
         super().__init__(parent)
         self._detail: BookDetail | None = None
+        self._pres = presentation
         self._build_ui()
+
+    def refresh_presentation(self) -> None:
+        """隐私模式 / 准入结论变化后由主窗口触发刷新（D6-D）。"""
+        if self._detail is not None:
+            self.load_detail(self._detail)
+        else:
+            self.load_detail(None)
+
+    def _apply_entry_states(self) -> None:
+        if self._pres is None:
+            return
+        state = self._pres.entry_state(
+            action=Action.METADATA_WRITE, category=Category.LOCAL, scope=Scope.SINGLE,
+        )
+        if state == ENTRY_UNAVAILABLE:
+            return
+        self.edit_btn.setVisible(is_entry_visible(state))
+        self.edit_btn.setEnabled(is_entry_enabled(state))
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
@@ -109,27 +131,45 @@ class DetailPage(QWidget):
             return
 
         b = detail.base
-        self.title_label.setText(b.title or "（未命名）")
-        self.author_label.setText(b.author or "作者待补")
-        self.series_label.setText(b.series or "—")
-        self.completion_label.setText(b.completion or "未知")
-        self.rating_label.setText(RATING_LABELS.get(b.rating, "未评"))
-        self.platform_label.setText(b.source_platform or "未知")
+        if self._pres is not None:
+            title = self._pres.title(b.title) or "（未命名）"
+            author = self._pres.author(b.author) or "作者待补"
+            series = self._pres.series(b.series) or "—"
+            platform = self._pres.platform(b.source_platform) or "未知"
+            tags = self._pres.tags(b.tags) or "—"
+            summary = self._pres.summary(detail.summary) or "（无简介）"
+            self.title_label.setText(title)
+            self.author_label.setText(author)
+            self.series_label.setText(series)
+            self.completion_label.setText("—")
+            self.rating_label.setText("—")
+            self.platform_label.setText(platform)
+            self.flags_label.setText("—")
+            self.tags_label.setText(tags)
+            self.summary_label.setText(summary)
+        else:
+            self.title_label.setText(b.title or "（未命名）")
+            self.author_label.setText(b.author or "作者待补")
+            self.series_label.setText(b.series or "—")
+            self.completion_label.setText(b.completion or "未知")
+            self.rating_label.setText(RATING_LABELS.get(b.rating, "未评"))
+            self.platform_label.setText(b.source_platform or "未知")
 
-        flags = []
-        if b.confirmed:
-            flags.append("已确认")
-        if b.needs_confirm:
-            flags.append("待确认")
-        if b.title_flagged:
-            flags.append("书名存疑")
-        if b.author_pending:
-            flags.append("作者待补")
-        if b.body_cleaned:
-            flags.append("正文已清洗")
-        self.flags_label.setText("、".join(flags) or "无")
+            flags = []
+            if b.confirmed:
+                flags.append("已确认")
+            if b.needs_confirm:
+                flags.append("待确认")
+            if b.title_flagged:
+                flags.append("书名存疑")
+            if b.author_pending:
+                flags.append("作者待补")
+            if b.body_cleaned:
+                flags.append("正文已清洗")
+            self.flags_label.setText("、".join(flags) or "无")
 
-        self.tags_label.setText(tags_to_text(parse_tags(b.tags)) or "—")
-        self.summary_label.setText(detail.summary or "（无简介）")
+            self.tags_label.setText(tags_to_text(parse_tags(b.tags)) or "—")
+            self.summary_label.setText(detail.summary or "（无简介）")
         self.created_label.setText(_fmt_time(b.created_at))
         self.updated_label.setText(_fmt_time(b.updated_at))
+        self._apply_entry_states()

@@ -25,6 +25,8 @@ from PySide6.QtWidgets import (
 )
 
 from ...library.writer import LibraryWriter
+from ...security import Action, Category, Scope
+from ..presentation import ENTRY_UNAVAILABLE, is_entry_enabled, is_entry_visible
 
 _COLUMNS = ("时间", "类型", "资料", "变更摘要", "状态", "撤销")
 
@@ -64,17 +66,36 @@ class RecordsPage(QWidget):
     """本地整理操作记录页。"""
 
     def __init__(
-        self, writer: LibraryWriter, parent: QWidget | None = None,
+        self,
+        writer: LibraryWriter,
+        parent: QWidget | None = None,
         on_undo: Callable[[str], bool] | None = None,
+        presentation: object | None = None,
     ) -> None:
         super().__init__(parent)
         self._writer = writer
         # 生产形态由外层编排（经可信任务入口登记授权 → 确认入队）；未注入回调时
         # 回退隔离旧链直调 writer，仅用于隔离测试形态兼容。
         self._on_undo_callback = on_undo
+        self._pres = presentation
         self._records: list = []
         self._build_ui()
         self.refresh()
+
+    def refresh_presentation(self) -> None:
+        """隐私模式 / 准入结论变化后由主窗口触发刷新（D6-D）。"""
+        self.refresh()
+
+    def _apply_entry_states(self) -> None:
+        if self._pres is None:
+            return
+        state = self._pres.entry_state(
+            action=Action.METADATA_WRITE, category=Category.LOCAL, scope=Scope.SINGLE,
+        )
+        if state == ENTRY_UNAVAILABLE:
+            return
+        self.undo_btn.setVisible(is_entry_visible(state))
+        self.undo_btn.setEnabled(is_entry_enabled(state))
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
@@ -114,11 +135,17 @@ class RecordsPage(QWidget):
             row = self.table.rowCount()
             self.table.insertRow(row)
             undo_state = "已撤销" if rec.undone_at is not None else ("可撤销" if rec.can_undo else "—")
+            if self._pres is not None:
+                label = self._pres.mask_label(rec.title or rec.book_id)
+                summary = self._pres.change_summary(_summary(rec.field_changes))
+            else:
+                label = rec.title or rec.book_id
+                summary = _summary(rec.field_changes)
             values = (
                 _fmt_time(rec.created_at),
                 _OP_TYPE_LABELS.get(rec.op_type, rec.op_type),
-                rec.title or rec.book_id,
-                _summary(rec.field_changes),
+                label,
+                summary,
                 rec.status,
                 undo_state,
             )
@@ -126,7 +153,11 @@ class RecordsPage(QWidget):
                 item = QTableWidgetItem(str(value))
                 item.setFlags(item.flags() & ~Qt.ItemIsEditable)
                 self.table.setItem(row, col, item)
-        self.stat_label.setText(f"共 {len(self._records)} 条记录")
+        if self._pres is not None:
+            self.stat_label.setText(self._pres.stat_line(len(self._records)))
+        else:
+            self.stat_label.setText(f"共 {len(self._records)} 条记录")
+        self._apply_entry_states()
 
     def _selected_record(self):
         row = self.table.currentRow()
@@ -141,8 +172,10 @@ class RecordsPage(QWidget):
         if not rec.can_undo:
             QMessageBox.information(self, "不可撤销", "该记录已撤销或不是成功的本地修改。")
             return
+        label = (self._pres.mask_label(rec.title or rec.book_id)
+                 if self._pres is not None else (rec.title or rec.book_id))
         confirm = QMessageBox.question(
-            self, "确认撤销", f"撤销《{rec.title or rec.book_id}》的本次修改？"
+            self, "确认撤销", f"撤销《{label}》的本次修改？"
         )
         if confirm != QMessageBox.StandardButton.Yes:
             return

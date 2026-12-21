@@ -31,9 +31,23 @@ from ...library.reader import (
     BookQuery,
     LibraryReader,
 )
+from ...security import Action, Category, Scope
+from ..presentation import (
+    ENTRY_UNAVAILABLE,
+    is_entry_enabled,
+    is_entry_visible,
+)
 
 # 列表行内携带 book_id 的角色。
 _ROLE_BOOK_ID = Qt.UserRole + 1
+
+
+def _apply_entry(button: QPushButton, state: str) -> None:
+    """按准入呈现态设置按钮可见 / 可用；闸门未装配保持现状（挂账①）。"""
+    if state == ENTRY_UNAVAILABLE:
+        return
+    button.setVisible(is_entry_visible(state))
+    button.setEnabled(is_entry_enabled(state))
 
 _SORT_OPTIONS = (
     (SORT_TITLE, "标题"),
@@ -53,11 +67,21 @@ class LibraryPage(QWidget):
     book_selected = Signal(str)
     batch_requested = Signal(list)
 
-    def __init__(self, reader: LibraryReader, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        reader: LibraryReader,
+        parent: QWidget | None = None,
+        presentation: object | None = None,
+    ) -> None:
         super().__init__(parent)
         self._reader = reader
+        self._pres = presentation
         self._books: list = []
         self._build_ui()
+        self.refresh()
+
+    def refresh_presentation(self) -> None:
+        """隐私模式 / 准入结论变化后由主窗口触发刷新（D6-D）。"""
         self.refresh()
 
     # ---- 界面搭建 ----
@@ -195,20 +219,48 @@ class LibraryPage(QWidget):
                 item.setText(self._standard_title(book))
                 item.setToolTip(self._compact_line(book))
             self.list_widget.addItem(item)
-        self.stat_label.setText(
-            f"共 {len(self._books)} 条" + (f"（库内 {total} 条）" if total != len(self._books) else "")
+        if self._pres is not None:
+            self.stat_label.setText(self._pres.stat_line(len(self._books), total))
+        else:
+            self.stat_label.setText(
+                f"共 {len(self._books)} 条"
+                + (f"（库内 {total} 条）" if total != len(self._books) else "")
+            )
+        self._apply_entry_states()
+
+    # ---- 准入入口接线（D6-D）----
+
+    def _apply_entry_states(self) -> None:
+        if self._pres is None:
+            return
+        single = self._pres.entry_state(
+            action=Action.METADATA_WRITE, category=Category.LOCAL, scope=Scope.SINGLE,
         )
+        batch = self._pres.entry_state(
+            action=Action.METADATA_WRITE, category=Category.LOCAL, scope=Scope.SELECTED,
+        )
+        _apply_entry(self.edit_btn, single)
+        _apply_entry(self.batch_btn, batch)
 
     # ---- 行文案 ----
 
-    @staticmethod
-    def _standard_title(book) -> str:
+    def _standard_title(self, book) -> str:
+        if self._pres is not None:
+            title = self._pres.title(book.title) or "（未命名）"
+            author = self._pres.author(book.author) or "作者待补"
+            return f"{title}　·　{author}"
         title = book.title or "（未命名）"
         author = book.author or "作者待补"
         return f"{title}　·　{author}"
 
-    @staticmethod
-    def _compact_line(book) -> str:
+    def _compact_line(self, book) -> str:
+        if self._pres is not None:
+            title = self._pres.title(book.title) or "（未命名）"
+            author = self._pres.author(book.author) or "作者待补"
+            series = self._pres.series(book.series)
+            platform = self._pres.platform(book.source_platform)
+            parts = [p for p in (author, series, platform) if p]
+            return f"{title}　—　" + " · ".join(parts)
         parts = [p for p in (book.author or "作者待补", book.series, book.source_platform,
                               book.completion, RATING_LABELS.get(book.rating, "")) if p]
         return f"{book.title or '（未命名）'}　—　" + " · ".join(parts)

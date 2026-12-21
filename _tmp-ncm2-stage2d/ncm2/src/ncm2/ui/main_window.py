@@ -23,6 +23,7 @@ from ..security import Action, GrantObject, Mode, Scope, Source
 from ..tasks.repository import TaskRepository
 from .dialogs import BatchEditDialog, EditBookDialog
 from .pages import DetailPage, LibraryPage, RecordsPage, TasksPage
+from .presentation import PresentationController
 
 # 栈内页面索引。
 _PAGE_LIBRARY = 0
@@ -50,6 +51,7 @@ class MainWindow(QMainWindow):
         repo=None,
         scheduler=None,
         grant_tasks=None,
+        presentation: PresentationController | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -62,6 +64,7 @@ class MainWindow(QMainWindow):
         self._repo = repo
         self._scheduler = scheduler
         self._grant_tasks = grant_tasks
+        self._pres = presentation
         self._current_detail = None
 
         central = QWidget()
@@ -86,10 +89,13 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.nav)
 
         self.stack = QStackedWidget()
-        self.library_page = LibraryPage(library_reader)
-        self.detail_page = DetailPage()
-        self.tasks_page = TasksPage(task_reader)
-        self.records_page = RecordsPage(writer, on_undo=self._submit_undo) if writer is not None else None
+        self.library_page = LibraryPage(library_reader, presentation=self._pres)
+        self.detail_page = DetailPage(presentation=self._pres)
+        self.tasks_page = TasksPage(task_reader, presentation=self._pres)
+        self.records_page = (
+            RecordsPage(writer, on_undo=self._submit_undo, presentation=self._pres)
+            if writer is not None else None
+        )
         self.stack.addWidget(self.library_page)
         self.stack.addWidget(self.detail_page)
         self.stack.addWidget(self.tasks_page)
@@ -110,6 +116,19 @@ class MainWindow(QMainWindow):
         self.nav.setCurrentRow(0)
 
     # ---- 导航 / 切换 ----
+
+    def set_privacy_mode(self, enabled: bool) -> None:
+        """切换隐私显示模式；已打开页面与后续刷新内容遵守同一规则（D6-D）。
+
+        仅切换展示层脱敏，不改底层资料、数据库内容、任务参数或授权对象。
+        """
+        if self._pres is not None:
+            self._pres.set_privacy_mode(enabled)
+        for page in (self.library_page, self.detail_page, self.tasks_page, self.records_page):
+            if page is not None:
+                refresh = getattr(page, "refresh_presentation", None)
+                if callable(refresh):
+                    refresh()
 
     def _on_nav_changed(self, row: int) -> None:
         item = self.nav.item(row)
@@ -136,7 +155,8 @@ class MainWindow(QMainWindow):
         if self._writer is None or self._current_detail is None:
             return
         dialog = EditBookDialog(
-            self._writer, self._current_detail, self, on_save=self._submit_meta_edit,
+            self._writer, self._current_detail, self,
+            on_save=self._submit_meta_edit, presentation=self._pres,
         )
         if dialog.exec():
             self._open_detail(self._current_detail.base.book_id)
@@ -147,7 +167,7 @@ class MainWindow(QMainWindow):
     def _on_batch(self, book_ids: list[str]) -> None:
         if self._writer is None:
             return
-        dialog = BatchEditDialog(self._writer, book_ids, self)
+        dialog = BatchEditDialog(self._writer, book_ids, self, presentation=self._pres)
         if not dialog.exec():
             return
         op_type, draft, ids, scope = dialog.result_values()

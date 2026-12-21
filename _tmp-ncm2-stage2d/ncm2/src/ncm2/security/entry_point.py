@@ -36,6 +36,7 @@ from .errors import (
     PermitError,
     SecurityContextUnavailableError,
 )
+from .context_provider import ContextSnapshot
 from .grant_binding import AuthorizationBinding
 from .issuer import PermitIssuer
 from .permit import OperationKind, Permit
@@ -57,6 +58,7 @@ class ProtectedOperationEntry:
         database: Any = None,
         grant_service: Any = None,
         audit_service: Any = None,
+        mode_registry: Any = None,
         *,
         isolated_test: bool = False,
     ) -> None:
@@ -73,6 +75,13 @@ class ProtectedOperationEntry:
         # 提交（库 / journal 三档，R4-1）；服务缺失或三档均不可用时 fail-closed
         # 阻断副作用。隔离测试形态（``isolated_test``）保留既有兼容豁免。
         self._audit_service = audit_service
+        # D6-B（B-1）：进程内模式版本注册表。装配后动作启动与模式切换共用其锁形成
+        # 唯一线性化顺序；持旧版本快照不得在新模式生效后取得资格 / 分发副作用。
+        # 未装配（隔离兼容形态）退化为既有上下文二元组口径，版本栅栏核对跳过。
+        self._mode_registry = mode_registry
+        self._mode_lock = (
+            mode_registry.lock if mode_registry is not None else threading.RLock()
+        )
         self._isolated_test = isolated_test
         # 入口身份与进程内秘密：用于装配适配器、签发并签名单次执行凭证。
         self._entry_id = uuid.uuid4().hex
@@ -337,9 +346,10 @@ class ProtectedOperationEntry:
             subject = subject or permit.subject
             expected_hash = object_hash if object_hash is not None else permit.object_hash
 
-            # 独立当前上下文：本次执行只读一次快照，模式 / 授权同一份；
+            # 独立当前上下文：本次执行只读一次快照，模式 / 授权 / 版本同一份；
             # 不取自许可自身，也不在授权比对时二次回读 provider。
-            ctx_mode, ctx_auth = self._context.current()
+            snap = self._resolve_mode_snapshot()
+            ctx_mode, ctx_auth = snap.mode, snap.authorization
             if not self._context.covers(permit.authorization, ctx_auth):
                 raise AuthorizationMismatchError(
                     f"当前授权 {ctx_auth} 不覆盖许可要求 {permit.authorization}"
@@ -355,9 +365,11 @@ class ProtectedOperationEntry:
                 now=datetime.now(timezone.utc),
             )
             # D6 · 执行前审计：副作用前先可靠持久化执行意图（R4-1 三档来源）；
-            # 审计库与 journal 均未持久化提交时阻断副作用，零写入。
+            # 审计库与 journal 均未持久化提交时阻断副作用，零写入。意图携带本次
+            # 启动快照的模式版本号（B-1 版本栅栏留痕）。
             audit_handle, audit_denied = self._open_audit_intent(
                 operation, target_str, binding, ctx_mode, permit,
+                mode_version=str(snap.mode_version),
             )
             if audit_denied is not None:
                 return audit_denied
@@ -371,6 +383,25 @@ class ProtectedOperationEntry:
                 self._precheck_object(resolved, permit, expected_hash)
             # 5. 同一目标串行，避免两个许可并发改同一对象产生竞态。
             with self._target_lock(str(resolved)):
+                # 5a. 版本栅栏（B-1，R4-2 §4.2.2）：在持久化授权占用 / 许可消费之前，
+                #     于共享定序锁内二次核对启动快照版本仍为当前版本；快照已过期
+                #     （启动期间发生模式切换）的任务不得取得本次启动资格、不占用授权、
+                #     零副作用。未装配注册表的兼容形态跳过该核对。
+                with self._mode_lock:
+                    if not self._version_fresh(snap):
+                        self._record_permission_denied(
+                            operation, target_str, binding, permit,
+                            "启动期间模式已切换，旧版本快照失效，拒绝取得启动资格",
+                        )
+                        self._close_audit_intent(
+                            audit_handle, Outcome.DENIED,
+                            "模式切换后旧版本快照失效，未取得启动资格、未占用授权",
+                        )
+                        return ExecutionResult.denied(
+                            op, target_str,
+                            "模式已切换，旧版本快照不得取得启动资格；未占用授权、零副作用",
+                            permit_id=pid,
+                        )
                 # 5b. 副作用前二次只读核验 + 持久化记录原子占用（D4）：锁内重读记录
                 #     状态 / 绑定，未被撤销 / 过期 / 漂移后再条件更新占用；占用失败
                 #     不产生副作用。已装配授权服务且携带绑定快照时执行；生产缺服务
@@ -386,7 +417,9 @@ class ProtectedOperationEntry:
                 #     不把调用返回 / 内存状态当作已登记。许可已按 ONCE 消费，此处不回滚、
                 #     不篡改 D5 单次契约，结果留待受控核查。
                 if audit_handle is not None:
-                    started = self._audit_service.mark_started(audit_handle.intent_id)
+                    started = self._audit_service.mark_started(
+                        audit_handle.intent_id, mode_version=str(snap.mode_version),
+                    )
                     if not started:
                         self._close_audit_intent(
                             audit_handle, Outcome.FAILED,
@@ -490,7 +523,8 @@ class ProtectedOperationEntry:
         audit_handle: Any = None
 
         try:
-            ctx_mode, ctx_auth = self._context.current()
+            snap = self._resolve_mode_snapshot()
+            ctx_mode, ctx_auth = snap.mode, snap.authorization
             if not self._context.covers(permit.authorization, ctx_auth):
                 raise AuthorizationMismatchError(
                     f"当前授权 {ctx_auth} 不覆盖许可要求 {permit.authorization}"
@@ -504,9 +538,11 @@ class ProtectedOperationEntry:
                 object_hash=expected_hash,
                 now=datetime.now(timezone.utc),
             )
-            # 批次逐对象执行：每个对象在副作用前单独持久化执行意图（R4 §4.2.2 第 6 条）。
+            # 批次逐对象执行：每个对象在副作用前单独持久化执行意图（R4 §4.2.2 第 6 条），
+            # 意图携带本次启动快照的模式版本号（B-1 版本栅栏留痕）。
             audit_handle, audit_denied = self._open_audit_intent(
                 operation, target_str, binding, ctx_mode, permit,
+                mode_version=str(snap.mode_version),
             )
             if audit_denied is not None:
                 return audit_denied
@@ -516,12 +552,31 @@ class ProtectedOperationEntry:
                 self._precheck_object(resolved, permit, expected_hash)
 
             with self._target_lock(str(resolved)):
+                # 版本栅栏（B-1）：批次逐对象取得资格前于定序锁内核对快照版本；
+                # 切换生效后尚未取得资格的对象不得继续启动，也不得绕过新模式复核。
+                with self._mode_lock:
+                    if not self._version_fresh(snap):
+                        self._record_permission_denied(
+                            operation, target_str, binding, permit,
+                            "启动期间模式已切换，旧版本快照失效，拒绝该对象取得启动资格",
+                        )
+                        self._close_audit_intent(
+                            audit_handle, Outcome.DENIED,
+                            "模式切换后旧版本快照失效，该对象未取得启动资格",
+                        )
+                        return ExecutionResult.denied(
+                            op, target_str,
+                            "模式已切换，旧版本快照对象不得取得启动资格；未分发副作用",
+                            permit_id=pid,
+                        )
                 # 持久化授权已在 begin_batch 整批占用；此处只消费当场单次凭证。
                 with self._lock:
                     permit.consume(datetime.now(timezone.utc))
                 # A-2：STARTED 可靠持久化成功才分发；失败阻断，许可已消费不回滚 ONCE 契约。
                 if audit_handle is not None:
-                    started = self._audit_service.mark_started(audit_handle.intent_id)
+                    started = self._audit_service.mark_started(
+                        audit_handle.intent_id, mode_version=str(snap.mode_version),
+                    )
                     if not started:
                         self._close_audit_intent(
                             audit_handle, Outcome.FAILED,
@@ -578,6 +633,32 @@ class ProtectedOperationEntry:
         """
         return self._authorize_grant(operation, binding)
 
+    # ---- 内部：模式快照与版本栅栏（D6-B · B-1）----
+
+    def _resolve_mode_snapshot(self) -> ContextSnapshot:
+        """取当前模式快照；优先注册表，未装配回退既有安全上下文二元组。
+
+        上下文不可用 / 提供者异常抛 ``SecurityContextUnavailableError``，由上层收口
+        为保守拒绝；不把不可用状态当作放行。
+        """
+        if self._mode_registry is not None:
+            snap = self._mode_registry.snapshot()
+            if not snap.is_available:
+                raise SecurityContextUnavailableError("当前安全上下文不可用")
+            return snap
+        # 兼容隔离形态：回退既有二元组上下文，版本号记 0（无版本栅栏定序）。
+        ctx_mode, ctx_auth = self._context.current()
+        return ContextSnapshot(
+            mode=ctx_mode, authorization=ctx_auth, available=True,
+            raw_mode=ctx_mode, mode_version=0,
+        )
+
+    def _version_fresh(self, snap: ContextSnapshot) -> bool:
+        """注册表装配时核对快照版本仍为当前版本；未装配返回 True（兼容跳过）。"""
+        if self._mode_registry is None:
+            return True
+        return self._mode_registry.current_version() == snap.mode_version
+
     # ---- 内部：审计生命周期（D6 · R4 §3.1 / §3.4）----
 
     def _open_audit_intent(
@@ -587,6 +668,7 @@ class ProtectedOperationEntry:
         binding: AuthorizationBinding | None,
         ctx_mode: str,
         permit: Permit | None,
+        mode_version: str = "",
     ) -> tuple[Any, ExecutionResult | None]:
         """副作用前持久化执行意图（三档可靠来源，R4-1）。
 
@@ -612,6 +694,7 @@ class ProtectedOperationEntry:
             action=operation.value,
             category=binding.scope.value if binding else "",
             mode_snapshot=ctx_mode,
+            mode_version=mode_version,
             object_summary=object_summary,
             preview_digest=binding.preview_digest if binding else "",
             detail={"target": target_str},

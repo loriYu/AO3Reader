@@ -12,7 +12,35 @@ from .errors import (
     TerminalTaskError,
 )
 from .grant_task_service import GrantTaskError, GrantedTaskService
+from .mode_switch import (
+    ModeSwitchService,
+    SwitchReport,
+    TaskClassification,
+    HandlingResult,
+    BUCKET_RUNNING_CLOUD,
+    BUCKET_QUEUED_CLOUD,
+    BUCKET_ISSUED_EXCEPTION,
+    BUCKET_LOCAL,
+    BUCKET_TERMINAL,
+    HANDLE_STOP_CHECKPOINT,
+    HANDLE_DEQUEUE_REVIEW,
+    HANDLE_INVALIDATE_GRANT,
+    HANDLE_CONTINUE,
+    HANDLE_KEEP_SCOPE,
+    HANDLE_TERMINAL,
+)
 from .recovery import TaskRecovery, REVIEW_STATUSES
+from .recovery_recheck import (
+    RecoveryRecheckService,
+    RecoveryReport,
+    RecoveryEntry,
+    TRACE_NONE,
+    TRACE_SUCCESS,
+    TRACE_UNCERTAIN,
+    RECHECK_REENTER,
+    RECHECK_SUCCESS,
+    RECHECK_UNCERTAIN,
+)
 from .repository import TaskRepository, ACTIVE_STATUSES
 from .scheduler import TaskScheduler
 from .status import TaskStatus
@@ -31,4 +59,28 @@ __all__ = [
     "TaskNotFoundError",
     "InvalidTransitionError",
     "TerminalTaskError",
+    "ModeSwitchService",
+    "SwitchReport",
+    "TaskClassification",
+    "HandlingResult",
+    "BUCKET_RUNNING_CLOUD",
+    "BUCKET_QUEUED_CLOUD",
+    "BUCKET_ISSUED_EXCEPTION",
+    "BUCKET_LOCAL",
+    "BUCKET_TERMINAL",
+    "HANDLE_STOP_CHECKPOINT",
+    "HANDLE_DEQUEUE_REVIEW",
+    "HANDLE_INVALIDATE_GRANT",
+    "HANDLE_CONTINUE",
+    "HANDLE_KEEP_SCOPE",
+    "HANDLE_TERMINAL",
+    "RecoveryRecheckService",
+    "RecoveryReport",
+    "RecoveryEntry",
+    "TRACE_NONE",
+    "TRACE_SUCCESS",
+    "TRACE_UNCERTAIN",
+    "RECHECK_REENTER",
+    "RECHECK_SUCCESS",
+    "RECHECK_UNCERTAIN",
 ]

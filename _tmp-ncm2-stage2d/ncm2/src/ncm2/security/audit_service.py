@@ -460,6 +460,36 @@ class AuditService:
                 pending.append(entry)
         return pending
 
+    # D6-B（B-3）：崩溃恢复三档扫描范围 —— 未闭环意图含 stated / started /
+    # repair_pending / uncertain；已闭环 recorded 不纳入。本方法为恢复核对只读入口，
+    # 不改变既有 list_pending_repair 的补写口径。
+    _UNFINISHED = (INTENT_STATED, INTENT_STARTED, INTENT_REPAIR_PENDING, INTENT_UNCERTAIN)
+
+    def list_unfinished_intents(self) -> list[dict[str, Any]]:
+        """扫描所有未闭环执行意图（库表 + journal），供崩溃恢复三档受控核对。"""
+        unfinished: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        if self._db is not None:
+            from ..library import orm as _orm
+            from sqlalchemy import select
+
+            try:
+                with self._db.session() as s:
+                    rows = list(s.scalars(
+                        select(_orm.AuditIntentRow).where(
+                            _orm.AuditIntentRow.status.in_(self._UNFINISHED)
+                        )
+                    ).all())
+                for row in rows:
+                    seen.add(row.intent_id)
+                    unfinished.append(self._intent_to_dict(row))
+            except Exception:  # noqa: BLE001 - 库不可用回落 journal 扫描
+                pass
+        for entry in self._load_journal():
+            if entry.get("intent_id") not in seen and entry.get("status") in self._UNFINISHED:
+                unfinished.append(entry)
+        return unfinished
+
     def replay_repair(
         self,
         intent_id: str,

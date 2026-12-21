@@ -383,10 +383,12 @@ class ProtectedOperationEntry:
                 self._precheck_object(resolved, permit, expected_hash)
             # 5. 同一目标串行，避免两个许可并发改同一对象产生竞态。
             with self._target_lock(str(resolved)):
-                # 5a. 版本栅栏（B-1，R4-2 §4.2.2）：在持久化授权占用 / 许可消费之前，
-                #     于共享定序锁内二次核对启动快照版本仍为当前版本；快照已过期
-                #     （启动期间发生模式切换）的任务不得取得本次启动资格、不占用授权、
-                #     零副作用。未装配注册表的兼容形态跳过该核对。
+                # 5a. 资格登记临界区（B-1 整改，R4-2 §4.2.2）：版本核对 → 授权二次
+                #     核验占用 → 当场许可消费 → STARTED 可靠持久化登记，全部在同一把
+                #     注册表定序锁内完成；模式切换与资格登记竞争同一把锁，旧版本动作
+                #     不得在切换生效后插入占用授权 / 消费许可 / 登记 STARTED。锁在资格
+                #     登记成功或明确失败之后释放；业务副作用分发（_dispatch）留在锁外，
+                #     不把整段执行放进全局模式锁。未装配注册表的兼容形态跳过该核对。
                 with self._mode_lock:
                     if not self._version_fresh(snap):
                         self._record_permission_denied(
@@ -402,35 +404,36 @@ class ProtectedOperationEntry:
                             "模式已切换，旧版本快照不得取得启动资格；未占用授权、零副作用",
                             permit_id=pid,
                         )
-                # 5b. 副作用前二次只读核验 + 持久化记录原子占用（D4）：锁内重读记录
-                #     状态 / 绑定，未被撤销 / 过期 / 漂移后再条件更新占用；占用失败
-                #     不产生副作用。已装配授权服务且携带绑定快照时执行；生产缺服务
-                #     已在首次核验 fail-closed，不会到达此处。
-                if self._grant_service is not None and side_effect and binding is not None:
-                    self._reverify_consume_grant(binding)
-                # 6. 原子消费：校验与扣减在许可自身锁内完成，并发第二次拒绝。
-                with self._lock:
-                    permit.consume(datetime.now(timezone.utc))
-                # 6b. 启动资格登记（STARTED ≠ 副作用落地，R4-3）：取得资格不等于物理
-                #     副作用已落地；崩溃恢复以实际痕迹核对为准，不凭 STARTED 推断成功。
-                #     A-2：STARTED 必须在可靠载体持久化成功才放行分发；登记失败即阻断，
-                #     不把调用返回 / 内存状态当作已登记。许可已按 ONCE 消费，此处不回滚、
-                #     不篡改 D5 单次契约，结果留待受控核查。
-                if audit_handle is not None:
-                    started = self._audit_service.mark_started(
-                        audit_handle.intent_id, mode_version=str(snap.mode_version),
-                    )
-                    if not started:
-                        self._close_audit_intent(
-                            audit_handle, Outcome.FAILED,
-                            "启动资格登记持久化失败，阻断副作用分发；授权已消费，待受控核查",
+                    # 5b. 副作用前二次只读核验 + 持久化记录原子占用（D4）：同一临界区内
+                    #     重读记录状态 / 绑定，未被撤销 / 过期 / 漂移后再条件更新占用；
+                    #     占用失败不产生副作用。已装配授权服务且携带绑定快照时执行；
+                    #     生产缺服务已在首次核验 fail-closed，不会到达此处。
+                    if self._grant_service is not None and side_effect and binding is not None:
+                        self._reverify_consume_grant(binding)
+                    # 6. 原子消费：校验与扣减在许可自身锁内完成，并发第二次拒绝。
+                    with self._lock:
+                        permit.consume(datetime.now(timezone.utc))
+                    # 6b. 启动资格登记（STARTED ≠ 副作用落地，R4-3）：同一临界区内可靠
+                    #     持久化 STARTED；取得资格不等于物理副作用已落地，崩溃恢复以
+                    #     实际痕迹核对为准，不凭 STARTED 推断成功。A-2：STARTED 必须在
+                    #     可靠载体持久化成功才放行分发；登记失败即阻断，不把调用返回 /
+                    #     内存状态当作已登记。许可已按 ONCE 消费，此处不回滚、不篡改 D5
+                    #     单次契约，结果留待受控核查。
+                    if audit_handle is not None:
+                        started = self._audit_service.mark_started(
+                            audit_handle.intent_id, mode_version=str(snap.mode_version),
                         )
-                        return ExecutionResult.failed(
-                            op, target_str,
-                            "STARTED 未可靠持久化，阻断副作用；授权已消费、不回滚 ONCE 契约，待受控核查",
-                            permit_id=pid,
-                        )
-                # 7. 签发单次执行凭证并分发内部适配器。
+                        if not started:
+                            self._close_audit_intent(
+                                audit_handle, Outcome.FAILED,
+                                "启动资格登记持久化失败，阻断副作用分发；授权已消费，待受控核查",
+                            )
+                            return ExecutionResult.failed(
+                                op, target_str,
+                                "STARTED 未可靠持久化，阻断副作用；授权已消费、不回滚 ONCE 契约，待受控核查",
+                                permit_id=pid,
+                            )
+                # 7. 签发单次执行凭证并分发内部适配器（锁外，不持有全局模式锁）。
                 ticket = self._sign_ticket(permit.permit_id, operation, str(resolved))
                 result = self._dispatch(permit, ticket, operation, resolved, payload)
                 # 8. 业务结果回写意图记录；业务结果与审计状态两维分离记账（R4 §3.3）。
@@ -552,8 +555,10 @@ class ProtectedOperationEntry:
                 self._precheck_object(resolved, permit, expected_hash)
 
             with self._target_lock(str(resolved)):
-                # 版本栅栏（B-1）：批次逐对象取得资格前于定序锁内核对快照版本；
-                # 切换生效后尚未取得资格的对象不得继续启动，也不得绕过新模式复核。
+                # 资格登记临界区（B-1 整改）：版本核对 → 当场许可消费 → STARTED 可靠
+                # 持久化登记，同一把注册表定序锁内完成；持久化授权已在 begin_batch
+                # 整批占用，此处不重复占用。切换生效后尚未取得资格的对象不得继续
+                # 启动，也不能因整批授权已占用而绕过版本栅栏。分发留锁外。
                 with self._mode_lock:
                     if not self._version_fresh(snap):
                         self._record_permission_denied(
@@ -569,24 +574,24 @@ class ProtectedOperationEntry:
                             "模式已切换，旧版本快照对象不得取得启动资格；未分发副作用",
                             permit_id=pid,
                         )
-                # 持久化授权已在 begin_batch 整批占用；此处只消费当场单次凭证。
-                with self._lock:
-                    permit.consume(datetime.now(timezone.utc))
-                # A-2：STARTED 可靠持久化成功才分发；失败阻断，许可已消费不回滚 ONCE 契约。
-                if audit_handle is not None:
-                    started = self._audit_service.mark_started(
-                        audit_handle.intent_id, mode_version=str(snap.mode_version),
-                    )
-                    if not started:
-                        self._close_audit_intent(
-                            audit_handle, Outcome.FAILED,
-                            "启动资格登记持久化失败，阻断副作用分发；授权已消费，待受控核查",
+                    # 持久化授权已在 begin_batch 整批占用；此处只消费当场单次凭证。
+                    with self._lock:
+                        permit.consume(datetime.now(timezone.utc))
+                    # A-2：STARTED 可靠持久化成功才分发；失败阻断，许可已消费不回滚 ONCE 契约。
+                    if audit_handle is not None:
+                        started = self._audit_service.mark_started(
+                            audit_handle.intent_id, mode_version=str(snap.mode_version),
                         )
-                        return ExecutionResult.failed(
-                            op, target_str,
-                            "STARTED 未可靠持久化，阻断副作用；授权已消费、不回滚 ONCE 契约，待受控核查",
-                            permit_id=pid,
-                        )
+                        if not started:
+                            self._close_audit_intent(
+                                audit_handle, Outcome.FAILED,
+                                "启动资格登记持久化失败，阻断副作用分发；授权已消费，待受控核查",
+                            )
+                            return ExecutionResult.failed(
+                                op, target_str,
+                                "STARTED 未可靠持久化，阻断副作用；授权已消费、不回滚 ONCE 契约，待受控核查",
+                                permit_id=pid,
+                            )
                 ticket = self._sign_ticket(permit.permit_id, operation, str(resolved))
                 result = self._dispatch(permit, ticket, operation, resolved, payload)
                 self._close_audit_intent(audit_handle, result.outcome, result.reason)

@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import threading
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -27,12 +28,16 @@ from ncm2.core.hash_service import HashService
 from ncm2.core.path_guard import PathGuard
 from ncm2.db.database import Database
 from ncm2.library.seed import seed_sample
+from ncm2.library.orm import AuditIntentRow
 from ncm2.security import (
     Action,
     AuditService,
+    AuthorizationBinding,
     GrantObject,
     GrantService,
     Mode,
+    OperationKind,
+    Outcome,
     Scope,
     SecurityContext,
     Source,
@@ -40,6 +45,7 @@ from ncm2.security import (
 from ncm2.security.audit_service import (
     EVENT_EXEC_SUCCESS,
     EVENT_MODE_SWITCH,
+    EVENT_PERMISSION_DENIED,
     EVENT_RECHECK_ON_RECOVERY,
 )
 from ncm2.security.entry_point import ProtectedOperationEntry
@@ -506,3 +512,223 @@ def test_mode_switch_without_audit_does_not_fake_record(env):
     assert report.persisted is False
     assert report.event_id == ""
     assert report.handling_for(local.task_id) is not None
+
+
+# ======================================================================
+# B-2 整改：真实入口并发竞争（版本核对 → 授权占用 → 许可消费 → STARTED
+# 登记同一把注册表定序锁临界区；分发留在锁外）
+# ======================================================================
+
+@pytest.fixture()
+def wired_entry(tmp_path: Path):
+    """生产形态全链路装配：注册表为唯一模式状态源，入口接入版本栅栏临界区。"""
+    paths = _paths(tmp_path)
+    paths.ensure_dirs()
+    db = Database(paths.db_path)
+    db.create_all()
+    seed_sample(db)
+    grants = GrantService(db)
+    audit = AuditService(db)
+    registry = ModeRegistry(Mode.HOME.value, "rw", available=True)
+
+    # 安全上下文固定 home/rw：许可签发要素稳定，不随注册表切换漂移；模式 / 版本
+    # 快照由注册表提供（版本栅栏口径），授权等级覆盖由本上下文与快照比对。
+    sec_ctx = SecurityContext(Mode.HOME.value, "rw")
+    guard = PathGuard([paths.library, paths.archive, paths.temp])
+    hs = HashService()
+    issuer = PermitIssuer(sec_ctx)
+
+    class _CountingEntry(ProtectedOperationEntry):
+        """拦截 _dispatch 计数；可注入固定旧快照模拟切换前已取到的启动快照。"""
+
+        def __init__(self, *args, fixed_snap=None, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.dispatch_calls: list[str] = []
+            self.fixed_snap = fixed_snap
+            self.entered = threading.Event()
+            self.version_at_enter = -1
+
+        def _resolve_mode_snapshot(self):
+            if self.fixed_snap is not None:
+                return self.fixed_snap
+            return super()._resolve_mode_snapshot()
+
+        def _reverify_consume_grant(self, binding):
+            # 锁内钩子：记录资格登记临界区取得资格时的模式版本（同一把定序锁内）。
+            super()._reverify_consume_grant(binding)
+            self.version_at_enter = self._mode_registry.current_version()
+            self.entered.set()
+
+        def _dispatch(self, permit, ticket, operation, resolved, payload):
+            self.dispatch_calls.append(permit.permit_id)
+            return super()._dispatch(permit, ticket, operation, resolved, payload)
+
+    entry = _CountingEntry(
+        guard, hs, issuer, sec_ctx, paths.temp,
+        database=db, grant_service=grants, audit_service=audit,
+        mode_registry=registry, isolated_test=False,
+    )
+    yield {
+        "paths": paths, "db": db, "grants": grants, "audit": audit,
+        "registry": registry, "entry": entry,
+    }
+    db.close()
+
+
+def _write_grant(wired, *, book_id: str = BID1, action: Action = Action.LOCAL_WRITE,
+                 scope: Scope = Scope.SINGLE, task_id: str = "task-write"):
+    """走真实授权链 HOME 常规动作 → ISSUED，并重建绑定快照（不 Mock 记录）。"""
+    grants = wired["grants"]
+    objects = [GrantObject(book_id=book_id)]
+    req = grants.submit_request(
+        mode=Mode.HOME, action=action, scope=scope, source=Source.DEFAULT,
+        objects=objects, task_id=task_id, target_drive="local",
+        target_path=book_id, params={"action": action.value},
+    )
+    fin = grants.finalize_preview(
+        req.grant_id, objects=objects, params={"action": action.value},
+    )
+    rec = grants.confirm(fin.grant_id)
+    binding = AuthorizationBinding.from_objects(
+        grant_id=rec.grant_id, action=Action(rec.action), scope=Scope(rec.scope),
+        task_id=rec.task_id, objects=list(rec.objects),
+        target_drive=rec.target_drive, target_path=rec.target_path,
+        param_digest=rec.param_digest, preview_digest=rec.preview_digest,
+    )
+    return rec, binding
+
+
+def test_entry_action_wins_order_switch_cannot_interleave(wired_entry):
+    """场景 A：动作先取得定序资格；切换不能插入资格登记中间。
+
+    动作在同一模式锁临界区内完成版本核对 → 授权占用 → 许可消费 → STARTED
+    持久化；切换线程在动作进入临界区后尝试取同一把锁，必须等待动作退出临界区、
+    完成资格登记后才能生效。
+    """
+    wired = wired_entry
+    grants, registry, entry = wired["grants"], wired["registry"], wired["entry"]
+    rec, binding = _write_grant(wired)
+    target = wired["paths"].temp / "scene-a.txt"
+
+    action_done = threading.Event()
+    switched = threading.Event()
+    outcomes: list[Any] = []
+
+    def action() -> None:
+        res = entry.execute(
+            None, OperationKind.WRITE, target, {"data": b"scene-a"},
+            binding=binding,
+        )
+        outcomes.append(res)
+        action_done.set()
+
+    def switch() -> None:
+        entry.entered.wait(timeout=3.0)  # 动作已进入资格登记临界区
+        registry.switch_to(Mode.OFFICE.value, "rw")
+        switched.set()
+
+    t_action = threading.Thread(target=action)
+    t_switch = threading.Thread(target=switch)
+    t_action.start()
+    t_switch.start()
+    t_action.join(timeout=5.0)
+    t_switch.join(timeout=5.0)
+
+    assert action_done.is_set() and switched.is_set()
+    res = outcomes[0]
+    assert res.ok, res.reason
+    # 资格登记完成、副作用分发仅一次；授权一次性占用。
+    assert len(entry.dispatch_calls) == 1
+    assert grants.get(rec.grant_id).status == "consumed"
+    # 取得资格时模式版本仍为 0：切换未插入资格登记中间。
+    assert entry.version_at_enter == 0
+    # 动作退出临界区后切换才生效，版本单调到 1。
+    assert registry.current_version() == 1
+
+    # STARTED 意图绑定启动快照版本 0，且已闭环成功。
+    with wired["db"].session() as s:
+        intents = list(s.query(AuditIntentRow).filter_by(grant_id=rec.grant_id))
+    assert len(intents) == 1
+    assert intents[0].status == "recorded"
+    assert intents[0].mode_version == "0"
+
+
+def test_entry_switch_wins_old_version_rejected_zero_side_effect(wired_entry):
+    """场景 B：切换先取得定序资格；旧版本动作被拒绝，零副作用。
+
+    切换先递增版本；动作持切换前旧版本快照尝试取得资格：版本核对失败即拒绝，
+    授权不占用、许可不消费、不登记 STARTED、dispatch 零调用、目标不落盘。
+    """
+    wired = wired_entry
+    grants, registry, entry = wired["grants"], wired["registry"], wired["entry"]
+    rec, binding = _write_grant(wired)
+    target = wired["paths"].temp / "scene-b.txt"
+
+    # 动作在切换前已取到的旧版本快照（v0）。
+    old_snap = registry.snapshot()
+    entry.fixed_snap = old_snap
+    # 切换先取得定序锁并递增版本。
+    registry.switch_to(Mode.OFFICE.value, "rw")
+    assert registry.current_version() == 1
+
+    res = entry.execute(
+        None, OperationKind.WRITE, target, {"data": b"scene-b"},
+        binding=binding,
+    )
+
+    assert res.outcome is Outcome.DENIED
+    # 授权未占用、当场许可未消费。
+    assert grants.get(rec.grant_id).status == "issued"
+    # dispatch 零调用，目标未落盘。
+    assert entry.dispatch_calls == []
+    assert not target.exists()
+    # 无 STARTED 意图登记。
+    with wired["db"].session() as s:
+        intents = list(s.query(AuditIntentRow).filter_by(grant_id=rec.grant_id))
+    assert intents
+    for intent in intents:
+        assert intent.status != "started"
+    # 拒绝事件落库（审计缺失不伪造记录的口径不变）。
+    denied = wired["audit"].list_events(
+        grant_id=rec.grant_id, event_type=EVENT_PERMISSION_DENIED,
+    )
+    assert denied
+
+
+def test_batch_switch_wins_stale_object_rejected(wired_entry):
+    """场景 C：批次路径同口径——整批授权已占用，切换后未取得资格的对象不得启动。
+
+    整批在 begin_batch 核验占用一次；切换先递增版本后，旧版本批次对象逐对象
+    取得资格被版本栅栏拒绝，不因整批授权已占用而绕过；该对象 dispatch 零调用、
+    不登记 STARTED。
+    """
+    wired = wired_entry
+    grants, registry, entry = wired["grants"], wired["registry"], wired["entry"]
+    rec, binding = _write_grant(
+        wired, action=Action.METADATA_WRITE, scope=Scope.SINGLE,
+        task_id="task-batch",
+    )
+    old_snap = registry.snapshot()
+    entry.fixed_snap = old_snap
+
+    ctx, denied = entry.begin_batch(OperationKind.METADATA_WRITE, binding)
+    assert denied is None and ctx is not None
+    # 整批授权在 begin_batch 一次性占用（D5 既有模型，不在此回滚）。
+    assert grants.get(rec.grant_id).status == "consumed"
+
+    # 切换先取得定序资格并递增版本。
+    registry.switch_to(Mode.OFFICE.value, "rw")
+
+    res = entry.execute_in_batch(
+        ctx, OperationKind.METADATA_WRITE, BID1,
+        {"action": "update", "draft": {"completion": "finished"}},
+        subject=BID1,
+    )
+
+    assert res.outcome is Outcome.DENIED
+    assert entry.dispatch_calls == []
+    with wired["db"].session() as s:
+        intents = list(s.query(AuditIntentRow).filter_by(grant_id=rec.grant_id))
+    assert intents
+    for intent in intents:
+        assert intent.status != "started"

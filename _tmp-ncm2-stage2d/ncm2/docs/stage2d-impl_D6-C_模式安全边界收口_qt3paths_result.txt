@@ -1,0 +1,6 @@
+# D6-C 模式安全边界收口 · Qt 三路径独立进程（test_d5_three_paths_chain.py）
+# 环境：vm Linux Python 3.12.11 pytest 9.2.0 PySide6 6.12.1 SQLAlchemy 2.1.9；隔离临时库
+# 命令：QT_QPA_PLATFORM=offscreen python3 -m pytest tests/test_d5_three_paths_chain.py -q
+
+...................                                                      [100%]
+19 passed in 7.84s

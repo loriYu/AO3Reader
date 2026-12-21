@@ -519,6 +519,39 @@ def test_mode_switch_without_audit_does_not_fake_record(env):
 # 登记同一把注册表定序锁临界区；分发留在锁外）
 # ======================================================================
 
+
+class _LockProxy:
+    """测试专用定序锁代理：委托同一把底层 RLock，在 acquire 入口发竞争观测事件。
+
+    仅测试装配使用：不另造锁、不改变注册表锁身份与生产语义；``acquire`` /
+    ``release`` / 上下文管理器全部委托底层 RLock。代理对象随 fixture 函数级
+    重建，测试结束后随 registry 一并丢弃，不跨用例残留。
+    """
+
+    def __init__(self, inner: threading.RLock, attempted: threading.Event) -> None:
+        self._inner = inner
+        self._attempted = attempted
+
+    def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+        # 真正进入底层锁获取调用时才发事件（先于阻塞 / 重入判定），再委托底层 RLock。
+        self._attempted.set()
+        return self._inner.acquire(blocking, timeout)
+
+    def release(self) -> None:
+        self._inner.release()
+
+    def __enter__(self) -> "_LockProxy":
+        self.acquire()
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> bool:
+        self.release()
+        return False
+
+    def _is_owned(self) -> bool:
+        return self._inner._is_owned()
+
+
 @pytest.fixture()
 def wired_entry(tmp_path: Path):
     """生产形态全链路装配：注册表为唯一模式状态源，入口接入版本栅栏临界区。"""
@@ -530,6 +563,12 @@ def wired_entry(tmp_path: Path):
     grants = GrantService(db)
     audit = AuditService(db)
     registry = ModeRegistry(Mode.HOME.value, "rw", available=True)
+
+    # 测试专用锁代理：包装同一把底层 RLock，切换线程真正进入 acquire 时发事件。
+    # 必须在入口装配前替换 registry._lock，使入口 _mode_lock 与注册表 switch_to
+    # 共用同一代理（同一底层锁）；代理仅委托，不另造锁、不改生产语义。
+    lock_attempted = threading.Event()
+    registry._lock = _LockProxy(registry._lock, lock_attempted)
 
     # 安全上下文固定 home/rw：许可签发要素稳定，不随注册表切换漂移；模式 / 版本
     # 快照由注册表提供（版本栅栏口径），授权等级覆盖由本上下文与快照比对。
@@ -589,7 +628,7 @@ def wired_entry(tmp_path: Path):
     )
     yield {
         "paths": paths, "db": db, "grants": grants, "audit": audit,
-        "registry": registry, "entry": entry,
+        "registry": registry, "entry": entry, "lock_attempted": lock_attempted,
     }
     db.close()
 
@@ -754,17 +793,21 @@ def test_batch_switch_wins_stale_object_rejected(wired_entry):
 
 
 def test_entry_action_holds_lock_through_qualification_handshake(wired_entry):
-    """场景 A 加强：动作在锁内持锁暂停，切换线程确认已尝试取同一把锁且被阻塞。
+    """场景 A 加强：动作在锁内持锁暂停，切换线程经锁代理观测真正进入底层 acquire。
 
     确定性握手（Event 显式同步，不使用 sleep 判定竞争成立）：
     1. 动作线程进入资格登记临界区、版本核对通过后在锁内暂停；
-    2. 切换线程发出“即将尝试获取模式锁”信号后调用 switch_to；
+    2. 切换线程调用 switch_to，经锁代理进入底层 RLock.acquire 时发出 lock_attempted；
     3. 主测试确认切换尚未完成（版本仍 0、switched 未置位），即动作仍持锁；
     4. 放行动作完成许可消费 + STARTED 持久化登记、退出临界区；
     5. 切换随后完成，版本单调递增。
     """
     wired = wired_entry
     grants, registry, entry = wired["grants"], wired["registry"], wired["entry"]
+    lock_attempted = wired["lock_attempted"]
+    # 入口与注册表共用同一代理；代理委托同一把底层 RLock，不另造锁代替。
+    assert entry._mode_lock is registry._lock
+    assert entry._mode_lock._inner is registry._lock._inner
     rec, binding = _write_grant(wired)
     target = wired["paths"].temp / "scene-a2.txt"
 
@@ -774,7 +817,6 @@ def test_entry_action_holds_lock_through_qualification_handshake(wired_entry):
 
     action_done = threading.Event()
     switched = threading.Event()
-    about_to_lock = threading.Event()
     outcomes: list[Any] = []
     thread_error: list[BaseException] = []
 
@@ -792,7 +834,7 @@ def test_entry_action_holds_lock_through_qualification_handshake(wired_entry):
 
     def switch() -> None:
         try:
-            about_to_lock.set()  # 已到达取锁调用前一步：即将尝试获取模式锁
+            # 进入代理 acquire 时代理发出 lock_attempted；此处不再用调用前信号冒充取锁。
             registry.switch_to(Mode.OFFICE.value, "rw")
         except BaseException as exc:
             thread_error.append(exc)
@@ -805,8 +847,9 @@ def test_entry_action_holds_lock_through_qualification_handshake(wired_entry):
     # 动作已在锁内暂停，持有模式定序锁。
     assert entry.inside_reached.wait(timeout=3.0), "动作未到达锁内暂停点"
     t_switch.start()
-    # 切换线程已跑到取锁调用前一步（信号已发出），而非仅启动了线程。
-    assert about_to_lock.wait(timeout=3.0), "切换线程未到达取锁调用"
+    # 切换线程已真正进入定序锁代理的 acquire 调用（而非仅运行到调用之前一步）；
+    # 代理在委托底层 RLock.acquire 前发出 lock_attempted。
+    assert lock_attempted.wait(timeout=3.0), "切换线程未进入底层锁 acquire 调用"
     # 动作仍持锁：切换被同一把定序锁阻塞，尚未从 switch_to 返回、尚未生效。
     assert not switched.wait(timeout=0.5), "动作持锁期间切换不应完成"
     # 非阻塞探测：定序锁仍被动作线程持有（切换线程阻塞在取锁上），证明二者竞争
@@ -842,15 +885,19 @@ def test_entry_action_holds_lock_through_qualification_handshake(wired_entry):
 
 
 def test_batch_action_holds_lock_through_qualification_handshake(wired_entry):
-    """场景 C 加强：批次对象与模式切换真正竞争同一把定序锁。
+    """场景 C 加强：批次对象与模式切换真正竞争同一把定序锁（经锁代理观测进入 acquire）。
 
     真实 begin_batch 保留 D5 整批授权占用模型；批次对象进入版本核对 → STARTED
-    登记临界区后在锁内暂停；切换线程尝试取同一把锁被阻塞；放行后批次先完成
-    STARTED 登记，切换随后完成。顺序口径另由
+    登记临界区后在锁内暂停；切换线程经锁代理进入底层 RLock.acquire 被阻塞；
+    放行后批次先完成 STARTED 登记，切换随后完成。顺序口径另由
     test_batch_switch_wins_stale_object_rejected 覆盖“切换先发生、旧版本批次对象被拒”。
     """
     wired = wired_entry
     grants, registry, entry = wired["grants"], wired["registry"], wired["entry"]
+    lock_attempted = wired["lock_attempted"]
+    # 入口与注册表共用同一代理；代理委托同一把底层 RLock，不另造锁代替。
+    assert entry._mode_lock is registry._lock
+    assert entry._mode_lock._inner is registry._lock._inner
     rec, binding = _write_grant(
         wired, action=Action.METADATA_WRITE, scope=Scope.SINGLE,
         task_id="task-batch-concurrent",
@@ -869,7 +916,6 @@ def test_batch_action_holds_lock_through_qualification_handshake(wired_entry):
 
     batch_done = threading.Event()
     switched = threading.Event()
-    about_to_lock = threading.Event()
     outcomes: list[Any] = []
     thread_error: list[BaseException] = []
 
@@ -888,7 +934,7 @@ def test_batch_action_holds_lock_through_qualification_handshake(wired_entry):
 
     def switch() -> None:
         try:
-            about_to_lock.set()  # 已到达取锁调用前一步：即将尝试获取模式锁
+            # 进入代理 acquire 时代理发出 lock_attempted；不再用调用前信号冒充取锁。
             registry.switch_to(Mode.OFFICE.value, "rw")
         except BaseException as exc:
             thread_error.append(exc)
@@ -901,7 +947,8 @@ def test_batch_action_holds_lock_through_qualification_handshake(wired_entry):
     # 批次对象已在锁内暂停，持有模式定序锁。
     assert entry.inside_reached.wait(timeout=3.0), "批次对象未到达锁内暂停点"
     t_switch.start()
-    assert about_to_lock.wait(timeout=3.0), "切换线程未到达取锁调用"
+    # 切换线程已真正进入定序锁代理的 acquire 调用（而非仅运行到调用之前一步）。
+    assert lock_attempted.wait(timeout=3.0), "切换线程未进入底层锁 acquire 调用"
     # 批次仍持锁：切换被同一把定序锁阻塞，尚未从 switch_to 返回、尚未生效。
     assert not switched.wait(timeout=0.5), "批次持锁期间切换不应完成"
     probe = registry.lock.acquire(blocking=False)

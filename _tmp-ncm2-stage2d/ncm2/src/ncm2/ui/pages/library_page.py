@@ -78,11 +78,20 @@ class LibraryPage(QWidget):
         self._pres = presentation
         self._books: list = []
         self._build_ui()
+        self._apply_search_echo()
         self.refresh()
 
     def refresh_presentation(self) -> None:
         """隐私模式 / 准入结论变化后由主窗口触发刷新（D6-D）。"""
+        self._apply_search_echo()
         self.refresh()
+
+    def _apply_search_echo(self) -> None:
+        """隐私开启用密码回显隐藏搜索框明文；不改搜索文本与查询条件。"""
+        privacy = self._pres is not None and self._pres.privacy_enabled
+        self.search_edit.setEchoMode(
+            QLineEdit.Password if privacy else QLineEdit.Normal
+        )
 
     # ---- 界面搭建 ----
 
@@ -189,8 +198,11 @@ class LibraryPage(QWidget):
         self.platform_combo.blockSignals(True)
         self.platform_combo.clear()
         self.platform_combo.addItem("来源：全部", None)
+        privacy = self._pres is not None and self._pres.privacy_enabled
         for p in platforms:
-            self.platform_combo.addItem(p, p)
+            label = self._pres.platform(p) if privacy else p
+            # itemData 恒为真实平台值，脱敏只改显示文本，不改筛选条件。
+            self.platform_combo.addItem(label, p)
         if current:
             for i in range(self.platform_combo.count()):
                 if self.platform_combo.itemData(i) == current:

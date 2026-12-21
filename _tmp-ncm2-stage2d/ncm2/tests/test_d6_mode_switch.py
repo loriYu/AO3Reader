@@ -610,9 +610,9 @@ def wired_entry(tmp_path: Path):
                 self.release_inside.wait(timeout=3.0)
             return fresh
 
-        def _reverify_consume_grant(self, binding):
+        def _reverify_consume_grant(self, binding, ctx_mode=None):
             # 锁内钩子：记录资格登记临界区取得资格时的模式版本（同一把定序锁内）。
-            super()._reverify_consume_grant(binding)
+            super()._reverify_consume_grant(binding, ctx_mode)
             self.version_at_enter = self._mode_registry.current_version()
             if not self.entered.is_set():
                 self.entered.set()

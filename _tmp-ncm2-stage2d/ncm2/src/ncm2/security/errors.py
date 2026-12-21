@@ -114,6 +114,10 @@ class GrantMismatchError(GrantError):
     """对象 / 哈希 / 参数 / 版本快照漂移，授权失效。"""
 
 
+class GrantModeMismatchError(GrantError):
+    """授权签发模式快照与当前上下文模式不符：模式切换后不得沿用旧例外授权。"""
+
+
 class GrantScopeForbiddenError(GrantError):
     """例外范围越权：OFFICE 例外禁止 ALL，或范围与动作 / 对象数不符。"""
 

@@ -402,6 +402,7 @@ class GrantService:
         param_digest: str,
         preview_digest: str,
         now: datetime | None = None,
+        expected_mode: str | None = None,
     ) -> GrantRecord:
         """执行前只读核验：存在、ISSUED、未过期 / 未消费 / 未撤销、绑定项逐项一致。
 
@@ -419,6 +420,7 @@ class GrantService:
                 scope=scope, target_drive=target_drive, target_path=target_path,
                 param_digest=param_digest, preview_digest=preview_digest,
             )
+            self._check_mode_snapshot(row, expected_mode)
             return self._load_record(s, grant_id)
 
     def consume(
@@ -434,6 +436,7 @@ class GrantService:
         param_digest: str,
         preview_digest: str,
         now: datetime | None = None,
+        expected_mode: str | None = None,
     ) -> GrantRecord:
         """副作用前原子占用：核验通过后 ``ISSUED → CONSUMED``，写 ``consumed_at``。
 
@@ -450,6 +453,16 @@ class GrantService:
                 row = self._get_row(s, grant_id)
                 self._check_integrity(row, s)
                 self._assert_active_issued(row, moment)
+                try:
+                    self._check_mode_snapshot(row, expected_mode)
+                except errors.GrantModeMismatchError:
+                    # 模式切换后适用性失效：经既有受控过期路径转 EXPIRED（写完整性
+                    # 标签），不被续跑继承；当前占用事务回滚，不留半消费状态。
+                    self._mark_terminal(
+                        grant_id, STATUS_EXPIRED,
+                        "模式切换：授权签发模式与当前上下文模式不符，失效待重验",
+                    )
+                    raise
                 self._check_bindings(
                     s, row, task_id=task_id, objects=expected_objects, action=action,
                     scope=scope, target_drive=target_drive, target_path=target_path,
@@ -629,6 +642,38 @@ class GrantService:
             # 核验发现过期：只读拒绝，不在当前核验事务内回写终态（避免异常回滚
             # 把落库状态一并撤回）；重启恢复 / 显式 expire 才落 EXPIRED 终态。
             raise errors.GrantExpiredError(f"授权 {row.grant_id} 已过期")
+
+    @staticmethod
+    def _mode_label(raw: Any) -> Optional[str]:
+        """归一模式串为规范值（home/office）；未知 / 空返回 ``None``（保守拒绝）。"""
+        if isinstance(raw, policy.Mode):
+            return raw.value
+        if isinstance(raw, str):
+            v = raw.strip().lower()
+            for m in policy.Mode:
+                if m.value == v:
+                    return m.value
+        return None
+
+    def _check_mode_snapshot(self, row: Any, expected_mode: str | None) -> None:
+        """授权签发模式快照与当前上下文模式一致性核验（R4 §4.1 / §4.3）。
+
+        ``expected_mode`` 由执行入口从可信快照（注册表 / 安全上下文）取入；隔离 / 兼容
+        形态不传则跳过。模式不符即抛 ``GrantModeMismatchError``，切换后不得沿用旧例外授权。
+        """
+        if expected_mode is None:
+            return
+        issued = self._mode_label(row.mode_snapshot)
+        current = self._mode_label(expected_mode)
+        # 当前快照非规范模式（隔离 / 兼容形态的上下文二元组，如 local）：无可比口径，
+        # 跳过模式适用性核验，不阻断既有隔离链路；授权记录模式损坏（issued 无解）拒绝。
+        if current is None:
+            return
+        if issued is None or issued != current:
+            raise errors.GrantModeMismatchError(
+                f"授权签发模式 {row.mode_snapshot!r} 与当前上下文模式 {expected_mode!r} 不符，"
+                "模式切换后不得沿用旧例外授权"
+            )
 
     def _check_bindings(
         self,

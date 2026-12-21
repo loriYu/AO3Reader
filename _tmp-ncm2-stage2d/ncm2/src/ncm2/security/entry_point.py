@@ -209,6 +209,8 @@ class ProtectedOperationEntry:
         op = operation.value
         side_effect = is_side_effect(operation)
 
+        snap = None
+
         if side_effect:
             if not self._isolated_test and self._audit_service is None:
                 return None, ExecutionResult.denied(
@@ -216,8 +218,15 @@ class ProtectedOperationEntry:
                     "生产模式未装配审计服务，拒绝批量写 / 副作用；审计不可用不得放行",
                     permit_id=None,
                 )
+            try:
+                snap = self._resolve_mode_snapshot()
+            except SecurityContextUnavailableError as exc:
+                self._record_permission_denied(
+                    operation, "", binding, None, str(exc),
+                )
+                return None, ExecutionResult.denied(op, "", str(exc), permit_id=None)
             if self._grant_service is not None:
-                denied = self._authorize_grant(operation, binding)
+                denied = self._authorize_grant(operation, binding, snap.mode)
                 if denied is not None:
                     self._record_permission_denied(operation, "", binding, None, denied.reason)
                     return None, denied
@@ -250,7 +259,8 @@ class ProtectedOperationEntry:
                 op, "", "授权对象集合为空，拒绝整批执行", permit_id=None,
             )
 
-        snap = self._resolve_mode_snapshot()
+        if snap is None:
+            snap = self._resolve_mode_snapshot()
         try:
             with self._lock:
                 # D6-C：高风险不可逆动作整批一次性确认凭证核验 + 消费，先于整批授权
@@ -264,7 +274,7 @@ class ProtectedOperationEntry:
                         )
                         return None, confirm_denied
                 # 整批二次只读核验 + 原子占用一次；并发竞争 / 已占用由服务层抛错。
-                self._reverify_consume_grant(binding)
+                self._reverify_consume_grant(binding, snap.mode)
         except GrantError as exc:
             self._record_permission_denied(
                 operation, "", binding, None, f"整批授权占用失败: {exc}",
@@ -306,6 +316,8 @@ class ProtectedOperationEntry:
         # 由入口在持久化核验通过后内部签发，业务层不持签发动作、不自行构造许可。
         persisted = self._grant_service is not None and side_effect and binding is not None
 
+        snap = None
+
         # 1. 持久化授权记录首次只读核验（D4）。仅写 / 副作用强制：
         #    - 已装配授权服务：必须携带绑定快照并经持久化记录核验；只读不占写授权。
         #    - 生产模式未装配授权服务：fail-closed，拒绝写 / 副作用，不退回旧当场
@@ -318,8 +330,17 @@ class ProtectedOperationEntry:
                     "生产模式未装配审计服务，拒绝写 / 副作用；审计不可用不得放行",
                     permit_id=None,
                 )
+            # 取可信当前快照（注册表优先 / 安全上下文回退）：首次只读核验与锁内
+            # 二次核验共用同一份，本次执行只读一次，不在授权比对时二次回读 provider。
+            try:
+                snap = self._resolve_mode_snapshot()
+            except SecurityContextUnavailableError as exc:
+                self._record_permission_denied(
+                    operation, target_str, binding, permit, str(exc),
+                )
+                return ExecutionResult.denied(op, target_str, str(exc), permit_id=None)
             if self._grant_service is not None:
-                denied = self._authorize_grant(operation, binding)
+                denied = self._authorize_grant(operation, binding, snap.mode)
                 if denied is not None:
                     self._record_permission_denied(
                         operation, target_str, binding, permit, denied.reason,
@@ -368,8 +389,10 @@ class ProtectedOperationEntry:
             expected_hash = object_hash if object_hash is not None else permit.object_hash
 
             # 独立当前上下文：本次执行只读一次快照，模式 / 授权 / 版本同一份；
-            # 不取自许可自身，也不在授权比对时二次回读 provider。
-            snap = self._resolve_mode_snapshot()
+            # 不取自许可自身，也不在授权比对时二次回读 provider。副作用路径已在
+            # 首次核验前解析快照，此处复用；只读路径再按需解析。
+            if snap is None:
+                snap = self._resolve_mode_snapshot()
             ctx_mode, ctx_auth = snap.mode, snap.authorization
             if not self._context.covers(permit.authorization, ctx_auth):
                 raise AuthorizationMismatchError(
@@ -443,7 +466,7 @@ class ProtectedOperationEntry:
                     #     占用失败不产生副作用。已装配授权服务且携带绑定快照时执行；
                     #     生产缺服务已在首次核验 fail-closed，不会到达此处。
                     if self._grant_service is not None and side_effect and binding is not None:
-                        self._reverify_consume_grant(binding)
+                        self._reverify_consume_grant(binding, snap.mode)
                     # 6. 原子消费：校验与扣减在许可自身锁内完成，并发第二次拒绝。
                     with self._lock:
                         permit.consume(datetime.now(timezone.utc))
@@ -669,8 +692,16 @@ class ProtectedOperationEntry:
 
         供无副作用路径（如空变更）在早退前完成授权有效性 / 绑定一致性核验：
         核验通过不占用一次性授权；缺授权 / 伪造 / 撤销 / 过期 / 漂移一律拒绝。
+        模式适用性同样按可信快照核验（R4 §4.1），不沿用切换后的旧例外授权。
         """
-        return self._authorize_grant(operation, binding)
+        try:
+            snap = self._resolve_mode_snapshot()
+        except SecurityContextUnavailableError as exc:
+            return ExecutionResult.denied(
+                operation.value, "", f"安全上下文不可用，拒绝只读核验: {exc}",
+                permit_id=None,
+            )
+        return self._authorize_grant(operation, binding, snap.mode)
 
     # ---- 内部：模式快照与版本栅栏（D6-B · B-1）----
 
@@ -859,8 +890,13 @@ class ProtectedOperationEntry:
 
     def _authorize_grant(
         self, operation: OperationKind, binding: AuthorizationBinding | None,
+        ctx_mode: str | None,
     ) -> ExecutionResult | None:
-        """持久化授权首次只读核验；通过返回 ``None``，否则返回拒绝结果。"""
+        """持久化授权首次只读核验；通过返回 ``None``，否则返回拒绝结果。
+
+        ``ctx_mode`` 来自可信当前快照（注册表 / 安全上下文），授权签发模式快照须与之
+        一致；模式切换后旧例外授权不得沿用（R4 §4.1 / §4.3）。
+        """
         op = operation.value
         if binding is None:
             return ExecutionResult.denied(
@@ -888,6 +924,7 @@ class ProtectedOperationEntry:
                 target_path=binding.target_path,
                 param_digest=binding.param_digest,
                 preview_digest=binding.preview_digest,
+                expected_mode=ctx_mode,
             )
         except GrantError as exc:
             return ExecutionResult.denied(
@@ -895,8 +932,14 @@ class ProtectedOperationEntry:
             )
         return None
 
-    def _reverify_consume_grant(self, binding: AuthorizationBinding) -> None:
-        """锁内二次只读核验后原子占用持久化记录；任一不符抛 ``GrantError``。"""
+    def _reverify_consume_grant(
+        self, binding: AuthorizationBinding, ctx_mode: str | None,
+    ) -> None:
+        """锁内二次只读核验后原子占用持久化记录；任一不符抛 ``GrantError``。
+
+        模式适用性在同一资格登记临界区内复核（与 D6-B 版本栅栏同一把定序锁），
+        不在版本核对之后留下可被切换插入的空档。
+        """
         self._grant_service.verify(
             binding.grant_id,
             task_id=binding.task_id,
@@ -907,8 +950,10 @@ class ProtectedOperationEntry:
             target_path=binding.target_path,
             param_digest=binding.param_digest,
             preview_digest=binding.preview_digest,
+            expected_mode=ctx_mode,
         )
         # 数据库条件更新原子占用；并发竞争 / 已占用由服务层抛 GrantConsumedError。
+        # 模式不符由服务层经受控过期路径转失效待重验，不占用、不留半消费状态。
         self._grant_service.consume(
             binding.grant_id,
             task_id=binding.task_id,
@@ -919,6 +964,7 @@ class ProtectedOperationEntry:
             target_path=binding.target_path,
             param_digest=binding.param_digest,
             preview_digest=binding.preview_digest,
+            expected_mode=ctx_mode,
         )
 
     def _sign_ticket(

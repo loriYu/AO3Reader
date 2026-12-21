@@ -24,7 +24,7 @@ from ncm2.config import Ncm2Paths
 from ncm2.core.hash_service import HashService
 from ncm2.core.path_guard import PathGuard
 from ncm2.db.database import Database
-from ncm2.library.orm import ConfirmCredentialRow
+from ncm2.library.orm import AuditIntentRow, ConfirmCredentialRow
 from ncm2.library.seed import seed_sample
 from ncm2.security import (
     Action,
@@ -707,3 +707,229 @@ def test_confirm_issued_before_switch_not_reused_after_switch(env):
 
     # 核心断言：旧确认凭证未被跨模式消费，仍 ISSUED / 剩余 1 次。
     assert _confirm_state(env, confirm.credential_id) == ("issued", 1)
+
+
+# ======================================================================
+# 九、模式切换后授权适用性重验（R4 §4.1 / §4.3）
+#
+# HOME → OFFICE：已签发未执行的旧 HOME 例外授权不得在 OFFICE 沿用；
+# OFFICE → HOME：旧 OFFICE 例外授权不得被自动升级为 HOME 常规授权，原来源 /
+# 对象 / 动作 / 范围 / 目标保持签发时不变，须按当前上下文重新准入。
+# 核验与重验走真实执行入口（execute / begin_batch），不凭确认凭证是否消费
+# 单独推断安全阻断；同时断言执行资格、授权占用、凭证消费与物理副作用。
+# ======================================================================
+
+
+def _started_intent_exists(env: dict, task_id: str) -> bool:
+    """是否已为该任务登记 STARTED / 已回写 RECORDED 意图（取得启动资格痕迹）。"""
+    with env["db"].session() as s:
+        rows = list(s.query(AuditIntentRow).filter_by(task_id=task_id))
+    return any(r.status in ("started", "recorded") for r in rows)
+
+
+def _success_events(env: dict, task_id: str) -> list:
+    return [e for e in env["audit"].list_events(task_id=task_id)
+            if e["event_type"] == "EXEC_SUCCESS"]
+
+
+def test_home_to_office_single_old_grant_denied_no_side_effect(env):
+    """A. HOME → OFFICE 单对象：旧 HOME 授权在 OFFICE 被拒，零副作用、未取得资格。"""
+    entry = env["entry"]
+    target = _destructive_target(env, "ho-single.txt")
+    rec = _grant(env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID1,
+                 task_id="t-ho-single", target_path=str(target))
+    binding = _binding(rec)
+    confirm = _confirm(env, rec)
+
+    # HOME 签发授权 + 确认凭证后切换 OFFICE（版本递增，旧快照代际失效）。
+    env["registry"].switch_to(Mode.OFFICE.value, "rw")
+
+    res = entry.execute(None, OperationKind.DESTRUCTIVE, target,
+                        {"action": "delete"}, binding=binding, confirm=confirm)
+
+    # 真实执行入口拒绝：旧 HOME 授权不得在 OFFICE 沿用。
+    assert res.outcome is Outcome.DENIED, res.reason
+    assert "模式" in res.reason, res.reason
+    # 物理副作用：目标文件保留，未被删除。
+    assert target.exists(), "切换后旧授权不得产生删除副作用"
+    # 授权未被占用 / 未消费（核验只读拒绝，不经核验事务回写终态，对齐既有过期口径）。
+    grant = env["grants"].get(rec.grant_id)
+    assert grant.status == "issued"
+    assert grant.uses_remaining == 1
+    # 确认凭证未被跨模式消费。
+    assert _confirm_state(env, confirm.credential_id) == ("issued", 1)
+    # 未登记 STARTED、未取得执行资格；无成功事件。
+    assert not _started_intent_exists(env, "t-ho-single")
+    assert _success_events(env, "t-ho-single") == []
+
+
+def test_home_to_office_batch_old_grant_denied_no_context(env):
+    """B. HOME → OFFICE 批次：整批被拒，不取得批次上下文，授权 / 凭证均未消费。"""
+    entry = env["entry"]
+    objects = [GrantObject(book_id=BID1), GrantObject(book_id=BID2)]
+    rec = _grant(env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID1,
+                 task_id="t-ho-batch", scope=Scope.SELECTED, objects=objects,
+                 target_path=",".join([BID1, BID2]))
+    binding = _binding(rec)
+    confirm = _confirm(env, rec)
+
+    env["registry"].switch_to(Mode.OFFICE.value, "rw")
+
+    ctx, denied = entry.begin_batch(OperationKind.DESTRUCTIVE, binding, confirm=confirm)
+
+    # 整批拒绝：不返回批次执行上下文。
+    assert ctx is None and denied is not None
+    assert denied.outcome is Outcome.DENIED, denied.reason
+    assert "模式" in denied.reason, denied.reason
+    # 整批授权与确认凭证均未占用 / 未消费；不产生对象级副作用。
+    grant = env["grants"].get(rec.grant_id)
+    assert grant.status == "issued"
+    assert grant.uses_remaining == 1
+    assert _confirm_state(env, confirm.credential_id) == ("issued", 1)
+    assert not _started_intent_exists(env, "t-ho-batch")
+
+
+def test_office_to_home_old_exception_grant_not_auto_upgraded(env):
+    """C. OFFICE → HOME：旧 OFFICE 例外授权不自动升级为 HOME 常规授权，要素不变。"""
+    entry = env["entry"]
+    target = _destructive_target(env, "oh-single.txt")
+    rec = _grant(env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID1,
+                 task_id="t-oh-single", target_path=str(target), mode=Mode.OFFICE)
+    binding = _binding(rec)
+    confirm = _confirm(env, rec)
+
+    # 签发时快照要素（切换前留档）。
+    before = env["grants"].get(rec.grant_id)
+    before_source, before_action, before_scope = before.source, before.action, before.scope
+    before_drive, before_path = before.target_drive, before.target_path
+    before_objects = [o.book_id for o in before.objects]
+    before_mode = before.mode
+
+    env["registry"].switch_to(Mode.HOME.value, "rw")
+
+    res = entry.execute(None, OperationKind.DESTRUCTIVE, target,
+                        {"action": "delete"}, binding=binding, confirm=confirm)
+
+    # 旧 OFFICE 例外授权在 HOME 不得仅凭模式升级沿用；须按当前 HOME 上下文重新准入。
+    assert res.outcome is Outcome.DENIED, res.reason
+    assert "模式" in res.reason, res.reason
+    assert target.exists(), "升级沿用旧授权不得产生删除副作用"
+    # 记录要素保持签发时不变：来源 / 动作 / 范围 / 目标 / 对象 / 模式快照均未被改写。
+    after = env["grants"].get(rec.grant_id)
+    assert after.source == before_source
+    assert after.action == before_action
+    assert after.scope == before_scope
+    assert after.target_drive == before_drive
+    assert after.target_path == before_path
+    assert [o.book_id for o in after.objects] == before_objects
+    assert after.mode == before_mode == Mode.OFFICE.value
+    assert after.status == "issued"
+    assert after.uses_remaining == 1
+    assert _confirm_state(env, confirm.credential_id) == ("issued", 1)
+    assert not _started_intent_exists(env, "t-oh-single")
+
+
+def test_concurrent_switch_and_single_execution_linearized(env):
+    """D1. 单对象：切换与执行并发，唯一线性化；切换后旧授权不得取得资格。"""
+    entry = env["entry"]
+    target = _destructive_target(env, "conc-switch-single.txt")
+    rec = _grant(env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID1,
+                 task_id="t-conc-single", target_path=str(target))
+    binding = _binding(rec)
+    confirm = _confirm(env, rec)
+
+    barrier = threading.Barrier(2)
+    outcomes: list[Outcome] = []
+    errors: list[Exception] = []
+    lock = threading.Lock()
+
+    def action_worker() -> None:
+        barrier.wait(timeout=3.0)
+        try:
+            res = entry.execute(None, OperationKind.DESTRUCTIVE, target,
+                                {"action": "delete"}, binding=binding, confirm=confirm)
+            with lock:
+                outcomes.append(res.outcome)
+        except Exception as exc:  # noqa: BLE001 - 异常传回主线程，不静默吞掉
+            with lock:
+                errors.append(exc)
+
+    def switch_worker() -> None:
+        barrier.wait(timeout=3.0)
+        env["registry"].switch_to(Mode.OFFICE.value, "rw")
+
+    t_action = threading.Thread(target=action_worker)
+    t_switch = threading.Thread(target=switch_worker)
+    t_action.start()
+    t_switch.start()
+    t_action.join(timeout=5.0)
+    t_switch.join(timeout=5.0)
+
+    assert not errors, f"线程异常: {errors}"
+    # 至多一次取得执行资格；不存在并发重复成功。
+    assert outcomes.count(Outcome.SUCCESS) <= 1
+    grant = env["grants"].get(rec.grant_id)
+    if Outcome.SUCCESS in outcomes:
+        # 动作先取得资格（线性化先于切换）：占用一次，副作用落地一次。
+        assert grant.status == "consumed"
+        assert grant.uses_remaining == 0
+        assert not target.exists()
+        assert _confirm_state(env, confirm.credential_id) == ("consumed", 0)
+    else:
+        # 切换先生效：旧授权不占用、不消费，文件保留、凭证未消费。
+        assert grant.status == "issued"
+        assert grant.uses_remaining == 1
+        assert target.exists()
+        assert _confirm_state(env, confirm.credential_id) == ("issued", 1)
+
+
+def test_concurrent_switch_and_batch_begin_linearized(env):
+    """D2. 批次：切换与 begin_batch 并发，整批至多一次取得占用资格。"""
+    entry = env["entry"]
+    objects = [GrantObject(book_id=BID1), GrantObject(book_id=BID2)]
+    rec = _grant(env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID1,
+                 task_id="t-conc-batch", scope=Scope.SELECTED, objects=objects,
+                 target_path=",".join([BID1, BID2]))
+    binding = _binding(rec)
+    confirm = _confirm(env, rec)
+
+    barrier = threading.Barrier(2)
+    ctxs: list[bool] = []
+    errors: list[Exception] = []
+    lock = threading.Lock()
+
+    def action_worker() -> None:
+        barrier.wait(timeout=3.0)
+        try:
+            ctx, denied = entry.begin_batch(OperationKind.DESTRUCTIVE, binding,
+                                            confirm=confirm)
+            with lock:
+                ctxs.append(ctx is not None)
+        except Exception as exc:  # noqa: BLE001
+            with lock:
+                errors.append(exc)
+
+    def switch_worker() -> None:
+        barrier.wait(timeout=3.0)
+        env["registry"].switch_to(Mode.OFFICE.value, "rw")
+
+    t_action = threading.Thread(target=action_worker)
+    t_switch = threading.Thread(target=switch_worker)
+    t_action.start()
+    t_switch.start()
+    t_action.join(timeout=5.0)
+    t_switch.join(timeout=5.0)
+
+    assert not errors, f"线程异常: {errors}"
+    assert ctxs.count(True) <= 1
+    grant = env["grants"].get(rec.grant_id)
+    if any(ctxs):
+        # 整批先取得资格：占用一次，凭证整批消费一次。
+        assert grant.status == "consumed"
+        assert grant.uses_remaining == 0
+        assert _confirm_state(env, confirm.credential_id) == ("consumed", 0)
+    else:
+        # 切换先生效：整批授权与凭证均不占用。
+        assert grant.status == "issued"
+        assert grant.uses_remaining == 1
+        assert _confirm_state(env, confirm.credential_id) == ("issued", 1)

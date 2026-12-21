@@ -11,6 +11,13 @@
 > 判定与注释，不改 `ConfirmService`、不改数据库条件更新、不改 D5 授权模型、不改
 > D6-A / D6-B 已通过实现。
 >
+> **最终安全收口（第九节 / 挂账第 6 条核销）**：复核发现 HOME 签发并确认的旧授权
+> 切换到 OFFICE 后仍可在 OFFICE 执行成功。本轮在执行层补齐授权签发模式快照与当前
+> 可信上下文模式的一致性重验（R4 §4.1 / §4.3）：`verify`（首次只读核验）与
+> `consume`（锁内原子占用前）双向比对；模式不符 fail-closed 拒绝，旧例外授权不得
+> 跨模式沿用。不改 D5 授权模型、不改 ONCE / max_uses=1 与整批一次性消费、不改
+> 授权表结构、不改 D6-A 审计门禁与 D6-B 版本栅栏。
+>
 > 红线遵守：不接真实云盘、不写正式库、不触碰缤纷云；不执行正式迁移 / 上传 / 删除 /
 > 覆盖；不改 D5 ONCE / max_uses=1 与整批授权消费模型；不重做 D5 授权模型；不修改
 > D6-A / D6-B 已通过实现；不提前实现 D6-D 的 UI 三态接线；不新增阶段、不加设计轮次。
@@ -40,6 +47,19 @@
 | `src/ncm2/security/entry_point.py` | 增量修改 | `_is_high_risk` 加模式维度（`(mode, binding)` 双条件：HOME + 高风险动作）；新增 `_is_home_mode()` 归一化枚举 / 字符串；`execute` 闸门传 `ctx_mode`，`begin_batch` 提前解析快照并传 `snap.mode` |
 | `src/ncm2/security/policy.py` | 注释澄清 | `HIGH_RISK_ACTIONS` 动作集合取值不变（仍 `CLOUD_DELETE` + `LOCAL_DESTRUCTIVE`）；注释明确集合承载「动作」维度，模式维度由入口结合上下文快照判定 |
 | `tests/test_d6_c_confirm.py` | 增量修改 | `_grant()` 辅助加 `mode` 参数；新增模式边界 3 用例（判定表 / OFFICE 不要求凭证 / 切换后凭证不跨模式复用）；判定表补 R4 §2.3 矩阵四格断言 |
+
+### 1.2 最终安全收口改动（执行层模式适用性重验，未提交前基线 `9518fe6`）
+
+| 文件 | 性质 | 说明 |
+| --- | --- | --- |
+| `src/ncm2/security/errors.py` | 增量修改 | 新增错误族 `GrantModeMismatchError(GrantError)`：签发模式快照与当前上下文模式不符 |
+| `src/ncm2/security/__init__.py` | 增量修改 | 导入并导出 `GrantModeMismatchError` |
+| `src/ncm2/security/grant_service.py` | 增量修改 | `verify` / `consume` 加 `expected_mode` 参数；新增 `_mode_label()` 归一与 `_check_mode_snapshot()` 模式快照比对；`consume` 内模式不符经受控 `_mark_terminal` 转 EXPIRED 兜底再抛；未改状态机白名单 / 条件更新 / ONCE 模型 |
+| `src/ncm2/security/entry_point.py` | 增量修改 | `_authorize_grant` / `_reverify_consume_grant` 加 `ctx_mode` 参数并向服务层转发可信快照模式；`execute` / `begin_batch` 首次核验与锁内二次核验均传 `snap.mode`；`verify_grant_only` 同口径；快照不可用收口为 DENIED（不逃逸异常）；未改锁身份、版本栅栏顺序、确认闸门顺序 |
+| `tests/test_d6_c_confirm.py` | 增量修改 | 新增第九节 5 用例：HOME→OFFICE 单对象 / 批次拒绝零副作用、OFFICE→HOME 不自动升级且要素不变、单对象 / 批次切换并发线性化 |
+| `tests/test_d6_mode_switch.py` | 配套修改 | `_CountingEntry._reverify_consume_grant` 覆写签名对齐新两参 `(binding, ctx_mode=None)`，转发 `super()` |
+
+未改动：`policy.py`（矩阵判定）、`mode_registry.py`（D6-B 版本栅栏）、`audit_service.py`（D6-A 审计落库）、`confirm_service.py`（凭证一次性消费）、`orm.py`（授权表结构）；D6-A / D6-B / D5 既有持久化、阻断、并发线性化与一次性消费模型零改动。
 
 | 文件 | sha256 前 12 | 字节 | 说明 |
 | --- | --- | --- | --- |
@@ -116,6 +136,29 @@ size|version_snapshot` 排序后以 `\u001f` 拼接，`sha256` 归一。
   重复提交均零业务副作用。确认消费成功后若 STARTED 登记失败，阻断分发；已消费的授权与
   凭证不回滚 D5 ONCE / max_uses=1 契约（测试 `test_confirm_consumed_then_started_failure_blocks`）。
 
+### 2.6 模式切换后授权适用性重验（R4 §4.1 / §4.3）
+
+- **可信当前模式来源**：`entry_point._resolve_mode_snapshot()` 优先取 `ModeRegistry.snapshot()`
+  （注册表装配时），未装配回退 `SecurityContext.current()` 二元组；服务层不持有注册表，
+  只做归一字符串比对，不接受调用方任意传入模式串决定放行。
+- **两次核验**：首次只读核验 `_authorize_grant → verify`；锁内二次核验 + 原子占用
+  `_reverify_consume_grant → verify → consume`。两处都把可信快照模式作为 `expected_mode`
+  传入；最终占用检查与 D6-B 版本栅栏同处 `self._mode_lock` 资格登记临界区，版本核对之后
+  不留可被切换插入的空档。单对象 `execute` 与批次 `begin_batch` 两条路径一致。
+- **归一与跳过口径**：`_mode_label` 把 `Mode` 枚举 / 字符串归一为 `home` / `office`；
+  当前快照非规范模式（隔离 / 兼容形态上下文，如 `local`）无可比口径，跳过比对以不阻断既有
+  隔离链路；授权记录模式损坏（签发侧归一无解）拒绝。
+- **失效口径（对齐既有过期处理）**：核验路径为只读，发现模式不符即 fail-closed 拒绝，不在
+  核验事务内回写终态（与既有时间过期口径一致，见 `_assert_active_issued` 注释）；真正的终态
+  失效走既有受控路径 `_mark_terminal(EXPIRED)`（写完整性标签，ISSUED→EXPIRED 合法状态机）。
+  `consume` 内模式不符即经该路径转失效待重验；当前占用事务回滚，不留半消费状态。
+- **方向性**：HOME→OFFICE，旧 HOME 例外授权在 OFFICE 不得沿用；OFFICE→HOME，旧 OFFICE
+  例外授权不被自动升级为 HOME 常规授权，原来源 / 对象 / 动作 / 范围 / 目标 / 模式快照保持
+  签发时不变，须按当前上下文重新准入（重新走 `submit_request` 准入链，不在沿用链路内放行）。
+- **边界不变**：不把确认凭证是否消费当作跨模式安全阻断的唯一结论；被拒路径同时断言执行资格
+  （STARTED）、授权占用、凭证消费与物理副作用。D5 ONCE / max_uses=1、整批一次性消费、
+  授权表结构、D6-A 审计门禁、D6-B 版本栅栏均未改动。
+
 ## 三、关键函数与调用链位置
 
 | 层 | 位置 | 职责 |
@@ -130,13 +173,18 @@ size|version_snapshot` 排序后以 `\u001f` 拼接，`sha256` 归一。
 | 闸门辅助 | `entry_point.py` `_verify_confirm()` | 服务未装配 / 凭证缺失 / 核验消费异常 → 拒绝结果；通过返回 `None` |
 | 单对象闸门 | `entry_point.py` `execute()` 临界区（版本核对后、授权占用前） | 确认核验消费，失败阻断 |
 | 批次闸门 | `entry_point.py` `begin_batch()` 临界区（整批授权占用前） | 整批一次性确认核验消费 |
+| 模式快照比对 | `grant_service.py` `_check_mode_snapshot()` L658 / `_mode_label()` L647 | 授权 `mode_snapshot` 与当前可信模式归一比对；非规范上下文（隔离 `local`）跳过，记录模式损坏拒绝 |
+| 模式核验（只读） | `grant_service.py` `verify()` L392（`expected_mode` L405） | 首次只读核验叠加模式适用性，不占用、不回写终态 |
+| 模式核验（占用） | `grant_service.py` `consume()` L426（`expected_mode` L439） | 锁内原子占用前复核模式；不符经受控 `_mark_terminal` 转 EXPIRED 兜底，事务回滚不留半消费 |
+| 入口模式转发 | `entry_point.py` `_authorize_grant()` L891 / `_reverify_consume_grant()` L935 / `verify_grant_only()` L686 | 从可信快照（注册表优先 / 安全上下文回退）取当前模式，转发服务层；不接受调用方任意传模式串 |
+| 快照解析 | `entry_point.py` `_resolve_mode_snapshot()` L708 | 注册表优先，未装配回退安全上下文二元组；不可用收口 DENIED |
 
 调用链（单对象）：`execute` → 模式版本核对 → **`_verify_confirm`（确认核验 + 一次性消费）**
 → `_reverify_consume_grant`（授权只读核验 + 原子占用）→ 许可消费 → STARTED 持久化登记 →
 锁外 `_dispatch`。批次：`begin_batch` → **`_verify_confirm`（整批确认消费）** →
 整批授权原子占用 → 返回受控上下文；`execute_in_batch` 逐对象走既有批次执行链。
 
-## 四、专项测试覆盖（`tests/test_d6_c_confirm.py`，24 用例：首轮 21 + 本轮 3）
+## 四、专项测试覆盖（`tests/test_d6_c_confirm.py`，29 用例：首轮 21 + 闸门收窄 3 + 模式重验 5）
 
 fixture `env` 为生产形态全链路：真实 `Database`（隔离临时库）+ `GrantService` +
 `AuditService` + `ConfirmService` + `ModeRegistry`（HOME / rw / available）桥接
@@ -169,6 +217,11 @@ fixture `env` 为生产形态全链路：真实 `Database`（隔离临时库）+
 | 模式边界（本轮） | `test_high_risk_mode_action_matrix` | 判定表：仅 HOME + 高风险动作进闸门；OFFICE / 未知模式不扩大 CONFIRMED 要求；表内锁定 §2.3 矩阵四格取值 |
 | 模式边界（本轮） | `test_office_local_destructive_does_not_require_confirm` | OFFICE 下 `LOCAL_DESTRUCTIVE` 不被确认闸门索要凭证（拒绝原因不含「确认凭证」）；矩阵 RESTRICTED 不放行归准入闸门层 |
 | 模式边界（本轮） | `test_confirm_issued_before_switch_not_reused_after_switch` | HOME 签发凭证切 OFFICE 后不被跨模式消费，仍 ISSUED / 剩余 1 次；凭证维度闭环，不替代授权模式快照重验（见挂账） |
+| 模式重验 · HOME→OFFICE | `test_home_to_office_single_old_grant_denied_no_side_effect` | 单对象：切 OFFICE 后旧 HOME 授权 DENIED；文件保留；授权未占用（ISSUED / 1 次）、凭证 ISSUED / 1；无 STARTED 意图、无 EXEC_SUCCESS |
+| 模式重验 · HOME→OFFICE | `test_home_to_office_batch_old_grant_denied_no_context` | 批次：切 OFFICE 后整批 `begin_batch` 拒绝，不返回上下文；整批授权 / 凭证均未占用，无对象级副作用 |
+| 模式重验 · OFFICE→HOME | `test_office_to_home_old_exception_grant_not_auto_upgraded` | 旧 OFFICE 例外授权切 HOME 不自动升级沿用；来源 / 动作 / 范围 / 目标 / 对象 / 模式快照保持签发时不变；未占用、凭证未消费、无 STARTED |
+| 模式重验 · 并发 | `test_concurrent_switch_and_single_execution_linearized` | 单对象：Barrier 并发切换与执行，至多一次取得资格；动作先成功则占用一次 / 副作用一次，切换先生效则旧授权不占用、文件保留、凭证未消费 |
+| 模式重验 · 并发 | `test_concurrent_switch_and_batch_begin_linearized` | 批次：Barrier 并发切换与 `begin_batch`，整批至多一次取得占用资格；两态分别断言授权 / 凭证占用与上下文取得情况 |
 
 测试均检查真实执行入口与副作用计数（目标文件存在 / 内容、授权与凭证状态、审计事件），
 不只测确认服务返回值。线程异常经 `errors` 列表传回主线程并断言为空；等待设显式 timeout。
@@ -193,8 +246,18 @@ fixture `env` 为生产形态全链路：真实 `Database`（隔离临时库）+
 | Qt 三路径链（单独进程） | `test_d5_three_paths_chain.py` | 19 passed | `docs/stage2d-impl_D6-C_gate收窄_qt3paths_result.txt` |
 | UI 三文件（单独进程） | `test_ui_app.py` / `test_ui_b5.py` / `test_ui_preview_consistency.py` | 8 + 5 + 12 = 25 passed | `docs/stage2d-impl_D6-C_gate收窄_ui_app_result.txt` / `..._ui_b5_result.txt` / `..._ui_preview_consistency_result.txt` |
 
+### 5.2 最终安全收口复测（模式适用性重验后，隔离临时库 / 隔离 journal）
+
+| 批次 | 范围 | 结果 | 归档日志 |
+| --- | --- | --- | --- |
+| D6-C 定向 | `test_d6_c_confirm.py`（29 用例） | 29 passed | `docs/stage2d-impl_D6-C_mode重验收口_directed_result.txt` |
+| D4/D5/D6 相关回归 | D4 入口 / D5 链路 / D5-R2 批次 / 空变更 / 并发 / D6 审计链 / 审计服务 / 入口闸门 / 模式切换 / 版本 / 拒绝审计 / D6-C 专项 / 迁移 | 157 passed | `docs/stage2d-impl_D6-C_mode重验收口_thread_result.txt` |
+| 全量非 UI 回归 | `tests/` 排除三 UI 文件与 Qt 三路径链 | 533 passed | `docs/stage2d-impl_D6-C_mode重验收口_base_result.txt` |
+| Qt 三路径链（单独进程） | `test_d5_three_paths_chain.py` | 19 passed | `docs/stage2d-impl_D6-C_mode重验收口_qt3paths_result.txt` |
+| UI 三文件（单独进程） | `test_ui_app.py` / `test_ui_b5.py` / `test_ui_preview_consistency.py` | 8 + 5 + 12 = 25 passed | `docs/stage2d-impl_D6-C_mode重验收口_ui_app_result.txt` / `..._ui_b5_result.txt` / `..._ui_preview_consistency_result.txt` |
+
 > Qt / UI 与非 UI 分进程执行，未混跑；本地 Windows 平台 journal 落盘 EPERM 为已知基线
-> （见 D5 挂账项 7 既有说明），归档 Linux 环境全量 528 全绿。
+> （见 D5 挂账项 7 既有说明），归档 Linux 环境全量 533 全绿。
 
 ## 六、提交归档
 
@@ -209,6 +272,16 @@ fixture `env` 为生产形态全链路：真实 `Database`（隔离临时库）+
 - 台账 / 日志 commit SHA：本提交（台账文档 + `gate收窄_*` 分组复测日志），见 git log。
 - 父提交 SHA：`184f99ba222565f449f3d57891f12ce03d0027e2`（首轮 D6-C 台账）。
 - 归档分支：`main`。生产源码 SHA 以本轮提交为准，未改动 D5 / D6-A / D6-B 既有文件。
+
+**最终安全收口（待提交，父提交 `9518fe65448527a66fd55b91a93a66d652b9545f`）**
+
+- 源码 / 测试 commit SHA：`db05134c5302827239bc525807c0dd3e41e4b430`（`errors.py` /
+  `__init__.py` / `grant_service.py` / `entry_point.py` / `test_d6_c_confirm.py` /
+  `test_d6_mode_switch.py`）。
+- 台账 / 日志 commit SHA：本提交（台账文档 + `mode重验收口_*` 分组复测日志），见 git log。
+- 父提交 SHA：`9518fe65448527a66fd55b91a93a66d652b9545f`（闸门收窄轮台账）。
+- 归档分支：`main`。生产源码仅本轮列示文件增量；未改动 D5 授权模型、D6-A 审计门禁、
+  D6-B 版本栅栏、确认服务与授权表结构。
 
 ## 七、R4 模式矩阵逐项对照与本轮收口（定向核对）
 
@@ -258,6 +331,22 @@ HMAC 完整性校验；任务 / 授权 / 动作 / 范围 / 对象摘要 / 预览
 消费模型未回滚；D6-A 审计门禁、D6-B 版本栅栏未回归。远端适配器尚未开放，未接真实云盘、
 未构造真实远端副作用测试（延续挂账）。
 
+### 7.6 模式切换方向性对照（R4 §4.1 矩阵 / §4.3 不改 D5 语义）
+
+| 方向 | R4 规则 | 本轮实现口径 | 测试 |
+| --- | --- | --- | --- |
+| HOME → OFFICE | 已签发未执行例外授权暂停 / 置失效待重验；OFFICE 下不再沿用旧例外授权 | 首次核验与锁内占用均比对 `mode_snapshot=home` ≠ 当前 `office`，fail-closed DENIED；不取得资格、不占用授权、不消费凭证、零物理副作用 | `test_home_to_office_single_old_grant_denied_no_side_effect` / `test_home_to_office_batch_old_grant_denied_no_context` |
+| OFFICE → HOME | 不因模式升级自动转为常规居家权限；旧例外授权保持原范围与来源 | 旧授权 `mode_snapshot=office` ≠ 当前 `home`，沿用被拒；来源 / 动作 / 范围 / 目标 / 对象 / 模式快照记录不变，须按当前 HOME 上下文重新准入 | `test_office_to_home_old_exception_grant_not_auto_upgraded` |
+| 切换 × 执行并发 | 切换与启动资格竞争同一同步机制，唯一线性化；切换先生效旧版本不得取得资格，动作先取得资格不被切换撤销 | 单对象 / 批次 Barrier 并发；至多一次取得资格；两态分别断言占用与副作用，不出现「授权已占用但副作用未落」或「切换后旧授权仍 SUCCESS」 | `test_concurrent_switch_and_single_execution_linearized` / `test_concurrent_switch_and_batch_begin_linearized` |
+| 准入重验路径 | §4.3：切换后准入 / 重验仍走既有入口核验链，不改 D5 语义 | 重验落在 `execute` / `begin_batch` 真实入口 → `_authorize_grant` / `_reverify_consume_grant` → `verify` / `consume`，未另造旁路核验链 | 上述全部用例走真实入口与真实副作用计数 |
+
+### 7.7 本轮未改动的既有边界（复核确认）
+
+确认凭证 HMAC 完整性校验；任务 / 授权 / 动作 / 范围 / 对象摘要 / 预览摘要 / 目标绑定；
+确认凭证数据库条件更新原子消费；授权数据库条件更新原子占用；并发重放至多一次成功；
+确认 / 授权失败零副作用；D5 ONCE / max_uses=1 与整批一次性消费模型未回滚；授权表结构、
+状态机白名单、完整性标签机制未改；D6-A 审计门禁、D6-B 版本栅栏（同一把定序锁临界区）未回归。
+
 ## 八、未解决问题与挂账
 
 延续 D5 / D6-A / D6-B 十项挂账全部保留，不自动销账；本轮新增 / 延续边界如下：
@@ -273,11 +362,13 @@ HMAC 完整性校验；任务 / 授权 / 动作 / 范围 / 对象摘要 / 预览
    回收挂账项 5）；本轮不实现跨进程分布式并发。
 4. **`preview_digest` 未按重建对象重算**：延续既有挂账项 6。
 5. **Qt/PySide6 混跑 EXIT=3**：延续挂账项 7，根因未查明，继续分进程执行。
-6. **执行层未比对授权 `mode_snapshot` 与当前上下文模式**：`GrantService.verify` 只读核验
-   任务 / 对象 / 动作 / 范围 / 目标 / 摘要，不接收也不比对授权记录签发时的模式快照；事前
-   模式切换后旧授权在执行层可沿用。探测实测：HOME 签发授权 + 凭证 → 切 OFFICE →
-   `execute` 走到 SUCCESS。该一致性重验属既有 D5 授权核验 / D6-B 版本栅栏边界，本轮按
-   范围不补（避免越界改 D5 授权模型或串 D6-B 职责）；切换用例只断言确认凭证未跨模式消费，
-   不对授权占用状态 / 副作用做断言。是否在后续阶段收口，待复核方裁定。
+6. **~~执行层未比对授权 `mode_snapshot` 与当前上下文模式~~（本轮已收口）**：原缺口为
+   `verify` / `consume` 不比对授权签发模式快照，事前切换后旧授权可沿用（探测实测 HOME
+   签发 → 切 OFFICE → `execute` 走到 SUCCESS、文件被删、授权 CONSUMED）。本轮在执行层补齐
+   模式适用性重验（见 2.6 / 7.6）：首次只读核验与锁内占用前双向比对，跨模式 fail-closed
+   拒绝。残余边界：① 核验只读路径不在核验事务内回写终态（对齐既有过期口径），库行保持
+   ISSUED 待显式 `expire` / 恢复路径落 EXPIRED；② OFFICE→HOME 旧例外授权的「按当前上下文
+   重新准入」属新一轮 `submit_request` 准入链，不在旧授权沿用链路内放行；③ 悬挂 issued
+   授权 / 凭证的跨进程主动回收延续挂账项 3 / 5。
 7. 本轮未连接真实云盘、未写正式库、未触碰缤纷云；未执行正式迁移 / 上传 / 删除 / 覆盖；
    未开始 D6-D，待 ChatGPT 明确批准后再进入下一阶段。

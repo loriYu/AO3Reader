@@ -1,0 +1,6 @@
+# D6-C 执行层模式适用性重验 · UI 三文件（单独进程）：test_ui_preview_consistency.py
+# 环境: vm Linux Python 3.12.11 pytest 9.2.0 PySide6 6.12.1 SQLAlchemy 2.1.9（隔离临时库 / 隔离 journal，未接真实云盘）
+# 命令: QT_QPA_PLATFORM=offscreen pytest tests/test_ui_preview_consistency.py -q
+
+............                                                             [100%]
+12 passed in 3.49s

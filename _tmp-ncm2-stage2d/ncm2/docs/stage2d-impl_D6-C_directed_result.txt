@@ -1,0 +1,5 @@
+# D6-C · 定向测试（高风险操作二次确认与一次性凭证防重放）
+# 环境: vm Linux Python 3.12.11 pytest 9.2.0 PySide6 6.12.1 SQLAlchemy 2.1.9（隔离临时库 / 隔离 journal，未接真实云盘）
+# 命令: pytest tests/test_d6_c_confirm.py -q
+.....................                                                    [100%]
+21 passed in 5.48s

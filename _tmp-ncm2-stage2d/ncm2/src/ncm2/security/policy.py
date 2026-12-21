@@ -146,12 +146,16 @@ def is_readonly_action(action: Action) -> bool:
     return action in READONLY_ACTIONS
 
 
-# ---- D6-C：高风险不可逆动作集合（对齐 R4 §5.4 / T22）----
+# ---- D6-C：HOME 高风险不可逆动作集合（对齐 R4 §5.4 / T22 / §8.4）----
 
-# HOME 下需在副作用前完成明确二次确认（Source.CONFIRMED）的不可逆动作：
+# R4 §5.4 / T22：二次确认（Source.CONFIRMED）通道仅作用于 **HOME** 模式下的
+# 高风险不可逆动作；本集合只承载"动作"维度，模式维度由执行入口结合当前上下文
+# 快照判定（非 HOME 不套用确认闸门，不自行扩大受控集合）。
 # - ``CLOUD_DELETE``：云端删除 / 待删批量清除（远端不可逆；本批远端适配器未开放，
 #   映射 ``None``，确认闸门作为未开放拒绝之外的第二道防线保留）；
-# - ``LOCAL_DESTRUCTIVE``：本地不可逆删除 / 覆盖替换 / 归档安全替换。
+# - ``LOCAL_DESTRUCTIVE``：本地不可逆删除 / 覆盖替换 / 归档安全替换（HOME 下的
+#   本地批量清理 / 覆盖替换 / 归档替换；OFFICE 下该动作按 §2.3 矩阵 RESTRICTED 受控，
+#   由准入闸门与既有核验兜底，不走 HOME 确认凭证通道）。
 # 集合以默认矩阵与 R4 §5.4 为准，不自行扩大受控动作范围；``CLOUD_UPLOAD`` 等
 # 远端写本批未开放，不纳入。批量清理由 ``Scope.SELECTED / ALL`` 与对象集合摘要
 # 在凭证绑定层表达，不在此重复枚举范围。

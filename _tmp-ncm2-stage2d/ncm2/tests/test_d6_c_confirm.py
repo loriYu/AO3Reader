@@ -41,6 +41,7 @@ from ncm2.security import (
     SecurityContext,
     Source,
 )
+from ncm2.security import policy
 from ncm2.security.entry_point import ProtectedOperationEntry
 from ncm2.security.issuer import PermitIssuer
 from ncm2.security.mode_registry import ModeRegistry
@@ -99,13 +100,13 @@ def _grant(
     env: dict, *, action: Action, book_id: str, task_id: str,
     scope: Scope = Scope.SINGLE, target_drive: str = "local",
     target_path: str = "", objects: list[GrantObject] | None = None,
-    params: dict | None = None,
+    params: dict | None = None, mode: Mode = Mode.HOME,
 ):
     """走真实授权链：REQUESTED → PENDING_CONFIRM → ISSUED（不 Mock 授权记录）。"""
     grants = env["grants"]
     objs = objects or [GrantObject(book_id=book_id)]
     req = grants.submit_request(
-        mode=Mode.HOME, action=action, scope=scope, source=Source.DEFAULT,
+        mode=mode, action=action, scope=scope, source=Source.DEFAULT,
         objects=objs, task_id=task_id, target_drive=target_drive,
         target_path=target_path, params=params,
     )
@@ -623,3 +624,86 @@ def test_batch_confirmed_consumed_once_no_repeat_per_object(env):
     # 批次上下文归属 / 动作一致性保留；逐对象不再要求（也不允许重复消费）凭证。
     assert ctx.binding is binding
     assert ctx.operation is OperationKind.DESTRUCTIVE
+
+
+# ======================================================================
+# 八、模式边界：确认凭证闸门仅 HOME 生效（R4 §5.4 / §8.4 第 1 条 / §2.3 矩阵）
+# ======================================================================
+
+def test_high_risk_mode_action_matrix(env):
+    """判定表：仅 HOME + 高风险动作进入确认闸门；非 HOME 不扩大 CONFIRMED 要求。"""
+    rec = _grant(env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID1, task_id="t-matrix")
+    binding = _binding(rec)
+    entry = env["entry"]
+    is_hr = ProtectedOperationEntry._is_high_risk
+
+    # HOME 下两个高风险动作都须持凭证。
+    assert is_hr(Mode.HOME.value, binding) is True
+    cloud_binding = _binding(rec, action=Action.CLOUD_DELETE)
+    assert is_hr(Mode.HOME.value, cloud_binding) is True
+    # 低风险可逆写不在集合内。
+    write_binding = _binding(rec, action=Action.LOCAL_WRITE)
+    assert is_hr(Mode.HOME.value, write_binding) is False
+
+    # OFFICE：LOCAL_DESTRUCTIVE 按 §2.3 矩阵 RESTRICTED 受控、CLOUD_DELETE 禁止；
+    # 二者都不套用 HOME 确认凭证闸门。
+    assert is_hr(Mode.OFFICE.value, binding) is False
+    assert is_hr(Mode.OFFICE.value, cloud_binding) is False
+    # 未知 / 空模式保守不进入确认闸门（放行与否由既有授权 / 矩阵核验兜底）。
+    assert is_hr(None, binding) is False
+    assert is_hr("midnight", binding) is False
+
+    # R4 §2.3 准入矩阵四格（矩阵判定归准入闸门 policy_gate；此处锁定矩阵取值，
+    # 执行层确认闸门不跨模式把 OFFICE 受控动作当作 HOME 高风险索要凭证）。
+    S = policy.DecisionStatus
+    assert policy.matrix_status(Mode.OFFICE, Action.LOCAL_DESTRUCTIVE) is S.RESTRICTED
+    assert policy.matrix_status(Mode.OFFICE, Action.CLOUD_DELETE) is S.DENIED
+    assert policy.matrix_status(Mode.HOME, Action.LOCAL_DESTRUCTIVE) is S.ALLOWED
+    assert policy.matrix_status(Mode.HOME, Action.CLOUD_DELETE) is S.RESTRICTED
+
+
+def test_office_local_destructive_does_not_require_confirm(env):
+    """OFFICE 下 LOCAL_DESTRUCTIVE 不被要求 HOME 确认凭证（矩阵 RESTRICTED 受控口径）。
+
+    准入矩阵在 policy_gate 层判定 RESTRICTED 不放行；执行层确认闸门不得跨模式把
+    OFFICE 动作当作 HOME 高风险索要 CONFIRMED 凭证。本用例断言：拒绝原因不是
+    “缺少确认凭证”，旧授权 / 确认服务不产生确认占用。
+    """
+    entry = env["entry"]
+    env["registry"].switch_to(Mode.OFFICE.value, "rw")
+    target = _destructive_target(env, "office-destructive.txt")
+    rec = _grant(
+        env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID1,
+        task_id="t-office-ld", target_path=str(target), mode=Mode.OFFICE,
+    )
+    binding = _binding(rec)
+
+    res = entry.execute(None, OperationKind.DESTRUCTIVE, target,
+                        {"action": "delete"}, binding=binding)
+
+    # 无论既有授权 / 矩阵核验收口到哪一档，都不得因“缺确认凭证”被确认闸门拦截。
+    assert "确认凭证" not in res.reason, res.reason
+
+
+def test_confirm_issued_before_switch_not_reused_after_switch(env):
+    """HOME 签发的确认凭证，切 OFFICE 后不得在新模式被当作确认凭证消费。
+
+    确认闸门仅 HOME 生效；切换后旧凭证保持 ISSUED / 未消费，不随切换跨模式复用。
+    凭证维度的闭环仅此一处；授权记录模式快照与当前上下文模式的一致性重验属既有
+    D5 / D6-B 边界（见台账挂账），本用例不替代该重验，也不把授权占用状态作为断言。
+    """
+    entry = env["entry"]
+    target = _destructive_target(env, "switch-confirm.txt")
+    rec = _grant(env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID1,
+                 task_id="t-switch-confirm", target_path=str(target))
+    binding = _binding(rec)
+    confirm = _confirm(env, rec)
+
+    # HOME 签发后切换到 OFFICE（版本递增，旧快照代际失效）。
+    env["registry"].switch_to(Mode.OFFICE.value, "rw")
+
+    entry.execute(None, OperationKind.DESTRUCTIVE, target,
+                  {"action": "delete"}, binding=binding, confirm=confirm)
+
+    # 核心断言：旧确认凭证未被跨模式消费，仍 ISSUED / 剩余 1 次。
+    assert _confirm_state(env, confirm.credential_id) == ("issued", 1)

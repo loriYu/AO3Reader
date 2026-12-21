@@ -250,11 +250,13 @@ class ProtectedOperationEntry:
                 op, "", "授权对象集合为空，拒绝整批执行", permit_id=None,
             )
 
+        snap = self._resolve_mode_snapshot()
         try:
             with self._lock:
                 # D6-C：高风险不可逆动作整批一次性确认凭证核验 + 消费，先于整批授权
-                #       占用；确认失败整批拒绝，不产生任何写入副作用。
-                if self._is_high_risk(binding):
+                #       占用；确认失败整批拒绝，不产生任何写入副作用。确认闸门仅 HOME
+                #       模式生效（R4 §5.4），非 HOME 不扩大 CONFIRMED 凭证要求。
+                if self._is_high_risk(snap.mode, binding):
                     confirm_denied = self._verify_confirm(operation, binding, confirm)
                     if confirm_denied is not None:
                         self._record_permission_denied(
@@ -426,7 +428,7 @@ class ProtectedOperationEntry:
                     # 5a'. D6-C：高风险不可逆动作须持有效一次性确认凭证（Source.CONFIRMED）；
                     #      核验与一次性消费在同一资格登记临界区内完成，先于授权占用 /
                     #      许可消费。确认失败即阻断，不产生副作用，也不回滚 D5 ONCE 契约。
-                    if self._is_high_risk(binding):
+                    if self._is_high_risk(ctx_mode, binding):
                         confirm_denied = self._verify_confirm(operation, binding, confirm)
                         if confirm_denied is not None:
                             self._record_permission_denied(
@@ -792,9 +794,30 @@ class ProtectedOperationEntry:
     # ---- 内部 ----
 
     @staticmethod
-    def _is_high_risk(binding: AuthorizationBinding | None) -> bool:
-        """该绑定动作是否属高风险不可逆集合，须持有效一次性确认凭证。"""
-        return binding is not None and policy.is_high_risk_action(binding.action)
+    def _is_home_mode(mode: Any) -> bool:
+        """当前上下文是否为 HOME 模式（归一化枚举 / 字符串）。
+
+        R4 §5.4 / T22：CONFIRMED 一次性确认凭证通道仅作用于 **HOME** 高风险动作；
+        OFFICE 受控 / 禁止动作由准入矩阵与既有授权 / 版本核验兜底，不套用 HOME 确认闸门。
+        """
+        if isinstance(mode, policy.Mode):
+            return mode is policy.Mode.HOME
+        if isinstance(mode, str):
+            return mode.strip().lower() == policy.Mode.HOME.value
+        return False
+
+    @classmethod
+    def _is_high_risk(cls, mode: Any, binding: AuthorizationBinding | None) -> bool:
+        """是否须持有效一次性确认凭证（**仅 HOME 模式** + 高风险不可逆动作集合）。
+
+        模式与动作两个维度同时满足才进入确认闸门；非 HOME 模式即使动作落在集合内，
+        也不扩大要求 CONFIRMED 凭证（R4 §5.4、§8.4 第 1 条；不自行扩大受控集合）。
+        """
+        return (
+            binding is not None
+            and cls._is_home_mode(mode)
+            and policy.is_high_risk_action(binding.action)
+        )
 
     def _verify_confirm(
         self,

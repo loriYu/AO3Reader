@@ -1,31 +1,26 @@
 # NCM 2.0 · D6-D 编码进展记录（待独立复核，未交付验收）
 
-> 状态：**D6-D（UI 三态 / 脱敏最小接线）首轮编码 + 定向测试 + 分组回归完成，待
-> ChatGPT 独立复核**。本记录不代表 D6 整体验收通过；在独立复核批准前，不进入
-> D6 后续阶段。D6-C 已由 ChatGPT 正式批准放行进入 D6-D。
+> 状态：**D6-D 首轮（三态 / 脱敏）经独立复核发现隐私脱敏旁路，暂不批准；本轮为复核
+> 驳回后的第二轮定向收口（隐私旁路），编码 + 定向测试 + 分组回归完成，待 ChatGPT 独立
+> 复核**。本记录不代表 D6 整体验收通过；在独立复核批准前，不进入 D6 后续阶段。
 >
-> 本轮范围（任务书 D-1 / D-2 / D-3）：
-> - **D-1 三态 visibility 最小接线**：把现有安全层 `PolicyGate.decide()` 产出的
->   `PolicyDecision` 接到 UI 展示与操作入口；UI 不重新推导权限，不把 DENIED /
->   RESTRICTED 转成 ALLOWED；不可展示时入口隐藏 / 禁用，不只改颜色或提示文字；
->   上下文缺失 / 解析失败 fail-closed。
-> - **D-2 隐私显示模式最小接线**：隐藏具体资料名称、敏感统计与易暴露业务内容的
->   信息；导航 / 标题 / 按钮 / 任务名 / 通知等尽量使用通用资料管理表达；副标题 /
->   tooltip / 预览 / 通知等旁路同一规则；切换后已打开页面与后续刷新内容遵守同一规则；
->   不改底层真实资料、数据库内容、任务参数或授权对象。
-> - **D-3 组合验证**：ALLOWED / RESTRICTED / DENIED / 上下文缺失 / 隐私开 / 隐私关 /
->   刷新与切换一致性 / 多入口旁路。
+> 第二轮范围（隐私泄漏定向收尾任务书，仅修三类旁路，不重做三态准入、不扩大 D6-D 范围）：
+> - 三个页面读取异常串经状态栏 / tooltip 旁路直出；
+> - 编辑预览校验 reason、单条保存回调异常、写回失败 `result.reason`、批量预览
+>   `entry.reason`、撤销链路异常 / reason 直出；
+> - 补齐隐私模式正式 UI 开关入口（首轮仅有 `set_privacy_mode()` 方法，无控件调用）。
 >
 > **生产模式来源边界（延续挂账①，未越界）**：生产装配链 `ui/context.py` 仍以固定
 > `SecurityContext(mode="local", ...)` 装配，未创建 / 注入 `ModeRegistry`；`ui/app.py`
-> 构造 `GrantedTaskService` 未传 `mode_registry`，也未向 `MainWindow` 注入 `PresentationController`。
-> 本轮不编造真实 HOME/OFFICE 模式来源，不把固定 local 当成已接通统一上下文；依赖尚未
-> 开放来源的 UI 状态按「闸门未装配」降级保持现状（见第三节），不伪造准入结论。
+> 构造 `GrantedTaskService` 未传 `mode_registry`，也未向 `MainWindow` 注入
+> `PresentationController`。本轮不编造真实 HOME/OFFICE 模式来源，不把固定 local 当成
+> 已接通统一上下文；依赖尚未开放来源的 UI 状态按「闸门未装配」降级保持现状（见第三节），
+> 不伪造准入结论。
 >
 > 红线遵守：不重做 D5 授权模型；不改 ONCE / max_uses=1；不改 D6-A 审计持久化门禁；
-> 不改 D6-B 版本栅栏与并发定序；不改 D6-C 二次确认凭证 / 防重放 / 模式代际绑定；
-> 不销账 D5 十项挂账；不接真实云盘、不写正式库、不触碰缤纷云；不执行正式资料迁移 /
-> 上传 / 删除 / 覆盖；不新增完整 UI 设计阶段，不扩大为全面 UI 重构。
+> 不改 D6-B 版本栅栏与并发定序；不改 D6-C 二次确认凭证 / 防重放 / 模式代际绑定；不改
+> PolicyGate 安全策略；不销账 D5 十项挂账；不接真实云盘、不写正式库、不触碰缤纷云；不执行
+> 正式资料迁移 / 上传 / 删除 / 覆盖；不新增完整 UI 设计阶段，不扩大为全面 UI 重构。
 
 ## 一、本轮改动文件清单
 
@@ -208,3 +203,76 @@
   未触碰缤纷云**；未执行正式资料迁移 / 上传 / 删除 / 覆盖。
 - D6-D 完成不代表 D6 整体完成；仍须按原定 D6 验收要求完成阶段核验。本轮提交后等待
   ChatGPT 最终独立复核，未经明确批准不进入下一阶段。
+
+---
+
+## 九、第二轮定向收口：隐私旁路修复明细（复核驳回后）
+
+### 9.1 本轮改动文件清单
+
+| 文件 | 性质 | 说明 |
+| --- | --- | --- |
+| `src/ncm2/ui/presentation.py` | 增量修改 | 新增通用错误占位 `PRIVACY_ERROR="操作未能完成，请稍后重试"`、空值兜底 `_FALLBACK_REASON="未知原因"` 与错误脱敏接口 `error_text(detail)`：隐私关闭返回原文（空值回退兜底），隐私开启固定返回通用提示，不携带异常 / 原因任何片段 |
+| `src/ncm2/ui/pages/library_page.py` | 增量修改 | 读取异常分支：隐私开启走 `error_text`，关闭保留原 `读取资料失败：{exc}` 诊断 |
+| `src/ncm2/ui/pages/tasks_page.py` | 增量修改 | 读取异常分支同上；任务中心错误消息由 `mask_label` 改走 `error_text`（错误类文本） |
+| `src/ncm2/ui/pages/records_page.py` | 增量修改 | 读取异常分支同上；撤销回调异常 `str(exc)`、隔离旧链 `result.reason` 隐私开启走 `error_text`，关闭保留原诊断 |
+| `src/ncm2/ui/dialogs.py` | 增量修改 | 编辑预览 invalid `change.reason`、保存回调异常 `str(exc)`、写回失败 `result.reason`、批量预览 `entry.reason` 均按隐私开关接入脱敏；拆分 `_clear_saved_preview()`（只清固化快照，不覆盖提示文案），invalid / 不存在分支保留脱敏错误提示 |
+| `src/ncm2/ui/main_window.py` | 增量修改 | 未注入控制器时兜底创建无闸门纯隐私控制器（准入仍 `unavailable` 降级，不伪造模式来源）；新增最小化 `privacy_toggle`（`QCheckBox`「隐私模式」）正式开关入口，`toggled` 接 `set_privacy_mode`；`set_privacy_mode` 同步控件勾选态（`blockSignals` 防回环） |
+| `tests/test_d6_d_privacy_leak_closure.py` | 新增测试 | 旁路定向 15 例（三页面读取异常 / 编辑校验原因 / 单条保存异常 / 写回失败 reason / 批量 reason / 撤销回调异常 / 任务中心错误消息 / 开关开 / 开关关，含隐私关闭诊断保留对照） |
+
+### 9.2 旁路接线位置（真实控件 / 真实页面与对话框）
+
+- **页面读取异常**：`library_page.refresh()` / `tasks_page.refresh()` /
+  `records_page.refresh()` 的 `except Exception` 分支；条件为 `self._pres is not None
+  and self._pres.privacy_enabled`，仅隐私开启时替换文案，关闭态保留原「读取资料 / 任务 /
+  记录失败：{exc}」前缀诊断。
+- **编辑对话框**：`EditBookDialog._render_preview()` invalid 分支（`change.reason`）；
+  `_on_save()` 回调 `except`（`str(exc)`）；隔离旧链 `apply_edit` 失败（`result.reason`）。
+- **批量对话框**：`BatchEditDialog._on_preview()` 预览行 `entry.reason`，隐私开启不追加，
+  关闭态（控制器存在且隐私关闭）原样追加。
+- **记录页撤销**：`_on_undo()` 回调 `except`（授权链路异常）与隔离旧链 `undo` 失败
+  （`result.reason`）；确认弹窗文案仍走 `mask_label` 脱敏。
+- **任务中心**：`tasks_page.refresh()` 错误消息列走 `error_text`，错误代码保留。
+- **隐私开关入口**：`MainWindow.privacy_toggle`（`objectName="PrivacyToggle"`），勾选
+  触发 `set_privacy_mode(True)` 遍历四页 `refresh_presentation()`；取消恢复明文。
+
+### 9.3 失败关闭与诊断保留口径
+
+- 隐私开启：错误 / 校验原因 / 异常串 / 写回失败 reason 统一替换为 `PRIVACY_ERROR`，
+  不含书名、路径、book_id、具体内容；不造成虚假成功——失败分支仍回到待预览 / 拒绝路径，
+  保存 / 预览 / 授权 / 任务提交逻辑未改。
+- 隐私关闭：保留原有错误诊断信息（前缀文案 + 原始异常 / reason）；无控制器装配时兜底
+  控制器 `privacy=False`，同样走原诊断。
+- 未改保存 / 预览 / 授权 / 任务提交逻辑；未改底层资料、数据库内容、任务参数、授权对象。
+
+### 9.4 第二轮分组回归（隔离临时库 / 隔离 journal，Python 3.12.11 / pytest 9.2.0 / PySide6 6.12.1 / SQLAlchemy 2.1.9）
+
+| 分组 | 结果 |
+| --- | --- |
+| 本轮定向（`test_d6_d_privacy_leak_closure.py` 15 例 + 首轮 `test_d6_d_ui_presentation.py` 13 例） | **28 passed** |
+| D4/D5/D6 相关（15 文件，同首轮口径） | **176 passed** |
+| 全量非 UI（排除 Qt 三路径 / UI 三文件 / D6-D 两份） | **552 passed** |
+| Qt 三路径独立进程（`test_d5_three_paths_chain.py`） | **19 passed** |
+| UI 独立进程 `test_ui_app.py` | **8 passed** |
+| UI 独立进程 `test_ui_b5.py` | **5 passed** |
+| UI 独立进程 `test_ui_preview_consistency.py` | **12 passed** |
+| 编译 / 导入检查 | **IMPORT_OK** |
+
+原始日志：`docs/stage2d-impl_D6-D_隐私旁路收口_{directed,thread,base,qt3paths,ui_app,ui_b5,ui_preview_consistency,compile_import}_result.txt`。
+
+### 9.5 未完成项与依赖挂账（延续，未销账）
+
+1. 生产统一上下文提供者未开放（挂账①）：`context.py` 固定 `local/rw`，未建 `ModeRegistry`，
+   `app.py` 未注入 `PolicyGate` / `PresentationController`；本轮隐私脱敏不依赖准入闸门，
+   准入闸门仍可 `None`，未据此提前解决挂账①，也未放宽 D6-C fail-closed。
+2. RESTRICTED / DENIED 动作无现有 UI 控件；远端适配器未开放（云端动作映射 `None`）。
+3. 其余 D5 挂账（归档取源字节只读凭证直签、多对象批量 max_uses=1、跨进程 / 跨机器分布式
+   并发、悬挂 issued 主动回收、preview_digest 重算、Qt/PySide6 混跑 EXIT=3 根因、D4→D5
+   逐行 diff、writer 空变更早退、其他 batch-metadata 绕过入口核查）原样保留。
+
+### 9.6 第二轮环境边界声明
+
+- 全部测试在隔离临时库 / 隔离 journal 下执行；**未连接真实云盘，未写正式数据库，
+  未触碰缤纷云**；未执行正式资料迁移 / 上传 / 删除 / 覆盖。
+- 本轮为 D6-D 定向收尾，不代表 D6 整体完成；提交后等待 ChatGPT 独立复核，未经明确批准
+  不进入 D6 后续阶段，不宣布 D6 整体完成。

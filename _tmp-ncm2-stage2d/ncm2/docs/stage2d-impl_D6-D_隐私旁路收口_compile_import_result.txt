@@ -1,0 +1,4 @@
+# D6-D 隐私泄漏定向收口 · 编译 / 导入检查
+# 环境：vm Linux Python 3.12.11 pytest 9.2.0 PySide6 6.12.1 SQLAlchemy 2.1.9；隔离临时库 / 隔离 journal；未接真实云盘、未写正式库、未触碰缤纷云
+# 命令：python3 -m compileall -q src/ncm2/ui && PYTHONPATH=src python3 -c import ncm2.ui.*
+import ok

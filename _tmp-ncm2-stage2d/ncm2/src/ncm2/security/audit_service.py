@@ -269,6 +269,7 @@ class AuditService:
         assert self._journal_dir is not None
         self._journal_dir.mkdir(parents=True, exist_ok=True)
         payload = {
+            "rec": "snapshot",
             "intent_id": intent_id,
             "task_id": task_id,
             "grant_id": grant_id,
@@ -299,12 +300,19 @@ class AuditService:
     # 启动资格登记（STARTED ≠ 副作用落地；R4-3）
     # ==================================================================
 
-    def mark_started(self, intent_id: str, *, mode_version: str = "") -> None:
-        """登记动作已取得启动资格；仅表示资格，不等于物理副作用已落地。"""
+    def mark_started(self, intent_id: str, *, mode_version: str = "") -> bool:
+        """登记动作已取得启动资格；返回 STARTED 是否可靠持久化。
+
+        返回 ``False`` 表示启动资格未在库 / journal 任一可靠载体登记成功，调用方
+        必须阻断副作用分发；不得把函数调用返回、内存状态或普通日志视为已可靠
+        登记。STARTED 仅表示资格，不等于物理副作用已落地（R4-3）。
+        """
         if not intent_id:
-            return
+            return False
         with self._lock:
-            self._update_intent(intent_id, status=INTENT_STARTED, mode_version=mode_version)
+            return self._update_intent(
+                intent_id, status=INTENT_STARTED, mode_version=mode_version,
+            )
 
     # ==================================================================
     # 执行后审计：结果事件落库 + 两维回写
@@ -546,7 +554,12 @@ class AuditService:
                 return entry
         return None
 
-    def _update_intent(self, intent_id: str, **fields: Any) -> None:
+    def _update_intent(self, intent_id: str, **fields: Any) -> bool:
+        """回写意图状态；返回是否在可靠载体持久化成功。
+
+        优先库；库不可用 / 找不到行降级 journal；两者均失败返回 ``False``，调用方
+        据此阻断或留待受控核查，不把内存状态当作持久化结果。
+        """
         now = _utcnow()
         updated = {**fields, "updated_at": now.isoformat()}
         if self._db is not None:
@@ -558,49 +571,74 @@ class AuditService:
                         for key, value in fields.items():
                             setattr(row, key, value)
                         row.updated_at = now
-                        return
+                        return True
             except Exception:  # noqa: BLE001 - 库不可用回写 journal
                 pass
-        self._update_journal(intent_id, updated)
+        return self._update_journal(intent_id, updated)
 
     def _link_event(self, intent_id: str, event_id: str) -> None:
         self._update_intent(intent_id, event_id=event_id)
 
-    def _update_journal(self, intent_id: str, fields: dict[str, Any]) -> None:
+    def _update_journal(self, intent_id: str, fields: dict[str, Any]) -> bool:
+        """追加一条增量状态事件（append-only），不截断重写既有 journal。
+
+        崩溃安全（A-1）：既已 fsync 落盘的历史 snapshot / 事件行保持完整；本次
+        更新以追加行记录增量，崩溃最多丢失最后一条未确认尾行，不会破坏此前已
+        提交的意图记录。返回 ``False`` 表示意图不存在或 journal 不可写。
+        """
         if self._journal_dir is None:
-            return
+            return False
         entries = self._load_journal()
+        if not any(e.get("intent_id") == intent_id for e in entries):
+            return False
+        self._journal_dir.mkdir(parents=True, exist_ok=True)
         path = self._journal_dir / "audit_intents.jsonl"
-        merged: dict[str, Any] | None = None
-        for entry in entries:
-            if entry.get("intent_id") == intent_id:
-                merged = {**entry, **fields}
-                break
-        if merged is None:
-            return
-        kept = [e for e in entries if e.get("intent_id") != intent_id]
-        kept.append(merged)
-        with open(path, "w", encoding="utf-8") as f:
-            for entry in kept:
-                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
-            f.flush()
-            os.fsync(f.fileno())
+        record: dict[str, Any] = {"rec": "update", "intent_id": intent_id, **fields}
+        try:
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(record, ensure_ascii=False) + "\n")
+                f.flush()
+                os.fsync(f.fileno())
+            return True
+        except OSError:
+            return False
 
     def _load_journal(self) -> list[dict[str, Any]]:
+        """归并追加式 journal：按意图取最后一次状态，逐行容错跳过坏行。
+
+        单行 JSON 损坏不再报废整份 journal；snapshot 行为完整基线，后续 update
+        行为增量覆盖，重启后可重建每条意图的最新状态。
+        """
         if self._journal_dir is None:
             return []
         path = self._journal_dir / "audit_intents.jsonl"
         if not path.exists():
             return []
-        entries: list[dict[str, Any]] = []
         try:
-            for line in path.read_text(encoding="utf-8").splitlines():
-                line = line.strip()
-                if line:
-                    entries.append(json.loads(line))
-        except (OSError, json.JSONDecodeError):
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except OSError:
             return []
-        return entries
+        by_id: dict[str, dict[str, Any]] = {}
+        for line in lines:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                entry = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(entry, dict):
+                continue
+            intent_id = entry.get("intent_id")
+            if not intent_id:
+                continue
+            merged = dict(by_id.get(intent_id, {}))
+            for key, value in entry.items():
+                if key == "rec":
+                    continue
+                merged[key] = value
+            by_id[intent_id] = merged
+        return list(by_id.values())
 
     @staticmethod
     def _intent_target(intent: dict[str, Any]) -> str:

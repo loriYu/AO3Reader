@@ -189,6 +189,77 @@ def test_controlled_query_filters_by_task_and_grant(tmp_path: Path):
     db.close()
 
 
+def test_journal_append_only_keeps_prior_snapshot_after_update(tmp_path: Path):
+    """A-1：状态更新追加为事件行，不截断重写；此前 snapshot 行完整保留。"""
+    import json
+
+    journal = tmp_path / "journal"
+    audit = AuditService(None, journal_dir=journal)
+    handle = audit.begin_intent(task_id="j-1", action="metadata_write")
+    assert handle.persisted
+
+    ok = audit.mark_started(handle.intent_id, mode_version="1")
+    assert ok is True
+
+    raw = (journal / "audit_intents.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(raw) == 2  # snapshot 基线 + update 增量，未被重写成一行
+    first, second = json.loads(raw[0]), json.loads(raw[1])
+    assert first["rec"] == "snapshot" and first["intent_id"] == handle.intent_id
+    assert second["rec"] == "update" and second["status"] == "started"
+
+    # 重启归并：最新状态为 started，原始要素不丢。
+    reopened = AuditService(None, journal_dir=journal)
+    intent = reopened._get_intent(handle.intent_id)  # noqa: SLF001
+    assert intent["status"] == "started"
+    assert intent["task_id"] == "j-1"
+
+
+def test_journal_recovers_prior_intent_after_corrupted_tail(tmp_path: Path):
+    """A-1：模拟崩溃尾行损坏，此前已提交意图仍可恢复，坏行逐行跳过。"""
+    journal = tmp_path / "journal"
+    audit = AuditService(None, journal_dir=journal)
+    handle = audit.begin_intent(task_id="j-2", action="metadata_write")
+
+    # 模拟崩溃时半写的损坏尾行（JSON 未闭合）。
+    with open(journal / "audit_intents.jsonl", "a", encoding="utf-8") as f:
+        f.write('{"rec": "update", "intent_id": "broken-tail"\n')
+
+    reopened = AuditService(None, journal_dir=journal)
+    pending = reopened.list_pending_repair()
+    assert any(
+        p["intent_id"] == handle.intent_id and p["task_id"] == "j-2" for p in pending
+    )
+
+
+def test_mark_started_false_when_neither_medium_persists(tmp_path: Path):
+    """A-2：库与 journal 都无法可靠登记 STARTED 时返回 False，不冒充已登记。"""
+    db = _fresh_db(tmp_path)
+    audit = AuditService(db)
+    handle = audit.begin_intent(task_id="s-1", action="metadata_write")
+    assert handle.persisted
+    db.close()
+
+    # 新实例：库不可用、journal 未配置 → 两载体都无法回写 STARTED。
+    reopened = AuditService(_BrokenDB(), journal_dir=None)
+    started = reopened.mark_started(handle.intent_id)
+    assert started is False
+
+
+def test_mark_started_falls_back_to_journal_when_db_unavailable(tmp_path: Path):
+    """A-2：库临时不可用时 STARTED 降级 journal 落盘成功，视为可靠登记。"""
+    journal = tmp_path / "journal"
+    audit = AuditService(_BrokenDB(), journal_dir=journal)
+    handle = audit.begin_intent(task_id="s-2", action="metadata_write")
+    assert handle.persisted and handle.medium == "journal"
+
+    assert audit.mark_started(handle.intent_id, mode_version="1") is True
+
+    reopened = AuditService(_BrokenDB(), journal_dir=journal)
+    intent = reopened._get_intent(handle.intent_id)  # noqa: SLF001
+    assert intent["status"] == "started"
+    assert intent["task_id"] == "s-2"
+
+
 def test_reboot_records_pending_repair_from_db(tmp_path: Path):
     """重启后从库表扫描识别待补写意图（任务 / 对象 / 后续实际痕迹受控核对依据）。"""
     db = _fresh_db(tmp_path)

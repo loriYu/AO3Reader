@@ -28,6 +28,7 @@ from ..core.local_gateway import GatewayError, LocalFileGateway
 from ..core.metadata_gateway import MetadataGateway, MetadataGatewayError
 from ..core.path_guard import PathGuard, PathGuardError
 from .action_mapping import is_side_effect, map_action
+from .audit_service import EVENT_PERMISSION_DENIED
 from .errors import (
     AuthorizationMismatchError,
     GrantError,
@@ -200,8 +201,13 @@ class ProtectedOperationEntry:
             if self._grant_service is not None:
                 denied = self._authorize_grant(operation, binding)
                 if denied is not None:
+                    self._record_permission_denied(operation, "", binding, None, denied.reason)
                     return None, denied
             elif not self._isolated_test:
+                self._record_permission_denied(
+                    operation, "", binding, None,
+                    "生产模式未装配持久化授权服务，拒绝批量写 / 副作用；旧当场凭证链不得作为生产放行",
+                )
                 return None, ExecutionResult.denied(
                     op, "",
                     "生产模式未装配持久化授权服务，拒绝批量写 / 副作用；"
@@ -210,12 +216,18 @@ class ProtectedOperationEntry:
                 )
 
         if binding is None:
+            self._record_permission_denied(
+                operation, "", None, None, "缺少持久化授权绑定：整批受保护写须持授权记录",
+            )
             return None, ExecutionResult.denied(
                 op, "", "缺少持久化授权绑定：整批受保护写须持授权记录", permit_id=None,
             )
 
         object_ids = frozenset(o.book_id for o in binding.normalized_objects())
         if not object_ids:
+            self._record_permission_denied(
+                operation, "", binding, None, "授权对象集合为空，拒绝整批执行",
+            )
             return None, ExecutionResult.denied(
                 op, "", "授权对象集合为空，拒绝整批执行", permit_id=None,
             )
@@ -225,10 +237,16 @@ class ProtectedOperationEntry:
                 # 整批二次只读核验 + 原子占用一次；并发竞争 / 已占用由服务层抛错。
                 self._reverify_consume_grant(binding)
         except GrantError as exc:
+            self._record_permission_denied(
+                operation, "", binding, None, f"整批授权占用失败: {exc}",
+            )
             return None, ExecutionResult.denied(
                 op, "", f"整批授权占用失败: {exc}", permit_id=None,
             )
         except PermitError as exc:
+            self._record_permission_denied(
+                operation, "", binding, None, f"整批授权核验拒绝: {exc}",
+            )
             return None, ExecutionResult.denied(
                 op, "", f"整批授权核验拒绝: {exc}", permit_id=None,
             )
@@ -273,8 +291,15 @@ class ProtectedOperationEntry:
             if self._grant_service is not None:
                 denied = self._authorize_grant(operation, binding)
                 if denied is not None:
+                    self._record_permission_denied(
+                        operation, target_str, binding, permit, denied.reason,
+                    )
                     return denied
             elif not self._isolated_test:
+                self._record_permission_denied(
+                    operation, target_str, binding, permit,
+                    "生产模式未装配持久化授权服务，拒绝写 / 副作用；旧当场凭证链不得作为生产放行",
+                )
                 return ExecutionResult.denied(
                     op, target_str,
                     "生产模式未装配持久化授权服务，拒绝写 / 副作用；"
@@ -290,8 +315,15 @@ class ProtectedOperationEntry:
         else:
             # 许可存在性 + 签发器真伪 / 完整性复核（防伪造、防篡改、防跨签发器复用）。
             if permit is None:
+                self._record_permission_denied(
+                    operation, target_str, binding, None, "未持有许可",
+                )
                 return ExecutionResult.denied(op, target_str, "未持有许可", permit_id=None)
             if not self._issuer.verify(permit):
+                self._record_permission_denied(
+                    operation, target_str, binding, permit,
+                    "许可未经可信签发或已被篡改（伪造许可）",
+                )
                 return ExecutionResult.denied(
                     op, target_str, "许可未经可信签发或已被篡改（伪造许可）",
                     permit_id=permit.permit_id,
@@ -348,8 +380,21 @@ class ProtectedOperationEntry:
                     permit.consume(datetime.now(timezone.utc))
                 # 6b. 启动资格登记（STARTED ≠ 副作用落地，R4-3）：取得资格不等于物理
                 #     副作用已落地；崩溃恢复以实际痕迹核对为准，不凭 STARTED 推断成功。
+                #     A-2：STARTED 必须在可靠载体持久化成功才放行分发；登记失败即阻断，
+                #     不把调用返回 / 内存状态当作已登记。许可已按 ONCE 消费，此处不回滚、
+                #     不篡改 D5 单次契约，结果留待受控核查。
                 if audit_handle is not None:
-                    self._audit_service.mark_started(audit_handle.intent_id)
+                    started = self._audit_service.mark_started(audit_handle.intent_id)
+                    if not started:
+                        self._close_audit_intent(
+                            audit_handle, Outcome.FAILED,
+                            "启动资格登记持久化失败，阻断副作用分发；授权已消费，待受控核查",
+                        )
+                        return ExecutionResult.failed(
+                            op, target_str,
+                            "STARTED 未可靠持久化，阻断副作用；授权已消费、不回滚 ONCE 契约，待受控核查",
+                            permit_id=pid,
+                        )
                 # 7. 签发单次执行凭证并分发内部适配器。
                 ticket = self._sign_ticket(permit.permit_id, operation, str(resolved))
                 result = self._dispatch(permit, ticket, operation, resolved, payload)
@@ -357,12 +402,24 @@ class ProtectedOperationEntry:
                 self._close_audit_intent(audit_handle, result.outcome, result.reason)
                 return result
         except SecurityContextUnavailableError as exc:
+            if audit_handle is None:
+                self._record_permission_denied(
+                    operation, target_str, binding, permit, f"安全上下文拒绝: {exc}",
+                )
             self._close_audit_intent(audit_handle, Outcome.DENIED, f"安全上下文拒绝: {exc}")
             return ExecutionResult.denied(op, target_str, f"安全上下文拒绝: {exc}", permit_id=pid)
         except PermitError as exc:
+            if audit_handle is None:
+                self._record_permission_denied(
+                    operation, target_str, binding, permit, str(exc),
+                )
             self._close_audit_intent(audit_handle, Outcome.DENIED, str(exc))
             return ExecutionResult.denied(op, target_str, str(exc), permit_id=pid)
         except PathGuardError as exc:
+            if audit_handle is None:
+                self._record_permission_denied(
+                    operation, target_str, binding, permit, f"路径复核拒绝: {exc}",
+                )
             self._close_audit_intent(audit_handle, Outcome.DENIED, f"路径复核拒绝: {exc}")
             return ExecutionResult.denied(op, target_str, f"路径复核拒绝: {exc}", permit_id=pid)
         except (GatewayError, ArchiveError, MetadataGatewayError, OSError) as exc:
@@ -397,11 +454,17 @@ class ProtectedOperationEntry:
 
         # 1. 上下文归属：必须由本入口构造；跨入口 / 自造句柄锚点不符即拒绝。
         if not isinstance(batch_ctx, self._BatchContext) or batch_ctx._anchor is not self._anchor:
+            self._record_permission_denied(
+                operation, target_str, None, None, "批次上下文不属于本执行入口，拒绝执行",
+            )
             return ExecutionResult.denied(
                 op, target_str, "批次上下文不属于本执行入口，拒绝执行", permit_id=None,
             )
         # 2. 批次动作一致性：上下文绑定动作须与本次分发一致。
         if batch_ctx.operation is not operation:
+            self._record_permission_denied(
+                operation, target_str, batch_ctx.binding, None, "批次动作与上下文绑定动作不符",
+            )
             return ExecutionResult.denied(
                 op, target_str, "批次动作与上下文绑定动作不符", permit_id=None,
             )
@@ -410,6 +473,9 @@ class ProtectedOperationEntry:
         try:
             batch_ctx.ensure_object(book_id)
         except PermitError as exc:
+            self._record_permission_denied(
+                operation, target_str, batch_ctx.binding, None, str(exc),
+            )
             return ExecutionResult.denied(op, target_str, str(exc), permit_id=None)
 
         binding = batch_ctx.binding
@@ -451,19 +517,42 @@ class ProtectedOperationEntry:
                 # 持久化授权已在 begin_batch 整批占用；此处只消费当场单次凭证。
                 with self._lock:
                     permit.consume(datetime.now(timezone.utc))
+                # A-2：STARTED 可靠持久化成功才分发；失败阻断，许可已消费不回滚 ONCE 契约。
                 if audit_handle is not None:
-                    self._audit_service.mark_started(audit_handle.intent_id)
+                    started = self._audit_service.mark_started(audit_handle.intent_id)
+                    if not started:
+                        self._close_audit_intent(
+                            audit_handle, Outcome.FAILED,
+                            "启动资格登记持久化失败，阻断副作用分发；授权已消费，待受控核查",
+                        )
+                        return ExecutionResult.failed(
+                            op, target_str,
+                            "STARTED 未可靠持久化，阻断副作用；授权已消费、不回滚 ONCE 契约，待受控核查",
+                            permit_id=pid,
+                        )
                 ticket = self._sign_ticket(permit.permit_id, operation, str(resolved))
                 result = self._dispatch(permit, ticket, operation, resolved, payload)
                 self._close_audit_intent(audit_handle, result.outcome, result.reason)
                 return result
         except SecurityContextUnavailableError as exc:
+            if audit_handle is None:
+                self._record_permission_denied(
+                    operation, target_str, binding, permit, f"安全上下文拒绝: {exc}",
+                )
             self._close_audit_intent(audit_handle, Outcome.DENIED, f"安全上下文拒绝: {exc}")
             return ExecutionResult.denied(op, target_str, f"安全上下文拒绝: {exc}", permit_id=pid)
         except PermitError as exc:
+            if audit_handle is None:
+                self._record_permission_denied(
+                    operation, target_str, binding, permit, str(exc),
+                )
             self._close_audit_intent(audit_handle, Outcome.DENIED, str(exc))
             return ExecutionResult.denied(op, target_str, str(exc), permit_id=pid)
         except PathGuardError as exc:
+            if audit_handle is None:
+                self._record_permission_denied(
+                    operation, target_str, binding, permit, f"路径复核拒绝: {exc}",
+                )
             self._close_audit_intent(audit_handle, Outcome.DENIED, f"路径复核拒绝: {exc}")
             return ExecutionResult.denied(op, target_str, f"路径复核拒绝: {exc}", permit_id=pid)
         except (GatewayError, ArchiveError, MetadataGatewayError, OSError) as exc:
@@ -540,6 +629,43 @@ class ProtectedOperationEntry:
         if handle is None or self._audit_service is None:
             return
         self._audit_service.complete_intent(handle.intent_id, outcome, reason=reason)
+
+    def _record_permission_denied(
+        self,
+        operation: OperationKind,
+        target_str: str,
+        binding: AuthorizationBinding | None,
+        permit: Permit | None,
+        reason: str,
+    ) -> None:
+        """前置拒绝点落 ``PERMISSION_DENIED`` 事件（A-4）。
+
+        - 审计服务缺失 / 隔离豁免：不落库，不伪造一条已持久化记录；
+        - 事件写入失败不改变业务拒绝结果分类，也不因补审计而放宽授权；
+        - 敏感字段由 ``AuditService.redact`` 脱敏；本方法只记账，不占用 / 消费许可。
+        """
+        audit = self._audit_service
+        if audit is None or self._isolated_test:
+            return
+        task_id = binding.task_id if binding else None
+        grant_id = binding.grant_id if binding else None
+        subject = binding.subject if binding else ""
+        category = binding.scope.value if binding else ""
+        try:
+            audit.record_event(
+                EVENT_PERMISSION_DENIED,
+                grant_id=grant_id,
+                task_id=task_id,
+                subject=subject,
+                category=category,
+                action=operation.value,
+                target=target_str,
+                result="denied",
+                reason=reason,
+                detail={"permit_id": permit.permit_id if permit is not None else ""},
+            )
+        except Exception:  # noqa: BLE001 - 审计补写失败不影响业务拒绝分类
+            return
 
     # ---- 内部 ----
 

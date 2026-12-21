@@ -30,6 +30,7 @@ from ncm2.security import (
     GrantObject,
     GrantService,
     Mode,
+    Outcome,
     Scope,
     SecurityContext,
     Source,
@@ -160,3 +161,30 @@ def test_audit_record_contains_no_credential_plaintext(chain: dict):
     assert intents
     for intent in intents:
         assert "password" not in (intent.detail_json or "").lower()
+
+
+def test_started_persist_failure_blocks_dispatch_no_side_effect(chain: dict):
+    """A-2：STARTED 未可靠持久化即阻断分发；许可已消费不回滚，零副作用。"""
+    db, writer, repo, grant_tasks, audit = (
+        chain["db"], chain["writer"], chain["repo"],
+        chain["grant_tasks"], chain["audit"],
+    )
+    task, pending = _register(chain, BID1, {"title": "阻断标题"})
+    grant_tasks.confirm_and_enqueue(pending.grant_id)
+    binding = grant_tasks.resolve_binding(
+        repo.get(task.task_id), object_provider=lambda _t: [GrantObject(book_id=BID1)],
+    )
+
+    # 模拟 STARTED 在库 / journal 任一载体都未可靠登记成功。
+    audit.mark_started = lambda *a, **k: False  # noqa: SLF001
+
+    res = writer.apply_edit(BID1, {"title": "阻断标题"}, binding=binding)
+
+    assert res.outcome is Outcome.FAILED, res.reason
+    # 零副作用：目标资料未被改写。
+    with db.session() as s:
+        assert s.get(BookRow, BID1).title != "阻断标题"
+    # 意图按 FAILED 回写留痕；不凭 STARTED 推断成功，也不重执行业务副作用。
+    with db.session() as s:
+        rows = list(s.query(AuditIntentRow).filter_by(task_id=task.task_id))
+    assert rows and rows[0].outcome == "failed"

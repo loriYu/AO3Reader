@@ -1,13 +1,13 @@
-"""Schema 5 → 6 迁移验证（P0 整改 · 隔离数据库，禁止使用正式 library.db）。
+"""Schema 6 → 7 迁移验证（D6-A · 隔离数据库，禁止使用正式 library.db）。
 
-**证据边界（D3.1 第二轮补证明确标注）**：
+**证据边界（沿用 D3.1 第二轮补证明确标注）**：
 
-- 下列旧库由**现行 ORM 建表后 DROP 批次 D 三表、再把版本号改回 5** 构造，属于
-  "伪旧库"，**不是**从真实历史 Schema 5 库导出的结构快照；
-- 本批 6 例可证明的范围仅限：① 升级路径创建批次 D 新表与关键索引；② 注入的
-  样例旧表数据在升级后保留；③ 版本号推进到 6；④ 重复迁移幂等；⑤ 空库初始化与
+- 下列旧库由**现行 ORM 建表后 DROP 批次 D 表、再把版本号改回 6** 构造，属于
+  "伪旧库"，**不是**从真实历史 Schema 6 库导出的结构快照；
+- 本批可证明的范围仅限：① 升级路径创建批次 D 新表与关键索引；② 注入的
+  样例旧表数据在升级后保留；③ 版本号推进到 7；④ 重复迁移幂等；⑤ 空库初始化与
   升级库表集合一致；⑥ 测试库位于隔离 tmp_path；
-- 本批**不能**证明历史 Schema 5 的全部列、约束、索引与现行测试库逐列一致；
+- 本批**不能**证明历史 Schema 6 的全部列、约束、索引与现行测试库逐列一致；
   真实历史结构一致性属【未验证 / 设计边界】，待取得真实旧库 DDL 或结构快照后
   另行补验；
 - 全程使用 ``tmp_path`` 隔离 SQLite，不连接、不修改正式 ``library.db``，不写正式
@@ -37,7 +37,7 @@ LEGACY_TABLES = {
 
 
 def _seed_legacy_data(db: Database) -> None:
-    """向既有旧表写入样例数据（schema 5 口径）。"""
+    """向既有旧表写入样例数据（schema 6 口径）。"""
     with db.session() as s:
         s.add(orm.BookRow(
             book_id="b-mig-1", title="迁移样例书", author="迁移作者",
@@ -78,8 +78,8 @@ def _seed_legacy_data(db: Database) -> None:
         ))
 
 
-def _build_schema5_legacy_db(path: Path) -> Database:
-    """构造伪旧库（非真实历史快照）：现行 ORM 全量建表 → DROP 批次 D 三表 → 回写版本 5。
+def _build_schema6_legacy_db(path: Path) -> Database:
+    """构造伪旧库（非真实历史快照）：现行 ORM 全量建表 → DROP 批次 D 表 → 回写版本 6。
 
     仅用于验证新表创建与样例旧数据保留；历史真实列 / 约束 / 索引一致性不在本用例
     覆盖范围（见模块 docstring 证据边界）。
@@ -100,7 +100,7 @@ def _build_schema5_legacy_db(path: Path) -> Database:
 def test_upgrade_preserves_legacy_tables_and_data(tmp_path: Path):
     """升级后既有表与样例数据完整，不丢字段、不丢行。"""
     path = tmp_path / "ncm2.db"
-    legacy = _build_schema5_legacy_db(path)
+    legacy = _build_schema6_legacy_db(path)
     legacy.close()
 
     upgraded = Database(path)
@@ -136,7 +136,7 @@ def test_upgrade_preserves_legacy_tables_and_data(tmp_path: Path):
 def test_upgrade_creates_d3_tables_and_indexes(tmp_path: Path):
     """升级后批次 D 三张新表创建，关键索引存在。"""
     path = tmp_path / "ncm2.db"
-    legacy = _build_schema5_legacy_db(path)
+    legacy = _build_schema6_legacy_db(path)
     legacy.close()
 
     upgraded = Database(path)
@@ -155,10 +155,10 @@ def test_upgrade_creates_d3_tables_and_indexes(tmp_path: Path):
     upgraded.close()
 
 
-def test_schema_version_advances_to_6(tmp_path: Path):
-    """升级后 schema_meta 版本记为当前版本（6）。"""
+def test_schema_version_advances_to_7(tmp_path: Path):
+    """升级后 schema_meta 版本记为当前版本（7）。"""
     path = tmp_path / "ncm2.db"
-    legacy = _build_schema5_legacy_db(path)
+    legacy = _build_schema6_legacy_db(path)
     legacy.close()
 
     upgraded = Database(path)
@@ -169,9 +169,9 @@ def test_schema_version_advances_to_6(tmp_path: Path):
 
 
 def test_repeated_migration_is_idempotent(tmp_path: Path):
-    """重复执行 create_all 不报错、不丢数据、版本仍为 6。"""
+    """重复执行 create_all 不报错、不丢数据、版本仍为 7。"""
     path = tmp_path / "ncm2.db"
-    legacy = _build_schema5_legacy_db(path)
+    legacy = _build_schema6_legacy_db(path)
     legacy.close()
 
     db = Database(path)
@@ -196,7 +196,7 @@ def test_fresh_init_table_set_matches_upgraded(tmp_path: Path):
     fresh.close()
 
     path = tmp_path / "legacy.db"
-    legacy = _build_schema5_legacy_db(path)
+    legacy = _build_schema6_legacy_db(path)
     legacy.close()
     upgraded = Database(path)
     upgraded.create_all()
@@ -212,3 +212,14 @@ def test_legacy_db_uses_isolated_path(tmp_path: Path):
     assert db.db_path.is_absolute()
     assert tmp_path in db.db_path.parents
     db.close()
+
+
+def test_sqlite_runs_wal_and_synchronous_full(tmp_path: Path):
+    """A-3：执行前持久化口径为 WAL + synchronous=FULL（断电级 commit fsync）。"""
+    db = Database(tmp_path / "sync.db")
+    with db.engine.connect() as conn:
+        synchronous = conn.execute(text("PRAGMA synchronous")).scalar()
+        journal_mode = conn.execute(text("PRAGMA journal_mode")).scalar()
+    db.close()
+    assert synchronous == 2  # 2 = FULL（1=NORMAL，0=OFF）
+    assert str(journal_mode).lower() == "wal"

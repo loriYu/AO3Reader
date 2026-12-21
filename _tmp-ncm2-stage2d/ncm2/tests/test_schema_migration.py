@@ -215,7 +215,11 @@ def test_legacy_db_uses_isolated_path(tmp_path: Path):
 
 
 def test_sqlite_runs_wal_and_synchronous_full(tmp_path: Path):
-    """A-3：执行前持久化口径为 WAL + synchronous=FULL（断电级 commit fsync）。"""
+    """A-3：执行前持久化口径为 WAL + synchronous=FULL（SQLite 语义下每次 commit fsync）。
+
+    证据边界：本用例只核验连接实际读到的 PRAGMA 配置为 FULL / WAL；不证明任意
+    硬件、文件系统或掉电工况下绝对不丢失，也不把 commit 返回成功等同于绝对断电持久。
+    """
     db = Database(tmp_path / "sync.db")
     with db.engine.connect() as conn:
         synchronous = conn.execute(text("PRAGMA synchronous")).scalar()

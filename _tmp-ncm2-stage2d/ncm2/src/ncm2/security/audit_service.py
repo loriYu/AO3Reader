@@ -295,6 +295,9 @@ class AuditService:
             f.write(json.dumps(payload, ensure_ascii=False) + "\n")
             f.flush()
             os.fsync(f.fileno())
+        # A-1：首次创建文件后对父目录做 fsync，使目录项（新文件落名）持久可见；
+        # 追加场景目录项未变，目录 fsync 为无害的确定性收口。
+        self._fsync_dir(path)
 
     # ==================================================================
     # 启动资格登记（STARTED ≠ 副作用落地；R4-3）
@@ -599,9 +602,29 @@ class AuditService:
                 f.write(json.dumps(record, ensure_ascii=False) + "\n")
                 f.flush()
                 os.fsync(f.fileno())
+            self._fsync_dir(path)
             return True
         except OSError:
             return False
+
+    @staticmethod
+    def _fsync_dir(path: Path) -> None:
+        """对父目录做 best-effort fsync，使新文件目录项可靠落名。
+
+        仅 fsync 文件内容不足以保证首次创建文件的目录项在断电后可见；目录 fsync
+        持久化该目录项。不支持目录 fsync 的平台（或文件系统）容错跳过，不据此宣称
+        任意硬件 / 掉电工况下的绝对不丢失保证。
+        """
+        try:
+            fd = os.open(str(path.parent), os.O_RDONLY)
+        except OSError:
+            return
+        try:
+            os.fsync(fd)
+        except OSError:
+            pass
+        finally:
+            os.close(fd)
 
     def _load_journal(self) -> list[dict[str, Any]]:
         """归并追加式 journal：按意图取最后一次状态，逐行容错跳过坏行。

@@ -307,36 +307,38 @@ class ProtectedOperationEntry:
                     permit_id=None,
                 )
 
-        # 2. 当场凭证：持久化形态由入口内部签发；隔离测试形态沿用外部传入凭证。
-        if persisted:
-            permit = self._issue_internal_permit(
-                binding, operation, target_str, subject, object_hash
-            )
-        else:
-            # 许可存在性 + 签发器真伪 / 完整性复核（防伪造、防篡改、防跨签发器复用）。
-            if permit is None:
-                self._record_permission_denied(
-                    operation, target_str, binding, None, "未持有许可",
-                )
-                return ExecutionResult.denied(op, target_str, "未持有许可", permit_id=None)
-            if not self._issuer.verify(permit):
-                self._record_permission_denied(
-                    operation, target_str, binding, permit,
-                    "许可未经可信签发或已被篡改（伪造许可）",
-                )
-                return ExecutionResult.denied(
-                    op, target_str, "许可未经可信签发或已被篡改（伪造许可）",
-                    permit_id=permit.permit_id,
-                )
-
-        pid = permit.permit_id
-        subject = subject or permit.subject
-        expected_hash = object_hash if object_hash is not None else permit.object_hash
+        pid: str | None = None
         audit_handle: Any = None
 
         try:
-            # 2. 独立当前上下文：本次执行只读一次快照，模式 / 授权同一份；
-            #    不取自许可自身，也不在授权比对时二次回读 provider。
+            # 2. 当场凭证：持久化形态由入口内部签发；隔离测试形态沿用外部传入凭证。
+            if persisted:
+                permit = self._issue_internal_permit(
+                    binding, operation, target_str, subject, object_hash
+                )
+            else:
+                # 许可存在性 + 签发器真伪 / 完整性复核（防伪造、防篡改、防跨签发器复用）。
+                if permit is None:
+                    self._record_permission_denied(
+                        operation, target_str, binding, None, "未持有许可",
+                    )
+                    return ExecutionResult.denied(op, target_str, "未持有许可", permit_id=None)
+                if not self._issuer.verify(permit):
+                    self._record_permission_denied(
+                        operation, target_str, binding, permit,
+                        "许可未经可信签发或已被篡改（伪造许可）",
+                    )
+                    return ExecutionResult.denied(
+                        op, target_str, "许可未经可信签发或已被篡改（伪造许可）",
+                        permit_id=permit.permit_id,
+                    )
+
+            pid = permit.permit_id
+            subject = subject or permit.subject
+            expected_hash = object_hash if object_hash is not None else permit.object_hash
+
+            # 独立当前上下文：本次执行只读一次快照，模式 / 授权同一份；
+            # 不取自许可自身，也不在授权比对时二次回读 provider。
             ctx_mode, ctx_auth = self._context.current()
             if not self._context.covers(permit.authorization, ctx_auth):
                 raise AuthorizationMismatchError(

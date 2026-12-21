@@ -214,6 +214,47 @@ def test_journal_append_only_keeps_prior_snapshot_after_update(tmp_path: Path):
     assert intent["task_id"] == "j-1"
 
 
+def test_journal_dir_fsync_on_create_and_append(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """A-1：首次创建 journal 与后续追加都对父目录做 fsync，目录项可靠落名。"""
+    import os as _os
+    import ncm2.security.audit_service as svc
+
+    journal = tmp_path / "journal"
+    audit = AuditService(None, journal_dir=journal)
+
+    opened_dirs: list[str] = []
+    fsync_fds: list[int] = []
+    real_open = _os.open
+    real_fsync = _os.fsync
+
+    def spy_open(path, flags, *args, **kwargs):
+        # 文件写入走内建 open()，不经 os.open；这里 os.open 只可能是目录 fd。
+        opened_dirs.append(str(path))
+        return real_open(path, flags, *args, **kwargs)
+
+    def spy_fsync(fd):
+        fsync_fds.append(fd)
+        return real_fsync(fd)
+
+    monkeypatch.setattr(svc.os, "open", spy_open)
+    monkeypatch.setattr(svc.os, "fsync", spy_fsync)
+
+    handle = audit.begin_intent(task_id="j-3", action="metadata_write")
+    assert handle.persisted
+    # 首次创建：父目录 fd 被打开（_fsync_dir 目录持久化路径），文件内容 fsync 发生。
+    # 部分平台 / 文件系统不支持目录 fsync，目录 fd 的 fsync 抛 OSError 被容错跳过；
+    # 这里不强行断言目录 fd 出现在 fsync 记录，只核验目录持久化路径被调用。
+    assert any(str(journal) == d for d in opened_dirs)
+    assert len(fsync_fds) >= 1
+
+    before_open = len(opened_dirs)
+    before_fsync = len(fsync_fds)
+    assert audit.mark_started(handle.intent_id, mode_version="1") is True
+    # 追加：再次走目录持久化路径，文件内容再次 fsync。
+    assert len(opened_dirs) > before_open
+    assert len(fsync_fds) > before_fsync
+
+
 def test_journal_recovers_prior_intent_after_corrupted_tail(tmp_path: Path):
     """A-1：模拟崩溃尾行损坏，此前已提交意图仍可恢复，坏行逐行跳过。"""
     journal = tmp_path / "journal"

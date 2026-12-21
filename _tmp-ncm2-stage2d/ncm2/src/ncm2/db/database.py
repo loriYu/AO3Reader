@@ -27,9 +27,11 @@ SCHEMA_VERSION = "7"  # D6：新增 audit_intents 执行意图 / outbox 持久�
 def _sqlite_pragmas(dbapi_connection, _record) -> None:
     cur = dbapi_connection.cursor()
     cur.execute("PRAGMA journal_mode=WAL")
-    # D6-A3：执行前意图 / 审计记录须满足断电级持久化承诺。WAL 下 NORMAL 在崩溃
-    # （含电源故障）时可能丢失最后已提交事务；FULL 在每次 commit 落盘 fsync，
-    # 不凭事务 commit 返回成功即声称具备断电持久性。性能代价由隔离短事务口径承担。
+    # D6-A3：执行前意图 / 审计记录采用 WAL + synchronous=FULL。SQLite 语义下
+    # FULL 在每次 commit 落盘 fsync，缩小崩溃 / 掉电窗口；WAL 下 NORMAL 在崩溃
+    # （含电源故障）时可能丢失最后已提交事务。该配置不构成对任意硬件、文件系统或
+    # 掉电工况下绝对不丢失的保证，也不凭事务 commit 返回成功即声称绝对断电持久；
+    # 性能代价由隔离短事务口径承担。
     cur.execute("PRAGMA synchronous=FULL")
     cur.execute("PRAGMA foreign_keys=ON")
     cur.execute("PRAGMA busy_timeout=30000")

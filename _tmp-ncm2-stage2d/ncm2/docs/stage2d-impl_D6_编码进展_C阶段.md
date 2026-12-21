@@ -1,9 +1,15 @@
 # NCM 2.0 · D6-C 编码进展记录（待独立复核，未交付验收）
 
-> 状态：**D6-C 编码完成，待 ChatGPT 独立复核**。本记录不代表 D6-C 实现验收通过；
-> 在独立代码 / 测试验收前，不进入 D6-D 编码与测试。设计基线为 R4 修订稿
-> §5.2 / §5.3 / §5.4 / §5.5 / §8.4；D6-B 已由 ChatGPT 正式批准，基线 HEAD
-> `6e95d91818ace4aaf08c455e8ec0117c8989030f`。
+> 状态：**D6-C 首轮编码 + 本轮定向收口（确认闸门按 HOME 模式收窄）完成，待 ChatGPT
+> 独立复核**。本记录不代表 D6-C 实现验收通过；在独立代码 / 测试验收前，不进入
+> D6-D 编码与测试。设计基线为 R4 修订稿 §5.2 / §5.3 / §5.4 / §5.5 / §8.4；
+> D6-B 已由 ChatGPT 正式批准。
+>
+> 本轮定向收口（第八节）：复核指出首轮闸门只判动作、不判模式，导致 OFFICE 下
+> `LOCAL_DESTRUCTIVE` 也被索要 HOME 确认凭证，属自行扩大受控集合。本轮把确认闸门
+> 收窄为「HOME 模式 + 高风险动作」双条件；生产仅改 `entry_point.py` / `policy.py`
+> 判定与注释，不改 `ConfirmService`、不改数据库条件更新、不改 D5 授权模型、不改
+> D6-A / D6-B 已通过实现。
 >
 > 红线遵守：不接真实云盘、不写正式库、不触碰缤纷云；不执行正式迁移 / 上传 / 删除 /
 > 覆盖；不改 D5 ONCE / max_uses=1 与整批授权消费模型；不重做 D5 授权模型；不修改
@@ -26,6 +32,20 @@
 
 未改动：`grant_service.py`（D5 授权模型）、`mode_registry.py`（D6-B 版本栅栏）、
 `audit_service.py`（D6-A 审计落库）；D6-A / D6-B 既有持久化、阻断、并发线性化逻辑零改动。
+
+### 1.1 本轮定向收口改动（闸门按 HOME 收窄，未提交前基线 `184f99b`）
+
+| 文件 | 性质 | 说明 |
+| --- | --- | --- |
+| `src/ncm2/security/entry_point.py` | 增量修改 | `_is_high_risk` 加模式维度（`(mode, binding)` 双条件：HOME + 高风险动作）；新增 `_is_home_mode()` 归一化枚举 / 字符串；`execute` 闸门传 `ctx_mode`，`begin_batch` 提前解析快照并传 `snap.mode` |
+| `src/ncm2/security/policy.py` | 注释澄清 | `HIGH_RISK_ACTIONS` 动作集合取值不变（仍 `CLOUD_DELETE` + `LOCAL_DESTRUCTIVE`）；注释明确集合承载「动作」维度，模式维度由入口结合上下文快照判定 |
+| `tests/test_d6_c_confirm.py` | 增量修改 | `_grant()` 辅助加 `mode` 参数；新增模式边界 3 用例（判定表 / OFFICE 不要求凭证 / 切换后凭证不跨模式复用）；判定表补 R4 §2.3 矩阵四格断言 |
+
+| 文件 | sha256 前 12 | 字节 | 说明 |
+| --- | --- | --- | --- |
+| `src/ncm2/security/entry_point.py` | `00d219814bc5` | 52612 | 闸门模式维度判定 |
+| `src/ncm2/security/policy.py` | `cad535b7d449` | 10595 | 集合注释澄清（动作集合未变） |
+| `tests/test_d6_c_confirm.py` | `8475d386c1d6` | 31620 | 24 用例专项测试（首轮 21 + 本轮 3） |
 
 | 文件 | sha256 前 12 | 字节 | 说明 |
 | --- | --- | --- | --- |
@@ -116,7 +136,7 @@ size|version_snapshot` 排序后以 `\u001f` 拼接，`sha256` 归一。
 锁外 `_dispatch`。批次：`begin_batch` → **`_verify_confirm`（整批确认消费）** →
 整批授权原子占用 → 返回受控上下文；`execute_in_batch` 逐对象走既有批次执行链。
 
-## 四、专项测试覆盖（`tests/test_d6_c_confirm.py`，21 用例）
+## 四、专项测试覆盖（`tests/test_d6_c_confirm.py`，24 用例：首轮 21 + 本轮 3）
 
 fixture `env` 为生产形态全链路：真实 `Database`（隔离临时库）+ `GrantService` +
 `AuditService` + `ConfirmService` + `ModeRegistry`（HOME / rw / available）桥接
@@ -146,6 +166,9 @@ fixture `env` 为生产形态全链路：真实 `Database`（隔离临时库）+
 | 低风险不误伤 | `test_low_risk_local_write_does_not_require_confirm` | `LOCAL_WRITE` 可逆写不要求凭证，无凭证成功 |
 | 批次 | `test_batch_without_confirm_denied` | 高风险批次无凭证整批 `begin_batch` 拒绝，授权 ISSUED |
 | 批次 | `test_batch_confirmed_consumed_once_no_repeat_per_object` | 持凭证整批消费一次；逐对象不重复消费；上下文归属 / 动作一致 |
+| 模式边界（本轮） | `test_high_risk_mode_action_matrix` | 判定表：仅 HOME + 高风险动作进闸门；OFFICE / 未知模式不扩大 CONFIRMED 要求；表内锁定 §2.3 矩阵四格取值 |
+| 模式边界（本轮） | `test_office_local_destructive_does_not_require_confirm` | OFFICE 下 `LOCAL_DESTRUCTIVE` 不被确认闸门索要凭证（拒绝原因不含「确认凭证」）；矩阵 RESTRICTED 不放行归准入闸门层 |
+| 模式边界（本轮） | `test_confirm_issued_before_switch_not_reused_after_switch` | HOME 签发凭证切 OFFICE 后不被跨模式消费，仍 ISSUED / 剩余 1 次；凭证维度闭环，不替代授权模式快照重验（见挂账） |
 
 测试均检查真实执行入口与副作用计数（目标文件存在 / 内容、授权与凭证状态、审计事件），
 不只测确认服务返回值。线程异常经 `errors` 列表传回主线程并断言为空；等待设显式 timeout。
@@ -160,17 +183,82 @@ fixture `env` 为生产形态全链路：真实 `Database`（隔离临时库）+
 | Qt 三路径链（单独进程） | `test_d5_three_paths_chain.py` | 19 passed | `docs/stage2d-impl_D6-C_qt3paths_result.txt` |
 | UI 三文件（单独进程） | `test_ui_app.py` / `test_ui_b5.py` / `test_ui_preview_consistency.py` | 8 + 5 + 12 = 25 passed | `docs/stage2d-impl_D6-C_ui_app_result.txt` / `..._ui_b5_result.txt` / `..._ui_preview_result.txt` |
 
+### 5.1 本轮定向收口复测（闸门 HOME 收窄后，隔离临时库 / 隔离 journal）
+
+| 批次 | 范围 | 结果 | 归档日志 |
+| --- | --- | --- | --- |
+| D6-C 定向 | `test_d6_c_confirm.py`（24 用例） | 24 passed | `docs/stage2d-impl_D6-C_gate收窄_directed_result.txt` |
+| D4/D5/D6 相关回归 | D4 入口 / D5 链路 / D5-R2 批次 / 空变更 / 并发 / D6 审计链 / 审计服务 / 入口闸门 / 模式切换 / 版本 / 拒绝审计 / D6-C 专项 / 迁移 | 152 passed | `docs/stage2d-impl_D6-C_gate收窄_thread_result.txt` |
+| 全量非 UI 回归 | `tests/` 排除三 UI 文件与 Qt 三路径链 | 528 passed | `docs/stage2d-impl_D6-C_gate收窄_base_result.txt` |
+| Qt 三路径链（单独进程） | `test_d5_three_paths_chain.py` | 19 passed | `docs/stage2d-impl_D6-C_gate收窄_qt3paths_result.txt` |
+| UI 三文件（单独进程） | `test_ui_app.py` / `test_ui_b5.py` / `test_ui_preview_consistency.py` | 8 + 5 + 12 = 25 passed | `docs/stage2d-impl_D6-C_gate收窄_ui_app_result.txt` / `..._ui_b5_result.txt` / `..._ui_preview_consistency_result.txt` |
+
 > Qt / UI 与非 UI 分进程执行，未混跑；本地 Windows 平台 journal 落盘 EPERM 为已知基线
-> （见 D5 挂账项 7 既有说明），归档 Linux 环境全量 525 全绿。
+> （见 D5 挂账项 7 既有说明），归档 Linux 环境全量 528 全绿。
 
 ## 六、提交归档
 
-- 源码 / 测试 commit SHA：`0f9857279d28d2502d810686fb085afb22d1bf34`。
-- 台账 / 日志 commit SHA：本提交（台账文档 + D6-C 分组复测日志），见 git log。
-- 父提交 SHA：`6e95d91818ace4aaf08c455e8ec0117c8989030f`（D6-B 最终台账）。
-- 归档分支：`main`。
+**首轮（已推送 origin/main）**
 
-## 七、未解决问题与挂账
+- 源码 / 测试 commit SHA：`0f9857279d28d2502d810686fb085afb22d1bf34`（父 `6e95d91818ace4aaf08c455e8ec0117c8989030f`，D6-B 最终台账）。
+- 台账 / 日志 commit SHA：`184f99ba222565f449f3d57891f12ce03d0027e2`（父 `0f98572…`）。
+
+**本轮定向收口（待提交，父提交 `184f99b…`）**
+
+- 源码 / 测试 commit SHA：`d82a81ee29eb105eac9af092d2172d40c2bd1f19`（`entry_point.py` / `policy.py` / `test_d6_c_confirm.py`）。
+- 台账 / 日志 commit SHA：本提交（台账文档 + `gate收窄_*` 分组复测日志），见 git log。
+- 父提交 SHA：`184f99ba222565f449f3d57891f12ce03d0027e2`（首轮 D6-C 台账）。
+- 归档分支：`main`。生产源码 SHA 以本轮提交为准，未改动 D5 / D6-A / D6-B 既有文件。
+
+## 七、R4 模式矩阵逐项对照与本轮收口（定向核对）
+
+### 7.1 R4 原文依据
+
+- R4 修订稿 §1-C（L19）：「**HOME** 下云端删除 / 批量清理 / 覆盖：闸门通过外另需可信确认
+  凭证；未确认不执行」；确认来源接通既有 `Source.CONFIRMED`。
+- R4 §5.4（L218）标题即「**HOME** 高风险动作集合（对齐 T22）」；§8.4 第 1 条（L343）：
+  「**HOME** 高风险动作未持有效凭证 → 拒绝 / 受控，不执行、零副作用」。
+- 批次 D 设计说明 §2.3（L122–136）模式 × 动作矩阵：二次确认通道语境为 HOME 下
+  `CLOUD_DELETE`（居家集中执行 + 高风险二次确认）；§2.3 末注「高风险动作另需明确确认」
+  承接 HOME 语境。
+- R4 L380：「不自行扩大受控动作集合」；高风险动作集合以默认矩阵与 §5.4 对齐。
+
+### 7.2 模式 × 动作矩阵四格（`policy.matrix_status`，测试判定表锁定取值）
+
+| 动作 | OFFICE 默认 | HOME 默认 | 确认闸门（本轮收口后） |
+| --- | --- | --- | --- |
+| `LOCAL_DESTRUCTIVE` | RESTRICTED（受限允许，准入层不放行） | ALLOWED（允许） | 仅 HOME 下进确认闸门；OFFICE 不索要 CONFIRMED 凭证 |
+| `CLOUD_DELETE` | DENIED（无入口） | RESTRICTED（居家集中执行 + 二次确认） | 仅 HOME 下进确认闸门；OFFICE 无入口，不索要凭证 |
+| `LOCAL_WRITE`（低风险可逆写） | ALLOWED | ALLOWED | 不在高风险集合，不要求确认凭证 |
+
+### 7.3 修正前后行为对照
+
+| 场景 | 首轮（收口前） | 本轮（收口后） | 依据 |
+| --- | --- | --- | --- |
+| HOME + `CLOUD_DELETE` | 进确认闸门，须持有效一次性凭证 | 不变：进确认闸门，须持凭证 | R4 §5.4 / §8.4 |
+| HOME + `LOCAL_DESTRUCTIVE` | 进确认闸门 | 不变：进确认闸门 | §2.3 HOME 允许 + 高风险集合 |
+| OFFICE + `LOCAL_DESTRUCTIVE` | **被确认闸门索要 CONFIRMED 凭证**（越界扩大受控集合） | 不进确认闸门，不索要凭证；RESTRICTED 不放行由准入闸门 `PolicyGate` 判定 | R4 L380 不扩大集合；§2.3 矩阵 |
+| OFFICE + `CLOUD_DELETE` | 被确认闸门索要凭证 | 不进确认闸门；DENIED 无入口由准入闸门兜底 | §2.3 矩阵 |
+| 未知 / 空模式 | 按动作落入闸门 | 保守不进确认闸门（放行与否由既有授权 / 矩阵核验兜底） | 不自行扩大 |
+
+### 7.4 分层口径（避免跨层误读）
+
+- **准入闸门层**（`PolicyGate.decide` / `policy.matrix_status`）：按模式 × 动作判定
+  ALLOWED / RESTRICTED / DENIED；RESTRICTED 不放行、DENIED 无入口。既有 `test_policy_gate.py`
+  覆盖 OFFICE 上传 / 云端下载 / 云端删除等拒绝格。
+- **执行入口层**（`ProtectedOperationEntry`）：做授权 / 许可 / 版本 / 确认凭证核验，不重复
+  跑准入矩阵判定。本轮收口只调整确认闸门的模式维度，不把矩阵判定下沉进执行入口。
+- **确认凭证通道**（`ConfirmService`）：仅在 HOME 高风险动作的执行入口临界区内核验消费；
+  不成为全局 / 长期 / 跨任务授权，不替代 D5 授权占用。
+
+### 7.5 本轮未改动的既有边界（核对确认）
+
+HMAC 完整性校验；任务 / 授权 / 动作 / 范围 / 对象摘要 / 预览摘要 / 目标绑定；数据库条件
+更新原子消费；并发重放至多一次成功；确认失败零副作用；D5 ONCE / max_uses=1 与整批授权
+消费模型未回滚；D6-A 审计门禁、D6-B 版本栅栏未回归。远端适配器尚未开放，未接真实云盘、
+未构造真实远端副作用测试（延续挂账）。
+
+## 八、未解决问题与挂账
 
 延续 D5 / D6-A / D6-B 十项挂账全部保留，不自动销账；本轮新增 / 延续边界如下：
 
@@ -185,5 +273,11 @@ fixture `env` 为生产形态全链路：真实 `Database`（隔离临时库）+
    回收挂账项 5）；本轮不实现跨进程分布式并发。
 4. **`preview_digest` 未按重建对象重算**：延续既有挂账项 6。
 5. **Qt/PySide6 混跑 EXIT=3**：延续挂账项 7，根因未查明，继续分进程执行。
-6. 本轮未连接真实云盘、未写正式库、未触碰缤纷云；未执行正式迁移 / 上传 / 删除 / 覆盖；
+6. **执行层未比对授权 `mode_snapshot` 与当前上下文模式**：`GrantService.verify` 只读核验
+   任务 / 对象 / 动作 / 范围 / 目标 / 摘要，不接收也不比对授权记录签发时的模式快照；事前
+   模式切换后旧授权在执行层可沿用。探测实测：HOME 签发授权 + 凭证 → 切 OFFICE →
+   `execute` 走到 SUCCESS。该一致性重验属既有 D5 授权核验 / D6-B 版本栅栏边界，本轮按
+   范围不补（避免越界改 D5 授权模型或串 D6-B 职责）；切换用例只断言确认凭证未跨模式消费，
+   不对授权占用状态 / 副作用做断言。是否在后续阶段收口，待复核方裁定。
+7. 本轮未连接真实云盘、未写正式库、未触碰缤纷云；未执行正式迁移 / 上传 / 删除 / 覆盖；
    未开始 D6-D，待 ChatGPT 明确批准后再进入下一阶段。

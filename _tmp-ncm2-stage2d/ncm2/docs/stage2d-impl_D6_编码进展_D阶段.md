@@ -1,14 +1,11 @@
 # NCM 2.0 · D6-D 编码进展记录（待独立复核，未交付验收）
 
-> 状态：**D6-D 首轮（三态 / 脱敏）经独立复核发现隐私脱敏旁路，暂不批准；本轮为复核
-> 驳回后的第二轮定向收口（隐私旁路），编码 + 定向测试 + 分组回归完成，待 ChatGPT 独立
-> 复核**。本记录不代表 D6 整体验收通过；在独立复核批准前，不进入 D6 后续阶段。
+> 状态：**D6-D 经独立复核，主体实现通过；末轮（第三轮）仅修两个尚未脱敏的 UI 显示出口
+> （来源平台下拉框、搜索框已输入内容），编码 + 定向测试 + 分组回归完成，待 ChatGPT 最终
+> 独立复核**。本记录不代表 D6 整体验收通过；在独立复核批准前，不进入 D6 后续阶段。
 >
-> 第二轮范围（隐私泄漏定向收尾任务书，仅修三类旁路，不重做三态准入、不扩大 D6-D 范围）：
-> - 三个页面读取异常串经状态栏 / tooltip 旁路直出；
-> - 编辑预览校验 reason、单条保存回调异常、写回失败 `result.reason`、批量预览
->   `entry.reason`、撤销链路异常 / reason 直出；
-> - 补齐隐私模式正式 UI 开关入口（首轮仅有 `set_privacy_mode()` 方法，无控件调用）。
+> 历史轮次：首轮三态 / 脱敏；第二轮异常 / 原因旁路与隐私开关入口；本轮（末轮）平台下拉
+> 与搜索框显示脱敏。各轮均不重做三态准入、不扩大 D6-D 范围。
 >
 > **生产模式来源边界（延续挂账①，未越界）**：生产装配链 `ui/context.py` 仍以固定
 > `SecurityContext(mode="local", ...)` 装配，未创建 / 注入 `ModeRegistry`；`ui/app.py`
@@ -276,3 +273,51 @@
   未触碰缤纷云**；未执行正式资料迁移 / 上传 / 删除 / 覆盖。
 - 本轮为 D6-D 定向收尾，不代表 D6 整体完成；提交后等待 ChatGPT 独立复核，未经明确批准
   不进入 D6 后续阶段，不宣布 D6 整体完成。
+
+---
+
+## 十、末轮（第三轮）定向收口：平台下拉与搜索框显示脱敏
+
+### 10.1 本轮改动文件清单
+
+| 文件 | 性质 | 说明 |
+| --- | --- | --- |
+| `src/ncm2/ui/pages/library_page.py` | 增量修改 | ① `_reload_platforms()`：隐私开启下拉显示 `platform()` 占位，真实平台值保留在 `itemData`，筛选条件不变；② 新增 `_apply_search_echo()`：搜索框隐私开启切 `QLineEdit.Password` 回显，关闭回 `Normal`，不清空搜索文本；`refresh_presentation()` 与构造时同步应用 |
+| `tests/test_d6_d_privacy_platform_search.py` | 新增测试 | 末轮定向 7 例（平台关闭实名 / 开启脱敏 / itemData 与筛选有效 / 搜索密码回显 / 普通回显 / 文本与结果跨切换一致 / 多次切换刷新不错乱） |
+
+### 10.2 接线位置与口径
+
+- **平台下拉**（`library_page.py` `_reload_platforms`）：`addItem(label, p)`，`label` 隐私开启取
+  `self._pres.platform(p)`（复用既有脱敏接口，不另造规则），`itemData` 恒为真实平台值 `p`；
+  已选项按 `itemData` 匹配保留，重建下拉时 `blockSignals` 防递归。隐私关闭恢复原始平台名。
+- **搜索框**（`library_page.py` `_apply_search_echo`）：仅切 `echoMode`，`search_edit.text()`
+  与 `_build_query().keyword` 不变；隐私开启 `Password`，关闭 `Normal`；构造与
+  `refresh_presentation()` 各应用一次，刷新 / 切换后状态一致。
+- 未改搜索条件、筛选结果、平台筛选逻辑；未改底层资料、数据库内容、任务参数、授权对象。
+
+### 10.3 末轮分组回归（隔离临时库 / 隔离 journal，Python 3.12.11 / pytest 9.2.0 / PySide6 6.12.1 / SQLAlchemy 2.1.9）
+
+| 分组 | 结果 |
+| --- | --- |
+| D6-D 定向（首轮 13 + 旁路 15 + 本轮 7） | **35 passed** |
+| D4/D5/D6 相关（15 文件，同首轮口径） | **176 passed** |
+| 全量非 UI（排除 Qt 三路径 / UI 三文件 / D6-D 三份） | **552 passed** |
+| Qt 三路径独立进程 | **19 passed** |
+| UI 独立进程 `test_ui_app.py` / `test_ui_b5.py` / `test_ui_preview_consistency.py` | **8 / 5 / 12 passed** |
+| 编译 / 导入检查 | **IMPORT_OK** |
+
+原始日志：`docs/stage2d-impl_D6-D_平台搜索脱敏_{directed,thread,base,qt3paths,ui_app,ui_b5,ui_preview_consistency,compile_import}_result.txt`。
+
+### 10.4 未完成项与依赖挂账（延续，未销账）
+
+1. 生产统一上下文提供者未开放（挂账①）：本轮脱敏不依赖准入闸门，未提前解决挂账①，未放宽
+   D6-C fail-closed。
+2. RESTRICTED / DENIED 动作无现有 UI 控件；远端适配器未开放。
+3. 其余 D5 挂账原样保留（同 9.5）。
+
+### 10.5 末轮环境边界声明
+
+- 全部测试在隔离临时库 / 隔离 journal 下执行；**未连接真实云盘，未写正式数据库，
+  未触碰缤纷云**；未执行正式资料迁移 / 上传 / 删除 / 覆盖。
+- 本轮为 D6-D 末轮定向收尾，不代表 D6 整体完成；提交后等待 ChatGPT 最终独立复核，未经
+  明确批准不进入 D6 后续阶段，不宣布 D6 整体完成。

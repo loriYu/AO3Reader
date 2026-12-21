@@ -1,0 +1,5 @@
+# D6-D 平台 / 搜索框脱敏 · UI ui_app 独立进程（test_ui_app.py）
+# 环境：vm Linux Python 3.12.11 pytest 9.2.0 PySide6 6.12.1 SQLAlchemy 2.1.9；隔离临时库 / 隔离 journal；未接真实云盘、未写正式库、未触碰缤纷云
+# 命令：QT_QPA_PLATFORM=offscreen python3 -m pytest tests/test_ui_app.py -q（独立进程）
+........                                                                 [100%]
+8 passed in 2.65s

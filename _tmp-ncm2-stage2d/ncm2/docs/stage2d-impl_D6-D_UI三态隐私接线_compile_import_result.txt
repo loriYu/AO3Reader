@@ -1,0 +1,4 @@
+# D6-D · 编译 / 导入检查
+# 环境：vm Linux Python 3.12.11 pytest 9.2.0 PySide6 6.12.1 SQLAlchemy 2.1.9
+# 命令：python3 -m compileall -q src/ncm2/ui && QT_QPA_PLATFORM=offscreen python3 -c 导入主窗口 / 呈现控制器
+IMPORT_OK

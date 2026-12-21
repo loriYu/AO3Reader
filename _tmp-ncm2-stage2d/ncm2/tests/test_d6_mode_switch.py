@@ -846,6 +846,9 @@ def test_entry_action_holds_lock_through_qualification_handshake(wired_entry):
     t_action.start()
     # 动作已在锁内暂停，持有模式定序锁。
     assert entry.inside_reached.wait(timeout=3.0), "动作未到达锁内暂停点"
+    # 动作线程已进入锁内暂停点、前置授权准备结束；在启动切换线程前清除历史信号，
+    # 排除读取 _write_grant 等前置操作遗留的旧 Event，随后等待的必须是本轮切换线程的新取锁信号。
+    lock_attempted.clear()
     t_switch.start()
     # 切换线程已真正进入定序锁代理的 acquire 调用（而非仅运行到调用之前一步）；
     # 代理在委托底层 RLock.acquire 前发出 lock_attempted。
@@ -946,6 +949,9 @@ def test_batch_action_holds_lock_through_qualification_handshake(wired_entry):
     t_batch.start()
     # 批次对象已在锁内暂停，持有模式定序锁。
     assert entry.inside_reached.wait(timeout=3.0), "批次对象未到达锁内暂停点"
+    # 批次线程已进入锁内暂停点、前置授权准备结束；启动切换线程前清除历史信号，
+    # 排除读取前置操作遗留的旧 Event，随后等待的必须是本轮切换线程的新取锁信号。
+    lock_attempted.clear()
     t_switch.start()
     # 切换线程已真正进入定序锁代理的 acquire 调用（而非仅运行到调用之前一步）。
     assert lock_attempted.wait(timeout=3.0), "切换线程未进入底层锁 acquire 调用"

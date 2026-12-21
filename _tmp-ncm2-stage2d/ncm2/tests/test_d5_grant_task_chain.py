@@ -120,7 +120,7 @@ def chain(tmp_path: Path):
     archive_svc = ArchiveService(db, entry, paths, grant_service)
     writer = LibraryWriter(db, entry, grant_service)
     scheduler = TaskScheduler(repo, entry=entry)
-    grant_tasks = GrantedTaskService(repo, grant_service, scheduler=scheduler)
+    grant_tasks = GrantedTaskService(repo, grant_service, scheduler=scheduler, isolated_test=True)
 
     scheduler.register(
         "archive-books", build_archive_handler(archive_svc, repo, grant_tasks),

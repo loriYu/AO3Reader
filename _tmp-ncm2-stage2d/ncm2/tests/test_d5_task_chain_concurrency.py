@@ -108,7 +108,7 @@ def chain(tmp_path: Path):
     archive_svc = ArchiveService(db, entry, paths, grant_service)
     # 并发度 2：两个不同任务类型可同时进入执行池。
     scheduler = TaskScheduler(repo, entry=entry, max_concurrent=2)
-    grant_tasks = GrantedTaskService(repo, grant_service, scheduler=scheduler)
+    grant_tasks = GrantedTaskService(repo, grant_service, scheduler=scheduler, isolated_test=True)
 
     real_handler = build_archive_handler(archive_svc, repo, grant_tasks)
 

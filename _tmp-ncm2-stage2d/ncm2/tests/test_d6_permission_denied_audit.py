@@ -82,7 +82,7 @@ def _wire_chain(tmp_path: Path, *, audit: AuditService | None = None) -> dict:
     audit = audit if audit is not None else AuditService(db)
     entry = _build_entry(db, ctx, grant_service, audit, tmp_path)
     repo = TaskRepository(db)
-    grant_tasks = GrantedTaskService(repo, grant_service)
+    grant_tasks = GrantedTaskService(repo, grant_service, isolated_test=True)
     return {
         "db": db, "audit": audit, "entry": entry, "repo": repo,
         "grant_tasks": grant_tasks, "grant_service": grant_service, "ctx": ctx,

@@ -127,7 +127,7 @@ def app(tmp_path: Path):
     repo = TaskRepository(db)
     writer = LibraryWriter(db, entry, grant_service)
     scheduler = TaskScheduler(repo, entry=entry)
-    grant_tasks = GrantedTaskService(repo, grant_service, scheduler=scheduler)
+    grant_tasks = GrantedTaskService(repo, grant_service, scheduler=scheduler, isolated_test=True)
 
     reader = LibraryReader(db)
     task_reader = TaskReader(db)

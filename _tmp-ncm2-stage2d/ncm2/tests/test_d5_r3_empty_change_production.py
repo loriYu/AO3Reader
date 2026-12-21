@@ -87,7 +87,7 @@ def chain(tmp_path: Path):
     repo = TaskRepository(db)
     writer = LibraryWriter(db, entry, grant_service)
     scheduler = TaskScheduler(repo, entry=entry)
-    grant_tasks = GrantedTaskService(repo, grant_service, scheduler=scheduler)
+    grant_tasks = GrantedTaskService(repo, grant_service, scheduler=scheduler, isolated_test=True)
 
     yield {
         "paths": paths, "db": db, "grant_service": grant_service, "entry": entry,

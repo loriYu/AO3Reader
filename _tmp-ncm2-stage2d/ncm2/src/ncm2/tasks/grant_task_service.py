@@ -17,6 +17,7 @@ from datetime import datetime
 from typing import Any, Callable, Sequence
 
 from ..security import errors
+from ..security.context_provider import normalize_mode
 from ..security.grant_binding import AuthorizationBinding
 from ..security.grant_service import GrantObject, GrantRecord, GrantService
 from ..security.policy import Action, Mode, Scope, Source
@@ -44,10 +45,40 @@ class GrantedTaskService:
         grant_service: GrantService,
         *,
         scheduler: Any = None,
+        mode_registry: Any = None,
+        isolated_test: bool = False,
     ) -> None:
         self._repo = repo
         self._grants = grant_service
         self._scheduler = scheduler
+        # D6-C：可信模式代际来源（与执行入口同一 ModeRegistry 实例）。生产装配时
+        # 传入注册表；签发时从注册表当前快照取可信代际，不接受调用方自造版本号。
+        # 未装配且非隔离形态视为生产形态缺可信来源，签发 fail-closed，不静默退化成
+        # 不绑定代际；``isolated_test=True`` 仅供隔离测试显式标注，保留既有兼容豁免。
+        self._mode_registry = mode_registry
+        self._isolated_test = isolated_test
+
+    def _issued_mode_version(self) -> str | None:
+        """签发授权时取当前可信模式代际（R4 §4.1 / D6-C 代际绑定）。
+
+        - 注册表装配：读当前快照，上下文不可用或模式不可归一到 HOME / OFFICE 即
+          fail-closed 拒绝；返回当前可信代际字符串。
+        - 注册表未装配：隔离测试形态返回 ``None``（既有兼容口径，不绑代际）；
+          生产形态抛 ``GrantTaskError``，不得静默退化成无代际的可执行 ISSUED 授权。
+        """
+        if self._mode_registry is not None:
+            snap = self._mode_registry.snapshot()
+            if not snap.is_available or normalize_mode(snap.mode) is None:
+                raise GrantTaskError(
+                    "生产签发缺少可信模式上下文，拒绝签发授权"
+                )
+            return str(snap.mode_version)
+        if self._isolated_test:
+            return None
+        raise GrantTaskError(
+            "生产形态缺少可信模式来源（ModeRegistry 未装配），拒绝签发授权，"
+            "不得省略代际取得可执行授权"
+        )
 
     # ---- 唯一可信提交入口 ----
 
@@ -117,7 +148,9 @@ class GrantedTaskService:
         if self._grants is None:
             raise GrantTaskError("授权服务未装配，拒绝确认任务授权")
 
-        issued = self._grants.confirm(grant_id)
+        # 签发前先取可信模式代际：生产缺可信来源在此 fail-closed，不落 ISSUED。
+        mode_version = self._issued_mode_version()
+        issued = self._grants.confirm(grant_id, mode_version=mode_version)
         record = self._repo.get(issued.task_id)
         self._repo.attach_grant_ref(record.task_id, grant_id)
         queued = self._repo.transition(

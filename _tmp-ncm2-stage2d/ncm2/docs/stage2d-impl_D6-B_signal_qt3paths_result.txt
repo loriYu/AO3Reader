@@ -1,0 +1,5 @@
+# D6-B 最终锁竞争信号修正 · Qt 三路径单独进程
+# 命令: pytest tests/test_d5_three_paths_chain.py -q
+
+...................                                                      [100%]
+19 passed in 7.38s

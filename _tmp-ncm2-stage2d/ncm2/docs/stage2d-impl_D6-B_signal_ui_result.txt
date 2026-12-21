@@ -1,0 +1,5 @@
+# D6-B 最终锁竞争信号修正 · UI 三文件单独进程
+# 命令: pytest tests/test_ui_app.py tests/test_ui_b5.py tests/test_ui_preview_consistency.py -q
+
+.........................                                                [100%]
+25 passed in 5.37s

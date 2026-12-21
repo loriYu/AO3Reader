@@ -365,3 +365,67 @@
   本地 Windows 竞争窗口内 `current_version()` / `snapshot()` 读数假象根因未定性，用例已规避为只读原始
   `_mode_version` 字段，Linux 不复现，不据此销账。
 - 本轮未连接真实云盘、未写正式库、未触碰缤纷云；未执行正式迁移 / 上传 / 删除 / 覆盖。
+
+## 十三、最终锁竞争信号修正归档（`5631705`，clear 历史事件残留）
+
+> 状态：**D6-B 最终锁竞争证据修正完成，待 ChatGPT 最终验收**。ChatGPT 正式批准前不进入 D6-C；
+> 本轮生产源码零改动，不重新设计 D6-B、不扩大范围。
+
+### 13.1 上一轮证据缺口与本轮整改
+
+- `lock_attempted` Event 在 `_write_grant()` 等前置操作中也可能被设置；场景 A、C 在上一轮启动切换线程前
+  未清除旧信号，不能排除测试读到历史遗留信号。
+- 本轮**仅修改 `tests/test_d6_mode_switch.py`** 两个并发场景：不改 `_LockProxy` 生产语义、不改任何生产源码、
+  不新增诊断开关、不使用 sleep 代替同步。
+
+### 13.2 修正时序（场景 A、C 一致）
+
+1. 完成授权准备（`_write_grant` / 真实 `begin_batch` 整批占用）；
+2. 动作 / 批次线程启动，确认 `inside_reached`（已进入锁内暂停点、持有模式定序锁）；
+3. **`lock_attempted.clear()`**：在切换线程启动之前清除历史残留信号；
+4. 启动切换线程；
+5. 等待 `lock_attempted`——必须是本轮切换线程经代理 `acquire` 发出的新取锁信号；
+6. 继续验证切换未完成（`switched` 未置位）、底层锁仍由动作线程持有（非阻塞探测 `acquire(blocking=False)`
+   返回 False）、原始版本号 `_mode_version == 0`；
+7. 放行，验证 STARTED 持久化登记完成后切换才生效、版本递增到 1。
+
+`clear()` 严格位于 `inside_reached.wait()` 之后、`t_switch.start()` 之前：场景 A L851，场景 C L954。
+
+### 13.3 保留的既有断言与同步口径
+
+- 线程异常经 `thread_error` 传回主线程，`join` 后断言为空，不静默吞掉；所有等待设显式 timeout，不永久挂起；
+- STARTED 记录唯一、`recorded`、`mode_version == "0"`；`dispatch_calls == 1`（`_dispatch` 锁外）；
+- 单对象授权 `consumed`；批次整批保持 `consumed`，不回滚 ONCE / max_uses=1；`version_at_enter == 0`；无未登记启动；
+- 既有顺序测试 `test_batch_switch_wins_stale_object_rejected`（切换先发生、旧版本批次对象被拒）保留不动。
+
+### 13.4 归档与一致性核验
+
+- 测试 commit SHA：`5631705c2e1980c5d11363979ba029b4946d088b`。
+- 父提交 SHA：`32d78b9edfcbaa5378524a4a3c93f3216b45a0c4`（上一轮台账 / 日志提交）。
+- 归档分支：`main`；本轮仅 1 个测试文件改动，生产源码零改动。
+
+| 文件 | sha256 前 12 | 字节 | 说明 |
+| --- | --- | --- | --- |
+| `src/ncm2/security/entry_point.py` | `582077bd9f88` | 47496 | 生产零改动，基线未变 |
+| `tests/test_d6_mode_switch.py` | `ff1dee276bb3` | 41405 | 两场景在取锁观测前 clear 历史事件 |
+
+### 13.5 归档 Linux 复测（隔离临时库 / 隔离 journal，Python 3.12.11 / pytest 9.2.0）
+
+| 批次 | 范围 | 结果 | 归档日志 |
+| --- | --- | --- | --- |
+| D6-B 定向 | `test_d6_mode_switch.py`（21 用例） | 21 passed | `docs/stage2d-impl_D6-B_signal_directed_result.txt` |
+| 相关回归 | D4 入口 / D6 闸门 / 审计链 / 审计服务 / D5 链路 / 并发 / 批次 / 空变更 | 121 passed | `docs/stage2d-impl_D6-B_signal_thread_result.txt` |
+| 全量非 UI 回归 | `tests/` 排除三 UI 文件与 Qt 三路径链 | 504 passed | `docs/stage2d-impl_D6-B_signal_base_result.txt` |
+| Qt 三路径链（单独进程） | `test_d5_three_paths_chain.py` | 19 passed | `docs/stage2d-impl_D6-B_signal_qt3paths_result.txt` |
+| UI 三文件（单独进程） | `test_ui_app.py` / `test_ui_b5.py` / `test_ui_preview_consistency.py` | 25 passed | `docs/stage2d-impl_D6-B_signal_ui_result.txt` |
+
+> 本地 Windows 平台 journal 落盘 EPERM 为已知基线（见第七节）；归档 Linux 环境全量 504 全绿。
+> Qt / UI 与非 UI 分进程执行，未混跑。
+
+### 13.6 延续未决与挂账
+
+- D6-C、D6-D/E/F 未开始，待 D6-B 最终复核批准后按既定顺序推进。
+- D5 十项挂账全部保留，不自动销账；挂账项 7（Qt/PySide6 混跑 EXIT=3）根因未查明，继续保留；
+  本地 Windows 竞争窗口内 `current_version()` / `snapshot()` 读数假象根因未定性，用例已规避为只读原始
+  `_mode_version` 字段，Linux 不复现，不据此销账。
+- 本轮未连接真实云盘、未写正式库、未触碰缤纷云；未执行正式迁移 / 上传 / 删除 / 覆盖。

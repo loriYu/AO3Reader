@@ -107,6 +107,15 @@ class ProtectedOperationEntry:
         """
         return self._issuer.issue(**kwargs)
 
+    @property
+    def legacy_chain_allowed(self) -> bool:
+        """是否允许旧当场凭证链兼容（仅显式隔离测试形态）。
+
+        生产形态返回 ``False``：写 / 副作用必须持持久化授权绑定并经核验；
+        业务编排层不得仅凭 ``binding is None`` 推断当前处于隔离测试形态。
+        """
+        return self._isolated_test
+
     def _issue_internal_permit(
         self,
         binding: AuthorizationBinding,

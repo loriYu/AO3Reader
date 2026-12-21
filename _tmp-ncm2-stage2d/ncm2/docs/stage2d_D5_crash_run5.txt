@@ -1,0 +1,67 @@
+Fatal Python error: Aborted
+
+Thread 0x00001348 (most recent call first):
+  File "F:\NCM\ncm2\src\ncm2\db\database.py", line 67 in session
+  File "F:\NCM\rt\python-base\Lib\contextlib.py", line 141 in __enter__
+  File "F:\NCM\ncm2\src\ncm2\security\grant_service.py", line 413 in verify
+  File "F:\NCM\ncm2\src\ncm2\security\entry_point.py", line 460 in _authorize_grant
+  File "F:\NCM\ncm2\src\ncm2\security\entry_point.py", line 257 in execute
+  File "F:\NCM\ncm2\src\ncm2\library\writer.py", line 428 in undo
+  File "F:\NCM\ncm2\src\ncm2\ui\main_window.py", line 243 in _undo_handler
+  File "F:\NCM\ncm2\src\ncm2\tasks\scheduler.py", line 249 in _execute
+  File "F:\NCM\rt\python-base\Lib\concurrent\futures\thread.py", line 59 in run
+  File "F:\NCM\rt\python-base\Lib\concurrent\futures\thread.py", line 93 in _worker
+  File "F:\NCM\rt\python-base\Lib\threading.py", line 995 in run
+  File "F:\NCM\rt\python-base\Lib\threading.py", line 1044 in _bootstrap_inner
+  File "F:\NCM\rt\python-base\Lib\threading.py", line 1015 in _bootstrap
+
+Thread 0x00004fe4 (most recent call first):
+  File "F:\NCM\rt\python-base\Lib\threading.py", line 363 in wait
+  File "F:\NCM\rt\python-base\Lib\queue.py", line 210 in get
+  File "F:\NCM\ncm2\src\ncm2\tasks\scheduler.py", line 188 in _pump_loop
+  File "F:\NCM\rt\python-base\Lib\threading.py", line 995 in run
+  File "F:\NCM\rt\python-base\Lib\threading.py", line 1044 in _bootstrap_inner
+  File "F:\NCM\rt\python-base\Lib\threading.py", line 1015 in _bootstrap
+
+Current thread 0x00000f40 (most recent call first):
+  File "F:\NCM\rt\venv\Lib\site-packages\sqlalchemy\orm\session.py", line 5408 in __call__
+  File "F:\NCM\ncm2\src\ncm2\db\database.py", line 68 in session
+  File "F:\NCM\rt\python-base\Lib\contextlib.py", line 141 in __enter__
+  File "F:\NCM\ncm2\src\ncm2\tasks\repository.py", line 67 in get
+  File "F:\NCM\ncm2\tests\test_d5_three_paths_chain.py", line 89 in _wait
+  File "F:\NCM\ncm2\tests\test_d5_three_paths_chain.py", line 527 in test_undo_object_set_drift_denied
+  File "F:\NCM\rt\venv\Lib\site-packages\_pytest\python.py", line 187 in pytest_pyfunc_call
+  File "F:\NCM\rt\venv\Lib\site-packages\pluggy\_execution.py", line 147 in _multicall
+  File "F:\NCM\rt\venv\Lib\site-packages\pluggy\_manager.py", line 183 in _hookexec
+  File "F:\NCM\rt\venv\Lib\site-packages\pluggy\_caller.py", line 197 in __call__
+  File "F:\NCM\rt\venv\Lib\site-packages\_pytest\python.py", line 1798 in runtest
+  File "F:\NCM\rt\venv\Lib\site-packages\_pytest\runner.py", line 184 in pytest_runtest_call
+  File "F:\NCM\rt\venv\Lib\site-packages\pluggy\_execution.py", line 147 in _multicall
+  File "F:\NCM\rt\venv\Lib\site-packages\pluggy\_manager.py", line 183 in _hookexec
+  File "F:\NCM\rt\venv\Lib\site-packages\pluggy\_caller.py", line 197 in __call__
+  File "F:\NCM\rt\venv\Lib\site-packages\_pytest\runner.py", line 250 in <lambda>
+  File "F:\NCM\rt\venv\Lib\site-packages\_pytest\runner.py", line 361 in from_call
+  File "F:\NCM\rt\venv\Lib\site-packages\_pytest\runner.py", line 249 in call_and_report
+  File "F:\NCM\rt\venv\Lib\site-packages\_pytest\runner.py", line 139 in runtestprotocol
+  File "F:\NCM\rt\venv\Lib\site-packages\_pytest\runner.py", line 118 in pytest_runtest_protocol
+  File "F:\NCM\rt\venv\Lib\site-packages\pluggy\_execution.py", line 147 in _multicall
+  File "F:\NCM\rt\venv\Lib\site-packages\pluggy\_manager.py", line 183 in _hookexec
+  File "F:\NCM\rt\venv\Lib\site-packages\pluggy\_caller.py", line 197 in __call__
+  File "F:\NCM\rt\venv\Lib\site-packages\_pytest\main.py", line 411 in pytest_runtestloop
+  File "F:\NCM\rt\venv\Lib\site-packages\pluggy\_execution.py", line 147 in _multicall
+  File "F:\NCM\rt\venv\Lib\site-packages\pluggy\_manager.py", line 183 in _hookexec
+  File "F:\NCM\rt\venv\Lib\site-packages\pluggy\_caller.py", line 197 in __call__
+  File "F:\NCM\rt\venv\Lib\site-packages\_pytest\main.py", line 387 in _main
+  File "F:\NCM\rt\venv\Lib\site-packages\_pytest\main.py", line 333 in wrap_session
+  File "F:\NCM\rt\venv\Lib\site-packages\_pytest\main.py", line 380 in pytest_cmdline_main
+  File "F:\NCM\rt\venv\Lib\site-packages\pluggy\_execution.py", line 147 in _multicall
+  File "F:\NCM\rt\venv\Lib\site-packages\pluggy\_manager.py", line 183 in _hookexec
+  File "F:\NCM\rt\venv\Lib\site-packages\pluggy\_caller.py", line 197 in __call__
+  File "F:\NCM\rt\venv\Lib\site-packages\_pytest\config\__init__.py", line 262 in _main
+  File "F:\NCM\rt\venv\Lib\site-packages\_pytest\config\__init__.py", line 286 in _console_main
+  File "F:\NCM\rt\venv\Lib\site-packages\pytest\__main__.py", line 9 in <module>
+  File "<frozen runpy>", line 88 in _run_code
+  File "<frozen runpy>", line 203 in _run_module_as_main
+
+Extension modules: shiboken6.Shiboken, PySide6.QtCore, PySide6.QtGui, PySide6.QtWidgets, sqlalchemy.util._collections_cy, sqlalchemy.util._immutabledict_cy, sqlalchemy.sql._util_cy, sqlalchemy.sql._cache_key_cy, sqlalchemy.engine._processors_cy, sqlalchemy.engine._util_cy, sqlalchemy.engine._row_cy, sqlalchemy.engine._result_cy (total: 12)
+.............

@@ -182,10 +182,16 @@ class LibraryWriter:
                 OperationKind.METADATA_WRITE.value, book_id, "；".join(errors)
             )
         if not normalized:
-            # B1 空变更：无资料写入、无操作记录副作用。生产形态先做持久化授权
-            # 只读核验（不占用、不消费）：核验通过再返回无变更结果；缺授权 / 伪造 /
-            # 撤销 / 过期 / 漂移一律拒绝。隔离旧链维持既有兼容行为。
-            if binding is not None:
+            # B1 空变更：无资料写入、无操作记录副作用。
+            # 生产形态：空变更也必须持持久化绑定并先做只读核验（不占用 ONCE 授权）；
+            # 缺绑定直接拒绝，不得仅凭 binding is None 回退旧兼容。仅显式隔离测试
+            # 形态（entry.legacy_chain_allowed=True）保留旧无绑定兼容行为。
+            if not self._legacy_allowed():
+                if binding is None:
+                    return ExecutionResult.denied(
+                        OperationKind.METADATA_WRITE.value, book_id,
+                        "生产形态缺少持久化授权绑定：空变更须先完成授权只读核验",
+                    )
                 denied = self._entry.verify_grant_only(
                     OperationKind.METADATA_WRITE, binding
                 )
@@ -221,6 +227,14 @@ class LibraryWriter:
             )
         return result
 
+    def _legacy_allowed(self) -> bool:
+        """当前入口是否允许旧当场凭证链兼容（仅显式隔离测试形态）。
+
+        统一从入口暴露的明确能力读取；writer 不凭 ``binding is None`` 推断
+        当前是生产形态还是隔离测试形态。
+        """
+        return bool(getattr(self._entry, "legacy_chain_allowed", False))
+
     def _compatible_permit(
         self,
         binding: AuthorizationBinding | None,
@@ -238,7 +252,7 @@ class LibraryWriter:
         """
         if binding is not None:
             return None
-        if getattr(self._entry, "_isolated_test", False):
+        if self._legacy_allowed():
             return self._entry.issue_permit(
                 operation=operation, subject=subject, target=target,
                 scope=scope, task_id=task_id,
@@ -276,6 +290,9 @@ class LibraryWriter:
         results: list[dict[str, Any]] = []
         total = len(book_ids)
         scope_missing = scope is None or not scope
+        # 生产形态缺少持久化授权绑定：整批拒绝，不逐本尝试、不产生写入副作用；
+        # 仅显式隔离测试形态允许旧无绑定兼容。
+        binding_missing = binding is None and not self._legacy_allowed()
 
         # 生产形态（携带持久化绑定）：批次开始前整批核验授权并原子占用一次，
         # 产出受控批次上下文；批次内逐本在同一上下文执行，不再逐本 consume。
@@ -295,6 +312,19 @@ class LibraryWriter:
                     "ok": False,
                     "outcome": "denied",
                     "reason": "批量写回缺少已确认预览范围白名单，拒绝写入",
+                    "changed": False,
+                })
+                if on_progress is not None:
+                    on_progress(index, total)
+                continue
+
+            if binding_missing:
+                # 生产形态无持久化授权绑定：整批拒绝，空变更 / 写回均不放行。
+                results.append({
+                    "book_id": book_id,
+                    "ok": False,
+                    "outcome": "denied",
+                    "reason": "生产形态缺少持久化授权绑定：批量写回须经持久化授权核验",
                     "changed": False,
                 })
                 if on_progress is not None:

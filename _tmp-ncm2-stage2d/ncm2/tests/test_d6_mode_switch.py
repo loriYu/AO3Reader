@@ -539,7 +539,10 @@ def wired_entry(tmp_path: Path):
     issuer = PermitIssuer(sec_ctx)
 
     class _CountingEntry(ProtectedOperationEntry):
-        """拦截 _dispatch 计数；可注入固定旧快照模拟切换前已取到的启动快照。"""
+        """拦截 _dispatch 计数；可注入固定旧快照；可在锁内握手暂停。
+
+        握手钩子仅测试使用，不改动生产锁语义、不新增生产环境绕过开关。
+        """
 
         def __init__(self, *args, fixed_snap=None, **kwargs):
             super().__init__(*args, **kwargs)
@@ -547,17 +550,33 @@ def wired_entry(tmp_path: Path):
             self.fixed_snap = fixed_snap
             self.entered = threading.Event()
             self.version_at_enter = -1
+            # hold_inside 置位后，锁内版本核对通过即到达暂停点：置 inside_reached
+            # 并等待 release_inside 放行；不置位时钩子不阻塞，不影响既有用例。
+            self.hold_inside = threading.Event()
+            self.inside_reached = threading.Event()
+            self.release_inside = threading.Event()
 
         def _resolve_mode_snapshot(self):
             if self.fixed_snap is not None:
                 return self.fixed_snap
             return super()._resolve_mode_snapshot()
 
+        def _version_fresh(self, snap):
+            fresh = super()._version_fresh(snap)
+            if fresh and self.hold_inside.is_set():
+                # 同一把定序锁内：版本核对通过后记录版本、置暂停点并持锁等待放行。
+                self.version_at_enter = self._mode_registry.current_version()
+                self.entered.set()
+                self.inside_reached.set()
+                self.release_inside.wait(timeout=3.0)
+            return fresh
+
         def _reverify_consume_grant(self, binding):
             # 锁内钩子：记录资格登记临界区取得资格时的模式版本（同一把定序锁内）。
             super()._reverify_consume_grant(binding)
             self.version_at_enter = self._mode_registry.current_version()
-            self.entered.set()
+            if not self.entered.is_set():
+                self.entered.set()
 
         def _dispatch(self, permit, ticket, operation, resolved, payload):
             self.dispatch_calls.append(permit.permit_id)
@@ -732,3 +751,180 @@ def test_batch_switch_wins_stale_object_rejected(wired_entry):
     assert intents
     for intent in intents:
         assert intent.status != "started"
+
+
+def test_entry_action_holds_lock_through_qualification_handshake(wired_entry):
+    """场景 A 加强：动作在锁内持锁暂停，切换线程确认已尝试取同一把锁且被阻塞。
+
+    确定性握手（Event 显式同步，不使用 sleep 判定竞争成立）：
+    1. 动作线程进入资格登记临界区、版本核对通过后在锁内暂停；
+    2. 切换线程发出“即将尝试获取模式锁”信号后调用 switch_to；
+    3. 主测试确认切换尚未完成（版本仍 0、switched 未置位），即动作仍持锁；
+    4. 放行动作完成许可消费 + STARTED 持久化登记、退出临界区；
+    5. 切换随后完成，版本单调递增。
+    """
+    wired = wired_entry
+    grants, registry, entry = wired["grants"], wired["registry"], wired["entry"]
+    rec, binding = _write_grant(wired)
+    target = wired["paths"].temp / "scene-a2.txt"
+
+    entry.hold_inside.set()
+    entry.inside_reached.clear()
+    entry.release_inside.clear()
+
+    action_done = threading.Event()
+    switched = threading.Event()
+    about_to_lock = threading.Event()
+    outcomes: list[Any] = []
+    thread_error: list[BaseException] = []
+
+    def action() -> None:
+        try:
+            res = entry.execute(
+                None, OperationKind.WRITE, target, {"data": b"scene-a2"},
+                binding=binding,
+            )
+            outcomes.append(res)
+        except BaseException as exc:  # 线程异常传回主线程，不静默吞掉
+            thread_error.append(exc)
+        finally:
+            action_done.set()
+
+    def switch() -> None:
+        try:
+            about_to_lock.set()  # 已到达取锁调用前一步：即将尝试获取模式锁
+            registry.switch_to(Mode.OFFICE.value, "rw")
+        except BaseException as exc:
+            thread_error.append(exc)
+        finally:
+            switched.set()
+
+    t_action = threading.Thread(target=action)
+    t_switch = threading.Thread(target=switch)
+    t_action.start()
+    # 动作已在锁内暂停，持有模式定序锁。
+    assert entry.inside_reached.wait(timeout=3.0), "动作未到达锁内暂停点"
+    t_switch.start()
+    # 切换线程已跑到取锁调用前一步（信号已发出），而非仅启动了线程。
+    assert about_to_lock.wait(timeout=3.0), "切换线程未到达取锁调用"
+    # 动作仍持锁：切换被同一把定序锁阻塞，尚未从 switch_to 返回、尚未生效。
+    assert not switched.wait(timeout=0.5), "动作持锁期间切换不应完成"
+    # 非阻塞探测：定序锁仍被动作线程持有（切换线程阻塞在取锁上），证明二者竞争
+    # 同一把锁；若探测到锁空闲，说明切换已插入资格登记临界区，判失败。
+    probe = registry.lock.acquire(blocking=False)
+    try:
+        assert not probe, "动作持锁期间主线程不应能取得定序锁"
+    finally:
+        if probe:
+            registry.lock.release()
+    # 持锁期间版本号仍为旧版本 0（读原始版本字段，避免竞争窗口内的快照读取假象）。
+    assert registry._mode_version == 0
+    # 放行：动作完成许可消费 + STARTED 持久化登记，退出临界区后才轮到切换。
+    entry.release_inside.set()
+    assert t_action.join(timeout=5.0) is None
+    assert t_switch.join(timeout=5.0) is None
+    assert not thread_error, thread_error
+
+    res = outcomes[0]
+    assert res.ok, res.reason
+    # 资格登记完成、副作用分发仅一次；授权一次性占用。
+    assert len(entry.dispatch_calls) == 1
+    assert grants.get(rec.grant_id).status == "consumed"
+    # 取得资格时仍是旧版本；切换在动作退出临界区后才生效到版本 1。
+    assert entry.version_at_enter == 0
+    assert registry.current_version() == 1
+
+    with wired["db"].session() as s:
+        intents = list(s.query(AuditIntentRow).filter_by(grant_id=rec.grant_id))
+    assert len(intents) == 1
+    assert intents[0].status == "recorded"
+    assert intents[0].mode_version == "0"
+
+
+def test_batch_action_holds_lock_through_qualification_handshake(wired_entry):
+    """场景 C 加强：批次对象与模式切换真正竞争同一把定序锁。
+
+    真实 begin_batch 保留 D5 整批授权占用模型；批次对象进入版本核对 → STARTED
+    登记临界区后在锁内暂停；切换线程尝试取同一把锁被阻塞；放行后批次先完成
+    STARTED 登记，切换随后完成。顺序口径另由
+    test_batch_switch_wins_stale_object_rejected 覆盖“切换先发生、旧版本批次对象被拒”。
+    """
+    wired = wired_entry
+    grants, registry, entry = wired["grants"], wired["registry"], wired["entry"]
+    rec, binding = _write_grant(
+        wired, action=Action.METADATA_WRITE, scope=Scope.SINGLE,
+        task_id="task-batch-concurrent",
+    )
+    old_snap = registry.snapshot()
+    entry.fixed_snap = old_snap
+
+    ctx, denied = entry.begin_batch(OperationKind.METADATA_WRITE, binding)
+    assert denied is None and ctx is not None
+    # 整批授权在 begin_batch 一次性占用（D5 既有模型，不在此回滚 ONCE）。
+    assert grants.get(rec.grant_id).status == "consumed"
+
+    entry.hold_inside.set()
+    entry.inside_reached.clear()
+    entry.release_inside.clear()
+
+    batch_done = threading.Event()
+    switched = threading.Event()
+    about_to_lock = threading.Event()
+    outcomes: list[Any] = []
+    thread_error: list[BaseException] = []
+
+    def batch() -> None:
+        try:
+            res = entry.execute_in_batch(
+                ctx, OperationKind.METADATA_WRITE, BID1,
+                {"book_id": BID1, "changes": {"completion": "未完结"}},
+                subject=BID1,
+            )
+            outcomes.append(res)
+        except BaseException as exc:  # 线程异常传回主线程，不静默吞掉
+            thread_error.append(exc)
+        finally:
+            batch_done.set()
+
+    def switch() -> None:
+        try:
+            about_to_lock.set()  # 已到达取锁调用前一步：即将尝试获取模式锁
+            registry.switch_to(Mode.OFFICE.value, "rw")
+        except BaseException as exc:
+            thread_error.append(exc)
+        finally:
+            switched.set()
+
+    t_batch = threading.Thread(target=batch)
+    t_switch = threading.Thread(target=switch)
+    t_batch.start()
+    # 批次对象已在锁内暂停，持有模式定序锁。
+    assert entry.inside_reached.wait(timeout=3.0), "批次对象未到达锁内暂停点"
+    t_switch.start()
+    assert about_to_lock.wait(timeout=3.0), "切换线程未到达取锁调用"
+    # 批次仍持锁：切换被同一把定序锁阻塞，尚未从 switch_to 返回、尚未生效。
+    assert not switched.wait(timeout=0.5), "批次持锁期间切换不应完成"
+    probe = registry.lock.acquire(blocking=False)
+    try:
+        assert not probe, "批次持锁期间主线程不应能取得定序锁"
+    finally:
+        if probe:
+            registry.lock.release()
+    assert registry._mode_version == 0
+    entry.release_inside.set()
+    assert t_batch.join(timeout=5.0) is None
+    assert t_switch.join(timeout=5.0) is None
+    assert not thread_error, thread_error
+
+    res = outcomes[0]
+    # 批次先取得资格：成功登记并在锁外分发一次；不因整批已占用而绕过版本栅栏。
+    assert res.ok, res.reason
+    assert len(entry.dispatch_calls) == 1
+    assert registry.current_version() == 1
+    assert entry.version_at_enter == 0
+
+    with wired["db"].session() as s:
+        intents = list(s.query(AuditIntentRow).filter_by(grant_id=rec.grant_id))
+    assert len(intents) == 1
+    assert intents[0].status == "recorded"
+    assert intents[0].mode_version == "0"

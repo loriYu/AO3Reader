@@ -610,9 +610,9 @@ def wired_entry(tmp_path: Path):
                 self.release_inside.wait(timeout=3.0)
             return fresh
 
-        def _reverify_consume_grant(self, binding, ctx_mode=None):
+        def _reverify_consume_grant(self, binding, ctx_mode=None, ctx_version=None):
             # 锁内钩子：记录资格登记临界区取得资格时的模式版本（同一把定序锁内）。
-            super()._reverify_consume_grant(binding, ctx_mode)
+            super()._reverify_consume_grant(binding, ctx_mode, ctx_version)
             self.version_at_enter = self._mode_registry.current_version()
             if not self.entered.is_set():
                 self.entered.set()
@@ -646,7 +646,9 @@ def _write_grant(wired, *, book_id: str = BID1, action: Action = Action.LOCAL_WR
     fin = grants.finalize_preview(
         req.grant_id, objects=objects, params={"action": action.value},
     )
-    rec = grants.confirm(fin.grant_id)
+    rec = grants.confirm(
+        fin.grant_id, mode_version=str(wired["registry"].current_version()),
+    )
     binding = AuthorizationBinding.from_objects(
         grant_id=rec.grant_id, action=Action(rec.action), scope=Scope(rec.scope),
         task_id=rec.task_id, objects=list(rec.objects),

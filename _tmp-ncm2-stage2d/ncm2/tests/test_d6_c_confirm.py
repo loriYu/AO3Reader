@@ -44,6 +44,7 @@ from ncm2.security import (
 from ncm2.security import policy
 from ncm2.security.entry_point import ProtectedOperationEntry
 from ncm2.security.issuer import PermitIssuer
+from ncm2.security.context_provider import normalize_mode
 from ncm2.security.mode_registry import ModeRegistry
 from ncm2.security.audit_service import EVENT_EXCEPTION_CONFIRM
 
@@ -90,8 +91,19 @@ def env(tmp_path: Path):
     yield {
         "paths": paths, "db": db, "grants": grants, "audit": audit,
         "confirms": confirms, "registry": registry, "entry": entry,
+        "guard": guard, "hash": hs, "issuer": issuer, "sec_ctx": sec_ctx,
     }
     db.close()
+
+
+def _entry_with_registry(env: dict, registry: ModeRegistry) -> ProtectedOperationEntry:
+    """按指定注册表重建生产形态入口（复用同一隔离库 / 服务 / 适配器锚点）。"""
+    return ProtectedOperationEntry(
+        env["guard"], env["hash"], env["issuer"], env["sec_ctx"],
+        env["paths"].temp,
+        database=env["db"], grant_service=env["grants"], audit_service=env["audit"],
+        mode_registry=registry, confirm_service=env["confirms"],
+    )
 
 
 # --------------------------------------------------------------------- 辅助
@@ -111,7 +123,10 @@ def _grant(
         target_path=target_path, params=params,
     )
     finalized = grants.finalize_preview(req.grant_id, objects=objs, params=params)
-    return grants.confirm(finalized.grant_id)
+    return grants.confirm(
+        finalized.grant_id,
+        mode_version=str(env["registry"].current_version()),
+    )
 
 
 def _binding(rec, **overrides) -> AuthorizationBinding:
@@ -752,9 +767,10 @@ def test_home_to_office_single_old_grant_denied_no_side_effect(env):
     assert "模式" in res.reason, res.reason
     # 物理副作用：目标文件保留，未被删除。
     assert target.exists(), "切换后旧授权不得产生删除副作用"
-    # 授权未被占用 / 未消费（核验只读拒绝，不经核验事务回写终态，对齐既有过期口径）。
+    # 授权未被占用 / 未消费；模式不符经受控失效路径转 EXPIRED 终态（R4 §4.1 失效待
+    # 重验），uses_remaining 仍为 1，不被续跑继承、不自动复活。
     grant = env["grants"].get(rec.grant_id)
-    assert grant.status == "issued"
+    assert grant.status == "expired"
     assert grant.uses_remaining == 1
     # 确认凭证未被跨模式消费。
     assert _confirm_state(env, confirm.credential_id) == ("issued", 1)
@@ -781,9 +797,9 @@ def test_home_to_office_batch_old_grant_denied_no_context(env):
     assert ctx is None and denied is not None
     assert denied.outcome is Outcome.DENIED, denied.reason
     assert "模式" in denied.reason, denied.reason
-    # 整批授权与确认凭证均未占用 / 未消费；不产生对象级副作用。
+    # 整批授权经受控失效路径转 EXPIRED 终态、未占用；确认凭证未消费；不产生对象级副作用。
     grant = env["grants"].get(rec.grant_id)
-    assert grant.status == "issued"
+    assert grant.status == "expired"
     assert grant.uses_remaining == 1
     assert _confirm_state(env, confirm.credential_id) == ("issued", 1)
     assert not _started_intent_exists(env, "t-ho-batch")
@@ -823,7 +839,8 @@ def test_office_to_home_old_exception_grant_not_auto_upgraded(env):
     assert after.target_path == before_path
     assert [o.book_id for o in after.objects] == before_objects
     assert after.mode == before_mode == Mode.OFFICE.value
-    assert after.status == "issued"
+    # 模式不符经受控失效路径转 EXPIRED 终态；除状态失效待重验外，签发要素均未改写。
+    assert after.status == "expired"
     assert after.uses_remaining == 1
     assert _confirm_state(env, confirm.credential_id) == ("issued", 1)
     assert not _started_intent_exists(env, "t-oh-single")
@@ -876,8 +893,8 @@ def test_concurrent_switch_and_single_execution_linearized(env):
         assert not target.exists()
         assert _confirm_state(env, confirm.credential_id) == ("consumed", 0)
     else:
-        # 切换先生效：旧授权不占用、不消费，文件保留、凭证未消费。
-        assert grant.status == "issued"
+        # 切换先生效：旧授权受控转 EXPIRED 失效、不占用，文件保留、凭证未消费。
+        assert grant.status == "expired"
         assert grant.uses_remaining == 1
         assert target.exists()
         assert _confirm_state(env, confirm.credential_id) == ("issued", 1)
@@ -929,7 +946,266 @@ def test_concurrent_switch_and_batch_begin_linearized(env):
         assert grant.uses_remaining == 0
         assert _confirm_state(env, confirm.credential_id) == ("consumed", 0)
     else:
-        # 切换先生效：整批授权与凭证均不占用。
-        assert grant.status == "issued"
+        # 切换先生效：整批授权受控转 EXPIRED 失效、不占用，凭证未消费。
+        assert grant.status == "expired"
         assert grant.uses_remaining == 1
+        assert _confirm_state(env, confirm.credential_id) == ("issued", 1)
+
+
+# ======================================================================
+# 十、未知 / 空 / 非法模式 fail-closed（问题 A）
+#
+# 注册表装配的生产形态：当前模式必须可归一到明确 HOME / OFFICE；空串 / None /
+# 未知枚举 / 非法串一律拒绝，不把“模式无法识别”当成“无需模式核验”。核验失败
+# 不登记 STARTED、不产生 EXEC_SUCCESS、不占用授权、不消费确认凭证。
+# ======================================================================
+
+
+@pytest.mark.parametrize("bad_mode", ["", "bogus", "officex"])
+def test_registry_illegal_initial_mode_snapshot_available_but_unrecognized(bad_mode):
+    """非法初始模式构造后 available 仍为 True，但快照模式不可归一。"""
+    registry = ModeRegistry(bad_mode, "rw", available=True)
+    snap = registry.snapshot()
+    assert snap.is_available is True
+    assert normalize_mode(snap.mode) is None
+
+
+@pytest.mark.parametrize("bad_mode", ["", "bogus", "officex"])
+def test_unrecognized_mode_single_execute_denied_no_side_effect(env, bad_mode):
+    """单对象 LOCAL_DESTRUCTIVE：当前模式不可识别 → DENIED，零副作用。"""
+    label = bad_mode or "empty"
+    target = _destructive_target(env, f"bad-mode-{label}-single.txt")
+    rec = _grant(env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID1,
+                 task_id=f"t-bad-single-{label}", target_path=str(target))
+    binding = _binding(rec)
+    confirm = _confirm(env, rec)
+
+    bad_registry = ModeRegistry(bad_mode, "rw", available=True)
+    entry = _entry_with_registry(env, bad_registry)
+    res = entry.execute(None, OperationKind.DESTRUCTIVE, target,
+                        {"action": "delete"}, binding=binding, confirm=confirm)
+
+    assert res.outcome is Outcome.DENIED, res.reason
+    assert "无法识别" in res.reason, res.reason
+    assert target.exists(), "模式不可识别不得产生删除副作用"
+    grant = env["grants"].get(rec.grant_id)
+    assert grant.status == "issued"
+    assert grant.uses_remaining == 1
+    assert _confirm_state(env, confirm.credential_id) == ("issued", 1)
+    assert not _started_intent_exists(env, f"t-bad-single-{label}")
+    assert _success_events(env, f"t-bad-single-{label}") == []
+
+
+@pytest.mark.parametrize("bad_mode", ["", "bogus", "officex"])
+def test_unrecognized_mode_batch_begin_denied_no_context(env, bad_mode):
+    """批次 DESTRUCTIVE：当前模式不可识别 → 拒绝，不返回批次上下文。"""
+    label = bad_mode or "empty"
+    objects = [GrantObject(book_id=BID1), GrantObject(book_id=BID2)]
+    task_id = f"t-bad-batch-{label}"
+    rec = _grant(env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID1,
+                 task_id=task_id, scope=Scope.SELECTED, objects=objects,
+                 target_path=",".join([BID1, BID2]))
+    binding = _binding(rec)
+    confirm = _confirm(env, rec)
+
+    bad_registry = ModeRegistry(bad_mode, "rw", available=True)
+    entry = _entry_with_registry(env, bad_registry)
+    ctx, denied = entry.begin_batch(OperationKind.DESTRUCTIVE, binding, confirm=confirm)
+
+    assert ctx is None and denied is not None
+    assert denied.outcome is Outcome.DENIED, denied.reason
+    assert "无法识别" in denied.reason, denied.reason
+    grant = env["grants"].get(rec.grant_id)
+    assert grant.status == "issued"
+    assert grant.uses_remaining == 1
+    assert _confirm_state(env, confirm.credential_id) == ("issued", 1)
+    assert not _started_intent_exists(env, task_id)
+
+
+# ======================================================================
+# 十一、模式切换往返后旧授权不得复活（问题 B，R4 §4.1 / §4.3）
+#
+# HOME → OFFICE → HOME 往返后，旧 HOME 授权的签发模式字符串虽重新相等，但绑定
+# 代际已随两次切换递增；核验层按代际拒绝，旧授权 / 旧确认凭证不得自动恢复执行
+# 资格，必须重新走 submit_request → finalize_preview → confirm 完整链。
+# ======================================================================
+
+
+def test_roundtrip_home_office_home_single_old_grant_not_revived(env):
+    """A. 单对象往返：旧授权 / 旧凭证不得在切回 HOME 后复活。"""
+    entry = env["entry"]
+    target = _destructive_target(env, "roundtrip-single.txt")
+    rec = _grant(env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID1,
+                 task_id="t-rt-single", target_path=str(target))
+    binding = _binding(rec)
+    confirm = _confirm(env, rec)
+
+    env["registry"].switch_to(Mode.OFFICE.value, "rw")
+    env["registry"].switch_to(Mode.HOME.value, "rw")
+
+    res = entry.execute(None, OperationKind.DESTRUCTIVE, target,
+                        {"action": "delete"}, binding=binding, confirm=confirm)
+
+    assert res.outcome is Outcome.DENIED, res.reason
+    assert target.exists(), "往返后旧授权不得复活产生删除副作用"
+    grant = env["grants"].get(rec.grant_id)
+    assert grant.status == "expired"
+    assert grant.uses_remaining == 1
+    assert _confirm_state(env, confirm.credential_id) == ("issued", 1)
+    assert not _started_intent_exists(env, "t-rt-single")
+    assert _success_events(env, "t-rt-single") == []
+
+
+def test_roundtrip_home_office_home_batch_not_revived(env):
+    """B. 批次往返：整批旧授权 / 旧凭证不得在切回 HOME 后复活。"""
+    entry = env["entry"]
+    objects = [GrantObject(book_id=BID1), GrantObject(book_id=BID2)]
+    task_id = "t-rt-batch"
+    rec = _grant(env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID1,
+                 task_id=task_id, scope=Scope.SELECTED, objects=objects,
+                 target_path=",".join([BID1, BID2]))
+    binding = _binding(rec)
+    confirm = _confirm(env, rec)
+
+    env["registry"].switch_to(Mode.OFFICE.value, "rw")
+    env["registry"].switch_to(Mode.HOME.value, "rw")
+
+    ctx, denied = entry.begin_batch(OperationKind.DESTRUCTIVE, binding, confirm=confirm)
+
+    assert ctx is None and denied is not None
+    assert denied.outcome is Outcome.DENIED, denied.reason
+    grant = env["grants"].get(rec.grant_id)
+    assert grant.status == "expired"
+    assert grant.uses_remaining == 1
+    assert _confirm_state(env, confirm.credential_id) == ("issued", 1)
+    assert not _started_intent_exists(env, task_id)
+
+
+def test_reapply_after_roundtrip_succeeds_once_old_credential_dead(env):
+    """C. 往返后重新申请：新授权 / 新凭证在 HOME 下只消费一次；旧凭证不可复用。"""
+    entry = env["entry"]
+    target = _destructive_target(env, "roundtrip-reapply.txt")
+    old = _grant(env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID1,
+                 task_id="t-rt-old", target_path=str(target))
+    old_binding = _binding(old)
+    old_confirm = _confirm(env, old)
+
+    env["registry"].switch_to(Mode.OFFICE.value, "rw")
+    env["registry"].switch_to(Mode.HOME.value, "rw")
+
+    # 旧授权 / 旧凭证先被拒，不得复活。
+    first = entry.execute(None, OperationKind.DESTRUCTIVE, target,
+                           {"action": "delete"}, binding=old_binding, confirm=old_confirm)
+    assert first.outcome is Outcome.DENIED, first.reason
+    assert target.exists()
+
+    # 重新走完整申请链：新授权 + 新确认凭证，按当前 HOME 代际签发。
+    new = _grant(env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID1,
+                 task_id="t-rt-new", target_path=str(target))
+    new_binding = _binding(new)
+    new_confirm = _confirm(env, new)
+
+    ok = entry.execute(None, OperationKind.DESTRUCTIVE, target,
+                       {"action": "delete"}, binding=new_binding, confirm=new_confirm)
+    assert ok.outcome is Outcome.SUCCESS, ok.reason
+    assert not target.exists()
+    assert env["grants"].get(new.grant_id).status == "consumed"
+    assert _confirm_state(env, new_confirm.credential_id) == ("consumed", 0)
+
+    # 旧授权仍失效、旧凭证未被消费；再次复用旧凭证 / 旧授权必须拒绝。
+    old_grant = env["grants"].get(old.grant_id)
+    assert old_grant.status == "expired"
+    assert _confirm_state(env, old_confirm.credential_id) == ("issued", 1)
+    reuse = entry.execute(None, OperationKind.DESTRUCTIVE, target,
+                          {"action": "delete"}, binding=old_binding, confirm=old_confirm)
+    assert reuse.outcome is Outcome.DENIED, reuse.reason
+
+
+def test_roundtrip_concurrent_single_execution_linearized(env):
+    """D1. 单对象往返与执行并发：至多一次取得资格，切换生效后旧授权不取得资格。"""
+    entry = env["entry"]
+    target = _destructive_target(env, "roundtrip-conc-single.txt")
+    rec = _grant(env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID1,
+                 task_id="t-rt-conc-single", target_path=str(target))
+    binding = _binding(rec)
+    confirm = _confirm(env, rec)
+
+    barrier = threading.Barrier(2)
+    outcomes: list[Outcome] = []
+    errors: list[Exception] = []
+    lock = threading.Lock()
+
+    def action_worker() -> None:
+        barrier.wait(timeout=3.0)
+        try:
+            res = entry.execute(None, OperationKind.DESTRUCTIVE, target,
+                                {"action": "delete"}, binding=binding, confirm=confirm)
+            with lock:
+                outcomes.append(res.outcome)
+        except Exception as exc:  # noqa: BLE001 - 异常传回主线程，不静默吞掉
+            with lock:
+                errors.append(exc)
+
+    def switch_worker() -> None:
+        barrier.wait(timeout=3.0)
+        env["registry"].switch_to(Mode.OFFICE.value, "rw")
+        env["registry"].switch_to(Mode.HOME.value, "rw")
+
+    t_action = threading.Thread(target=action_worker)
+    t_switch = threading.Thread(target=switch_worker)
+    t_action.start()
+    t_switch.start()
+    t_action.join(timeout=5.0)
+    t_switch.join(timeout=5.0)
+
+    assert not errors, f"线程异常: {errors}"
+    # 至多一次取得执行资格；不存在并发重复成功。
+    assert outcomes.count(Outcome.SUCCESS) <= 1
+    if Outcome.SUCCESS not in outcomes:
+        # 切换生效后拒绝：文件保留、凭证未消费。
+        assert target.exists()
+        assert _confirm_state(env, confirm.credential_id) == ("issued", 1)
+
+
+def test_roundtrip_concurrent_batch_begin_linearized(env):
+    """D2. 批次往返与 begin_batch 并发：整批至多一次取得占用资格。"""
+    entry = env["entry"]
+    objects = [GrantObject(book_id=BID1), GrantObject(book_id=BID2)]
+    rec = _grant(env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID1,
+                 task_id="t-rt-conc-batch", scope=Scope.SELECTED, objects=objects,
+                 target_path=",".join([BID1, BID2]))
+    binding = _binding(rec)
+    confirm = _confirm(env, rec)
+
+    barrier = threading.Barrier(2)
+    ctxs: list[bool] = []
+    errors: list[Exception] = []
+    lock = threading.Lock()
+
+    def action_worker() -> None:
+        barrier.wait(timeout=3.0)
+        try:
+            ctx, denied = entry.begin_batch(OperationKind.DESTRUCTIVE, binding,
+                                            confirm=confirm)
+            with lock:
+                ctxs.append(ctx is not None)
+        except Exception as exc:  # noqa: BLE001
+            with lock:
+                errors.append(exc)
+
+    def switch_worker() -> None:
+        barrier.wait(timeout=3.0)
+        env["registry"].switch_to(Mode.OFFICE.value, "rw")
+        env["registry"].switch_to(Mode.HOME.value, "rw")
+
+    t_action = threading.Thread(target=action_worker)
+    t_switch = threading.Thread(target=switch_worker)
+    t_action.start()
+    t_switch.start()
+    t_action.join(timeout=5.0)
+    t_switch.join(timeout=5.0)
+
+    assert not errors, f"线程异常: {errors}"
+    assert ctxs.count(True) <= 1
+    if not any(ctxs):
         assert _confirm_state(env, confirm.credential_id) == ("issued", 1)

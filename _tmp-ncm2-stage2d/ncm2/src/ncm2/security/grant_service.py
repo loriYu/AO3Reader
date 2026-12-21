@@ -338,7 +338,10 @@ class GrantService:
             self._write_integrity_tag(s, row, normalized_objects)
             return self._load_record(s, grant_id)
 
-    def confirm(self, grant_id: str, *, now: datetime | None = None) -> GrantRecord:
+    def confirm(
+        self, grant_id: str, *, now: datetime | None = None,
+        mode_version: str | None = None,
+    ) -> GrantRecord:
         """第四步：用户确认预览快照，``PENDING_CONFIRM → ISSUED``。
 
         签发前先做完整性校验：对象明细与摘要必须一致、标签不得被篡改；
@@ -353,6 +356,10 @@ class GrantService:
             row.issued_at = moment
             row.confirmed_at = moment
             row.uses_remaining = row.max_uses
+            if mode_version is not None:
+                # 绑定签发时可信模式代际（registry 进程内版本号）；纳入既有快照包
+                # 与完整性载荷，切换后代际不符即失效，往返后旧授权不得复活。
+                row.snapshot_json = self._snapshot_pack(row.snapshot_json, mode_version)
             self._write_integrity_tag(s, row, self._load_objects(s, grant_id))
             return self._load_record(s, grant_id)
 
@@ -385,6 +392,20 @@ class GrantService:
             self._write_integrity_tag(s, row, self._load_objects(s, grant_id))
             return self._load_record(s, grant_id)
 
+    def _expire_on_mode_mismatch(self, grant_id: str) -> None:
+        """模式切换后适用性失效：经既有受控过期路径转 EXPIRED（写完整性标签）。
+
+        并发下已被另一线程 / 占用路径转入终态时不覆盖、不抛错，保留原拒绝错误
+        上抛；状态转换仍走既有状态机白名单与完整性标签，不直接改库。
+        """
+        try:
+            self._mark_terminal(
+                grant_id, STATUS_EXPIRED,
+                "模式切换：授权签发模式与当前上下文模式不符，失效待重验",
+            )
+        except errors.GrantInvalidStateError:
+            pass
+
     # ======================================================================
     # 核验与一次性占用
     # ======================================================================
@@ -403,6 +424,7 @@ class GrantService:
         preview_digest: str,
         now: datetime | None = None,
         expected_mode: str | None = None,
+        expected_mode_version: str | None = None,
     ) -> GrantRecord:
         """执行前只读核验：存在、ISSUED、未过期 / 未消费 / 未撤销、绑定项逐项一致。
 
@@ -420,7 +442,13 @@ class GrantService:
                 scope=scope, target_drive=target_drive, target_path=target_path,
                 param_digest=param_digest, preview_digest=preview_digest,
             )
-            self._check_mode_snapshot(row, expected_mode)
+            try:
+                self._check_mode_snapshot(row, expected_mode, expected_mode_version)
+            except errors.GrantModeMismatchError:
+                # 模式切换后适用性失效：经既有受控过期路径转 EXPIRED（写完整性
+                # 标签），不被续跑继承；核验事务回滚，不留半消费状态。
+                self._expire_on_mode_mismatch(grant_id)
+                raise
             return self._load_record(s, grant_id)
 
     def consume(
@@ -437,6 +465,7 @@ class GrantService:
         preview_digest: str,
         now: datetime | None = None,
         expected_mode: str | None = None,
+        expected_mode_version: str | None = None,
     ) -> GrantRecord:
         """副作用前原子占用：核验通过后 ``ISSUED → CONSUMED``，写 ``consumed_at``。
 
@@ -454,14 +483,9 @@ class GrantService:
                 self._check_integrity(row, s)
                 self._assert_active_issued(row, moment)
                 try:
-                    self._check_mode_snapshot(row, expected_mode)
+                    self._check_mode_snapshot(row, expected_mode, expected_mode_version)
                 except errors.GrantModeMismatchError:
-                    # 模式切换后适用性失效：经既有受控过期路径转 EXPIRED（写完整性
-                    # 标签），不被续跑继承；当前占用事务回滚，不留半消费状态。
-                    self._mark_terminal(
-                        grant_id, STATUS_EXPIRED,
-                        "模式切换：授权签发模式与当前上下文模式不符，失效待重验",
-                    )
+                    self._expire_on_mode_mismatch(grant_id)
                     raise
                 self._check_bindings(
                     s, row, task_id=task_id, objects=expected_objects, action=action,
@@ -655,7 +679,41 @@ class GrantService:
                     return m.value
         return None
 
-    def _check_mode_snapshot(self, row: Any, expected_mode: str | None) -> None:
+    @staticmethod
+    def _snapshot_pack(snapshot_json: str, mode_version: str) -> str:
+        """把签发模式代际并入既有快照包 JSON；非 JSON 旧载荷包入 legacy 键。"""
+        pack: dict[str, Any] = {}
+        raw_pack = (snapshot_json or "").strip()
+        if raw_pack:
+            try:
+                parsed = json.loads(raw_pack)
+                if isinstance(parsed, dict):
+                    pack.update(parsed)
+                else:
+                    pack["legacy"] = parsed
+            except (ValueError, TypeError):
+                pack["legacy"] = raw_pack
+        pack["mode_version"] = str(mode_version)
+        return json.dumps(pack, sort_keys=True)
+
+    @staticmethod
+    def _snapshot_mode_version(snapshot_json: str) -> str | None:
+        """读取快照包绑定的签发模式代际；缺失 / 非 JSON 返回 None。"""
+        raw_pack = (snapshot_json or "").strip()
+        if not raw_pack:
+            return None
+        try:
+            parsed = json.loads(raw_pack)
+        except (ValueError, TypeError):
+            return None
+        if isinstance(parsed, dict) and "mode_version" in parsed:
+            return str(parsed["mode_version"])
+        return None
+
+    def _check_mode_snapshot(
+        self, row: Any, expected_mode: str | None,
+        expected_mode_version: str | None = None,
+    ) -> None:
         """授权签发模式快照与当前上下文模式一致性核验（R4 §4.1 / §4.3）。
 
         ``expected_mode`` 由执行入口从可信快照（注册表 / 安全上下文）取入；隔离 / 兼容
@@ -663,17 +721,30 @@ class GrantService:
         """
         if expected_mode is None:
             return
-        issued = self._mode_label(row.mode_snapshot)
         current = self._mode_label(expected_mode)
-        # 当前快照非规范模式（隔离 / 兼容形态的上下文二元组，如 local）：无可比口径，
-        # 跳过模式适用性核验，不阻断既有隔离链路；授权记录模式损坏（issued 无解）拒绝。
+        # 生产上下文声称提供模式但无法归一到 HOME/OFFICE（空串 / 未知枚举 / 非法串）：
+        # fail-closed 拒绝，不把“模式无法识别”当成“无需模式核验”。兼容形态由入口在
+        # 转发前不传 expected_mode（None），不走此分支。
         if current is None:
-            return
+            raise errors.GrantModeMismatchError(
+                f"当前上下文模式 {expected_mode!r} 无法识别，拒绝按旧授权放行"
+            )
+        issued = self._mode_label(row.mode_snapshot)
         if issued is None or issued != current:
             raise errors.GrantModeMismatchError(
                 f"授权签发模式 {row.mode_snapshot!r} 与当前上下文模式 {expected_mode!r} 不符，"
                 "模式切换后不得沿用旧例外授权"
             )
+        # 模式代际核对（R4 §4.1）：生产形态传入当前可信 registry 版本号；授权签发
+        # 时绑定的代际与当前代际不符（含一次往返后版本递增）即拒绝并受控失效，旧
+        # 授权不得仅凭模式字符串重新相等而复活。兼容形态不传代际，跳过。
+        if expected_mode_version is not None:
+            issued_gen = self._snapshot_mode_version(row.snapshot_json)
+            if issued_gen is None or issued_gen != str(expected_mode_version):
+                raise errors.GrantModeMismatchError(
+                    f"授权签发模式代际 {issued_gen!r} 与当前代际 {expected_mode_version!r} 不符，"
+                    "模式切换后旧授权不得沿用、不得往返复活"
+                )
 
     def _check_bindings(
         self,

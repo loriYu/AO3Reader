@@ -39,7 +39,7 @@ from .errors import (
     PermitError,
     SecurityContextUnavailableError,
 )
-from .context_provider import ContextSnapshot
+from .context_provider import ContextSnapshot, normalize_mode
 from .grant_binding import AuthorizationBinding
 from .issuer import PermitIssuer
 from .permit import OperationKind, Permit
@@ -225,8 +225,18 @@ class ProtectedOperationEntry:
                     operation, "", binding, None, str(exc),
                 )
                 return None, ExecutionResult.denied(op, "", str(exc), permit_id=None)
+            if not self._mode_recognized(snap):
+                self._record_permission_denied(
+                    operation, "", binding, None,
+                    "当前运行模式无法识别，拒绝放行；模式核验不得跳过",
+                )
+                return None, ExecutionResult.denied(
+                    op, "",
+                    "当前运行模式无法识别，拒绝放行；模式核验不得跳过",
+                    permit_id=None,
+                )
             if self._grant_service is not None:
-                denied = self._authorize_grant(operation, binding, snap.mode)
+                denied = self._authorize_grant(operation, binding, snap.mode, snap.mode_version)
                 if denied is not None:
                     self._record_permission_denied(operation, "", binding, None, denied.reason)
                     return None, denied
@@ -274,7 +284,7 @@ class ProtectedOperationEntry:
                         )
                         return None, confirm_denied
                 # 整批二次只读核验 + 原子占用一次；并发竞争 / 已占用由服务层抛错。
-                self._reverify_consume_grant(binding, snap.mode)
+                self._reverify_consume_grant(binding, snap.mode, snap.mode_version)
         except GrantError as exc:
             self._record_permission_denied(
                 operation, "", binding, None, f"整批授权占用失败: {exc}",
@@ -339,8 +349,18 @@ class ProtectedOperationEntry:
                     operation, target_str, binding, permit, str(exc),
                 )
                 return ExecutionResult.denied(op, target_str, str(exc), permit_id=None)
+            if not self._mode_recognized(snap):
+                self._record_permission_denied(
+                    operation, target_str, binding, permit,
+                    "当前运行模式无法识别，拒绝放行；模式核验不得跳过",
+                )
+                return ExecutionResult.denied(
+                    op, target_str,
+                    "当前运行模式无法识别，拒绝放行；模式核验不得跳过",
+                    permit_id=None,
+                )
             if self._grant_service is not None:
-                denied = self._authorize_grant(operation, binding, snap.mode)
+                denied = self._authorize_grant(operation, binding, snap.mode, snap.mode_version)
                 if denied is not None:
                     self._record_permission_denied(
                         operation, target_str, binding, permit, denied.reason,
@@ -466,7 +486,7 @@ class ProtectedOperationEntry:
                     #     占用失败不产生副作用。已装配授权服务且携带绑定快照时执行；
                     #     生产缺服务已在首次核验 fail-closed，不会到达此处。
                     if self._grant_service is not None and side_effect and binding is not None:
-                        self._reverify_consume_grant(binding, snap.mode)
+                        self._reverify_consume_grant(binding, snap.mode, snap.mode_version)
                     # 6. 原子消费：校验与扣减在许可自身锁内完成，并发第二次拒绝。
                     with self._lock:
                         permit.consume(datetime.now(timezone.utc))
@@ -701,7 +721,13 @@ class ProtectedOperationEntry:
                 operation.value, "", f"安全上下文不可用，拒绝只读核验: {exc}",
                 permit_id=None,
             )
-        return self._authorize_grant(operation, binding, snap.mode)
+        if not self._mode_recognized(snap):
+            return ExecutionResult.denied(
+                operation.value, "",
+                "当前运行模式无法识别，拒绝只读核验；模式核验不得跳过",
+                permit_id=None,
+            )
+        return self._authorize_grant(operation, binding, snap.mode, snap.mode_version)
 
     # ---- 内部：模式快照与版本栅栏（D6-B · B-1）----
 
@@ -728,6 +754,31 @@ class ProtectedOperationEntry:
         if self._mode_registry is None:
             return True
         return self._mode_registry.current_version() == snap.mode_version
+
+    def _mode_recognized(self, snap: ContextSnapshot) -> bool:
+        """当前运行模式是否可归一到明确 HOME / OFFICE。
+
+        注册表装配的生产链路：空串 / None / 未知枚举 / 非法串 / 无法归一的模式一律
+        判为不可识别，由上层 fail-closed 拒绝；不把“模式无法识别”当成“无需模式核验”。
+        未装配注册表的兼容二元组形态与显式隔离测试形态不做该判定，保留既有口径。
+        """
+        if self._mode_registry is None or self._isolated_test:
+            return True
+        return normalize_mode(snap.mode) is not None
+
+    def _grant_mode_arg(self, ctx_mode: str | None) -> str | None:
+        """转发授权服务的模式参数：兼容形态（未装配注册表）与显式隔离测试形态不传
+        ``expected_mode``，由服务层按既有口径跳过；生产形态传可信当前快照模式。
+        """
+        if self._mode_registry is None or self._isolated_test:
+            return None
+        return ctx_mode
+
+    def _grant_version_arg(self, ctx_version: Any) -> str | None:
+        """转发授权服务的模式代际参数：兼容 / 隔离形态不传；生产形态传可信当前版本号。"""
+        if self._mode_registry is None or self._isolated_test:
+            return None
+        return None if ctx_version is None else str(ctx_version)
 
     # ---- 内部：审计生命周期（D6 · R4 §3.1 / §3.4）----
 
@@ -890,7 +941,7 @@ class ProtectedOperationEntry:
 
     def _authorize_grant(
         self, operation: OperationKind, binding: AuthorizationBinding | None,
-        ctx_mode: str | None,
+        ctx_mode: str | None, ctx_version: Any = None,
     ) -> ExecutionResult | None:
         """持久化授权首次只读核验；通过返回 ``None``，否则返回拒绝结果。
 
@@ -924,7 +975,8 @@ class ProtectedOperationEntry:
                 target_path=binding.target_path,
                 param_digest=binding.param_digest,
                 preview_digest=binding.preview_digest,
-                expected_mode=ctx_mode,
+                expected_mode=self._grant_mode_arg(ctx_mode),
+                expected_mode_version=self._grant_version_arg(ctx_version),
             )
         except GrantError as exc:
             return ExecutionResult.denied(
@@ -934,6 +986,7 @@ class ProtectedOperationEntry:
 
     def _reverify_consume_grant(
         self, binding: AuthorizationBinding, ctx_mode: str | None,
+        ctx_version: Any = None,
     ) -> None:
         """锁内二次只读核验后原子占用持久化记录；任一不符抛 ``GrantError``。
 
@@ -950,7 +1003,8 @@ class ProtectedOperationEntry:
             target_path=binding.target_path,
             param_digest=binding.param_digest,
             preview_digest=binding.preview_digest,
-            expected_mode=ctx_mode,
+            expected_mode=self._grant_mode_arg(ctx_mode),
+            expected_mode_version=self._grant_version_arg(ctx_version),
         )
         # 数据库条件更新原子占用；并发竞争 / 已占用由服务层抛 GrantConsumedError。
         # 模式不符由服务层经受控过期路径转失效待重验，不占用、不留半消费状态。
@@ -964,7 +1018,8 @@ class ProtectedOperationEntry:
             target_path=binding.target_path,
             param_digest=binding.param_digest,
             preview_digest=binding.preview_digest,
-            expected_mode=ctx_mode,
+            expected_mode=self._grant_mode_arg(ctx_mode),
+            expected_mode_version=self._grant_version_arg(ctx_version),
         )
 
     def _sign_ticket(

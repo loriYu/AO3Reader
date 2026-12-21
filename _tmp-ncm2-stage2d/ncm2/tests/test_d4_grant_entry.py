@@ -25,6 +25,7 @@ from ncm2.security import (
     Action,
     AuditService,
     AuthorizationBinding,
+    ConfirmService,
     GrantObject,
     GrantService,
     Mode,
@@ -46,13 +47,18 @@ def wired(tmp_path: Path):
     db = Database(tmp_path / "ncm2.db")
     db.create_all()
     svc = GrantService(db)
+    audit = AuditService(db)
+    # D6-C：装配确认凭证服务，供高风险不可逆用例持有一次性确认凭证；常规低风险
+    # 写路径不要求凭证。
+    confirm_svc = ConfirmService(db, audit)
     guard = PathGuard([tmp_path])
     hs = HashService()
     ctx = SecurityContext(mode="local", authorization="rw")
     issuer = PermitIssuer(ctx)
     entry = ProtectedOperationEntry(
         guard, hs, issuer, ctx, tmp_path / "stage",
-        database=db, grant_service=svc, audit_service=AuditService(db),
+        database=db, grant_service=svc, audit_service=audit,
+        confirm_service=confirm_svc,
     )
     yield entry, svc, db, tmp_path
     db.close()
@@ -109,6 +115,20 @@ def _binding(rec, **overrides) -> AuthorizationBinding:
 def _permit(entry, operation: OperationKind, target: Path, subject: str = "book-1"):
     return entry.issue_permit(
         operation=operation, subject=subject, target=str(target), scope="library",
+    )
+
+
+def _confirm(entry, rec, action: Action | None = None, objects=None):
+    """按授权记录要素签发一张高风险动作一次性确认凭证（与绑定快照对齐）。"""
+    return entry._confirm_service.issue(
+        grant_id=rec.grant_id,
+        task_id=rec.task_id,
+        action=action or Action(rec.action),
+        scope=Scope(rec.scope),
+        objects=objects or list(rec.objects),
+        preview_digest=rec.preview_digest,
+        target_drive=rec.target_drive,
+        target_path=rec.target_path,
     )
 
 
@@ -375,10 +395,12 @@ def test_failed_side_effect_keeps_grant_consumed_no_reuse(wired):
         svc, action=Action.LOCAL_DESTRUCTIVE, target_path=str(target),
     )
     binding = _binding(rec)
+    confirm = _confirm(entry, rec)
     permit = _permit(entry, OperationKind.DESTRUCTIVE, target)
     first = entry.execute(
         permit, OperationKind.DESTRUCTIVE, target,
         {"action": "archive_replace", "staged": str(staged)}, binding=binding,
+        confirm=confirm,
     )
     assert first.outcome is Outcome.UNCERTAIN
     # 占用已落库：记录 CONSUMED，不因副作用失败而回滚为 ISSUED。

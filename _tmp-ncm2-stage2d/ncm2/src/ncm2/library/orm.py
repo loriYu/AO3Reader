@@ -296,3 +296,38 @@ class AuditIntentRow(Base):
     recovery_note: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, index=True, default=lambda: datetime.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now())
+
+
+# ---- 批次 D · D6-C：高风险动作一次性确认凭证 ----
+
+CONFIRM_STATUS_ISSUED = "issued"
+CONFIRM_STATUS_CONSUMED = "consumed"
+
+
+class ConfirmCredentialRow(Base):
+    """``confirm_credentials`` 高风险动作一次性确认凭证（D6-C，隔离库）。
+
+    确认凭证绑定本次确认的具体任务 / 授权 / 操作类型 / 范围 / 对象集合摘要 /
+    预览摘要 / 目标，一次性使用；核验与占用在受控存储内条件更新原子完成，并发
+    重复提交最多一个取得执行资格。凭证不替代执行层当场授权核验，两者分别记账、
+    分别核验（R4 §5.3）。
+    """
+
+    __tablename__ = "confirm_credentials"
+
+    credential_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    task_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    grant_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    action: Mapped[str] = mapped_column(String(32), default="")
+    scope_kind: Mapped[str] = mapped_column(String(16), default="")
+    target_drive: Mapped[str] = mapped_column(String(32), default="")
+    target_path: Mapped[str] = mapped_column(Text, default="")
+    object_digest: Mapped[str] = mapped_column(String(64), default="")
+    preview_digest: Mapped[str] = mapped_column(String(64), default="")
+    status: Mapped[str] = mapped_column(String(16), index=True, default=CONFIRM_STATUS_ISSUED)
+    uses_remaining: Mapped[int] = mapped_column(Integer, default=1)
+    issuer_ref: Mapped[str] = mapped_column(String(64), default="")
+    integrity_tag: Mapped[str] = mapped_column(String(64), default="")
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now())

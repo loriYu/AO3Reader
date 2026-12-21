@@ -8,6 +8,12 @@
 from .errors import (
     AdapterNotAssembledError,
     AuthorizationMismatchError,
+    ConfirmConsumedError,
+    ConfirmError,
+    ConfirmExpiredError,
+    ConfirmMissingError,
+    ConfirmMismatchError,
+    ConfirmTamperedError,
     ConcurrentReuseError,
     FrozenPermitError,
     GrantActionNotAllowedError,
@@ -40,6 +46,7 @@ from .errors import (
     UsesExhaustedError,
 )
 from .entry import ProtectedAdapter, ProtectedEntry
+from .confirm_service import ConfirmCredential, ConfirmService
 from .grant_binding import AuthorizationBinding
 from .grant_service import GrantObject, GrantRecord, GrantService
 from .audit_service import (
@@ -50,11 +57,13 @@ from .audit_service import (
 )
 from .permit import OperationKind, Permit, PermitStatus
 from .policy import (
+    HIGH_RISK_ACTIONS,
     Action,
     Category,
     DecisionStatus,
     Mode,
     Scope,
+    is_high_risk_action,
     Source,
     Visibility,
 )
@@ -67,6 +76,12 @@ from .ticket import ExecutionTicket
 __all__ = [
     "AdapterNotAssembledError",
     "AuthorizationMismatchError",
+    "ConfirmConsumedError",
+    "ConfirmError",
+    "ConfirmExpiredError",
+    "ConfirmMissingError",
+    "ConfirmMismatchError",
+    "ConfirmTamperedError",
     "ConcurrentReuseError",
     "FrozenPermitError",
     "GrantActionNotAllowedError",
@@ -103,6 +118,8 @@ __all__ = [
     "GrantObject",
     "GrantRecord",
     "GrantService",
+    "ConfirmCredential",
+    "ConfirmService",
     "AuditService",
     "IntentHandle",
     "AUDIT_EVENT_TYPES",
@@ -120,6 +137,8 @@ __all__ = [
     "Mode",
     "Scope",
     "Source",
+    "HIGH_RISK_ACTIONS",
+    "is_high_risk_action",
     "Visibility",
     "ContextProvider",
     "ContextSnapshot",

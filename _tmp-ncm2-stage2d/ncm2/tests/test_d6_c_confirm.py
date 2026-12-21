@@ -1,0 +1,625 @@
+"""批次 D6-C：HOME 高风险动作一次性确认凭证（Source.CONFIRMED）防重放定向测试。
+
+口径（R4 §5.2 / §5.3 / §5.5 / §8.4）：
+- 隔离临时库与隔离目录，不连真实云盘、不写正式库、不触碰缤纷云；
+- 云端删除 / 批量清理 / 覆盖替换等高风险不可逆动作，在副作用前必须持有效一次性
+  确认凭证；未确认 / 凭证失败一律 ``DENIED``，零业务副作用；
+- 凭证绑定任务 / 授权 / 操作类型 / 范围 / 对象集合摘要 / 预览摘要 / 目标，不跨操作、
+  跨对象、跨范围复用；成功消费后二次使用与并发重放拒绝；
+- 确认消费与 D5 授权占用分别记账；确认失败不回滚 ONCE / ``max_uses=1``；
+- 普通低风险常规写路径不被错误要求二次确认；D5 授权模型 / D6-A 审计门禁 /
+  D6-B 版本栅栏不回归。
+
+本文件为非 UI 进程；不与 Qt / PySide6 用例同进程混跑（挂账项 7）。
+"""
+
+from __future__ import annotations
+
+import threading
+from pathlib import Path
+
+import pytest
+
+from ncm2.config import Ncm2Paths
+from ncm2.core.hash_service import HashService
+from ncm2.core.path_guard import PathGuard
+from ncm2.db.database import Database
+from ncm2.library.orm import ConfirmCredentialRow
+from ncm2.library.seed import seed_sample
+from ncm2.security import (
+    Action,
+    AuditService,
+    AuthorizationBinding,
+    ConfirmService,
+    ConfirmMismatchError,
+    GrantObject,
+    GrantService,
+    Mode,
+    OperationKind,
+    Outcome,
+    Scope,
+    SecurityContext,
+    Source,
+)
+from ncm2.security.entry_point import ProtectedOperationEntry
+from ncm2.security.issuer import PermitIssuer
+from ncm2.security.mode_registry import ModeRegistry
+from ncm2.security.audit_service import EVENT_EXCEPTION_CONFIRM
+
+BID1 = "a10000000000000000000000000001"
+BID2 = "a10000000000000000000000000002"
+BID5 = "a10000000000000000000000000005"
+
+
+def _paths(tmp_path: Path) -> Ncm2Paths:
+    return Ncm2Paths(
+        root=tmp_path, library=tmp_path / "Library", archive=tmp_path / "Archive",
+        temp=tmp_path / "Temp", db_dir=tmp_path / "Database",
+        db_path=tmp_path / "Database" / "ncm2.db", logs=tmp_path / "logs",
+    )
+
+
+@pytest.fixture()
+def env(tmp_path: Path):
+    """生产形态全链路装配：注册表桥接安全上下文 + 授权 / 审计 / 确认凭证服务。"""
+    paths = _paths(tmp_path)
+    paths.ensure_dirs()
+    db = Database(paths.db_path)
+    db.create_all()
+    seed_sample(db)
+
+    grants = GrantService(db)
+    audit = AuditService(db)
+    confirms = ConfirmService(db, audit)
+    registry = ModeRegistry(Mode.HOME.value, "rw", available=True)
+
+    def _provider() -> tuple[str, str]:
+        snap = registry.snapshot()
+        return snap.mode, snap.authorization
+
+    sec_ctx = SecurityContext("", "", provider=_provider)
+    guard = PathGuard([paths.library, paths.archive, paths.temp])
+    hs = HashService()
+    issuer = PermitIssuer(sec_ctx)
+    entry = ProtectedOperationEntry(
+        guard, hs, issuer, sec_ctx, paths.temp,
+        database=db, grant_service=grants, audit_service=audit,
+        mode_registry=registry, confirm_service=confirms,
+    )
+    yield {
+        "paths": paths, "db": db, "grants": grants, "audit": audit,
+        "confirms": confirms, "registry": registry, "entry": entry,
+    }
+    db.close()
+
+
+# --------------------------------------------------------------------- 辅助
+
+def _grant(
+    env: dict, *, action: Action, book_id: str, task_id: str,
+    scope: Scope = Scope.SINGLE, target_drive: str = "local",
+    target_path: str = "", objects: list[GrantObject] | None = None,
+    params: dict | None = None,
+):
+    """走真实授权链：REQUESTED → PENDING_CONFIRM → ISSUED（不 Mock 授权记录）。"""
+    grants = env["grants"]
+    objs = objects or [GrantObject(book_id=book_id)]
+    req = grants.submit_request(
+        mode=Mode.HOME, action=action, scope=scope, source=Source.DEFAULT,
+        objects=objs, task_id=task_id, target_drive=target_drive,
+        target_path=target_path, params=params,
+    )
+    finalized = grants.finalize_preview(req.grant_id, objects=objs, params=params)
+    return grants.confirm(finalized.grant_id)
+
+
+def _binding(rec, **overrides) -> AuthorizationBinding:
+    kw = dict(
+        grant_id=rec.grant_id, action=Action(rec.action), scope=Scope(rec.scope),
+        task_id=rec.task_id, objects=list(rec.objects),
+        target_drive=rec.target_drive, target_path=rec.target_path,
+        param_digest=rec.param_digest, preview_digest=rec.preview_digest,
+    )
+    kw.update(overrides)
+    return AuthorizationBinding.from_objects(**kw)
+
+
+def _confirm(env: dict, rec, *, action: Action | None = None,
+             scope: Scope | None = None, objects: list[GrantObject] | None = None,
+             target_path: str | None = None, target_drive: str | None = None):
+    """按授权记录要素签发一张一次性确认凭证（可定向篡改某一绑定要素用于负向用例）。"""
+    return env["confirms"].issue(
+        grant_id=rec.grant_id,
+        task_id=rec.task_id,
+        action=action or Action(rec.action),
+        scope=scope or Scope(rec.scope),
+        objects=objects or list(rec.objects),
+        preview_digest=rec.preview_digest,
+        target_drive=target_drive or rec.target_drive,
+        target_path=target_path or rec.target_path,
+    )
+
+
+def _confirm_state(env: dict, credential_id: str) -> tuple[str, int]:
+    with env["db"].session() as s:
+        row = s.get(ConfirmCredentialRow, credential_id)
+        return row.status, row.uses_remaining
+
+
+def _destructive_target(env: dict, name: str, data: bytes = b"old") -> Path:
+    target = env["paths"].library / name
+    target.write_bytes(data)
+    return target
+
+
+def _staged(env: dict, name: str, data: bytes = b"new") -> Path:
+    staged = env["paths"].temp / name
+    staged.write_bytes(data)
+    return staged
+
+
+# ======================================================================
+# 一、三类高风险不可逆动作分别需要明确确认；未确认零副作用
+# ======================================================================
+
+def test_delete_without_confirm_denied_no_side_effect(env):
+    """云端删除形态（本地 DESTRUCTIVE delete）：无确认凭证 → 拒绝，文件保留。"""
+    entry = env["entry"]
+    target = _destructive_target(env, "delete.txt")
+    rec = _grant(env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID1,
+                 task_id="t-del", target_path=str(target))
+    binding = _binding(rec)
+
+    res = entry.execute(None, OperationKind.DESTRUCTIVE, target,
+                        {"action": "delete"}, binding=binding)
+
+    assert res.outcome is Outcome.DENIED, res.reason
+    assert target.exists(), "未确认删除不得产生副作用"
+    # 前置拒绝：授权未被占用，仍为 ISSUED。
+    assert env["grants"].get(rec.grant_id).status == "issued"
+
+
+def test_overwrite_without_confirm_denied_no_side_effect(env):
+    """覆盖替换形态（overwrite_replace）：无确认凭证 → 拒绝，旧内容未变。"""
+    entry = env["entry"]
+    target = _destructive_target(env, "overwrite.txt", b"old-content")
+    staged = _staged(env, "overwrite.bin", b"new-content")
+    rec = _grant(env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID1,
+                 task_id="t-ow", target_path=str(target))
+    binding = _binding(rec)
+
+    res = entry.execute(None, OperationKind.DESTRUCTIVE, target,
+                        {"action": "overwrite", "staged": str(staged)}, binding=binding)
+
+    assert res.outcome is Outcome.DENIED, res.reason
+    assert target.read_bytes() == b"old-content"
+    assert env["grants"].get(rec.grant_id).status == "issued"
+
+
+def test_archive_replace_without_confirm_denied_no_side_effect(env):
+    """归档安全替换形态（archive_replace）：无确认凭证 → 拒绝，旧副本保留。"""
+    entry = env["entry"]
+    target = _destructive_target(env, "archive.txt", b"archived-old")
+    staged = _staged(env, "archive.bin", b"archived-new")
+    rec = _grant(env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID1,
+                 task_id="t-arc", target_path=str(target))
+    binding = _binding(rec)
+
+    res = entry.execute(None, OperationKind.DESTRUCTIVE, target,
+                        {"action": "archive_replace", "staged": str(staged)}, binding=binding)
+
+    assert res.outcome is Outcome.DENIED, res.reason
+    assert target.read_bytes() == b"archived-old"
+    assert env["grants"].get(rec.grant_id).status == "issued"
+
+
+# ======================================================================
+# 二、持有效确认凭证：删除 / 覆盖成功，授权与凭证各占用一次
+# ======================================================================
+
+def test_confirmed_delete_succeeds_once(env):
+    """有效确认凭证：删除成功；授权 CONSUMED、凭证 CONSUMED、副作用只一次。"""
+    entry = env["entry"]
+    target = _destructive_target(env, "confirmed-del.txt")
+    rec = _grant(env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID1,
+                 task_id="t-cdel", target_path=str(target))
+    binding = _binding(rec)
+    confirm = _confirm(env, rec)
+
+    res = entry.execute(None, OperationKind.DESTRUCTIVE, target,
+                        {"action": "delete"}, binding=binding, confirm=confirm)
+
+    assert res.outcome is Outcome.SUCCESS, res.reason
+    assert not target.exists(), "确认后删除应落地"
+    assert env["grants"].get(rec.grant_id).status == "consumed"
+    assert _confirm_state(env, confirm.credential_id) == ("consumed", 0)
+    # 确认要素落审计留痕（Source.CONFIRMED），与授权 / 结果分别记账。
+    events = env["audit"].list_events(
+        grant_id=rec.grant_id, event_type=EVENT_EXCEPTION_CONFIRM,
+    )
+    assert events and events[0]["grant_id"] == rec.grant_id
+
+
+def test_confirmed_overwrite_succeeds(env):
+    """有效确认凭证：覆盖替换成功，目标内容被暂存内容替换。"""
+    entry = env["entry"]
+    target = _destructive_target(env, "confirmed-ow.txt", b"old")
+    staged = _staged(env, "confirmed-ow.bin", b"replaced")
+    rec = _grant(env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID1,
+                 task_id="t-cow", target_path=str(target))
+    binding = _binding(rec)
+    confirm = _confirm(env, rec)
+
+    res = entry.execute(None, OperationKind.DESTRUCTIVE, target,
+                        {"action": "overwrite", "staged": str(staged)},
+                        binding=binding, confirm=confirm)
+
+    assert res.outcome is Outcome.SUCCESS, res.reason
+    assert target.read_bytes() == b"replaced"
+    assert env["grants"].get(rec.grant_id).status == "consumed"
+    assert _confirm_state(env, confirm.credential_id) == ("consumed", 0)
+
+
+# ======================================================================
+# 三、凭证绑定不符：动作 / 对象 / 范围不匹配，拒绝且零副作用
+# ======================================================================
+
+def test_confirm_action_mismatch_denied(env):
+    """凭证绑定另一高风险动作（CLOUD_DELETE），绑定动作 LOCAL_DESTRUCTIVE → 动作不符。"""
+    entry = env["entry"]
+    target = _destructive_target(env, "action-mismatch.txt")
+    rec = _grant(env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID1,
+                 task_id="t-am", target_path=str(target))
+    binding = _binding(rec)
+    # 凭证按另一高风险动作签发；动作要素不与本次绑定一致。
+    confirm = _confirm(env, rec, action=Action.CLOUD_DELETE)
+
+    res = entry.execute(None, OperationKind.DESTRUCTIVE, target,
+                        {"action": "delete"}, binding=binding, confirm=confirm)
+
+    assert res.outcome is Outcome.DENIED, res.reason
+    assert target.exists()
+    assert "操作类型" in res.reason
+    assert env["grants"].get(rec.grant_id).status == "issued"
+
+
+def test_confirm_object_mismatch_denied(env):
+    """凭证绑定对象 BID1，绑定集合为 BID2 → 对象不符，拒绝跨对象复用。"""
+    entry = env["entry"]
+    target = _destructive_target(env, "object-mismatch.txt")
+    rec = _grant(env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID1,
+                 task_id="t-om", target_path=str(target))
+    binding = _binding(rec)
+    confirm = _confirm(env, rec, objects=[GrantObject(book_id=BID2)])
+
+    res = entry.execute(None, OperationKind.DESTRUCTIVE, target,
+                        {"action": "delete"}, binding=binding, confirm=confirm)
+
+    assert res.outcome is Outcome.DENIED, res.reason
+    assert target.exists()
+    assert "对象" in res.reason
+    assert env["grants"].get(rec.grant_id).status == "issued"
+
+
+def test_confirm_scope_mismatch_denied(env):
+    """凭证范围 SINGLE，绑定范围 SELECTED → 范围不符，拒绝跨范围复用。"""
+    entry = env["entry"]
+    target = _destructive_target(env, "scope-mismatch.txt")
+    objects = [GrantObject(book_id=BID1), GrantObject(book_id=BID2)]
+    rec = _grant(env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID1,
+                 task_id="t-sm", scope=Scope.SELECTED, objects=objects,
+                 target_path=str(target))
+    binding = _binding(rec)
+    # 凭证按 SINGLE 范围签发，与 SELECTED 绑定不符。
+    confirm = _confirm(env, rec, scope=Scope.SINGLE)
+
+    res = entry.execute(None, OperationKind.DESTRUCTIVE, target,
+                        {"action": "delete"}, binding=binding, confirm=confirm)
+
+    assert res.outcome is Outcome.DENIED, res.reason
+    assert target.exists()
+    assert "范围" in res.reason
+    assert env["grants"].get(rec.grant_id).status == "issued"
+
+
+def test_confirm_task_mismatch_denied(env):
+    """凭证绑定任务，绑定任务被替换 → 跨任务复用拒绝。"""
+    entry = env["entry"]
+    target = _destructive_target(env, "task-mismatch.txt")
+    rec = _grant(env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID1,
+                 task_id="t-task", target_path=str(target))
+    binding = _binding(rec, task_id="task-OTHER")
+    confirm = _confirm(env, rec)
+
+    res = entry.execute(None, OperationKind.DESTRUCTIVE, target,
+                        {"action": "delete"}, binding=binding, confirm=confirm)
+
+    assert res.outcome is Outcome.DENIED, res.reason
+    assert target.exists()
+    assert "任务" in res.reason
+    assert env["grants"].get(rec.grant_id).status == "issued"
+
+
+def test_confirm_target_mismatch_denied(env):
+    """凭证绑定目标路径，绑定目标被替换 → 跨目标复用拒绝。"""
+    entry = env["entry"]
+    target = _destructive_target(env, "target-mismatch.txt")
+    rec = _grant(env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID1,
+                 task_id="t-target", target_path=str(target))
+    binding = _binding(rec)
+    confirm = _confirm(env, rec, target_path="/elsewhere")
+
+    res = entry.execute(None, OperationKind.DESTRUCTIVE, target,
+                        {"action": "delete"}, binding=binding, confirm=confirm)
+
+    assert res.outcome is Outcome.DENIED, res.reason
+    assert target.exists()
+    assert "目标" in res.reason
+    assert env["grants"].get(rec.grant_id).status == "issued"
+
+
+def test_confirm_preview_digest_drift_denied(env):
+    """绑定预览摘要与凭证快照漂移 → 拒绝，确认不随预览漂移复用。"""
+    entry = env["entry"]
+    target = _destructive_target(env, "preview-drift.txt")
+    rec = _grant(env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID1,
+                 task_id="t-drift", target_path=str(target))
+    binding = _binding(rec, preview_digest="drift-preview-digest")
+    confirm = _confirm(env, rec)
+
+    res = entry.execute(None, OperationKind.DESTRUCTIVE, target,
+                        {"action": "delete"}, binding=binding, confirm=confirm)
+
+    assert res.outcome is Outcome.DENIED, res.reason
+    assert target.exists()
+    assert "预览" in res.reason
+    assert env["grants"].get(rec.grant_id).status == "issued"
+
+
+def test_confirm_grant_mismatch_denied(env):
+    """凭证绑定授权 A，核验传入授权 B → 跨授权复用拒绝（服务级直测凭证绑定分支）。"""
+    confirms = env["confirms"]
+    target = _destructive_target(env, "grant-mismatch.txt")
+    rec_a = _grant(env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID1,
+                   task_id="t-gm-a", target_path=str(target))
+    rec_b = _grant(env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID2,
+                   task_id="t-gm-b", target_path=str(target))
+    confirm = _confirm(env, rec_a)
+
+    with pytest.raises(ConfirmMismatchError):
+        confirms.verify_and_consume(
+            confirm,
+            task_id=rec_a.task_id, grant_id=rec_b.grant_id,
+            action=Action(rec_a.action), scope=Scope(rec_a.scope),
+            objects=list(rec_a.objects), preview_digest=rec_a.preview_digest,
+            target_drive=rec_a.target_drive, target_path=rec_a.target_path,
+        )
+    # 拒绝未消费凭证，仍为 ISSUED。
+    assert _confirm_state(env, confirm.credential_id) == ("issued", 1)
+
+
+def test_confirm_expired_denied(env):
+    """凭证已过有效期 → 拒绝，零副作用。"""
+    entry = env["entry"]
+    target = _destructive_target(env, "expired.txt")
+    rec = _grant(env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID1,
+                 task_id="t-exp", target_path=str(target))
+    binding = _binding(rec)
+    confirms = env["confirms"]
+    confirm = confirms.issue(
+        grant_id=rec.grant_id, task_id=rec.task_id, action=Action(rec.action),
+        scope=Scope(rec.scope), objects=list(rec.objects),
+        preview_digest=rec.preview_digest, target_drive=rec.target_drive,
+        target_path=rec.target_path, ttl_seconds=-1,
+    )
+
+    res = entry.execute(None, OperationKind.DESTRUCTIVE, target,
+                        {"action": "delete"}, binding=binding, confirm=confirm)
+
+    assert res.outcome is Outcome.DENIED, res.reason
+    assert target.exists()
+    assert "过期" in res.reason
+    assert env["grants"].get(rec.grant_id).status == "issued"
+
+
+def test_confirm_foreign_issuer_denied(env):
+    """另一确认服务签发的凭证（跨签发器身份）→ 伪造身份拒绝。"""
+    entry = env["entry"]
+    target = _destructive_target(env, "foreign.txt")
+    rec = _grant(env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID1,
+                 task_id="t-foreign", target_path=str(target))
+    binding = _binding(rec)
+    # 独立服务实例持有不同进程内秘密 / 签发身份。
+    foreign = ConfirmService(env["db"], env["audit"])
+    confirm = foreign.issue(
+        grant_id=rec.grant_id, task_id=rec.task_id, action=Action(rec.action),
+        scope=Scope(rec.scope), objects=list(rec.objects),
+        preview_digest=rec.preview_digest, target_drive=rec.target_drive,
+        target_path=rec.target_path,
+    )
+
+    res = entry.execute(None, OperationKind.DESTRUCTIVE, target,
+                        {"action": "delete"}, binding=binding, confirm=confirm)
+
+    assert res.outcome is Outcome.DENIED, res.reason
+    assert target.exists()
+    assert "身份" in res.reason
+    assert env["grants"].get(rec.grant_id).status == "issued"
+
+
+def test_confirm_tampered_tag_denied(env):
+    """凭证完整性标签被篡改 → 完整性拒绝。"""
+    entry = env["entry"]
+    target = _destructive_target(env, "tampered.txt")
+    rec = _grant(env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID1,
+                 task_id="t-tamper", target_path=str(target))
+    binding = _binding(rec)
+    confirm = _confirm(env, rec)
+
+    # 直接改库行完整性标签，模拟字段被篡改 / 重构造。
+    with env["db"].session() as s:
+        row = s.get(ConfirmCredentialRow, confirm.credential_id)
+        row.integrity_tag = "tampered"
+
+    res = entry.execute(None, OperationKind.DESTRUCTIVE, target,
+                        {"action": "delete"}, binding=binding, confirm=confirm)
+
+    assert res.outcome is Outcome.DENIED, res.reason
+    assert target.exists()
+    assert "完整性" in res.reason
+    assert env["grants"].get(rec.grant_id).status == "issued"
+
+
+# ======================================================================
+# 四、一次性消费：成功后复用拒绝；并发重复提交至多一次取得资格
+# ======================================================================
+
+def test_confirm_reuse_after_consume_denied(env):
+    """同一凭证成功消费后第二次提交 → 拒绝；无第二次副作用。"""
+    entry = env["entry"]
+    target = _destructive_target(env, "reuse.txt")
+    rec = _grant(env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID1,
+                 task_id="t-reuse", target_path=str(target))
+    binding = _binding(rec)
+    confirm = _confirm(env, rec)
+
+    first = entry.execute(None, OperationKind.DESTRUCTIVE, target,
+                          {"action": "delete"}, binding=binding, confirm=confirm)
+    assert first.outcome is Outcome.SUCCESS, first.reason
+
+    # 第二次持同一凭证 / 同一绑定：授权已 CONSUMED，前置核验拒绝；凭证亦不可复用。
+    second = entry.execute(None, OperationKind.DESTRUCTIVE, target,
+                          {"action": "delete"}, binding=binding, confirm=confirm)
+    assert second.outcome is Outcome.DENIED, second.reason
+    assert not target.exists()
+    assert env["grants"].get(rec.grant_id).status == "consumed"
+    assert _confirm_state(env, confirm.credential_id) == ("consumed", 0)
+
+
+def test_concurrent_same_confirm_only_one_wins(env):
+    """两线程持同一凭证并发竞争同一删除对象：至多一次成功，另一拒绝，副作用只一次。"""
+    entry = env["entry"]
+    target = _destructive_target(env, "concurrent.txt")
+    rec = _grant(env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID1,
+                 task_id="t-conc", target_path=str(target))
+    binding = _binding(rec)
+    confirm = _confirm(env, rec)
+
+    barrier = threading.Barrier(2)
+    outcomes: list[Outcome] = []
+    errors: list[Exception] = []
+    lock = threading.Lock()
+
+    def worker() -> None:
+        barrier.wait(timeout=3.0)
+        try:
+            res = entry.execute(None, OperationKind.DESTRUCTIVE, target,
+                                {"action": "delete"}, binding=binding, confirm=confirm)
+            with lock:
+                outcomes.append(res.outcome)
+        except Exception as exc:  # noqa: BLE001 - 异常必须传回主线程，不得静默吞掉
+            with lock:
+                errors.append(exc)
+
+    threads = [threading.Thread(target=worker), threading.Thread(target=worker)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=5.0)
+
+    assert not errors, f"线程异常: {errors}"
+    assert outcomes.count(Outcome.SUCCESS) == 1
+    assert outcomes.count(Outcome.DENIED) == 1
+    assert not target.exists()
+    grant = env["grants"].get(rec.grant_id)
+    assert grant.status == "consumed" and grant.uses_remaining == 0
+    assert _confirm_state(env, confirm.credential_id) == ("consumed", 0)
+
+
+# ======================================================================
+# 五、确认消费成功后 STARTED 登记失败：阻断分发，授权 / 凭证已消费不回滚
+# ======================================================================
+
+def test_confirm_consumed_then_started_failure_blocks(env):
+    """确认凭证已消费、授权已占用后，STARTED 登记失败 → 阻断副作用，状态留痕。"""
+    entry, audit = env["entry"], env["audit"]
+    target = _destructive_target(env, "started-fail.txt")
+    rec = _grant(env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID1,
+                 task_id="t-startfail", target_path=str(target))
+    binding = _binding(rec)
+    confirm = _confirm(env, rec)
+
+    # 模拟 STARTED 在库 / journal 任一载体都未可靠登记成功。
+    audit.mark_started = lambda *a, **k: False  # noqa: SLF001
+
+    res = entry.execute(None, OperationKind.DESTRUCTIVE, target,
+                        {"action": "delete"}, binding=binding, confirm=confirm)
+
+    assert res.outcome is Outcome.FAILED, res.reason
+    # 阻断分发：目标文件未被删除。
+    assert target.exists()
+    # 授权与确认凭证已在临界区占用，不回滚 D5 ONCE 契约、不复用凭证。
+    assert env["grants"].get(rec.grant_id).status == "consumed"
+    assert _confirm_state(env, confirm.credential_id) == ("consumed", 0)
+
+
+# ======================================================================
+# 六、普通低风险常规写路径不被错误要求二次确认
+# ======================================================================
+
+def test_low_risk_local_write_does_not_require_confirm(env):
+    """LOCAL_WRITE（可逆产物写入）不要求确认凭证，无凭证可成功写入。"""
+    entry = env["entry"]
+    target = env["paths"].library / "low-risk.txt"
+    rec = _grant(env, action=Action.LOCAL_WRITE, book_id=BID1,
+                 task_id="t-lw", target_path=str(target))
+    binding = _binding(rec)
+
+    res = entry.execute(None, OperationKind.WRITE, target,
+                        {"data": b"low-risk"}, binding=binding)
+
+    assert res.outcome is Outcome.SUCCESS, res.reason
+    assert target.read_bytes() == b"low-risk"
+    assert env["grants"].get(rec.grant_id).status == "consumed"
+
+
+# ======================================================================
+# 七、批次路径：整批一次性确认；逐对象不重复消费凭证
+# ======================================================================
+
+def test_batch_without_confirm_denied(env):
+    """高风险批次无确认凭证：整批 begin_batch 拒绝，不产生写入副作用。"""
+    entry = env["entry"]
+    objects = [GrantObject(book_id=BID1), GrantObject(book_id=BID2)]
+    rec = _grant(env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID1,
+                 task_id="t-batch-nc", scope=Scope.SELECTED, objects=objects,
+                 target_path=",".join([BID1, BID2]))
+    binding = _binding(rec)
+
+    ctx, denied = entry.begin_batch(OperationKind.DESTRUCTIVE, binding)
+
+    assert ctx is None and denied is not None
+    assert denied.outcome is Outcome.DENIED, denied.reason
+    assert env["grants"].get(rec.grant_id).status == "issued"
+
+
+def test_batch_confirmed_consumed_once_no_repeat_per_object(env):
+    """高风险批次持凭证：整批核验消费一次；逐对象执行不重复消费确认凭证。"""
+    entry = env["entry"]
+    objects = [GrantObject(book_id=BID1), GrantObject(book_id=BID2)]
+    rec = _grant(env, action=Action.LOCAL_DESTRUCTIVE, book_id=BID1,
+                 task_id="t-batch-c", scope=Scope.SELECTED, objects=objects,
+                 target_path=",".join([BID1, BID2]))
+    binding = _binding(rec)
+    confirm = _confirm(env, rec)
+
+    ctx, denied = entry.begin_batch(OperationKind.DESTRUCTIVE, binding, confirm=confirm)
+
+    assert ctx is not None and denied is None, denied.reason
+    # 整批授权已占用一次；确认凭证已整批消费一次。
+    assert env["grants"].get(rec.grant_id).status == "consumed"
+    assert _confirm_state(env, confirm.credential_id) == ("consumed", 0)
+
+    # 批次上下文归属 / 动作一致性保留；逐对象不再要求（也不允许重复消费）凭证。
+    assert ctx.binding is binding
+    assert ctx.operation is OperationKind.DESTRUCTIVE

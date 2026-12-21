@@ -21,7 +21,7 @@ from sqlalchemy.pool import NullPool
 
 from .base import Base, SchemaMeta
 
-SCHEMA_VERSION = "7"  # D6：新增 audit_intents 执行意图 / outbox 持久化记录（审计补写恢复来源）
+SCHEMA_VERSION = "8"  # D6-C：新增 confirm_credentials 高风险动作一次性确认凭证表
 
 
 def _sqlite_pragmas(dbapi_connection, _record) -> None:

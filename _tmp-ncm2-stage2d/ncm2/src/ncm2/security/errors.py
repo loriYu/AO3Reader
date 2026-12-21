@@ -140,3 +140,24 @@ class GrantLifecycleNotSupportedError(GrantError):
 
 class GrantUsesInvalidError(GrantError):
     """允许次数非法：0 / 负数 / 非整数 / 超出本批支持的次数（本批仅 1 次）。"""
+
+
+# ---- 批次 D · D6-C：高风险动作一次性确认凭证错误 ----
+
+class ConfirmError(PermitError):
+    """高风险动作二次确认凭证核验 / 消费失败基类（fail-closed，不产生副作用）。"""
+
+class ConfirmMissingError(ConfirmError):
+    """高风险不可逆动作未携带有效确认凭证（Source.CONFIRMED）。"""
+
+class ConfirmMismatchError(ConfirmError):
+    """确认凭证与操作类型 / 对象集合 / 授权范围 / 目标 / 预览摘要不符，不得跨操作跨对象复用。"""
+
+class ConfirmConsumedError(ConfirmError):
+    """确认凭证已被一次性消费，重复使用 / 并发重放拒绝。"""
+
+class ConfirmExpiredError(ConfirmError):
+    """确认凭证已超过有效期。"""
+
+class ConfirmTamperedError(ConfirmError):
+    """确认凭证完整性校验失败：字段被篡改、重构造或签发身份不符。"""

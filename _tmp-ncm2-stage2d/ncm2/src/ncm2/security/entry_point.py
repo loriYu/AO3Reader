@@ -27,10 +27,13 @@ from ..core.hash_service import HashService
 from ..core.local_gateway import GatewayError, LocalFileGateway
 from ..core.metadata_gateway import MetadataGateway, MetadataGatewayError
 from ..core.path_guard import PathGuard, PathGuardError
+from . import policy
 from .action_mapping import is_side_effect, map_action
 from .audit_service import EVENT_PERMISSION_DENIED
+from .confirm_service import ConfirmCredential, ConfirmService
 from .errors import (
     AuthorizationMismatchError,
+    ConfirmError,
     GrantError,
     ObjectMismatchError,
     PermitError,
@@ -59,6 +62,7 @@ class ProtectedOperationEntry:
         grant_service: Any = None,
         audit_service: Any = None,
         mode_registry: Any = None,
+        confirm_service: Any = None,
         *,
         isolated_test: bool = False,
     ) -> None:
@@ -79,6 +83,9 @@ class ProtectedOperationEntry:
         # 唯一线性化顺序；持旧版本快照不得在新模式生效后取得资格 / 分发副作用。
         # 未装配（隔离兼容形态）退化为既有上下文二元组口径，版本栅栏核对跳过。
         self._mode_registry = mode_registry
+        # D6-C：高风险不可逆动作一次性确认凭证服务（Source.CONFIRMED）。未装配且
+        # 动作属高风险集合时 fail-closed 拒绝；低风险常规写路径不要求确认凭证。
+        self._confirm_service = confirm_service
         self._mode_lock = (
             mode_registry.lock if mode_registry is not None else threading.RLock()
         )
@@ -187,6 +194,8 @@ class ProtectedOperationEntry:
         self,
         operation: OperationKind,
         binding: AuthorizationBinding | None,
+        *,
+        confirm: ConfirmCredential | None = None,
     ) -> tuple["ProtectedOperationEntry._BatchContext | None", ExecutionResult | None]:
         """整批授权核验 + 一次原子占用，返回受控批次上下文。
 
@@ -243,6 +252,15 @@ class ProtectedOperationEntry:
 
         try:
             with self._lock:
+                # D6-C：高风险不可逆动作整批一次性确认凭证核验 + 消费，先于整批授权
+                #       占用；确认失败整批拒绝，不产生任何写入副作用。
+                if self._is_high_risk(binding):
+                    confirm_denied = self._verify_confirm(operation, binding, confirm)
+                    if confirm_denied is not None:
+                        self._record_permission_denied(
+                            operation, "", binding, None, confirm_denied.reason,
+                        )
+                        return None, confirm_denied
                 # 整批二次只读核验 + 原子占用一次；并发竞争 / 已占用由服务层抛错。
                 self._reverify_consume_grant(binding)
         except GrantError as exc:
@@ -275,6 +293,7 @@ class ProtectedOperationEntry:
         subject: str | None = None,
         object_hash: str | None = None,
         binding: AuthorizationBinding | None = None,
+        confirm: ConfirmCredential | None = None,
     ) -> ExecutionResult:
         payload = dict(payload or {})
         op = operation.value
@@ -404,6 +423,19 @@ class ProtectedOperationEntry:
                             "模式已切换，旧版本快照不得取得启动资格；未占用授权、零副作用",
                             permit_id=pid,
                         )
+                    # 5a'. D6-C：高风险不可逆动作须持有效一次性确认凭证（Source.CONFIRMED）；
+                    #      核验与一次性消费在同一资格登记临界区内完成，先于授权占用 /
+                    #      许可消费。确认失败即阻断，不产生副作用，也不回滚 D5 ONCE 契约。
+                    if self._is_high_risk(binding):
+                        confirm_denied = self._verify_confirm(operation, binding, confirm)
+                        if confirm_denied is not None:
+                            self._record_permission_denied(
+                                operation, target_str, binding, permit, confirm_denied.reason,
+                            )
+                            self._close_audit_intent(
+                                audit_handle, Outcome.DENIED, confirm_denied.reason,
+                            )
+                            return confirm_denied
                     # 5b. 副作用前二次只读核验 + 持久化记录原子占用（D4）：同一临界区内
                     #     重读记录状态 / 绑定，未被撤销 / 过期 / 漂移后再条件更新占用；
                     #     占用失败不产生副作用。已装配授权服务且携带绑定快照时执行；
@@ -758,6 +790,49 @@ class ProtectedOperationEntry:
             return
 
     # ---- 内部 ----
+
+    @staticmethod
+    def _is_high_risk(binding: AuthorizationBinding | None) -> bool:
+        """该绑定动作是否属高风险不可逆集合，须持有效一次性确认凭证。"""
+        return binding is not None and policy.is_high_risk_action(binding.action)
+
+    def _verify_confirm(
+        self,
+        operation: OperationKind,
+        binding: AuthorizationBinding,
+        confirm: ConfirmCredential | None,
+    ) -> ExecutionResult | None:
+        """高风险动作确认凭证核验 + 一次性消费；通过返回 ``None``，否则返回拒绝结果。
+
+        核验与消费在确认服务内受控存储条件更新完成；不替代执行层当场授权核验，
+        两者分别记账。确认失败不擅自回滚 D5 ONCE / ``max_uses=1`` 契约。
+        """
+        op = operation.value
+        if self._confirm_service is None:
+            return ExecutionResult.denied(
+                op, "", "生产模式未装配确认凭证服务，拒绝高风险不可逆动作二次确认",
+                permit_id=None,
+            )
+        if confirm is None:
+            return ExecutionResult.denied(
+                op, "", "高风险不可逆动作缺少有效确认凭证（Source.CONFIRMED），拒绝执行",
+                permit_id=None,
+            )
+        try:
+            self._confirm_service.verify_and_consume(
+                confirm,
+                task_id=binding.task_id,
+                grant_id=binding.grant_id,
+                action=binding.action,
+                scope=binding.scope,
+                objects=binding.normalized_objects(),
+                preview_digest=binding.preview_digest,
+                target_drive=binding.target_drive,
+                target_path=binding.target_path,
+            )
+        except ConfirmError as exc:
+            return ExecutionResult.denied(op, "", f"确认凭证核验失败: {exc}", permit_id=None)
+        return None
 
     def _authorize_grant(
         self, operation: OperationKind, binding: AuthorizationBinding | None,

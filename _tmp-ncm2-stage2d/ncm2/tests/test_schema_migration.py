@@ -27,7 +27,7 @@ from ncm2.library import orm
 from ncm2.tasks import models as task_models
 
 D3_TABLES = {"auth_grants", "auth_grant_objects", "security_audit_events"}
-D6_TABLES = {"audit_intents"}
+D6_TABLES = {"audit_intents", "confirm_credentials"}
 ALL_BATCH_D_TABLES = D3_TABLES | D6_TABLES
 
 LEGACY_TABLES = {

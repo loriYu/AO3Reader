@@ -9,7 +9,10 @@ task / grant / action / target；敏感字段经服务层脱敏；审计不可�
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from pathlib import Path
+
+import pytest
 
 from ncm2.core.hash_service import HashService
 from ncm2.core.path_guard import PathGuard
@@ -34,6 +37,15 @@ from ncm2.tasks import GrantedTaskService, TaskRepository
 
 BID1 = "a10000000000000000000000000001"
 OTHER_BOOK = "b99999999999999999999999999999999"
+
+
+class _BrokenDB:
+    """模拟审计库不可用：任何会话取用都抛 OSError，强制降级 journal 载体。"""
+
+    @contextmanager
+    def session(self):
+        raise OSError("simulated audit database unavailable")
+        yield  # pragma: no cover
 
 
 def _build_entry(
@@ -312,4 +324,38 @@ def test_context_denied_without_audit_service_forges_no_record(tmp_path: Path):
 
     assert res.outcome is Outcome.DENIED, res.reason
     assert chain["audit"].list_events() == []
+    chain["db"].close()
+
+
+def test_audit_dir_sync_failure_blocks_dispatch_no_side_effect(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    """A-1：执行前审计目录同步失败 → 阻断副作用，入口零分发。
+
+    库不可用降级 journal，journal 目录项同步失败时 begin_intent 判持久化不可用，
+    入口在分发副作用前返回；不产生任何业务副作用，也不把失败记成已可靠持久化。
+    """
+    audit = AuditService(_BrokenDB(), journal_dir=tmp_path / "journal")
+    chain = _wire_chain(tmp_path, audit=audit)
+    binding, _, _ = _valid_binding(chain)
+
+    def _raise_dir_fsync(path: Path) -> None:
+        raise OSError("simulated directory sync failure")
+
+    monkeypatch.setattr(AuditService, "_fsync_dir", staticmethod(_raise_dir_fsync))
+
+    dispatched: list[bool] = []
+    real_dispatch = chain["entry"]._dispatch  # noqa: SLF001 - spy 记录分发调用
+    def spy_dispatch(*args, **kwargs):
+        dispatched.append(True)
+        return real_dispatch(*args, **kwargs)
+    monkeypatch.setattr(chain["entry"], "_dispatch", spy_dispatch)
+
+    res = chain["entry"].execute(
+        None, OperationKind.METADATA_WRITE, BID1,
+        {"action": "update", "draft": {"title": "目录同步失败"}}, binding=binding,
+    )
+
+    assert res.outcome is not Outcome.SUCCESS, res.reason
+    assert dispatched == []  # 副作用零分发
     chain["db"].close()

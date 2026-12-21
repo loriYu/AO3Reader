@@ -215,7 +215,7 @@ def test_journal_append_only_keeps_prior_snapshot_after_update(tmp_path: Path):
 
 
 def test_journal_dir_fsync_on_create_and_append(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """A-1：首次创建 journal 与后续追加都对父目录做 fsync，目录项可靠落名。"""
+    """A-1：首次创建与追加都逐级同步目录链；新建目录及其上级目录项可靠落名。"""
     import os as _os
     import ncm2.security.audit_service as svc
 
@@ -223,7 +223,7 @@ def test_journal_dir_fsync_on_create_and_append(tmp_path: Path, monkeypatch: pyt
     audit = AuditService(None, journal_dir=journal)
 
     opened_dirs: list[str] = []
-    fsync_fds: list[int] = []
+    fsync_count: list[int] = [0]
     real_open = _os.open
     real_fsync = _os.fsync
 
@@ -233,7 +233,7 @@ def test_journal_dir_fsync_on_create_and_append(tmp_path: Path, monkeypatch: pyt
         return real_open(path, flags, *args, **kwargs)
 
     def spy_fsync(fd):
-        fsync_fds.append(fd)
+        fsync_count[0] += 1
         return real_fsync(fd)
 
     monkeypatch.setattr(svc.os, "open", spy_open)
@@ -241,18 +241,60 @@ def test_journal_dir_fsync_on_create_and_append(tmp_path: Path, monkeypatch: pyt
 
     handle = audit.begin_intent(task_id="j-3", action="metadata_write")
     assert handle.persisted
-    # 首次创建：父目录 fd 被打开（_fsync_dir 目录持久化路径），文件内容 fsync 发生。
-    # 部分平台 / 文件系统不支持目录 fsync，目录 fd 的 fsync 抛 OSError 被容错跳过；
-    # 这里不强行断言目录 fd 出现在 fsync 记录，只核验目录持久化路径被调用。
-    assert any(str(journal) == d for d in opened_dirs)
-    assert len(fsync_fds) >= 1
+    # 首次创建：journal 目录与其父目录（新建目录项落名进父目录）都被打开并同步。
+    assert str(journal) in opened_dirs
+    assert str(tmp_path) in opened_dirs
+    assert fsync_count[0] >= 2
 
     before_open = len(opened_dirs)
-    before_fsync = len(fsync_fds)
+    before_fsync = fsync_count[0]
     assert audit.mark_started(handle.intent_id, mode_version="1") is True
     # 追加：再次走目录持久化路径，文件内容再次 fsync。
     assert len(opened_dirs) > before_open
-    assert len(fsync_fds) > before_fsync
+    assert fsync_count[0] > before_fsync
+
+
+def test_journal_dir_fsync_failure_marks_intent_unavailable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """A-1：目录同步失败必须上抛，begin_intent 判持久化不可用，不得报告成功。"""
+    audit = AuditService(None, journal_dir=tmp_path / "journal")
+
+    def _raise_dir_fsync(path: Path) -> None:
+        raise OSError("simulated directory fsync failure")
+
+    monkeypatch.setattr(AuditService, "_fsync_dir", staticmethod(_raise_dir_fsync))
+
+    handle = audit.begin_intent(task_id="j-fail", action="metadata_write")
+    assert handle.persisted is False
+    assert handle.medium == "unavailable"
+    assert handle.intent_id == ""
+
+
+def test_journal_multi_level_new_dir_syncs_parent_entries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """A-1：多层新建 journal 目录时逐级同步每一级目录项，不只同步最末级。"""
+    import os as _os
+    import ncm2.security.audit_service as svc
+
+    deep = tmp_path / "a" / "b" / "c"
+    audit = AuditService(None, journal_dir=deep)
+    opened_dirs: list[str] = []
+    real_open = _os.open
+
+    def spy_open(path, flags, *args, **kwargs):
+        opened_dirs.append(str(path))
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(svc.os, "open", spy_open)
+
+    handle = audit.begin_intent(task_id="j-deep", action="metadata_write")
+    assert handle.persisted
+    # 新建链 a/b/c 每一级 + 已存在祖先 tmp_path 都进入同步链。
+    for expect in (
+        str(tmp_path),
+        str(tmp_path / "a"),
+        str(tmp_path / "a" / "b"),
+        str(deep),
+    ):
+        assert expect in opened_dirs, expect
 
 
 def test_journal_recovers_prior_intent_after_corrupted_tail(tmp_path: Path):

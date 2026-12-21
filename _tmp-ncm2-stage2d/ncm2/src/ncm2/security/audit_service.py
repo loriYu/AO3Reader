@@ -267,7 +267,7 @@ class AuditService:
         detail_text: str, medium: str,
     ) -> None:
         assert self._journal_dir is not None
-        self._journal_dir.mkdir(parents=True, exist_ok=True)
+        dir_chain = self._ensure_journal_dir()
         payload = {
             "rec": "snapshot",
             "intent_id": intent_id,
@@ -295,9 +295,9 @@ class AuditService:
             f.write(json.dumps(payload, ensure_ascii=False) + "\n")
             f.flush()
             os.fsync(f.fileno())
-        # A-1：首次创建文件后对父目录做 fsync，使目录项（新文件落名）持久可见；
-        # 追加场景目录项未变，目录 fsync 为无害的确定性收口。
-        self._fsync_dir(path)
+        # A-1：文件内容 fsync 后，从文件父目录向上逐级同步目录项；新建目录链
+        # 上每一级目录项都要落名，任一目录同步失败抛 OSError，不得报告成功。
+        self._fsync_dir_chain(dir_chain)
 
     # ==================================================================
     # 启动资格登记（STARTED ≠ 副作用落地；R4-3）
@@ -594,7 +594,7 @@ class AuditService:
         entries = self._load_journal()
         if not any(e.get("intent_id") == intent_id for e in entries):
             return False
-        self._journal_dir.mkdir(parents=True, exist_ok=True)
+        dir_chain = self._ensure_journal_dir()
         path = self._journal_dir / "audit_intents.jsonl"
         record: dict[str, Any] = {"rec": "update", "intent_id": intent_id, **fields}
         try:
@@ -602,28 +602,60 @@ class AuditService:
                 f.write(json.dumps(record, ensure_ascii=False) + "\n")
                 f.flush()
                 os.fsync(f.fileno())
-            self._fsync_dir(path)
+            self._fsync_dir_chain(dir_chain)
             return True
         except OSError:
             return False
 
+    def _ensure_journal_dir(self) -> list[Path]:
+        """确保 journal 目录存在，返回需逐级 fsync 的目录链（深 → 浅）。
+
+        链从 journal 目录本身一直到首个已存在祖先（含祖先本身）：新建目录链上
+        每一级的目录项（新目录落名进父目录）都要同步，不能只同步最末级目录而
+        忽略新建目录在其上级目录中的目录项。
+        """
+        target = self._journal_dir
+        anchor = target
+        while anchor != anchor.parent and not anchor.exists():
+            anchor = anchor.parent
+        target.mkdir(parents=True, exist_ok=True)
+        chain: list[Path] = []
+        cur = target
+        while True:
+            chain.append(cur)
+            if cur == anchor:
+                break
+            cur = cur.parent
+        return chain
+
+    @staticmethod
+    def _fsync_dir_chain(chain: list[Path]) -> None:
+        """逐级 fsync 目录链（深 → 浅）；任一目录同步失败抛 OSError。
+
+        不允许在目录同步失败后仍报告可靠持久化成功；同步失败的载体由调用方判为
+        不可用，不得据此放行后续业务副作用。
+        """
+        for directory in chain:
+            AuditService._fsync_dir(directory)
+
     @staticmethod
     def _fsync_dir(path: Path) -> None:
-        """对父目录做 best-effort fsync，使新文件目录项可靠落名。
+        """对单目录做 fsync；目录打开或同步失败抛 OSError，不静默吞掉。
 
-        仅 fsync 文件内容不足以保证首次创建文件的目录项在断电后可见；目录 fsync
-        持久化该目录项。不支持目录 fsync 的平台（或文件系统）容错跳过，不据此宣称
-        任意硬件 / 掉电工况下的绝对不丢失保证。
+        目录 fsync 持久化该目录内的目录项；不支持目录同步的平台按失败处理，
+        调用方据此判持久化不可用，不得伪装成可靠持久化成功。本实现不宣称任意
+        硬件 / 文件系统 / 掉电工况下的绝对不丢失保证。
         """
         try:
-            fd = os.open(str(path.parent), os.O_RDONLY)
-        except OSError:
-            return
+            fd = os.open(str(path), os.O_RDONLY)
+        except OSError as exc:
+            raise OSError(f"journal 目录打开失败，无法同步目录项: {path}: {exc}")
         try:
             os.fsync(fd)
-        except OSError:
-            pass
-        finally:
+        except OSError as exc:
+            os.close(fd)
+            raise OSError(f"journal 目录同步失败: {path}: {exc}")
+        else:
             os.close(fd)
 
     def _load_journal(self) -> list[dict[str, Any]]:

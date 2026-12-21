@@ -1,0 +1,7 @@
+...................                                                      [100%]
+19 passed in 7.56s
+EXIT=0
+说明：本批次在 Linux 隔离环境单独进程复跑 `test_d5_three_paths_chain.py`，19 passed，
+未复现既往 Windows/PySide6 环境下的 native 访问违例（挂账项 7）。挂账项 7 根因仍
+未查明，UI / 非 UI 分进程执行口径保留；三 UI 文件（test_ui_app / test_ui_b5 /
+test_ui_preview_consistency）不与非 UI 同进程混跑，本轮未纳入混跑批次。

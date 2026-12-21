@@ -39,8 +39,10 @@ PRIVACY_PLATFORM = "来源隐藏"
 PRIVACY_STAT_COUNT = "资料若干"
 PRIVACY_TASK_NAME = "资料整理任务"
 PRIVACY_CHANGE = "变更详情已隐藏"
+PRIVACY_ERROR = "操作未能完成，请稍后重试"
 
 _GENERIC_EMPTY = "—"
+_FALLBACK_REASON = "未知原因"
 
 
 def evaluate_entry(decision: Optional[PolicyDecision]) -> str:
@@ -192,6 +194,17 @@ class PresentationController:
         if not self._privacy:
             return _text(text)
         return PRIVACY_CHANGE
+
+    def error_text(self, detail: Optional[str]) -> str:
+        """错误 / 校验原因 / 异常串的呈现文案。
+
+        隐私模式开启时统一返回不含资料名称、路径、具体内容的通用提示；不把原始
+        异常串、校验 reason、写回失败原因经状态栏 / tooltip / 通知旁路展示。隐私关闭
+        时保留原有诊断信息；空值回退通用兜底，不造成虚假成功。
+        """
+        if not self._privacy:
+            return _text(detail) or _FALLBACK_REASON
+        return PRIVACY_ERROR
 
     def stat_line(self, count: int, total: Optional[int] = None) -> str:
         """统计行：隐私模式不暴露具体数量，返回通用计数表达。"""

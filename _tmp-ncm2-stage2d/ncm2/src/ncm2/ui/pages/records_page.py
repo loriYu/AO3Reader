@@ -128,7 +128,10 @@ class RecordsPage(QWidget):
             self._records = self._writer.list_records()
         except Exception as exc:  # noqa: BLE001 - 界面兜底
             self.table.setRowCount(0)
-            self.stat_label.setText(f"读取记录失败：{exc}")
+            if self._pres is not None and self._pres.privacy_enabled:
+                self.stat_label.setText(self._pres.error_text(str(exc)))
+            else:
+                self.stat_label.setText(f"读取记录失败：{exc}")
             return
         self.table.setRowCount(0)
         for rec in self._records:
@@ -183,7 +186,10 @@ class RecordsPage(QWidget):
             try:
                 accepted = self._on_undo_callback(rec.op_id)
             except Exception as exc:  # 授权链路异常：不产生副作用，回到记录页
-                QMessageBox.warning(self, "撤销失败", str(exc) or "授权链路异常，未受理撤销")
+                detail = str(exc) or "授权链路异常，未受理撤销"
+                if self._pres is not None and self._pres.privacy_enabled:
+                    detail = self._pres.error_text(str(exc))
+                QMessageBox.warning(self, "撤销失败", detail)
                 self.refresh()
                 return
             if accepted:
@@ -197,5 +203,8 @@ class RecordsPage(QWidget):
             QMessageBox.information(self, "已撤销", "资料已恢复到修改前的值。")
             self.refresh()
         else:
-            QMessageBox.warning(self, "撤销失败", result.reason or "未知原因")
+            detail = result.reason or "未知原因"
+            if self._pres is not None and self._pres.privacy_enabled:
+                detail = self._pres.error_text(result.reason)
+            QMessageBox.warning(self, "撤销失败", detail)
             self.refresh()

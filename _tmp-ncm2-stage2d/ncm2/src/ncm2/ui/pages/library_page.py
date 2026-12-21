@@ -171,7 +171,10 @@ class LibraryPage(QWidget):
         except Exception as exc:  # noqa: BLE001 - 界面层兜底，避免异常直接崩溃
             self._books = []
             self.list_widget.clear()
-            self.stat_label.setText(f"读取资料失败：{exc}")
+            if self._pres is not None and self._pres.privacy_enabled:
+                self.stat_label.setText(self._pres.error_text(str(exc)))
+            else:
+                self.stat_label.setText(f"读取资料失败：{exc}")
             return
 
         self._render(stats.total)

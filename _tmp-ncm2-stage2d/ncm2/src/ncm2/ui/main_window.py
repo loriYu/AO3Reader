@@ -8,12 +8,14 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QCheckBox,
     QHBoxLayout,
     QListWidget,
     QListWidgetItem,
     QMainWindow,
     QMessageBox,
     QStackedWidget,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -64,7 +66,9 @@ class MainWindow(QMainWindow):
         self._repo = repo
         self._scheduler = scheduler
         self._grant_tasks = grant_tasks
-        self._pres = presentation
+        # 隐私脱敏为独立展示层能力，不依赖准入闸门；未注入控制器时兜底创建无闸门
+        # 控制器（准入仍 unavailable 降级，不伪造模式来源，延续挂账①）。
+        self._pres = presentation if presentation is not None else PresentationController()
         self._current_detail = None
 
         central = QWidget()
@@ -86,7 +90,17 @@ class MainWindow(QMainWindow):
             item.setData(Qt.UserRole, index)
             self.nav.addItem(item)
         self.nav.currentRowChanged.connect(self._on_nav_changed)
-        layout.addWidget(self.nav)
+        nav_container = QWidget()
+        nav_col = QVBoxLayout(nav_container)
+        nav_col.setContentsMargins(8, 8, 8, 8)
+        nav_col.setSpacing(8)
+        nav_col.addWidget(self.nav, stretch=1)
+        self.privacy_toggle = QCheckBox("隐私模式")
+        self.privacy_toggle.setObjectName("PrivacyToggle")
+        self.privacy_toggle.setChecked(self._pres.privacy_enabled)
+        self.privacy_toggle.toggled.connect(self.set_privacy_mode)
+        nav_col.addWidget(self.privacy_toggle)
+        layout.addWidget(nav_container)
 
         self.stack = QStackedWidget()
         self.library_page = LibraryPage(library_reader, presentation=self._pres)
@@ -124,6 +138,11 @@ class MainWindow(QMainWindow):
         """
         if self._pres is not None:
             self._pres.set_privacy_mode(enabled)
+        toggle = getattr(self, "privacy_toggle", None)
+        if toggle is not None and toggle.isChecked() != enabled:
+            toggle.blockSignals(True)
+            toggle.setChecked(enabled)
+            toggle.blockSignals(False)
         for page in (self.library_page, self.detail_page, self.tasks_page, self.records_page):
             if page is not None:
                 refresh = getattr(page, "refresh_presentation", None)

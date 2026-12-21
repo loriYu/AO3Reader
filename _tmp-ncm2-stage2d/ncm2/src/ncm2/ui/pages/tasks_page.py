@@ -91,7 +91,10 @@ class TasksPage(QWidget):
             tasks = self._reader.list_tasks(status=status)
         except Exception as exc:  # noqa: BLE001 - 界面层兜底
             self.table.setRowCount(0)
-            self.stat_label.setText(f"读取任务失败：{exc}")
+            if self._pres is not None and self._pres.privacy_enabled:
+                self.stat_label.setText(self._pres.error_text(str(exc)))
+            else:
+                self.stat_label.setText(f"读取任务失败：{exc}")
             return
 
         self.table.setRowCount(0)
@@ -102,7 +105,7 @@ class TasksPage(QWidget):
             if self._pres is not None:
                 name = self._pres.mask_label(task.name)
                 summary = self._pres.mask_label(task.result_summary or task.message)
-                error_msg = self._pres.mask_label(task.error_message)
+                error_msg = self._pres.error_text(task.error_message)
                 error = " · ".join(p for p in (task.error_code, error_msg) if p) or "—"
             else:
                 error = " · ".join(p for p in (task.error_code, task.error_message) if p) or "—"

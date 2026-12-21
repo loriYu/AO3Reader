@@ -145,10 +145,15 @@ class EditBookDialog(QDialog):
 
     def _invalidate_preview(self) -> None:
         """清除已确认预览；表单改动 / 保存被拒后都回到「待预览」状态。"""
-        self._last_preview = None
-        self._preview_draft = None
+        self._clear_saved_preview()
         self.preview_list.clear()
         self.preview_label.setText("表单已改动，请重新预览")
+        self.save_btn.setEnabled(False)
+
+    def _clear_saved_preview(self) -> None:
+        """仅清除已固化预览快照，不动预览列表与标签文案（供 invalid / 不存在分支保留提示）。"""
+        self._last_preview = None
+        self._preview_draft = None
         self.save_btn.setEnabled(False)
 
     def _fill_form(self) -> None:
@@ -182,7 +187,10 @@ class EditBookDialog(QDialog):
             self.preview_label.setText("资料不存在")
             return
         if change.status == "invalid":
-            self.preview_label.setText(f"校验未通过：{change.reason}")
+            if self._pres is not None and self._pres.privacy_enabled:
+                self.preview_label.setText(self._pres.error_text(change.reason))
+            else:
+                self.preview_label.setText(f"校验未通过：{change.reason}")
             return
         if change.status == "skipped":
             self.preview_label.setText("与当前内容一致，无需修改")
@@ -204,7 +212,9 @@ class EditBookDialog(QDialog):
             self._preview_draft = dict(self._draft())
             self.save_btn.setEnabled(change.status == CHANGE_OK)
         else:
-            self._invalidate_preview()
+            # 校验失败 / 不存在：不固化预览，但保留 _render_preview 写出的提示文案，
+            # 不用通用「表单已改动」覆盖脱敏后的错误原因。
+            self._clear_saved_preview()
 
     def _on_save(self) -> None:
         # 闸门 1：必须先主动预览，未预览不得保存。
@@ -224,7 +234,10 @@ class EditBookDialog(QDialog):
             try:
                 accepted = self._on_save_callback(self._book_id, draft, expected)
             except Exception as exc:  # 授权链路异常：不产生副作用，回到待预览状态
-                QMessageBox.warning(self, "保存失败", str(exc) or "授权链路异常，未受理写回")
+                detail = str(exc) or "授权链路异常，未受理写回"
+                if self._pres is not None and self._pres.privacy_enabled:
+                    detail = self._pres.error_text(str(exc))
+                QMessageBox.warning(self, "保存失败", detail)
                 self._invalidate_preview()
                 return
             if accepted:
@@ -240,7 +253,10 @@ class EditBookDialog(QDialog):
         if result.ok:
             self.accept()
         else:
-            QMessageBox.warning(self, "保存失败", result.reason or "未知原因")
+            detail = result.reason or "未知原因"
+            if self._pres is not None and self._pres.privacy_enabled:
+                detail = self._pres.error_text(result.reason)
+            QMessageBox.warning(self, "保存失败", detail)
             # 并发冲突 / 写入失败后清除旧预览，必须重新预览才能再次保存。
             self._invalidate_preview()
 
@@ -373,6 +389,9 @@ class BatchEditDialog(QDialog):
                 line = f"[{entry.status}] {label}"
                 if entry.changes:
                     line += "：" + "、".join(f"{c.field}" for c in entry.changes)
+                # 校验原因仅在隐私关闭（保留诊断）时追加；隐私开启不进预览行旁路。
+                if not self._pres.privacy_enabled and entry.reason:
+                    line += f"（{entry.reason}）"
             else:
                 line = f"[{entry.status}] {entry.title or entry.book_id}"
                 if entry.changes:

@@ -164,3 +164,32 @@
 
 > 本地 Windows 全量非 UI 为 491 passed / 1 skipped，7 failed 为 journal 落盘档 Windows 平台 EPERM
 > 已知现象（见第七节），归档 Linux 环境目录 fsync 可用，全量 499 全绿。
+
+## 十、定向整改归档（资格登记纳入同一模式锁临界区，`9e1fd61`）
+
+> 状态：D6-B 定向整改完成，待 ChatGPT 独立复核；批准前不进入 D6-C。详见
+> `docs/stage2d-impl_D6-B_定向整改记录.md`。
+
+- commit SHA：`9e1fd614442748e141a48b8dc6c87c40b5e19ce3`。
+- 父提交 SHA：`425f646400dd27adc9dc62270699484206cbee07`（首轮台账 / 日志补号提交）。
+- 归档分支：`main`，push 结果 `425f646..9e1fd61 main -> main`。
+- 提交页：https://github.com/loriYu/AO3Reader/commit/9e1fd614442748e141a48b8dc6c87c40b5e19ce3
+
+### 整改文件哈希 / 字节核对（本地 = 暂存 = 公开仓 raw，sha256 前 12 位）
+
+| 文件 | sha256 前 12 | 字节 | raw 核验 |
+| --- | --- | --- | --- |
+| `src/ncm2/security/entry_point.py` | `582077bd9f88` | 47496 | HTTP 200，一致 |
+| `tests/test_d6_mode_switch.py` | `b9a3541ec07d` | 29805 | HTTP 200，一致 |
+
+### 整改归档 Linux 复测（隔离临时库 / 隔离 journal）
+
+| 批次 | 范围 | 结果 | 归档日志 |
+| --- | --- | --- | --- |
+| D6-B 定向 | `test_d6_mode_switch.py`（19 用例） | 19 passed | `docs/stage2d-impl_D6-B_fix_directed_result.txt` |
+| 相关回归 | D4 入口 / D6 闸门 / 审计链 / 审计服务 / D5 链路 / 并发 / 批次 | 72 passed | `docs/stage2d-impl_D6-B_fix_thread_result.txt` |
+| 全量非 UI 回归 | `tests/` 排除三 UI 文件与 Qt 三路径链 | 502 passed | `docs/stage2d-impl_D6-B_fix_base_result.txt` |
+| Qt 三路径链（单独进程） | `test_d5_three_paths_chain.py` | 19 passed（Linux） | `docs/stage2d-impl_D6-B_fix_qt3paths_result.txt` |
+
+> 本地 Windows 全量非 UI 为 494 passed / 1 skipped，7 failed 为 journal 落盘档 Windows
+> 平台 EPERM 已知现象（见第七节），归档 Linux 环境全量 502 全绿。

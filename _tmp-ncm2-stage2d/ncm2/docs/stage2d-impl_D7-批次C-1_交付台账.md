@@ -270,7 +270,8 @@
 |---|---|---|---|---|
 | R1-1 | 源码 / 测试 | `a82ecbe6dfb4f8a3001235eb68976466b97a7529` | `e4510bfa9062357926a60935ca906300f82567a6` | 3 文件，+273 / −1 |
 | R1-2 | 日志（Linux 7 + Windows 1） | `e98145d523d589127ef7f2704426239269ef34e9` | `a82ecbe6dfb4f8a3001235eb68976466b97a7529` | 8 文件，+118 / −0 |
-| R1-3 | 台账（本节修订） | 以 `git log` / `git ls-remote origin main` 为准 | `e98145d523d589127ef7f2704426239269ef34e9` | 1 文件，见 `git show --numstat` |
+| R1-3 | 台账（本节修订） | `e301608f3d69539ca8e1784d0b0b76ba3358236c` | `e98145d523d589127ef7f2704426239269ef34e9` | 1 文件，+101 / −3 |
+| R1-4 | 台账链表回填（R1-3 SHA / numstat） | 以 `git log` / `git ls-remote origin main` 为准 | `e301608f3d69539ca8e1784d0b0b76ba3358236c` | 1 文件，见 `git show --numstat` |
 
 **R1-1 源码 / 测试 Raw 核验（固定 `a82ecbe`，HTTP 200，Content-Length = 下载字节 = 本地字节，SHA-256 逐一一致）**
 
@@ -294,4 +295,4 @@
 | `stage2d-impl_D7-批次C-1-R1_windows_实测_result.txt` | 2533 | `9ad1efd79ec6abf3f7c07f64092ed814b06d70a9ad0be017cbbc0790f412ed09` |
 
 - 核验命令：Python `urllib.request` 取固定 SHA Raw URL（路径段 `urllib.parse.quote(seg, safe="")` 分段编码），记录 HTTP 状态、最终响应 URL、`Content-Length`、实际下载字节与 `hashlib.sha256`；与本地 `read_bytes` 字节数 / SHA-256 比对，全部一致。
-- 台账文件自身随 R1-3 笔更新；其 Raw 以 R1-3 固定 SHA 为准，不在本表列历史快照哈希，避免台账内容与其自身哈希互相漂移。
+- 台账文件自身随 R1-4 链表回填笔更新；其 Raw 以 R1-4 固定 SHA 为准，不在本表列历史快照哈希，避免台账内容与其自身哈希互相漂移。

@@ -22,14 +22,15 @@
 | `src/ncm2/library/ingest/metadata.py`（接入归一，原始值保留） | 8 | 0 |
 | `src/ncm2/library/ingest/models.py`（ExtractedMeta / IngestItemResult 追加线索字段） | 12 | 0 |
 | `src/ncm2/library/ingest/service.py`（候选落库 + 候选 / 免查重对服务接口 + A2 线索接入） | 187 | 2 |
-| `tests/test_ingest_innext_a.py`（**新增**：17 例） | 356 | 0 |
+| `tests/test_ingest_innext_a.py`（**新增**：18 例） | 356 | 0 |
 | `tests/test_schema_migration.py`（新表唯一约束 / 外键断言纳入迁移范式） | 32 | 3 |
 
 ### Raw 链接（固定 SHA，已核验 HTTP 200 + 字节一致）
-基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/0216cb1038b96175e6c6c3359c6f3f30a63f2153/_tmp-ncm2-stage2d/ncm2/`
+源码笔 `0216cb1038b96175e6c6c3359c6f3f30a63f2153` 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/0216cb1038b96175e6c6c3359c6f3f30a63f2153/_tmp-ncm2-stage2d/ncm2/`
 - `src/ncm2/library/ingest/normalize.py` → 200，3920 字节一致
-- `tests/test_ingest_innext_a.py` → 200，14752 字节一致
 - `src/ncm2/library/orm.py` → 200，20576 字节一致
+测试补充笔 `28bd94f61b4f0c0055ae82cc3fc85290bde33419` 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/28bd94f61b4f0c0055ae82cc3fc85290bde33419/_tmp-ncm2-stage2d/ncm2/`
+- `tests/test_ingest_innext_a.py` → 200，15515 字节一致（18 例）
 
 > 台账 / 日志为本笔之后的独立提交，SHA 见本台账末尾「交付提交」。
 
@@ -69,8 +70,8 @@
 ### Linux（vm）Python 3.12.11，pytest 9.2.0，SQLAlchemy 2.1.9，PySide6 6.12.1
 | 分组 | 命令范围 | 结果 |
 |---|---|---|
-| ingest 定向 | pipeline + archive + innext_a + schema_migration + database | **100 passed**, 0 failed, 0 skipped, 1 warning |
-| base（排除 Qt / UI / D6-D 七文件独立进程组） | `tests/` 七文件 ignore | **639 passed**, 0 failed, 0 skipped, 1 warning |
+| ingest 定向 | pipeline + archive + innext_a + schema_migration + database | **101 passed**, 0 failed, 0 skipped, 1 warning |
+| base（排除 Qt / UI / D6-D 七文件独立进程组） | `tests/` 七文件 ignore | **640 passed**, 0 failed, 0 skipped, 1 warning |
 | Qt 三路径链 | `test_d5_three_paths_chain.py` | **19 passed** |
 | UI | `test_ui_app.py` + `test_ui_b5.py` + `test_ui_preview_consistency.py` | **25 passed** |
 | D6-D | 三份 `test_d6_d_*` | **35 passed** |
@@ -78,9 +79,9 @@
 
 日志：`stage2d-impl_D7-IN-next-A_{ingest,base,qt,ui,d6d,compile_import}_result.txt`。
 
-### Windows（隔离副本，固定 commit 0216cb1）
+### Windows（隔离副本，固定 commit 28bd94f）
 - 系统 Windows 11 10.0.22000 SP0 AMD64；Python 3.13.16 MSC v.1944 64bit；pytest 9.2.0；SQLAlchemy 2.1.10；PySide6 未安装。
-- `test_ingest_innext_a.py`：**17 passed**
+- `test_ingest_innext_a.py`：**18 passed**
 - `test_schema_migration.py` + `test_database.py`：**14 passed**
 - `test_ingest_pipeline.py` + `test_ingest_archive.py`：**67 passed, 2 failed**（失败为两个软链夹具用例，WinError 1314 无创建符号链接特权，环境权限限制，非代码回归；逻辑在 Linux 验证），1 warning
 - R6 归档定向 10 例（反斜杠 / 穿越 / 绝对路径拒绝、单文件超限、整包累计超限、清理成功 / 失败留痕、临时目录无残留、已解压合规条目不入库、损坏 ZIP + 异常 + 清理失败）：**10 passed**
@@ -92,7 +93,7 @@
 
 ## 五、新增 / 修改测试清单
 
-**新增** `tests/test_ingest_innext_a.py`（17 例）：
+**新增** `tests/test_ingest_innext_a.py`（18 例）：
 1. 候选记录落库（既有 / 新主体 book_id、basis、reason、sha、状态、时间）
 2. 候选记录幂等不重复
 3. 免查重对登记后后续查重排除（含自身跳过）
@@ -110,6 +111,7 @@
 15. 原始值保留 + 归一值另存
 16. 标题 / 作者归一
 17. 未知平台不猜
+18. 登记途中抛异常：会话回滚，排除对表不留半成品记录
 
 **修改** `tests/test_schema_migration.py`：新两表纳入伪旧库升级 DROP / 重建集合；断言唯一约束（candidates 新主体+既有主体、pairs 双方）与外键到 books；幂等覆盖新表存在。
 
@@ -131,7 +133,7 @@
 | R-A3-2 | 别名冲突（一个别名命中多标准名）裁决规则未实现 | 当前标准名优先反向映射；冲突裁决待后续专题 |
 
 ## 八、本地与远端状态
-- 源码提交已推送 `origin/main` = `0216cb1038b96175e6c6c3359c6f3f30a63f2153`。
+- 源码笔 `0216cb1…`、日志笔 `9a012b3…`、台账笔 `b619d6d…`、测试补充笔 `28bd94f…` 均已推送；本台账 / Windows 日志刷新笔提交后，`origin/main` 完整 SHA 以 `git ls-remote origin main` 为准。
 - 工作区已跟踪改动清空；未跟踪项仅 `__pycache__/`、`dev/logs/`（本地调试 / 缓存，不入库）。
 - 本台账与日志为独立提交，提交 SHA / 父 SHA / diff 见下方交付提交记录。
 
@@ -144,7 +146,14 @@
 - 含：ingest / base / qt / ui / d6d / compile_import / windows 实测 result txt
 - Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/9a012b3200a4102c9665ea1505bd4cacd6fabfbb/_tmp-ncm2-stage2d/ncm2/docs/`
 
+### 测试补充笔
+- 完整 SHA：`28bd94f61b4f0c0055ae82cc3fc85290bde33419`
+- 父 SHA：`b619d6d9f8fab960f172389df07c273917682e50`
+- 文件数：**3 文件**；diff **+24 / −5**（测试文件 +19/0，ingest / base 日志更新）
+- 内容：补「登记途中抛异常会话回滚不留半成品」用例，innext_a 增至 18 例；同步刷新 ingest / base 回归日志。
+
 ### 台账笔（本说明）
 - 父 SHA：`9a012b3200a4102c9665ea1505bd4cacd6fabfbb`
-- 文件：本交付台账 1 份；diff **+150 / −0**；本笔完整 SHA 以 `git log origin/main` / `git ls-remote origin main` 为准。
+- 台账笔 SHA：`b619d6d9f8fab960f172389df07c273917682e50`；文件：本交付台账 1 份；diff **+150 / −0**。
+- 台账 / Windows 日志的最终刷新笔在测试补充笔之后，其完整 SHA 以 `git log origin/main` / `git ls-remote origin main` 为准。
 - 源码笔见第一节：`0216cb1038b96175e6c6c3359c6f3f30a63f2153`（父 `ea468405…`）。

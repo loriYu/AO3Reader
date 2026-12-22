@@ -1,4 +1,4 @@
-# IN-next-A Windows 实测结果（隔离副本，固定 commit 0216cb1）
+# IN-next-A Windows 实测结果（隔离副本，固定 commit 28bd94f）
 
 ## 环境
 - 系统：Windows 11 10.0.22000 SP0（AMD64），[System.Environment]::OSVersion = 10.0.22000.0
@@ -7,24 +7,24 @@
 - SQLAlchemy：2.1.10
 - PySide6：**未安装**（`import PySide6` Traceback）；Qt / UI / D6-D 独立进程组本轮不在 Windows 运行
 - git：2.56.1.windows.1
-- 隔离副本：`$env:TEMP\ncm2-win-check`；`git fetch origin main` 后 `git checkout 0216cb1038b96175e6c6c3359c6f3f30a63f2153`
+- 隔离副本：`$env:TEMP\ncm2-win-check`；`git fetch origin main` 后 `git checkout 28bd94f61b4f0c0055ae82cc3fc85290bde33419`
 - 命令前缀：`$env:PYTHONPATH="src"; $env:QT_QPA_PLATFORM="offscreen"`，工作目录 `_tmp-ncm2-stage2d/ncm2`
 
 ## 实际运行结果
 
 ### 1. 本批新增测试 test_ingest_innext_a.py
 命令：`python -m pytest tests/test_ingest_innext_a.py -q`
-结果：**17 passed** in 2.86s（退出码 0）
-覆盖：候选落库 / 幂等 / 免查重对排除 / 裁定 same-different / 撤销留痕 / 缺作者候选 / 同名异书不候选 / 缺书登记拒绝 / 排除对复用 / 章节五档线索 / 线索不回写正式完结字段 / 短正文 unknown / 平台别名矩阵 / 原始值保留 / 标题作者归一 / 未知平台不猜。
+结果：**18 passed** in 5.89s（退出码 0）
+覆盖：候选落库 / 幂等 / 免查重对排除 / 裁定 same-different / 撤销留痕 / 缺作者候选 / 同名异书不候选 / 缺书登记拒绝 / 排除对复用 / 异常回滚不留半成品 / 章节五档线索 / 线索不回写正式完结字段 / 短正文 unknown / 平台别名矩阵 / 原始值保留 / 标题作者归一 / 未知平台不猜。
 
 ### 2. 迁移与库测试 test_schema_migration.py + test_database.py
 命令：`python -m pytest tests/test_schema_migration.py tests/test_database.py -q`
-结果：**14 passed** in 2.63s（退出码 0）
+结果：**14 passed** in 4.73s（退出码 0）
 覆盖：新表 candidates / book_distinct_pairs 升级创建、唯一约束、外键约束、版本推进、幂等、隔离 DB 文件落地。
 
 ### 3. 既有 IN-1 / IN-2 回归 test_ingest_pipeline.py + test_ingest_archive.py
 命令：`python -m pytest tests/test_ingest_pipeline.py tests/test_ingest_archive.py -q`
-结果：**67 passed, 2 failed, 1 warning**（退出码 1）
+结果：**67 passed, 2 failed, 1 warning**（退出码 1），14.53s
 
 失败用例（均为测试夹具 setup 阶段创建符号链接，非被测代码回归）：
 - FAILED test_symlink_file_to_outside_root_rejected
@@ -40,7 +40,7 @@ SYMLINK_FAIL 1314 客户端没有所需的特权。
 
 ### 4. R6 归档定向清单继续通过（test_ingest_archive.py 显式用例）
 命令：`python -m pytest <file>::<用例> ... -q`
-结果：**10 passed** in 1.78s（退出码 0）
+结果：**10 passed** in 3.71s（退出码 0）
 
 - test_rejected_members_produce_no_rows（反斜杠 / 穿越 / 绝对路径拒绝，无 BookRow / BookFileRow）
 - test_stream_actual_entry_limit_aborts（单文件实际解压超限）

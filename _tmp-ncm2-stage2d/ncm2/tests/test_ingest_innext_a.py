@@ -239,6 +239,25 @@ def test_revoke_distinct_keeps_trace(env):
         assert row.revoked_at is not None
 
 
+def test_register_distinct_exception_rolls_back_no_pair(env, monkeypatch):
+    """登记途中抛异常：会话回滚，排除对表不留半成品记录。"""
+    db, svc, paths = env
+    _write(paths, "甲-在库一.txt", _body("甲。" * 30))
+    _write(paths, "乙-在库二.txt", _body("乙。" * 30))
+    svc.import_paths([str(paths.library)])
+    with db.session() as s:
+        rows = s.scalars(select(orm.BookRow)).all()
+        a, b = rows[0].book_id, rows[1].book_id
+
+    def _boom(_session, _book_id):
+        raise RuntimeError("inject-flush-failure")
+
+    monkeypatch.setattr(svc, "_get_book", _boom)
+    with pytest.raises(RuntimeError):
+        svc.register_distinct(a, b, reason="不应落库")
+    assert _count(db, orm.DistinctPairRow) == 0
+
+
 # =====================================================================
 # A2 章节扫描只读线索
 # =====================================================================

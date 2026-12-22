@@ -1,0 +1,34 @@
+# 批次: D7 批次 D（生产权限闸门接入）Windows 隔离副本实测（离线记录，未执行）
+# 目标环境: Windows NT 10.0.22000.0 AMD64；Python 3.13.16 (MSC v.1944 64bit)；pytest 9.2.0；SQLAlchemy 2.1.10；git 2.56.1.windows.1
+# 既有依赖状态: PySide6 未安装（ModuleNotFoundError: No module named 'PySide6'），UI / Qt 分组无法在 Windows collection
+# 取证时间: 2026-12-22 17:49:27 +08:00
+# 本轮笔1 源码提交: 5560ed97c431bf65eb096aaf5e3fb5f73b2df6d1（父 f26c2606fd0b6a580442d298203dcda3ab2e153a）
+
+# ---- 本轮 Windows 执行状态: 设备离线，未跑任何测试 ----
+# 切换到 KEFIRA Windows 环境返回 DEVICE_OFFLINE（客户端离线 / 未启用多环境）：
+#   manage_environment switch -> {"code":"DEVICE_OFFLINE","message":"目标客户端当前离线或未启用多环境"}
+# 隔离副本 %TEMP%\ncm2-win-check 本轮未同步笔1 源码，未执行 pytest，未产生 Windows 实测结果。
+# 本日志不含任何 Windows 通过 / 失败结论；下列 Linux 结果不得冒充 Windows 通过（沿用挂账 R-WIN-1）。
+
+# ---- 待 Windows 上线后补跑的非 UI 分组（新生产测试为纯 Python，无 PySide6 导入）----
+# 工作目录: _tmp-ncm2-stage2d\ncm2 ；env: PYTHONPATH=src  QT_QPA_PLATFORM=offscreen
+# 命令 1（D 新生产形态，无 Qt 依赖）:
+#   python -m pytest tests/test_d7_batch_d_production_gate.py -q
+# 命令 2（既有 probe / reader / C-1 版本回归，无 Qt）:
+#   python -m pytest tests/test_archive_probe_c2r1.py tests/test_history_reader_c2.py tests/test_versions_c1.py -q
+# 命令 3（既有归档副本回归，无 Qt）:
+#   python -m pytest tests/test_archive.py tests/test_archive_service.py tests/test_archive_task.py -q
+# 命令 4（既有入库 / 迁移 / 数据库回归；软链两项受 WinError 1314 特权限制，沿用既有基线）:
+#   python -m pytest tests/test_ingest_pipeline.py tests/test_ingest_innext_a.py tests/test_ingest_archive.py tests/test_schema_migration.py tests/test_database.py -q
+
+# ---- 本轮不在 Windows 覆盖（PySide6 未安装，collection 即失败，不以 Linux 结果冒充）----
+# 新 / 既有 UI · Qt 分组:
+#   test_ui_c2_r2_privacy.py / test_ui_c2_history.py / test_ui_app.py / test_ui_b5.py /
+#   test_ui_preview_consistency.py / test_d6_d_privacy_leak_closure.py /
+#   test_d6_d_privacy_platform_search.py / test_d6_d_ui_presentation.py / test_d5_three_paths_chain.py
+# 原因: Windows 隔离副本未安装 PySide6，offscreen UI / Qt 控件 / D6-D 隐私 UI 展示 / 三路径链未能在 Windows 运行；
+#       上述分组结果以 Linux (vm) offscreen 实测为准，Windows 侧标注未覆盖。
+
+# ---- 边界 ----
+# 本轮未在 Windows 执行上传 / 下载 / 删除 / 覆盖 / 迁移；未连小蓝云盘 / S4 / 缤纷云；未触碰正式资料。
+# 待 Windows 设备上线并同步笔1 后，按上述命令补跑并回填真实结果；在此之前 Windows 结论记为“未覆盖”。

@@ -1,0 +1,25 @@
+"""压缩包安全受理与解压（D7-IN-2）。
+
+模块划分：
+- ``limits``：解压限额常量与嵌套深度口径；
+- ``safety``：条目名 / 路径穿越 / 绝对路径 / 软链 / 非法字符校验；
+- ``zip_extractor``：ZIP 逐条安全解压与限额复核；
+- ``rar``：RAR 后端探测与依赖边界（本批不接入外部进程后端）。
+"""
+
+from .limits import DEFAULT_LIMITS, ExtractLimits
+from .rar import rar_backend_available, rar_unsupported_reason
+from .safety import resolve_member_target, validate_member_name
+from .zip_extractor import ArchiveError, ExtractedArchive, extract_zip
+
+__all__ = [
+    "DEFAULT_LIMITS",
+    "ExtractLimits",
+    "rar_backend_available",
+    "rar_unsupported_reason",
+    "resolve_member_target",
+    "validate_member_name",
+    "ArchiveError",
+    "ExtractedArchive",
+    "extract_zip",
+]

@@ -242,12 +242,14 @@ def test_failure_does_not_block_others(env):
 
 def test_unsupported_archive_and_other(env):
     db, svc, _, _, paths = env
+    # 伪 ZIP：非有效归档，IN-2 受理后按损坏失败留痕，不落库。
     (paths.library / "打包.zip").write_bytes(b"PK\x03\x04-fake")
     (paths.library / "读物.epub").write_bytes(b"fake-epub")
     _write(paths, "正常-一本.txt", _body())
 
     report = svc.import_paths([str(paths.library)])
-    assert report.unsupported == 2
+    assert report.unsupported == 1  # epub 暂不受理
+    assert report.failed == 1       # 损坏 ZIP 失败留痕
     assert report.ingested == 1
     assert _count(db, BookRow) == 1
 

@@ -12,6 +12,7 @@
 
 from .handler import build_import_handler
 from .models import (
+    STATE_ARCHIVE,
     STATE_CANDIDATE,
     STATE_DUPLICATE,
     STATE_FAILED,
@@ -38,4 +39,5 @@ __all__ = [
     "STATE_UNSUPPORTED",
     "STATE_UNRELIABLE",
     "STATE_FAILED",
+    "STATE_ARCHIVE",
 ]

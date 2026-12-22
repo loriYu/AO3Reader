@@ -26,6 +26,8 @@ STATE_UNSUPPORTED = "unsupported"
 STATE_UNRELIABLE = "unreliable"
 # 处理失败（编码不可救、读失败、落库异常等），单条失败不阻断其余条目。
 STATE_FAILED = "failed"
+# 归档容器记账条目：压缩包本身不建书，仅记录本包解压汇总；不计入正文入库计数。
+STATE_ARCHIVE = "archive"
 
 
 @dataclass(frozen=True)

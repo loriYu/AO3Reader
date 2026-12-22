@@ -1,0 +1,4 @@
+# 命令: pytest tests/test_d5_three_paths_chain.py -q
+# PLATFORM=Linux (vm)  PYTHON=Python 3.12.11
+...................                                                      [100%]
+19 passed in 6.58s

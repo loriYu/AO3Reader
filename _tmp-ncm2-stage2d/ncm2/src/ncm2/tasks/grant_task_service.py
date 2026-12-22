@@ -80,6 +80,28 @@ class GrantedTaskService:
             "不得省略代际取得可执行授权"
         )
 
+    def _trusted_mode(self, requested_mode: Any) -> str:
+        """返回授权绑定应固化的可信运行模式（D-1）。
+
+        - 注册表装配（生产形态）：模式只取注册表当前快照，忽略调用方传入值；
+          快照不可用 / 模式不可归一即 fail-closed。调用方不得经 ``mode`` 参数
+          伪造模式或把居家 / 办公模式顶进授权记录。
+        - 隔离形态（``isolated_test``）：保留调用方传入模式，沿用既有兼容口径，
+          不作为生产回退路径。
+        - 生产形态未装配注册表：登记阶段不固化可信模式，拒绝由 ``confirm``
+          阶段的代际核验（``_issued_mode_version``）在签发前 fail-closed，
+          不可取得 ISSUED 授权；此分支仅出现在装配错误 / 负面夹具，真实生产
+          装配链先挂注册表，不会进入此分支。
+        """
+        if self._mode_registry is not None:
+            snap = self._mode_registry.snapshot()
+            if not snap.is_available or normalize_mode(snap.mode) is None:
+                raise GrantTaskError(
+                    "生产签发缺少可信模式上下文，拒绝签发授权"
+                )
+            return snap.mode
+        return requested_mode
+
     # ---- 唯一可信提交入口 ----
 
     def register_request(
@@ -109,6 +131,8 @@ class GrantedTaskService:
         if self._grants is None:
             raise GrantTaskError("授权服务未装配，拒绝创建写 / 副作用任务")
 
+        # D-1：生产形态模式只取可信注册表快照，不接受调用方伪造的模式入参。
+        trusted_mode = self._trusted_mode(mode)
         record = self._repo.create(
             task_type=task_type,
             name=name,
@@ -119,7 +143,7 @@ class GrantedTaskService:
             context={},
         )
         pending = self._grants.submit_request(
-            mode=mode,
+            mode=trusted_mode,
             action=action,
             scope=scope,
             source=source,

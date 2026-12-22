@@ -20,7 +20,7 @@
 
 from __future__ import annotations
 
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
 from . import errors
 from .context_provider import (
@@ -59,11 +59,17 @@ class SecurityContext:
         *,
         available: bool = True,
         provider: Optional[Callable[[], tuple[str, str]]] = None,
+        registry: Any = None,
     ) -> None:
         self._mode = mode
         self._authorization = authorization
         self._available = available
         self._provider = provider
+        # D 批次 D-1：生产唯一可信上下文来源为装配注入的 ``ModeRegistry`` 实例；
+        # 绑定后 ``current()`` / ``snapshot()`` 一律从注册表当前快照取值，调用方
+        # 不能再经构造参数 / provider 回调伪造模式或授权。注册表未绑定（``None``）
+        # 时保留既有隔离测试二元组 / provider 兼容口径，不作为生产回退路径。
+        self._registry = registry
 
     def set_available(self, available: bool) -> None:
         """切换上下文可用性；置 False 后执行一律保守拒绝。"""
@@ -75,7 +81,21 @@ class SecurityContext:
         self._authorization = authorization
 
     def current(self) -> tuple[str, str]:
-        """返回当前 ``(模式, 授权范围)``；不可用 / 异常即抛拒绝错误。"""
+        """返回当前 ``(模式, 授权范围)``；不可用 / 异常即抛拒绝错误。
+
+        绑定生产注册表时以注册表当前快照为唯一来源；注册表不可用 / 快照异常
+        按上下文不可用保守拒绝，不回退到构造时的固定二元组。
+        """
+        if self._registry is not None:
+            try:
+                snap = self._registry.snapshot()
+            except Exception as exc:  # noqa: BLE001 - 注册表异常收敛为不可用
+                raise errors.SecurityContextUnavailableError(
+                    f"安全上下文注册表异常: {exc}"
+                ) from exc
+            if not snap.is_available:
+                raise errors.SecurityContextUnavailableError("当前安全上下文不可用")
+            return snap.mode, snap.authorization
         if not self._available:
             raise errors.SecurityContextUnavailableError("当前安全上下文不可用")
         if self._provider is not None:
@@ -102,10 +122,17 @@ class SecurityContext:
     def snapshot(self) -> ContextSnapshot:
         """返回规范上下文快照（批次 D 策略闸门使用）。
 
-        与 ``current()`` 同一份当前值；上下文不可用 / 提供者异常时返回
-        ``available=False`` 的不可用快照，由闸门保守拒绝。既有签发器 / 入口仍
-        走 ``current()`` 二元组，行为不变。
+        绑定生产注册表时直接透传注册表不可变快照（含 ``mode_version`` 代际）；
+        未绑定注册表时按既有二元组桥接，版本号记 0。上下文不可用 / 提供者异常
+        返回 ``available=False`` 的不可用快照，由闸门保守拒绝。
         """
+        if self._registry is not None:
+            try:
+                return self._registry.snapshot()
+            except Exception:  # noqa: BLE001 - 注册表异常收敛为不可用快照
+                return ContextSnapshot(
+                    mode="", authorization="ro", available=False, raw_mode=""
+                )
         try:
             mode, authorization = self.current()
         except errors.SecurityContextUnavailableError:

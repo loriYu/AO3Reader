@@ -25,7 +25,7 @@ from ..library.reader import HistoryReader, LibraryReader
 from ..library.seed import seed_sample
 from ..library.tasks_reader import TaskReader
 from ..library.writer import LibraryWriter
-from ..tasks import GrantedTaskService, TaskRecovery, TaskRepository, TaskScheduler
+from ..tasks import GrantedTaskService, ModeSwitchService, RecoveryRecheckService, TaskRecovery, TaskRepository, TaskScheduler
 from .main_window import MainWindow
 from .theme import ThemeController
 
@@ -50,6 +50,12 @@ class Ncm2Application:
         # 再开放授权入口；恢复失败向上抛出、失败关闭。先于 protected entry /
         # 读者 / 写回 / 归档 / 调度器等任何业务入口装配。
         self.context.attach_grant_service(db)
+        # D-1：可信模式注册表 → 审计服务 → 确认服务 → 准入闸门，先于执行入口装配；
+        # 执行入口 / 签发任务 / 闸门 / 安全上下文共享同一注册表当前快照。
+        self._registry = self.context.attach_mode_registry()
+        self._audit = self.context.attach_audit_service(db)
+        self.context.attach_confirm_service(db)
+        self.context.attach_policy_gate()
         self.context.attach_protected_entry(db)
         entry = self.context.get("entry")
 
@@ -70,8 +76,15 @@ class Ncm2Application:
         # D5 唯一可信任务提交入口：授权确认 → 绑定句柄落 context_json → 入队；
         # handler 经其重建持久化授权绑定。
         self.grant_tasks = GrantedTaskService(
-            self.repo, grant_service, scheduler=self.scheduler
+            self.repo, grant_service, scheduler=self.scheduler,
+            mode_registry=self._registry, isolated_test=False,
         )
+        # D-3/D-4：模式切换服务（注册表定序 + 旧例外授权失效 + 审计留痕）与
+        # 崩溃恢复重检服务；均不重放副作用，不确定状态保守拒绝。
+        self.mode_switch = ModeSwitchService(
+            self._registry, self.repo, grant_service, self._audit
+        )
+        self.recovery_recheck = RecoveryRecheckService(self._audit)
         self.scheduler.register(
             "archive-books",
             build_archive_handler(self.archive_service, self.repo, self.grant_tasks),
@@ -100,12 +113,16 @@ class Ncm2Application:
             writer=self.writer, repo=self.repo, scheduler=self.scheduler,
             grant_tasks=self.grant_tasks, history_reader=self.history_reader,
             archive_probe=self.archive_probe,
+            policy_gate=self.context.get("policy_gate"),
+            mode_switch=self.mode_switch,
         )
 
         # 启动恢复：归位未完成任务（PENDING→QUEUED；RUNNING/CANCEL_REQUESTED→
         # INTERRUPTED 待核验，不自动重放）；再把 QUEUED 任务重新装入内存队列。
         self.recovery = TaskRecovery(self.repo)
         self.recovery.reconcile_on_start()
+        # D-4：崩溃恢复后重检未完成意图，按痕迹三档落审计，不自动重放副作用。
+        self.recovery_recheck.reconcile_unfinished()
         self.scheduler.restore_pending()
 
         self.scheduler.start()

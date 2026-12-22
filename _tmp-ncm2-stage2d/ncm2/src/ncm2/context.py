@@ -25,6 +25,10 @@ _SLOTS: tuple[str, ...] = (
     "entry",             # M5b 统一副作用执行入口（内部持有适配器）
     "grant_service",     # D3 受控例外授权服务（启动恢复先于开放）
     "task_center",       # M6 任务中心基础框架
+    "mode_registry",     # D 批次 D-1：生产唯一可信模式 / 授权 / 代际来源
+    "audit_service",     # D6：执行前意图持久化与事件落库服务
+    "confirm_service",   # D6-C：HOME 高风险动作一次性确认凭证服务
+    "policy_gate",       # D 批次 D-2：准入策略闸门（Provider=注册表）
 )
 
 
@@ -59,6 +63,10 @@ class AppContext:
         D4 fail-closed：生产装配（``isolated_test=False``）要求授权服务已先挂载；
         未挂载即装配期拒绝，不留下"缺服务却可放行副作用"的入口实例。隔离测试
         须显式传 ``isolated_test=True``，保留 M5b 旧当场凭证链，不作为生产默认。
+
+        D-1：生产形态还要求可信模式注册表与审计服务已先挂载；执行入口、签发器、
+        安全上下文快照共享同一注册表实例。注册表 / 审计缺失时装配期拒绝，
+        不退回固定 local/rw 内存快照或无审计兜底形态。
         """
         from .core.hash_service import HashService
         from .core.path_guard import PathGuard
@@ -66,24 +74,36 @@ class AppContext:
         from .security.issuer import PermitIssuer
         from .security.sec_context import SecurityContext
 
+        registry = self.get("mode_registry")
+        audit = self.get("audit_service")
+        confirm = self.get("confirm_service")
+        grant_service = self.get("grant_service")
+        if not isolated_test:
+            # D4 既有口径：授权服务前置检查保持最前；注册表 / 审计紧随其后。
+            if grant_service is None:
+                raise RuntimeError(
+                    "生产装配：授权服务未先挂载，拒绝装配可放行写 / 副作用的执行入口"
+                )
+            if registry is None:
+                raise RuntimeError(
+                    "生产装配：可信模式注册表未先挂载，拒绝装配执行入口"
+                )
+            if audit is None:
+                raise RuntimeError(
+                    "生产装配：审计服务未先挂载，拒绝装配可落副作用的执行入口"
+                )
         guard = PathGuard([self.paths.library, self.paths.archive, self.paths.temp])
         hash_service = HashService()
-        # 独立当前安全上下文：签发器与入口都从这里读取当前模式 / 授权。
-        # 隔离环境最小实现：固定 local / rw 内存快照；生产环境的真实运行模式、
-        # 授权状态来源由 04 专题上下文提供者接口接入（见 sec_context 模块说明），
-        # 本批未接入、未验收生产模式 / 授权实时联动。
-        sec_context = SecurityContext(mode="local", authorization="rw")
+        # D-1：安全上下文绑定可信注册表；绑定后 current()/snapshot() 一律取注册表
+        # 当前快照，构造参数 local/rw 仅为隔离形态占位，不被读取。
+        sec_context = SecurityContext(mode="local", authorization="rw", registry=registry)
         issuer = PermitIssuer(sec_context)
-        # D4：把已装配的持久化授权服务注入执行入口；写 / 副作用经其核验 / 占用。
-        grant_service = self.get("grant_service")
-        if grant_service is None and not isolated_test:
-            raise RuntimeError(
-                "生产装配：授权服务未先挂载，拒绝装配可放行写 / 副作用的执行入口"
-            )
+        # D4：持久化授权服务已在上方生产检查中取值，注入执行入口；写 / 副作用经其核验 / 占用。
         entry = ProtectedOperationEntry(
             guard, hash_service, issuer, sec_context, self.paths.archive,
             database=database, grant_service=grant_service,
-            isolated_test=isolated_test,
+            audit_service=audit, mode_registry=registry,
+            confirm_service=confirm, isolated_test=isolated_test,
         )
         self.attach("entry", entry)
         return entry
@@ -110,6 +130,48 @@ class AppContext:
         # 恢复成功后再挂槽位：恢复完成前槽位不可取用。
         self.attach("grant_service", service)
         return service
+
+    def attach_mode_registry(self, mode="office", authorization="rw", *, available=True):
+        """D-1：装配进程内唯一可信模式 / 授权 / 代际注册表。
+
+        生产上下文（执行入口、签发任务、策略闸门、安全上下文快照）一律从这同一
+        实例取当前快照；调用方不得经其他路径传入伪造模式 / 授权。
+        """
+        from .security.mode_registry import ModeRegistry
+
+        registry = ModeRegistry(mode, authorization, available=available)
+        self.attach("mode_registry", registry)
+        return registry
+
+    def attach_audit_service(self, database=None, *, journal_dir=None):
+        """D6：装配执行前意图持久化审计服务（库 / journal 三档可靠来源）。"""
+        from .security.audit_service import AuditService
+
+        db = database or self.get("db_session")
+        service = AuditService(db, journal_dir=journal_dir or self.paths.temp)
+        self.attach("audit_service", service)
+        return service
+
+    def attach_confirm_service(self, database=None):
+        """D6-C：装配高风险动作一次性确认凭证服务，绑定审计服务留痕。"""
+        from .security.confirm_service import ConfirmService
+
+        db = database or self.get("db_session")
+        audit = self.get("audit_service")
+        service = ConfirmService(db, audit_service=audit)
+        self.attach("confirm_service", service)
+        return service
+
+    def attach_policy_gate(self):
+        """D-2：装配准入策略闸门，Provider 绑定可信注册表（唯一快照来源）。"""
+        from .security.policy_gate import PolicyGate
+
+        registry = self.get("mode_registry")
+        if registry is None:
+            raise RuntimeError("策略闸门装配前须先装配可信模式注册表")
+        gate = PolicyGate(provider=registry)
+        self.attach("policy_gate", gate)
+        return gate
 
     def attach(self, name: str, service: Any) -> None:
         """注册一个已装配的基础层服务到挂载点。"""

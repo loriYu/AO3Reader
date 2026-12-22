@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 
 from ..library.reader import LibraryReader
 from ..library.tasks_reader import TaskReader
-from ..security import Action, GrantObject, Mode, Scope, Source
+from ..security import Action, Category, GrantObject, Scope, Source
 from ..tasks.repository import TaskRepository
 from .dialogs import BatchEditDialog, EditBookDialog
 from .pages import DetailPage, LibraryPage, RecordsPage, TasksPage
@@ -55,6 +55,8 @@ class MainWindow(QMainWindow):
         grant_tasks=None,
         history_reader=None,
         archive_probe=None,
+        policy_gate=None,
+        mode_switch=None,
         presentation: PresentationController | None = None,
         parent: QWidget | None = None,
     ) -> None:
@@ -70,6 +72,11 @@ class MainWindow(QMainWindow):
         self._grant_tasks = grant_tasks
         self._history_reader = history_reader
         self._archive_probe = archive_probe
+        # D-2 准入策略闸门：Provider 绑定可信注册表；未注入（隔离形态）时由服务层 /
+        # 执行层兜底闸门，UI 层不伪造模式来源。
+        self._policy_gate = policy_gate
+        # D-3/D-4 模式切换服务：注册表定序 + 旧例外授权失效 + 审计留痕。
+        self._mode_switch = mode_switch
         # 隐私脱敏为独立展示层能力，不依赖准入闸门；未注入控制器时兜底创建无闸门
         # 控制器（准入仍 unavailable 降级，不伪造模式来源，延续挂账①）。
         self._pres = presentation if presentation is not None else PresentationController()
@@ -228,16 +235,40 @@ class MainWindow(QMainWindow):
             object_provider=lambda _t: [GrantObject(book_id=b) for b in book_ids],
         )
 
+    def _admit(self, *, action: Action, scope: Scope, source: Source,
+               object_count: int) -> None:
+        """D-2 提交前准入判定。
+
+        闸门未装配（隔离形态）时跳过 UI 层判定，由服务层 / 执行层兜底；闸门拒绝
+        即抛 ``PermissionError``，不登记授权、不入队。模式 / 授权只取自闸门 Provider
+        绑定的可信注册表，本方法不接收调用方覆盖。
+        """
+        if self._policy_gate is None:
+            return
+        decision = self._policy_gate.decide(
+            action=action, category=Category.LOCAL, scope=scope,
+            source=source, object_count=object_count,
+        )
+        if not decision.allowed:
+            raise PermissionError(decision.reason)
+
     def _register_and_enqueue(
         self, *, task_type: str, name: str, params: dict, book_ids: list[str],
         target_path: str, scope: Scope,
     ) -> None:
-        """经唯一可信入口登记授权 → 确认入队；隔离旧链由调用方回退直调。"""
+        """经唯一可信入口登记授权 → 确认入队；隔离旧链由调用方回退直调。
+
+        D-1：运行模式由任务服务从可信注册表快照固化，UI 不在此处硬编码模式。
+        """
         objects = [GrantObject(book_id=b) for b in book_ids]
+        self._admit(
+            action=Action.METADATA_WRITE, scope=scope,
+            source=Source.CONFIRMED, object_count=len(objects),
+        )
         _task, pending = self._grant_tasks.register_request(
             task_type=task_type, name=name, params=params,
             action=Action.METADATA_WRITE, scope=scope, source=Source.CONFIRMED,
-            objects=objects, target_drive="local", target_path=target_path, mode=Mode.HOME,
+            objects=objects, target_drive="local", target_path=target_path,
         )
         self._grant_tasks.confirm_and_enqueue(pending.grant_id)
 

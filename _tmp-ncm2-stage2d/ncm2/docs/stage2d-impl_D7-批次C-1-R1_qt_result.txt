@@ -1,0 +1,5 @@
+# 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest tests/test_d5_three_paths_chain.py -q (独立进程)
+# PLATFORM=Linux (vm)  Python 3.12.11
+# 批次: D7 批次 C-1 R1 定向修复
+...................                                                      [100%]
+19 passed in 6.95s

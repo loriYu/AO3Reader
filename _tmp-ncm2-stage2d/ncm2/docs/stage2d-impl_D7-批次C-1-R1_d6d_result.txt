@@ -1,0 +1,12 @@
+# 命令: 独立进程分别跑 test_d6_d_privacy_leak_closure / platform_search / ui_presentation
+# PLATFORM=Linux (vm)  Python 3.12.11  QT_QPA_PLATFORM=offscreen
+# 批次: D7 批次 C-1 R1 定向修复
+--- test_d6_d_privacy_leak_closure ---
+...............                                                          [100%]
+15 passed in 3.36s
+--- test_d6_d_privacy_platform_search ---
+.......                                                                  [100%]
+7 passed in 2.32s
+--- test_d6_d_ui_presentation ---
+.............                                                            [100%]
+13 passed in 3.13s

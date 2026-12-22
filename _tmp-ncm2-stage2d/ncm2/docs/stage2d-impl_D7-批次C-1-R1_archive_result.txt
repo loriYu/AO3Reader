@@ -1,0 +1,5 @@
+# 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest tests/test_archive.py tests/test_archive_service.py tests/test_archive_task.py -q
+# PLATFORM=Linux (vm)  PYTHON=Python 3.12.11  pytest=9.2.0  SQLAlchemy=2.1.9  PySide6=6.12.1
+# 批次: D7 批次 C-1 R1 定向修复（归档定向回归）
+.............................................                            [100%]
+45 passed in 7.01s

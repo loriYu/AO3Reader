@@ -1,0 +1,39 @@
+# 命令（Windows 隔离副本，固定 SHA a82ecbe6dfb4f8a3001235eb68976466b97a7529）
+#   $env:PYTHONPATH='src'; $env:QT_QPA_PLATFORM='offscreen'
+#   python -m pytest tests/test_versions_c1.py -q
+#   python -m pytest tests/test_ingest_innext_a.py -q
+#   python -m pytest tests/test_schema_migration.py tests/test_database.py -q
+#   python -m pytest tests/test_archive.py tests/test_archive_service.py tests/test_archive_task.py -q
+#   python -m pytest tests/test_ingest_pipeline.py tests/test_ingest_archive.py -q
+# PLATFORM=Windows NT 10.0.22000.0 AMD64  PYTHON=3.13.16 (MSC v.1944 64 bit)  pytest=9.2.0  SQLAlchemy=2.1.10  PySide6=未安装
+# 副本: %TEMP%\ncm2-win-check\_tmp-ncm2-stage2d\ncm2  (git fetch origin main 后检出 a82ecbe)
+# 批次: D7 批次 C-1 R1 定向修复（同路径内容变化接入真实入库链路）
+
+## 1) tests/test_versions_c1.py（C-1 原 13 例 + R1 新增 5 例真实链路）
+18 passed in 7.47s
+
+## 2) tests/test_ingest_innext_a.py（IN-next-A 全量回归 41 例）
+41 passed in 10.29s
+
+## 3) tests/test_schema_migration.py + tests/test_database.py（迁移 + 数据库）
+15 passed in 4.55s
+
+## 4) 归档定向：test_archive.py + test_archive_service.py + test_archive_task.py
+45 passed in 12.59s
+
+## 5) tests/test_ingest_pipeline.py + tests/test_ingest_archive.py
+67 passed, 2 failed, 1 warning in 13.68s
+
+FAILED tests/test_ingest_pipeline.py::test_symlink_file_to_outside_root_rejected
+FAILED tests/test_ingest_pipeline.py::test_symlink_dir_to_outside_not_recursed
+
+失败证据（setup 阶段建链失败，非业务断言失败）：
+E   OSError: [WinError 1314] 客户端没有所需的特权。: '...\outside' -> '...\Library\外链目录'
+E   OSError: [WinError 1314] 客户端没有所需的特权。: '...\outside\外来.txt' -> '...\Library\指向外部.txt'
+（HRESULT 80070005 / WinError 1314：当前进程无 SeCreateSymbolicLinkPrivilege，需管理员或开发者模式；
+  拒绝逃逸 / 不递归逻辑在 Linux 已验证；该 2 例与 R6 / R1fix / R1fix-R2 / C-1 同一环境权限口径，非本批代码回归。）
+（warning: test_duplicate_exact_name_rejected —— zipfile Duplicate name: '甲.txt'，历史夹具告警，非回归）
+
+## 未覆盖（如实标注，不用 Linux 结果冒充 Windows 通过）
+- Qt / UI / D6-D 独立进程组、base 全量：副本未安装 PySide6，本轮不要求重装 PySide6，未覆盖项继续挂账 R-WIN-1。
+- 本批未在 Windows 复跑 base / qt / ui / d6d 分组；Linux 分组结果仅对 Linux 环境负责。

@@ -1,0 +1,4 @@
+# 命令: importlib 枚举 ncm2 全包子模块 (pkgutil.walk_packages)
+# PLATFORM=Linux (vm)  PYTHON=Python 3.12.11
+# 批次: D7 批次 C-1 R1 定向修复
+IMPORT_OK 77 modules

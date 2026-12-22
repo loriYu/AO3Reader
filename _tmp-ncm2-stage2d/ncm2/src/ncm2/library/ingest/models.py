@@ -1,0 +1,108 @@
+"""本地入库流水线：受理条目与结果数据结构（纯数据对象，不依赖 Qt）。
+
+口径：
+- 这些结构只在隔离库 / 隔离资料目录内流转；不承载云端、回收站等后续专题字段；
+- 条目状态见下方 ``STATE_*`` 常量，与 M6 任务结果的 ``outcome`` 分别记账。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+# ---- 条目导入状态 ----
+
+# 新资料正式入库（books + book_files 已落隔离库）。
+STATE_INGESTED = "ingested"
+# 同 SHA256 内容已存在：幂等跳过，不重复建书。
+STATE_DUPLICATE = "duplicate"
+# 同名同作者但内容哈希不同：登记为候选，落待确认标记，交人工核对。
+STATE_CANDIDATE = "candidate"
+# 同 source_path 且哈希已登记：路径级幂等跳过。
+STATE_SKIPPED = "skipped"
+# 压缩包 / 暂不支持的格式：本轮不受理，留痕待后续批次。
+STATE_UNSUPPORTED = "unsupported"
+# 处理失败（编码不可救、读失败、落库异常等），单条失败不阻断其余条目。
+STATE_FAILED = "failed"
+
+
+@dataclass(frozen=True)
+class ExtractedMeta:
+    """从文件名 / 同名 sidecar JSON / 正文首行提取的元数据。"""
+
+    title: str = ""
+    author: str = ""
+    series: str = ""
+    summary: str = ""
+    tags: str = ""
+    source_platform: str = ""
+    completion: str = "未知"
+    author_pending: bool = False
+    title_from_filename: bool = False
+
+
+@dataclass(frozen=True)
+class IngestItemResult:
+    """单个受理文件的导入结果（只读，交任务结果 / 报告汇总）。"""
+
+    source_path: str
+    original_name: str
+    state: str
+    book_id: str = ""
+    sha256: str = ""
+    size: int = 0
+    encoding: str = ""
+    title: str = ""
+    author: str = ""
+    completion: str = "未知"
+    reason: str = ""
+    # 候选命中的既有 book_id（仅 candidate 状态非空）。
+    candidate_of: str = ""
+    # 编码是否经过换码回收（乱码先换编码重试，救回即 True）。
+    encoding_resolved: bool = False
+
+
+@dataclass(frozen=True)
+class IngestReport:
+    """一批导入受理的汇总结果。"""
+
+    items: tuple[IngestItemResult, ...] = field(default_factory=tuple)
+
+    def _count(self, state: str) -> int:
+        return sum(1 for it in self.items if it.state == state)
+
+    @property
+    def total(self) -> int:
+        return len(self.items)
+
+    @property
+    def ingested(self) -> int:
+        return self._count(STATE_INGESTED)
+
+    @property
+    def duplicate(self) -> int:
+        return self._count(STATE_DUPLICATE)
+
+    @property
+    def candidate(self) -> int:
+        return self._count(STATE_CANDIDATE)
+
+    @property
+    def skipped(self) -> int:
+        return self._count(STATE_SKIPPED)
+
+    @property
+    def unsupported(self) -> int:
+        return self._count(STATE_UNSUPPORTED)
+
+    @property
+    def failed(self) -> int:
+        return self._count(STATE_FAILED)
+
+    def by_state(self, state: str) -> list[IngestItemResult]:
+        return [it for it in self.items if it.state == state]
+
+    def summary_text(self) -> str:
+        return (
+            f"入库 {self.ingested}，候选 {self.candidate}，重复 {self.duplicate}，"
+            f"跳过 {self.skipped}，不支持 {self.unsupported}，失败 {self.failed}"
+        )

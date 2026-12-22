@@ -98,10 +98,14 @@ def decode_bytes(data: bytes) -> DecodedText:
     if not data:
         raise EncodingError("文件为空，无内容可解码")
 
-    # 显式 BOM 优先判定。
+    # 显式 BOM 优先判定。解码成功只说明符合 UTF-8 编码规则，仍须过可读性门槛，
+    # 不得在快捷分支直接判可信。
     if data[:3] == b"\xef\xbb\xbf":
-        return DecodedText(text=data[3:].decode("utf-8"), encoding="utf-8-sig",
-                           resolved=False, reliable=True)
+        text_bom = data[3:].decode("utf-8")
+        return DecodedText(
+            text=text_bom, encoding="utf-8-sig", resolved=False,
+            reliable=_assess_reliable("utf-8-sig", text_bom, text_bom.count("�")),
+        )
     if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
         try:
             text = data.decode("utf-16")
@@ -112,13 +116,14 @@ def decode_bytes(data: bytes) -> DecodedText:
         except UnicodeDecodeError:
             pass
 
-    # UTF-8 最严格：成功且无替换符即直接采用。
+    # UTF-8 最严格：成功且无替换符；解码合规 ≠ 正文可读，仍过可读性门槛。
     try:
         text_utf8 = data.decode("utf-8")
         if text_utf8.count("�") == 0:
             return DecodedText(
                 text=text_utf8.lstrip(_BOM).rstrip(), encoding="utf-8",
-                resolved=False, reliable=True,
+                resolved=False,
+                reliable=_assess_reliable("utf-8", text_utf8, 0),
             )
     except UnicodeDecodeError:
         pass

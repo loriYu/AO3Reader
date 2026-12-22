@@ -410,6 +410,55 @@ def test_low_readable_bytes_marked_unreliable(env):
     assert _count(db, BookFileRow) == 0
 
 
+# ---- R2 补修：UTF-8 快捷分支同样过可信度门槛 ----
+
+def test_utf8_bom_normal_reliable(env):
+    """正常带 BOM 的 UTF-8 正文仍可信入库。"""
+    db, svc, _, _, paths = env
+    data = b"\xef\xbb\xbf" + _body("全文完").encode("utf-8")
+    (paths.library / "甲-bom正常.txt").write_bytes(data)
+    report = svc.import_paths([str(paths.library)])
+    it = report.items[0]
+    assert it.state == STATE_INGESTED
+    assert it.encoding == "utf-8-sig"
+    assert it.encoding_reliable is True
+    assert _count(db, BookRow) == 1
+
+
+def test_utf8_with_nul_marked_unreliable(env):
+    """合法 UTF-8（严格解码成功）含大量 NUL：不得绕过可信度判断正常入库。"""
+    db, svc, _, _, paths = env
+    # NUL 是合法 ASCII UTF-8 字节，严格解码成功；样本非 UTF-8 解码失败乱码。
+    data = _body().encode("utf-8") + b"\x00" * 200
+    (paths.library / "甲-含NUL.txt").write_bytes(data)
+    report = svc.import_paths([str(paths.library)])
+    it = report.items[0]
+    assert it.state == STATE_UNRELIABLE
+    assert it.encoding == "utf-8"
+    assert it.encoding_reliable is False
+    assert it.needs_confirm is True
+    # 保留身份指纹与原因；不生成 books / book_files。
+    assert it.sha256 and it.size > 0 and it.reason
+    assert _count(db, BookRow) == 0
+    assert _count(db, BookFileRow) == 0
+
+
+def test_utf8_bom_with_control_chars_marked_unreliable(env):
+    """带 BOM 但含异常控制字符的合法 UTF-8：不得绕过可信度判断。"""
+    db, svc, _, _, paths = env
+    data = b"\xef\xbb\xbf" + bytes(range(1, 32)) * 6
+    (paths.library / "乙-bom控制字符.txt").write_bytes(data)
+    report = svc.import_paths([str(paths.library)])
+    it = report.items[0]
+    assert it.state == STATE_UNRELIABLE
+    assert it.encoding == "utf-8-sig"
+    assert it.encoding_reliable is False
+    assert it.needs_confirm is True
+    assert it.sha256 and it.size > 0
+    assert _count(db, BookRow) == 0
+    assert _count(db, BookFileRow) == 0
+
+
 # =====================================================================
 # R3 _persist 中途异常：事务回滚不留半成品
 # =====================================================================

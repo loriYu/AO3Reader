@@ -1,0 +1,30 @@
+e31b802661773bdb0cc47abb04e4b3695820670c|8f90e8dc08642af4c87bf0eedc0bc1dd461c3b8c|2026-12-21|docs(ncm1-stage0): 备份盘S3请求次数拆解与降频改造方案(单本4次基础链路/旧版挪移叠加HEAD+2GET+COPY; 计费免费额度与欠费口径; P0合并重复HEAD/P1响应头复用与move前置探测/P2回读去重与节流; 7项开放问题待实测; 未改生产代码未接云端未写正式库)
+4e3fe679743ab665d56e8ef101a76258f09f9a6c|b5a60d8dee270a5805ec824f0b85728305140b85|2026-12-20|docs(ncm1-stage0): Mutex P0-2 释放失败路径状态机定向修复(ReleaseMutex/CloseHandle失败入release_failed态/句柄保留诊断/不冒充已释放; 故障注入测试; 脱敏源码/diff/日志/SHA256台账)
+b5a60d8dee270a5805ec824f0b85728305140b85|635042d0bf6f47239a5aeb6cb3ad00d8b2496ac6|2026-12-20|docs(ncm1-stage0): Mutex 所有权 P0 缺陷定向修复(abandoned保留所有权/线程归属ReleaseMutex/失败关闭/跨进程验证矩阵; 脱敏源码/diff/测试日志/SHA256台账)
+635042d0bf6f47239a5aeb6cb3ad00d8b2496ac6|c1f3ad5dec2e32055fb14b286cda1f3b532c3f99|2026-12-20|docs(ncm1-stage0): 阶段0 独立复核整改证据包(脱敏源码/跨进程Mutex验证/守卫引导顺序/L5核实/测试日志与哈希台账)
+c1f3ad5dec2e32055fb14b286cda1f3b532c3f99|ba13a91a7d4186136f3f21f66d662687202d3c18|2026-12-20|docs(ncm1-stage0): NCM1 阶段0 v4直传修复开工定稿与隔离验收报告归档(仅文档, 已脱敏)
+1455cf95456f2a7e3950f814344bda1fa346103c|4e641288af33655a71d8a2726d99ea69c35534c0|2026-12-19|docs(stage2c): 刷新最终全量日志(246 passed 1 skipped)与隔离证据口径
+4e641288af33655a71d8a2726d99ea69c35534c0|89e5847f5c043fa1a9262c49dd0af832bda2a557|2026-12-19|NCM2 stage2c 归档: 本地归档/版本留痕/一致性核验 (246 passed 1 skipped)
+c712635b451464ac8be9903c0fa684f906e6eb96|454eabc8b902f770d4d3a303458124daff4dcada|2026-12-19|NCM2 批次B: 本地资料整理与安全写回归档（预览不落库/单条编辑/有限批量经M6/操作记录受控撤销, 196 passed 1 skipped, 本地提交 26eaef9）
+454eabc8b902f770d4d3a303458124daff4dcada|7fb7c02b118c467d4a48c2d9bf62c03dcfc496fb|2026-12-19|NCM2 批次A: 补归档入口 main.py 与依赖清单 requirements.txt，索引同步（本地 f34dd42/8e77903）
+7fb7c02b118c467d4a48c2d9bf62c03dcfc496fb|30b6901d5e73ba2048be874d606289681d89a0ae|2026-12-19|NCM2 批次A: 本地只读浏览与UI基础框架归档（只读台账模型/列表搜索筛选排序/详情只读/任务中心只读页复用M6, 172 passed 1 skipped, 本地提交 f34dd42）
+30b6901d5e73ba2048be874d606289681d89a0ae|f769d4465c231942aa222878079d01e0dca280fc|2026-12-19|NCM2 stage2: 第二阶段准入核对材料（覆盖矩阵/新旧映射/实施顺序/首批任务书/证据索引）
+f769d4465c231942aa222878079d01e0dca280fc|1bb69e1b17ae294b4e284c35e188a4dbc1134a9d|2026-12-19|NCM2 M6: 任务中心基础框架材料（模型状态机/调度器/进度日志/异常恢复/入口集成, 155 passed 1 skipped, 提交链 5008560..dbcba68）
+1bb69e1b17ae294b4e284c35e188a4dbc1134a9d|464ceeb868744d9872b1b8d09a17cb248fda20c9|2026-12-19|NCM2 r12: M5b 锚点自选配对收口材料（适配器构造不接收外部锚点/锚点由入口内部闭环写入/_assemble 先确认已绑定入口锚点再比对同一引用/自选相同锚点攻击链与边界测试）
+464ceeb868744d9872b1b8d09a17cb248fda20c9|6206eaad61aa7342362d41f28a5aad118ddb2bcf|2026-12-19|NCM2 r11: M5b 装配凭证真实来源收口材料（删除可独立构造句柄类/凭证绑入口私有锚点引用/适配器锚点同一引用比对/真实类型攻击链与边界测试）
+6206eaad61aa7342362d41f28a5aad118ddb2bcf|29d86de65f1966bbe588d69dcb1cb8d7ce7b57ab|2026-12-19|NCM2 r10: M5b 装配信任边界收口材料（移除可导入工厂令牌/句柄凭证收进入口内部闭环/适配器不接受外部身份/公开API边界与攻击链测试）
+29d86de65f1966bbe588d69dcb1cb8d7ce7b57ab|4ce3d4d8b6d38eaa97ef6b5a08f530359fd71f37|2026-12-19|NCM2 r9: M5b 定向加固材料（移除可自造装配凭证的公开工厂方法/适配器入口身份配对/上下文单次快照消除双重读取竞态）
+4ce3d4d8b6d38eaa97ef6b5a08f530359fd71f37|15e3eaf56b158280ad2b8c4c54d1d6c7254307af|2026-12-19|NCM2 r8: M5b 定向加固材料（受控装配凭证/票据签发私有/上下文生产边界/撤销消费确定性并发）
+15e3eaf56b158280ad2b8c4c54d1d6c7254307af|639355ae3f50566800096e7be092a28ebc779278|2026-12-19|NCM2 r7: M5b 复审加固材料（许可 HMAC 完整性/单次执行凭证/独立安全上下文/并发异常边界）
+639355ae3f50566800096e7be092a28ebc779278|2114e6e29cede7ec9fada5efd289b16137a6276c|2026-12-19|add: NCM2 M5b r6 审查索引与完整打包 ZIP
+2114e6e29cede7ec9fada5efd289b16137a6276c|9f90601ae238412bc4a93b960ebdb55524d02e9b|2026-12-18|add: NCM2 M5b 验收材料（统一执行入口与许可机制，批次 r6）
+9f90601ae238412bc4a93b960ebdb55524d02e9b|aa9c1348b161b86b9c005f545b5bf3dfd544b007|2026-12-18|add: 第三阶段第一批架构方案合并稿（新稿，保留旧稿）
+d3d9ff3da7583e5840d5f182ef6abf9979d06ca0|77922d0ebc1d0d5332feeb0f294ce00994f162dc|2026-12-18|chore(tmp): 解压存放 NCM2 第一阶段 r4d 冻结交付包（27 份 md），稍后删除
+3783754ac2c51d95804bbfcf550d77c52fd2e97e|c712635b451464ac8be9903c0fa684f906e6eb96|2026-12-19|NCM2 批次B定向修复归档: 预览确认一致性 211 passed 1 skipped
+cf1694706e6d8588fdcf50ca088e27225b99771f|3783754ac2c51d95804bbfcf550d77c52fd2e97e|2026-12-19|NCM2 stage2b fix2 复核整改归档 222 passed 1 skipped
+b75eb295bc871a7a277cbef90ad50605c7448b43|cf1694706e6d8588fdcf50ca088e27225b99771f|2026-12-19|docs: fix2 归档说明补充本地/归档 Git 提交 SHA 记录
+a51fd704f4d9c00d61545203a08a0dbb23b355ec|b75eb295bc871a7a277cbef90ad50605c7448b43|2026-12-19|NCM2 stage2b fix3 归档: scope 强制闸门 226 passed 1 skipped
+eaa9b7c1f79bc021c281f910a73a3cec52742af1|a51fd704f4d9c00d61545203a08a0dbb23b355ec|2026-12-19|docs: stage2b-fix3 本地回填提交（本地链，归档快照见 89e5847）
+89e5847f5c043fa1a9262c49dd0af832bda2a557|eaa9b7c1f79bc021c281f910a73a3cec52742af1|2026-12-19|docs(stage2b-fix3): 同步补充说明与最新全量日志
+d512d4b9864eaec006d5801b357107c3b9b6ba0d|1455cf95456f2a7e3950f814344bda1fa346103c|2026-12-19|NCM2 stage2c fix1 归档 254 passed 1 skipped
+83dc1ad949bc41bfa2c207b82757a71059557eff|d512d4b9864eaec006d5801b357107c3b9b6ba0d|2026-12-19|NCM2 stage2c fix2 归档 266 passed 1 skipped

@@ -1,0 +1,426 @@
+1f577ae33ea3c4e55c160575254ffbe89661f665|c743f1489cd94f5e254260a4bbe7c57e083a23e9|2026-12-22|docs(ncm2-stage2d-d7): D7-IN-1R2b UTF-8 快捷分支可信度补修台账与分组回归日志（问题→修复位置→新增测试对照·合法 UTF-8 严格解码样本说明·未接通项延续；ingest 28 / base 580 / Qt 19 / UI 25 / D6-D 35 / IMPORT_OK 70 modules；待独立复核，未验收，归档不代表 D7 通过或正式交付）
+c743f1489cd94f5e254260a4bbe7c57e083a23e9|182a379027042b57b9480f77834ec4bd7995af30|2026-12-22|fix(ncm2-stage2d-d7): D7-IN-1R2b UTF-8 快捷分支接入可信度评估（BOM/普通 UTF-8 不再硬编码 reliable=True；解码合规≠正文可读，低可信沿用 STATE_UNRELIABLE 不落库并保留 SHA/路径/大小/原因/待复核；门槛沿用既有档，未降 GB18030/UTF-16/Latin-1 门槛，未删控制字符未改原始文件；新增 3 例合法 UTF-8 严格解码样本：BOM 正常可信 / 含 NUL 不可信 / BOM 控制字符不可信；待独立复核，未验收）
+182a379027042b57b9480f77834ec4bd7995af30|c0980fdd26c209d2933634731d16b1115b1bf69c|2026-12-22|docs(ncm2-stage2d-d7): D7-IN-1R1 定向整改台账与分组回归日志（R1路径守卫/来源根收窄·R2编码可信度判损·R3事务回滚补测·R4重复来源补登·R5完结清洗口径·R6生产接线fail-closed留痕；缺陷→文件位置→测试对照·未接通项与阻断原因·已知局限；ingest 25 / base 577 / Qt 19 / UI 25 / D6-D 35 / IMPORT_OK 70 modules；待独立复核，未验收，归档不代表 D7 通过或正式交付）
+c0980fdd26c209d2933634731d16b1115b1bf69c|9b3edb83948d0ad7b99d0df512f311f588ceb8d1|2026-12-22|feat(ncm2-stage2d-d7): D7-IN-1R1 定向整改（路径守卫逐个复核+来源根收窄·编码可信度判损·重复来源补登·完结/清洗口径校准·事务回滚补测·生产 handler fail-closed）
+9b3edb83948d0ad7b99d0df512f311f588ceb8d1|9950576e861228f006b7acc6329b4603af8111c3|2026-12-22|docs(ncm2-stage2d-d7): D7-IN-1 本地入库流水线第一批台账与分组回归日志（十项原定需求对照·源码/测试/证据清单·明确局限；base 598 passed / Qt 19 / UI 25 / 定向 11 / IMPORT_OK；待独立复核，未验收，归档不代表 D7 通过或正式交付）
+9950576e861228f006b7acc6329b4603af8111c3|21e1f1466efef68dcd143dbc7f53819518fb295d|2026-12-22|feat(ncm2-stage2d-d7): D7-IN-1 本地入库流水线第一批隔离实现（文件/文件夹受理·编码探测回收·文件名+JSON配对·排版规整·完结保守识别·哈希/题名作者查重·幂等落库 books+book_files·M6 import-books handler；11 例隔离端到端测试覆盖新入库/递归/GBK回收/JSON配对/重复哈希/候选/路径幂等/失败不阻断/unsupported/越界拒绝/handler全流程；待独立复核，未验收）
+21e1f1466efef68dcd143dbc7f53819518fb295d|5dbfcc3526bdd36b9c9af483de7d454856a005e9|2026-12-22|docs(ncm2-stage2d-d7): D7 验收材料归档（需求缺口对照表/现状矩阵/本地闭环/旧数据与云端/安全任务UI集成/最终验收报告 + 四份分组回归日志；631 passed 仅证隔离回归，本地入库链路/云端/删除/凭据/生产可信链/迁移回滚/旧版页面缺口如实披露；本轮不改生产代码与测试，未连云盘未写正式库未碰缤纷云，归档不代表 D7 通过或正式交付）
+5dbfcc3526bdd36b9c9af483de7d454856a005e9|62180c7a6557fdc0813c906871e8e2babf387dc1|2026-12-21|docs(ncm2-stage2d-d6): D6 整体验收结论归档（四子阶段固定提交链/父子关系/四项范围闭环/D5 十项挂账保留/测试归档与环境边界；本轮不改生产代码与测试，未连云盘未写正式库未碰缤纷云）
+62180c7a6557fdc0813c906871e8e2babf387dc1|6ccd3ca0ceb0066562b616283580f7545b7a94b5|2026-12-21|docs(ncm2-stage2d-d6): D6-D 平台 / 搜索框脱敏台账回填与分组复测日志（待独立复核，未验收）
+6ccd3ca0ceb0066562b616283580f7545b7a94b5|35ac1428c6358105d1cf658392293fd743b3986d|2026-12-21|feat(ncm2-stage2d-d6): D6-D 平台下拉与搜索框显示脱敏接线（待独立复核，未验收）
+35ac1428c6358105d1cf658392293fd743b3986d|65231a56dad7383603e4dc13cfe3f29e9237d51f|2026-12-21|docs(ncm2-stage2d-d6): D6-D 隐私旁路收口台账回填与分组复测日志（待独立复核，未验收）
+65231a56dad7383603e4dc13cfe3f29e9237d51f|7fe4ba582d3c32c4734d9ff69f5c084ba391cd50|2026-12-21|feat(ncm2-stage2d-d6): D6-D 隐私旁路定向收口：异常/原因脱敏接线与隐私开关入口（待独立复核，未验收）
+7fe4ba582d3c32c4734d9ff69f5c084ba391cd50|992c169cb1d4bd299147643928631d3404899243|2026-12-21|docs(ncm2-stage2d-d6): D6-D 台账回填与分组复测日志（待独立复核，未验收）
+992c169cb1d4bd299147643928631d3404899243|7a6210817355ff2595db0b67f784662f9c973970|2026-12-21|feat(ncm2-stage2d-d6): D6-D UI 三态 visibility 最小接线与隐私显示脱敏（待独立复核，未验收）
+7a6210817355ff2595db0b67f784662f9c973970|dbb82660603143bb86e7a4ff91df369cf4c5a0f3|2026-12-21|docs(ncm2-stage2d-d6): D6-C 生产代际接线核验台账回填与分组复测日志（待独立复核，未验收）
+dbb82660603143bb86e7a4ff91df369cf4c5a0f3|05510ed75fc76840fdbe7c03145a462529263863|2026-12-21|feat(ncm2-stage2d-d6): D6-C 生产签发链接可信 ModeRegistry 代际，生产缺来源 fail-closed 拒绝签发（待独立复核，未验收）
+05510ed75fc76840fdbe7c03145a462529263863|d8e4bb8a5315e32102bb09c3aaeda799dc420a70|2026-12-21|docs(ncm2-stage2d-d6): D6-C 模式安全边界收口台账回填与分组复测日志（待独立复核，未验收）
+d8e4bb8a5315e32102bb09c3aaeda799dc420a70|3ada50242cece9673583af053f3495e0decdb76b|2026-12-21|feat(ncm2-stage2d-d6): D6-C 模式安全边界收口：未知/空/非法模式 fail-closed 拒绝，可信模式代际绑定防往返复活（待独立复核，未验收）
+3ada50242cece9673583af053f3495e0decdb76b|db05134c5302827239bc525807c0dd3e41e4b430|2026-12-21|docs(ncm2-stage2d-d6): D6-C 执行层模式适用性重验台账回填与分组复测日志（待独立复核，未验收）
+db05134c5302827239bc525807c0dd3e41e4b430|9518fe65448527a66fd55b91a93a66d652b9545f|2026-12-21|feat(ncm2-stage2d-d6): D6-C 执行层模式适用性重验：授权签发模式快照与当前可信上下文模式双向比对，跨模式 fail-closed 拒绝（待独立复核，未验收）
+9518fe65448527a66fd55b91a93a66d652b9545f|d82a81ee29eb105eac9af092d2172d40c2bd1f19|2026-12-21|docs(ncm2-stage2d-d6): D6-C 定向收口台账回填与分组复测日志（待独立复核，未验收）
+d82a81ee29eb105eac9af092d2172d40c2bd1f19|184f99ba222565f449f3d57891f12ce03d0027e2|2026-12-21|feat(ncm2-stage2d-d6): D6-C 定向收口：确认闸门按 HOME 模式收窄（待独立复核，未验收）
+184f99ba222565f449f3d57891f12ce03d0027e2|0f9857279d28d2502d810686fb085afb22d1bf34|2026-12-21|docs(ncm2-stage2d-d6): D6-C 台账回填与分组复测日志（待独立复核，未验收）
+0f9857279d28d2502d810686fb085afb22d1bf34|6e95d91818ace4aaf08c455e8ec0117c8989030f|2026-12-21|feat(ncm2-stage2d-d6): D6-C 高风险云端操作二次确认与一次性凭证防重放（待独立复核，未验收）
+6e95d91818ace4aaf08c455e8ec0117c8989030f|5631705c2e1980c5d11363979ba029b4946d088b|2026-12-21|docs(ncm2-stage2d-d6): D6-B 最终锁竞争信号修正台账回填与分组复测日志（待最终验收，未验收）
+5631705c2e1980c5d11363979ba029b4946d088b|32d78b9edfcbaa5378524a4a3c93f3216b45a0c4|2026-12-21|test(ncm2-stage2d-d6): D6-B 最终锁竞争信号修正：动作线程进入锁内暂停点后、切换线程启动前 clear 历史 lock_attempted（生产源码零改动，待最终验收）
+32d78b9edfcbaa5378524a4a3c93f3216b45a0c4|b715e6ba6724d2686fd83f3034acd55555cb8d41|2026-12-21|docs(ncm2-stage2d-d6): D6-B 最终并发证据补充台账回填与分组复测日志（待最终验收，未验收）
+b715e6ba6724d2686fd83f3034acd55555cb8d41|f28b42ac9a0b4747e08c4bbbd906a25bf914c4b1|2026-12-21|test(ncm2-stage2d-d6): D6-B 最终并发证据补充：锁代理观测切换线程真正进入底层 RLock.acquire（生产源码零改动，待最终验收）
+f28b42ac9a0b4747e08c4bbbd906a25bf914c4b1|bef21a4df806aa4d075338d0a05fa7880a0f4662|2026-12-21|docs(ncm2-stage2d-d6): D6-B 并发测试补强台账回填与分组复测日志（待最终独立复核，未验收）
+bef21a4df806aa4d075338d0a05fa7880a0f4662|7a36c3dffd80f9b16930631b2a9b051deb535d8a|2026-12-21|test(ncm2-stage2d-d6): D6-B 并发测试补强：场景A单对象持锁强握手 + 批次路径真并发竞争同一把定序锁（待独立复核，未验收）
+7a36c3dffd80f9b16930631b2a9b051deb535d8a|9e1fd614442748e141a48b8dc6c87c40b5e19ce3|2026-12-21|D6-B fix: 定向整改记录、台账回填与复测日志
+9e1fd614442748e141a48b8dc6c87c40b5e19ce3|425f646400dd27adc9dc62270699484206cbee07|2026-12-21|D6-B fix: 版本核对与STARTED资格登记纳入同一模式锁临界区（单对象+批次）
+425f646400dd27adc9dc62270699484206cbee07|14ca2f463162625e49a8a13ae722d3e8ae7ad3b3|2026-12-21|docs(ncm2-stage2d-d6): D6-B 编码进展记录与分组测试日志归档（待独立复核，未验收）
+14ca2f463162625e49a8a13ae722d3e8ae7ad3b3|694392ebec5000d054cd7dc1e1d1eaef35087d2d|2026-12-21|feat(ncm2-stage2d-d6): D6-B 版本栅栏/并发竞争/恢复三档/任务分类与切换恢复事件落库（待独立复核，未验收）
+694392ebec5000d054cd7dc1e1d1eaef35087d2d|254243f7c4b104149dd7145a805a9eed1a23614d|2026-12-21|docs(ncm2-stage2d-d6): D6-A A-1 收尾 目录 fsync 失败上抛 + 新建目录逐级父目录项同步（待独立复核，未验收）
+254243f7c4b104149dd7145a805a9eed1a23614d|eaed442cb7e9a9f50ea984c80fc1e1225f58b62a|2026-12-21|docs(ncm2-stage2d-d6): D6-A R4 补充记录状态行补归档提交号（待独立复核，未验收）
+eaed442cb7e9a9f50ea984c80fc1e1225f58b62a|80247ef04b038c8c7b5d4fad47234f76a25c4348|2026-12-21|docs(ncm2-stage2d-d6): D6-A R4 定向补充 journal 目录 fsync + A-4 五拒绝路径落库 + A-3 口径收敛（待独立复核，未验收）
+80247ef04b038c8c7b5d4fad47234f76a25c4348|388583fa841ee3486645c2a3e243c1dbe48b7459|2026-12-21|docs(ncm2-stage2d-d6): D6-A R3 定向整改 A-1~A-5，待独立复核（未验收）
+388583fa841ee3486645c2a3e243c1dbe48b7459|84d51d328b655102a385a333aeec6e4b7fa9a451|2026-12-21|D6-A stage: audit service, intent lifecycle, mode version baseline (in progress, pending independent review)
+84d51d328b655102a385a333aeec6e4b7fa9a451|7e967fa8619e6d67de6510eeb4cc508181783508|2026-12-21|docs(ncm2-stage2d-d6): D6-R4 执行前审计等效来源/切换原子更新/资格结果区分+对照表摘要（待复核，未编码）
+7e967fa8619e6d67de6510eeb4cc508181783508|c424127430778f8fa7dc7af1c7750e660e530516|2026-12-21|docs(ncm2-stage2d-d6): D6-R3 补写持久化恢复来源/启动线性化点方案+对照表/摘要（待复核，未编码）
+c424127430778f8fa7dc7af1c7750e660e530516|5d56595609f0cc4aef5305922f3d08da1be5c9c7|2026-12-21|docs(ncm2-stage2d-d6): D6-R2 方案定向修订稿/对照表/R1toR2摘要（待第三轮独立复核，未编码）
+5d56595609f0cc4aef5305922f3d08da1be5c9c7|c8c6a40c81e1416f20f550408c7c1d7951adc31e|2026-12-21|docs(ncm2-stage2d-d6): D6-R1 方案定向修订稿与修订对照表（待第二轮独立复核，未编码）
+c8c6a40c81e1416f20f550408c7c1d7951adc31e|6159d96583d6c684914fcff256d4ce8e4a46ae31|2026-12-21|docs(ncm2-stage2d-d6): D6 现状核查与实施方案任务书（待独立复核，未编码）
+6159d96583d6c684914fcff256d4ce8e4a46ae31|843d7510af3a76f3a114b59d52acfe9be44497f7|2026-12-21|docs(ncm2-stage2d-d5): D5-R3 生产形态空变更缺失 binding fail-closed 收口归档
+843d7510af3a76f3a114b59d52acfe9be44497f7|eaca6c9ae75c8af0b25b73698725720fab75b80e|2026-12-21|docs(ncm2-stage2d-d5): D5-R2 批量多对象一次性授权模型与空变更语义整改归档
+eaca6c9ae75c8af0b25b73698725720fab75b80e|e31b802661773bdb0cc47abb04e4b3695820670c|2026-12-21|docs(ncm2-stage2d-d5): D5 三路径写路径收口材料归档(批量整理/单条编辑/记录撤销接入 GrantedTaskService 持久化授权链; 新三路径链19 passed 相关41 既有UI25 非UI全量422 passed 1 skipped; 补齐既往漏归档核心模块 grant_binding/action_mapping/grant_task_service 与 D4/D5 任务链及并发测试源码; 10项挂账保留含 writer空变更早退B1; 归档不代表D5验收通过 待独立复核裁定; 隔离临时库未接云端未写正式库未触碰缤纷云)
+e31b802661773bdb0cc47abb04e4b3695820670c|8f90e8dc08642af4c87bf0eedc0bc1dd461c3b8c|2026-12-21|docs(ncm1-stage0): 备份盘S3请求次数拆解与降频改造方案(单本4次基础链路/旧版挪移叠加HEAD+2GET+COPY; 计费免费额度与欠费口径; P0合并重复HEAD/P1响应头复用与move前置探测/P2回读去重与节流; 7项开放问题待实测; 未改生产代码未接云端未写正式库)
+8f90e8dc08642af4c87bf0eedc0bc1dd461c3b8c|f3383bbeab75a1072bd3a8eb1e4482fcf5e5e263|2026-12-20|docs(ncm2-stage2d-d5): D5 独立复核结论与证据清单(附条件通过建议待裁定; 补出3条未接入可信链写路径: batch-metadata/dialogs.apply_edit/records_page.undo; 核心链9项核查表; 并发测试真实性与断言; 崩溃留存未定根因; 缺逐行diff分层; 8项挂账保留; 归档不代表验收通过, 隔离临时库未接云端未写正式库)
+f3383bbeab75a1072bd3a8eb1e4482fcf5e5e263|4708415d181a28f5eceb8edd97ad0e0ead526dbd|2026-12-20|docs(ncm2-stage2d-d5): D5 独立复核补证材料归档(四项定向核对: 事务边界/可信绑定/真实任务链并发/崩溃留存; 定向17 并发3 相关364 全量422 passed 1 skipped; 崩溃4次 abort 堆栈留存; 归档不代表验收通过, 待独立复核裁定; 隔离临时库未接云端未写正式库)
+4708415d181a28f5eceb8edd97ad0e0ead526dbd|5d3ef50fbf0f55e8e3ba04267b16781f7824df53|2026-12-20|docs(ncm2-stage2d-d4): D4 复核整改 fail-closed 与旧路径收口核查(生产缺服务双层拒绝/隔离测试显式标注; 旧直签注入服务后必拒; 定向24 相关282 全量430 passed 1 skipped; 隔离库未接云端未写正式库)
+5d3ef50fbf0f55e8e3ba04267b16781f7824df53|0475720375474839c422cc6cc8234e2e9d3abcf0|2026-12-20|docs(ncm2-stage2d-d4): D4 执行入口 GrantService 接线交付(定义A/B定稿/生产diff/定向19+全量425 passed 1 skipped; 隔离库未接云端未写正式库; 脱敏本地路径)
+0475720375474839c422cc6cc8234e2e9d3abcf0|4e3fe679743ab665d56e8ef101a76258f09f9a6c|2026-12-20|docs(ncm2-stage2d-d4): D4 执行入口 R1/R2/R3 只读复核材料(审计报告/接线方案/测试矩阵与基线406 passed 1 skipped; 仅文档, 未改生产/测试/数据, 脱敏本地路径)
+4e3fe679743ab665d56e8ef101a76258f09f9a6c|b5a60d8dee270a5805ec824f0b85728305140b85|2026-12-20|docs(ncm1-stage0): Mutex P0-2 释放失败路径状态机定向修复(ReleaseMutex/CloseHandle失败入release_failed态/句柄保留诊断/不冒充已释放; 故障注入测试; 脱敏源码/diff/日志/SHA256台账)
+b5a60d8dee270a5805ec824f0b85728305140b85|635042d0bf6f47239a5aeb6cb3ad00d8b2496ac6|2026-12-20|docs(ncm1-stage0): Mutex 所有权 P0 缺陷定向修复(abandoned保留所有权/线程归属ReleaseMutex/失败关闭/跨进程验证矩阵; 脱敏源码/diff/测试日志/SHA256台账)
+635042d0bf6f47239a5aeb6cb3ad00d8b2496ac6|c1f3ad5dec2e32055fb14b286cda1f3b532c3f99|2026-12-20|docs(ncm1-stage0): 阶段0 独立复核整改证据包(脱敏源码/跨进程Mutex验证/守卫引导顺序/L5核实/测试日志与哈希台账)
+c1f3ad5dec2e32055fb14b286cda1f3b532c3f99|ba13a91a7d4186136f3f21f66d662687202d3c18|2026-12-20|docs(ncm1-stage0): NCM1 阶段0 v4直传修复开工定稿与隔离验收报告归档(仅文档, 已脱敏)
+ba13a91a7d4186136f3f21f66d662687202d3c18|7c9f5cfd9c05d92494eb6deb117e74c0b38346b7|2026-12-19|docs(stage2d-d3-final): D3 最终总验收报告(22项终态/A-B分层结论/OI清单/D4前置条件; 仅文档, 未改生产/测试/数据)
+7c9f5cfd9c05d92494eb6deb117e74c0b38346b7|aa6689958f3c2553ec746a9c9c934f389d9d080d|2026-12-19|NCM2 stage2d D3.1f 定稿: 提交追溯补全与 OI-5 两层口径修订(仅文档)
+aa6689958f3c2553ec746a9c9c934f389d9d080d|9065648b5a7096991724160a34ace8282bc9fb82|2026-12-19|NCM2 stage2d D3.1e 定稿: D3 最终验收材料合并(仅文档, 未改生产/测试/数据) - 合并 D3.1c/D3-Final-Audit/D3.1d 三轮材料, 产出定稿 Matrix/Evidence_Index/Open_Issues/Report 四份 md + Acceptance.diff - 基线六轮归档链核对: 2909c94→82ef505→52de891→54a903d→906059e→9065648, D3.1d 父=906059e - 测试数字以归档日志为准: D3.1d 定向97 passed 0 skipped, 全量407 collected/406 passed 1 skipped; 历史各轮分列不叠加 - OI-1/2/3 已由 D3.1d 补证关闭; OI-4/5 保持未验证; OI-6a/6b/6d 观察缺口; OI-7/8/9 归属 D4-D6/08 专题 - 结论: 需要补充证据后再进入 D3 最终验收; 未宣布 D3/批次D 通过, 未启动 D4; 待 ChatGPT 独立复核
+9065648b5a7096991724160a34ace8282bc9fb82|906059e3eba2eaf577aee77bd85dd47694c78a04|2026-12-19|NCM2 stage2d impl D3.1d 归档: 最小测试补证(不改生产源码) - OI-1 未知枚举负向: mode/action/scope/source 非法值写入前抛 GrantInvalidStateError 且不落库(4例) - OI-2 confirm 完整性负向: 篡改 PENDING_CONFIRM 受保护字段后直接 confirm 拒绝签发, 状态不置 ISSUED(1例, 未以 verify 代替) - OI-3 A类载荷字段参数化篡改: mode/source/target_path/task_id/max_uses 均入 HMAC 载荷, 篡改拒绝(5例) - OI-6 异常韧性: 建表迁移异常失败关闭/恢复失败保留原始异常并封锁授权槽位/清理阶段 closer 异常不外抛(3例) - 生产缺陷结论: 未发现需本轮定向整改的缺陷; OI-4/OI-5 保持未验证边界未扩大范围 - 隔离测试(host Windows 3.13.18/pytest 9.2.0, offscreen, tmp_path): 定向97 passed 0 skipped; 全量406 passed 1 skipped(符号链接特权 WinError1314, 与D3无关) - 未接 M5b/M6 执行链, 未连真实云盘, 未进 D4-D7, 未改正式库/正式目录/旧版 app/dev; 待 ChatGPT 独立复核
+906059e3eba2eaf577aee77bd85dd47694c78a04|54a903daf375713754032cce59dd6c33daa78e61|2026-12-19|stage2d D3-Final-Audit: 验收矩阵/证据链/测试覆盖/遗留边界/总报告（仅文档，未改生产代码）
+54a903daf375713754032cce59dd6c33daa78e61|52de8915f385da170a9d75ebf36b4501af825d7d|2026-12-19|NCM2 stage2d impl D3.1c 归档: P0-4 授权服务启动恢复最小接线(DB装配后实例化GrantService, 先recover_after_restart再挂受控槽位, 恢复失败失败关闭, 恢复幂等; 授权恢复与M6 TaskRecovery职责分离; 5例完整装配路径测试: ISSUED重启失效/CONSUMED终态保持/恢复前槽位不开放/失败关闭/二次装配幂等/受控注册); 未接M5b/M6执行链, 未连真实云盘, 未进D4-D7; 隔离测试 定向84 passed 全量393 passed 1 skipped; 待ChatGPT独立复核
+52de8915f385da170a9d75ebf36b4501af825d7d|82ef5055b11c732328ab13719dd2e11122d32dae|2026-12-19|NCM2 stage2d impl D3.1b 归档: 第二轮定向补证(双GrantService实例Barrier真并发消费/独立RLock独立会话/终态唯一断言/非预期异常隔离; 启动恢复调用链核查尚未接线, 最小方案待确认; 迁移伪旧库证据边界标注); 隔离测试 定向79 passed 全量388 passed 1 skipped; 待ChatGPT独立复核, 未进入D4-D7
+82ef5055b11c732328ab13719dd2e11122d32dae|2909c94e3dea37bf97c840c19be3f2bad5087297|2026-12-19|NCM2 stage2d impl D3.1 归档: 授权模型定向整改(生命周期/次数写入前硬约束, DB条件更新原子消费, 完整性载荷扩展与篡改负向, 重启八状态矩阵, schema5->6迁移验证); 隔离测试 定向78 passed 全量387 passed 1 skipped; 待ChatGPT独立复核, 未进入D4-D7
+2909c94e3dea37bf97c840c19be3f2bad5087297|c6b44a7f13d75701390157bda997b07e8ebb562d|2026-12-19|NCM2 stage2d impl D3 归档: 例外授权模型与持久化(授权记录/对象明细/状态机/预览快照摘要/一次性原子消费/完整性HMAC/重启失效/并发拒绝; 无EXECUTED态; 隔离单元测试 定向40 passed 全量349 passed 1 skipped; 待ChatGPT独立复核, 未进入D4-D7)
+c6b44a7f13d75701390157bda997b07e8ebb562d|60f95bd90bf61bd73933107583665a1621194ca1|2026-12-19|NCM2 stage2d impl D2.1 归档: 闸门模式唯一来自Provider(移除decide模式/授权覆盖) + ro/rw等级门槛(非法等级拒绝/ro仅限只读); 定向43 passed 全量309 passed 1 skipped 待独立复核 未进入D3
+60f95bd90bf61bd73933107583665a1621194ca1|c5cda508648b5a3a9bad3a145adbec1a79c49d66|2026-12-19|NCM2 stage2d impl D2 归档: 上下文提供者与策略闸门骨架(OFFICE/HOME模式上下文/默认拒绝/PolicyGate统一准入/OFFICE例外仅SINGLE-SELECTED/上限20; 隔离单元测试 定向34 passed 全量300 passed 1 skipped; 待ChatGPT独立验收, 未进入D3)
+c5cda508648b5a3a9bad3a145adbec1a79c49d66|d870c7c8ba8f4c3daf17aec7a59176ab82b9813c|2026-12-19|NCM2 stage2d D5 归档: 崩溃恢复规则一致性收口(区分事务回滚与进程重启/新增T38) 设计阶段未编码 基线回归 266 passed 1 skipped
+d870c7c8ba8f4c3daf17aec7a59176ab82b9813c|64de9222f0afcfc9323b197a0096caa5851ea226|2026-12-19|NCM2 stage2d D4 归档: 授权状态机收口(移除授权侧EXECUTED/状态结果分离/新增T37) 设计阶段未编码 基线回归 266 passed 1 skipped
+64de9222f0afcfc9323b197a0096caa5851ea226|c274e706992db69bfcc77fb8fab1b4ad03e8e59a|2026-12-19|NCM2 stage2d D3 归档: 独立复核定向修订(P1-1~P1-6+8项补齐+T25-T36) 设计阶段未编码 基线回归 266 passed 1 skipped
+c274e706992db69bfcc77fb8fab1b4ad03e8e59a|83dc1ad949bc41bfa2c207b82757a71059557eff|2026-12-19|NCM2 stage2d 归档: 模式权限闸门生产接入设计评审稿（设计阶段未编码，基线回归 266 passed 1 skipped）
+83dc1ad949bc41bfa2c207b82757a71059557eff|d512d4b9864eaec006d5801b357107c3b9b6ba0d|2026-12-19|NCM2 stage2c fix2 归档: 创建式受控写入/严格哈希核验/_mark_verified 状态守卫 (266 passed 1 skipped)
+d512d4b9864eaec006d5801b357107c3b9b6ba0d|1455cf95456f2a7e3950f814344bda1fa346103c|2026-12-19|NCM2 stage2c fix1 归档: 目录受控化/duplicate副本核验/留痕补偿/读取边界 (254 passed 1 skipped)
+1455cf95456f2a7e3950f814344bda1fa346103c|4e641288af33655a71d8a2726d99ea69c35534c0|2026-12-19|docs(stage2c): 刷新最终全量日志(246 passed 1 skipped)与隔离证据口径
+4e641288af33655a71d8a2726d99ea69c35534c0|89e5847f5c043fa1a9262c49dd0af832bda2a557|2026-12-19|NCM2 stage2c 归档: 本地归档/版本留痕/一致性核验 (246 passed 1 skipped)
+89e5847f5c043fa1a9262c49dd0af832bda2a557|eaa9b7c1f79bc021c281f910a73a3cec52742af1|2026-12-19|docs(stage2b-fix3): 同步补充说明（SHA/P3 清理清单/隔离证据）与最新全量日志
+eaa9b7c1f79bc021c281f910a73a3cec52742af1|a51fd704f4d9c00d61545203a08a0dbb23b355ec|2026-12-19|chore(stage2b-fix3): 清理历史设计过程稿与打包残留 zip（保留验收快照/冻结基线/定稿）
+a51fd704f4d9c00d61545203a08a0dbb23b355ec|b75eb295bc871a7a277cbef90ad50605c7448b43|2026-12-19|NCM2 stage2b fix3 归档: scope 强制闸门/历史参数隔离/统一重排接口 (226 passed 1 skipped)
+b75eb295bc871a7a277cbef90ad50605c7448b43|cf1694706e6d8588fdcf50ca088e27225b99771f|2026-12-19|docs: fix2 归档说明补充本地/归档 Git 提交 SHA 记录
+cf1694706e6d8588fdcf50ca088e27225b99771f|3783754ac2c51d95804bbfcf550d77c52fd2e97e|2026-12-19|NCM2 stage2b fix2 复核整改归档: 批量写回范围闸门/M6重启恢复接线/标签分组保留/路径统一 (222 passed 1 skipped)
+3783754ac2c51d95804bbfcf550d77c52fd2e97e|c712635b451464ac8be9903c0fa684f906e6eb96|2026-12-19|NCM2 批次B定向修复归档: 预览确认一致性（单条/批量预览固化与失效闸门, 快照透传并发核验, NullPool 消连接跨线程 abort, 211 passed 1 skipped, 本地提交 04b2bed）
+c712635b451464ac8be9903c0fa684f906e6eb96|454eabc8b902f770d4d3a303458124daff4dcada|2026-12-19|NCM2 批次B: 本地资料整理与安全写回归档（预览不落库/单条编辑/有限批量经M6/操作记录受控撤销, 196 passed 1 skipped, 本地提交 26eaef9）
+454eabc8b902f770d4d3a303458124daff4dcada|7fb7c02b118c467d4a48c2d9bf62c03dcfc496fb|2026-12-19|NCM2 批次A: 补归档入口 main.py 与依赖清单 requirements.txt，索引同步（本地 f34dd42/8e77903）
+7fb7c02b118c467d4a48c2d9bf62c03dcfc496fb|30b6901d5e73ba2048be874d606289681d89a0ae|2026-12-19|NCM2 批次A: 本地只读浏览与UI基础框架归档（只读台账模型/列表搜索筛选排序/详情只读/任务中心只读页复用M6, 172 passed 1 skipped, 本地提交 f34dd42）
+30b6901d5e73ba2048be874d606289681d89a0ae|f769d4465c231942aa222878079d01e0dca280fc|2026-12-19|NCM2 stage2: 第二阶段准入核对材料（覆盖矩阵/新旧映射/实施顺序/首批任务书/证据索引）
+f769d4465c231942aa222878079d01e0dca280fc|1bb69e1b17ae294b4e284c35e188a4dbc1134a9d|2026-12-19|NCM2 M6: 任务中心基础框架材料（模型状态机/调度器/进度日志/异常恢复/入口集成, 155 passed 1 skipped, 提交链 5008560..dbcba68）
+1bb69e1b17ae294b4e284c35e188a4dbc1134a9d|464ceeb868744d9872b1b8d09a17cb248fda20c9|2026-12-19|NCM2 r12: M5b 锚点自选配对收口材料（适配器构造不接收外部锚点/锚点由入口内部闭环写入/_assemble 先确认已绑定入口锚点再比对同一引用/自选相同锚点攻击链与边界测试）
+464ceeb868744d9872b1b8d09a17cb248fda20c9|6206eaad61aa7342362d41f28a5aad118ddb2bcf|2026-12-19|NCM2 r11: M5b 装配凭证真实来源收口材料（删除可独立构造句柄类/凭证绑入口私有锚点引用/适配器锚点同一引用比对/真实类型攻击链与边界测试）
+6206eaad61aa7342362d41f28a5aad118ddb2bcf|29d86de65f1966bbe588d69dcb1cb8d7ce7b57ab|2026-12-19|NCM2 r10: M5b 装配信任边界收口材料（移除可导入工厂令牌/句柄凭证收进入口内部闭环/适配器不接受外部身份/公开API边界与攻击链测试）
+29d86de65f1966bbe588d69dcb1cb8d7ce7b57ab|4ce3d4d8b6d38eaa97ef6b5a08f530359fd71f37|2026-12-19|NCM2 r9: M5b 定向加固材料（移除可自造装配凭证的公开工厂方法/适配器入口身份配对/上下文单次快照消除双重读取竞态）
+4ce3d4d8b6d38eaa97ef6b5a08f530359fd71f37|15e3eaf56b158280ad2b8c4c54d1d6c7254307af|2026-12-19|NCM2 r8: M5b 定向加固材料（受控装配凭证/票据签发私有/上下文生产边界/撤销消费确定性并发）
+15e3eaf56b158280ad2b8c4c54d1d6c7254307af|639355ae3f50566800096e7be092a28ebc779278|2026-12-19|NCM2 r7: M5b 复审加固材料（许可 HMAC 完整性/单次执行凭证/独立安全上下文/并发异常边界）
+639355ae3f50566800096e7be092a28ebc779278|2114e6e29cede7ec9fada5efd289b16137a6276c|2026-12-19|add: NCM2 M5b r6 审查索引与完整打包 ZIP
+2114e6e29cede7ec9fada5efd289b16137a6276c|9f90601ae238412bc4a93b960ebdb55524d02e9b|2026-12-18|add: NCM2 M5b 验收材料（统一执行入口与许可机制，批次 r6）
+9f90601ae238412bc4a93b960ebdb55524d02e9b|aa9c1348b161b86b9c005f545b5bf3dfd544b007|2026-12-18|add: 第三阶段第一批架构方案合并稿（新稿，保留旧稿）
+aa9c1348b161b86b9c005f545b5bf3dfd544b007|d3d9ff3da7583e5840d5f182ef6abf9979d06ca0|2026-12-18|add: 第三阶段第一批架构方案合并稿
+d3d9ff3da7583e5840d5f182ef6abf9979d06ca0|77922d0ebc1d0d5332feeb0f294ce00994f162dc|2026-12-18|chore(tmp): 解压存放 NCM2 第一阶段 r4d 冻结交付包（27 份 md），稍后删除
+77922d0ebc1d0d5332feeb0f294ce00994f162dc|8ed25fa2d9aa15581459ee79effac793bd4fb4c5|2026-12-18|chore(tmp): 解压存放 NCM2 第四轮收尾交付包（r4c 版，27 份 md），稍后删除
+8ed25fa2d9aa15581459ee79effac793bd4fb4c5|3cc541f4499dbee277927d81682e1754ad3c03aa|2026-12-18|chore(tmp): 第四轮更新版单独入 r4b 目录，r4 保留首版；均稍后删除
+3cc541f4499dbee277927d81682e1754ad3c03aa|474b1da0751c15a05bd0610017e40b8a8d6c00ed|2026-12-18|chore(tmp): 更新 NCM2 第四轮收尾交付包（4 份修订，27 份 md），稍后删除
+474b1da0751c15a05bd0610017e40b8a8d6c00ed|9f8dab3374abf1dabd8081397b6cc7674ba52aa3|2026-12-18|chore(tmp): 解压存放 NCM2 第四轮收尾交付包（27 份 md），稍后删除
+9f8dab3374abf1dabd8081397b6cc7674ba52aa3|a28759798ff133715c7187d962c97e4bab14001c|2026-12-18|chore(tmp): 解压存放 NCM2 第三轮修订交付包（26 份 md），稍后删除
+a28759798ff133715c7187d962c97e4bab14001c|a9bbfa49f3cfdf45371dc2405655829fec82fa36|2026-12-18|chore(tmp): 解压存放 NCM2 第二轮修订交付包（23 份 md），稍后删除
+a9bbfa49f3cfdf45371dc2405655829fec82fa36|655bcdf13746cd7dc6870b7e2020f5d430caee44|2026-12-18|chore(tmp): 临时存放 NCM2 第二轮修订交付包，稍后删除
+655bcdf13746cd7dc6870b7e2020f5d430caee44|b1dfbe35e0cf22affa5ab3e195f2fc6af5d499cb|2026-12-17|探测/镜像页列表按钮改为描边与实心胶囊，统一配色
+b1dfbe35e0cf22affa5ab3e195f2fc6af5d499cb|a6f9aa26af92a1ac103f09ad0d54c78113525b79|2026-12-17|入库后删除 tmp 中转副本，下载前清理旧版本残留
+a6f9aa26af92a1ac103f09ad0d54c78113525b79|16761871f043fd0f0facca56b124eb2b70f72e4a|2026-12-17|页面直链下载落盘即入库，导出文件按路径去重覆盖
+16761871f043fd0f0facca56b124eb2b70f72e4a|be9d10b6bbe20a98a1d2f1a57996c41d1595d6cf|2026-12-17|修正 WKDownload delegate 挂载与落盘路径自持
+be9d10b6bbe20a98a1d2f1a57996c41d1595d6cf|389f86c513dc2b702785b65158e5b0efdb9c7ce1|2026-12-17|接入 WKDownload 导出文件落盘，读正本 HTML 入库
+389f86c513dc2b702785b65158e5b0efdb9c7ce1|fe0ab0e6660ec49e331167bf41d1754877743390|2026-12-17|详情页阶段缓存纯文本，书签优先走 TXT 解析入库
+fe0ab0e6660ec49e331167bf41d1754877743390|02dc52735ec28561ed814c7839ea2865973285e7|2026-12-17|续体元组显式命名标签，修复 .html/.error 访问
+02dc52735ec28561ed814c7839ea2865973285e7|6c6e031a6535f7a24fe0ed618ec007295ecc56cb|2026-12-17|修复续体/返回元组 nil 类型标注
+6c6e031a6535f7a24fe0ed618ec007295ecc56cb|3b3d2f061fa255c85f18c7cee63a1a424e5b521a|2026-12-17|修复 callAsyncJavaScript in: nil 可选类型推断
+3b3d2f061fa255c85f18c7cee63a1a424e5b521a|57aac8354ab825daee7a4f4700ed2b906b76cb3f|2026-12-16|DOM 读取补 page world 双通道；书签触发落 mimeType/title 诊断
+57aac8354ab825daee7a4f4700ed2b906b76cb3f|f7e499cfd7a469e3cd24d028c319059a8f911e8d|2026-12-16|CI runner 试 macos-26-intel 交叉编译（arm64 池容量拥堵）
+f7e499cfd7a469e3cd24d028c319059a8f911e8d|5a79cf26b4b66fc8f7ad5a283bd8033afaf25fb9|2026-12-16|CI runner 切 macos-15（macos-26 池容量拥堵排队超时）
+5a79cf26b4b66fc8f7ad5a283bd8033afaf25fb9|e38b5fa2dced370aea797881940fc5d94dd092ff|2026-12-16|拒收挑战占位页+自愈清理；在线页响应 mimeType 诊断
+e38b5fa2dced370aea797881940fc5d94dd092ff|54d4480b8854c066571d7acf883e6de9e9c128c3|2026-12-16|识别并拒收反爬挑战占位页，自愈同步清理误存伪记录
+54d4480b8854c066571d7acf883e6de9e9c128c3|95cbed42e7423a5234ab8c67c11e0dcab8a0ef1a|2026-12-16|回退 runner 为 macos-latest
+95cbed42e7423a5234ab8c67c11e0dcab8a0ef1a|1ef522019980c95d38a668f512604a431f66a3e6|2026-12-16|CI runner 显式指定 macos-14 (arm64) 规避 latest 池积压
+1ef522019980c95d38a668f512604a431f66a3e6|40ff5f7ec0aac6669e9ed5514541565255c38b3e|2026-12-16|触发 CI 重跑
+40ff5f7ec0aac6669e9ed5514541565255c38b3e|52d40f07b5c7f50e333380fb207a90858874171d|2026-12-16|修复 cookie store 可选链编译错误
+52d40f07b5c7f50e333380fb207a90858874171d|68ffc2006b1ca56b3a6307748160aa7a382b82b2|2026-12-16|原生兜底下载补浏览器 UA 并同步 WebView 挑战 cookie
+68ffc2006b1ca56b3a6307748160aa7a382b82b2|2272bd860f3fdcd6f7d533c5e7762e93170e77e0|2026-12-16|启动自愈清理误入库的非正文坏记录
+2272bd860f3fdcd6f7d533c5e7762e93170e77e0|f978cd3006e09c6e6eb0482e10585d607005fbe1|2026-12-16|兜底入库加状态码与 HTML 有效性守卫，400/挑战错误体不再入库
+f978cd3006e09c6e6eb0482e10585d607005fbe1|d26275bb8f0175a093380c016560fe2279f31952|2026-12-16|静态导出 HTML 不可脚本化时，加原生 URLSession 下载兜底取正文
+d26275bb8f0175a093380c016560fe2279f31952|73c4a50b53eb691fd3841d2624c24442ec3584b1|2026-12-16|取当前页 HTML 改回脚本世界 evaluateJavaScript，并捞真实错误码/JS 异常消息
+73c4a50b53eb691fd3841d2624c24442ec3584b1|176d71f0b77d09c748eb244308be2d625648b92a|2026-12-16|镜像管理/探测页：未检测镜像也可直接在 App 内打开
+176d71f0b77d09c748eb244308be2d625648b92a|a99212773f0e3d503657353ba18d69a1f9f921ef|2026-12-16|取当前页 HTML 改走 callAsyncJavaScript 并捕获真实错误；备选 body.innerHTML；失败原因写入日志
+a99212773f0e3d503657353ba18d69a1f9f921ef|9ae6272f7cf4af23f8447916540d927f193a6214|2026-12-16|修复加入书架按钮图标不显示：换用基础符号 bookmark.fill，收紧工具栏间距
+9ae6272f7cf4af23f8447916540d927f193a6214|f6eafb7e2272ca79e1b304f336a9aa7a04d762ad|2026-12-16|在线阅读页右上角加入书架：图标改为书签加号；当前已是作品/导出页时直接存当前页并提示成功
+f6eafb7e2272ca79e1b304f336a9aa7a04d762ad|ece14c59d34cf6b4c391fafc81260c7eed4b1d26|2026-12-16|导出下载：失败原因细化(429限流/跨域/网络)并写运行日志；兜底静默存当前页；简介正则兼容详情页 userstuff summary 块
+ece14c59d34cf6b4c391fafc81260c7eed4b1d26|c8d3ca051b593a24a20429f6109b14dd967127d9|2026-12-16|提取 alert 显隐 Binding 为计算属性，规避超长视图表达式 Swift 类型检查超时
+c8d3ca051b593a24a20429f6109b14dd967127d9|02bd9a97db17c1e074b24aace02454cb979fe5d1|2026-12-16|CI runner 切 macos-latest（arm64），规避 macos-15 池排队
+02bd9a97db17c1e074b24aace02454cb979fe5d1|4576eb2c1e8f8ba46aadb74a28fb7df2c65c96f6|2026-12-16|边缘条 updateEdges 写入去重：mode/高度/hidden 与当前一致时跳过 DOM 写入，视觉显隐不变
+4576eb2c1e8f8ba46aadb74a28fb7df2c65c96f6|b1eab677899f5ff9ca3551649c75faccd53c6ebb|2026-12-16|诊断：rAF 按来源分类计数（observer/drag/edges/wall/preview/nav/resize），采样日志输出各来源帧次数
+b1eab677899f5ff9ca3551649c75faccd53c6ebb|4afae51713d7baf4b29d30fab7900ced3e8ed862|2026-12-16|探测失败/被拦的镜像也可在 App 内打开；候选链接补充打开入口
+4afae51713d7baf4b29d30fab7900ced3e8ed862|10ddd3d761262c2086253a36f41ac1cec9e40a5e|2026-12-16|镜像发布页汇总源：抓取公告栏外链抽取候选镜像，探测页手动刷新、勾选入库，管理页可增删源
+10ddd3d761262c2086253a36f41ac1cec9e40a5e|a2e4750b8e0ae8ea1879012765604d46656e6a97|2026-12-16|批量管理：合并按钮收进批量模式内、批量修改完结状态；探测收敛验证/挑战误判正则
+a2e4750b8e0ae8ea1879012765604d46656e6a97|0008394c69f91ae191f9329c2dba9fad86af7635|2026-12-16|书库多选手动合并章节为一本：导入回归纯单本，FA 批量面板加合并按钮，源本入回收站
+0008394c69f91ae191f9329c2dba9fad86af7635|ee7ca5746321b38adc5dea2df66d0b0bb78644e0|2026-12-16|修编译：static 成员补 Self.，章节序号闭包显式命名参数
+ee7ca5746321b38adc5dea2df66d0b0bb78644e0|bf8085902b60f63d90086b5016cec6fdde174575|2026-12-16|ZIP 导入支持一章一文件合并为一本：按书名主干+章节序号归组排序拼接，生成多章目录
+bf8085902b60f63d90086b5016cec6fdde174575|1b319d43d0225fd3545d32c38717a59ae39b0b6f|2026-12-15|回退 CI runner 到 macos-15（macos-14 arm64 池当前账户不支持）
+1b319d43d0225fd3545d32c38717a59ae39b0b6f|467dcda4e9b327756febdd2942d640b8ca7a90bd|2026-12-15|CI runner 临时切 macos-14 绕开 macos-15 arm64 节点拥堵
+467dcda4e9b327756febdd2942d640b8ca7a90bd|a3223ce87b51017d3cbe20a4bca2bef4e2bd15aa|2026-12-15|perf 采样补采现存卡片数/DOM 节点数/隐藏态/定时器数，便于排除节点累积
+a3223ce87b51017d3cbe20a4bca2bef4e2bd15aa|d43fc100ade43385358ddbb090fc1e9457eb1e4e|2026-12-15|日志面板弹出时重读埋点；打开面板记保底日志；进入书库保底启动性能采样
+d43fc100ade43385358ddbb090fc1e9457eb1e4e|43d2ae1277e665504d9f74c95294831bf89c34ac|2026-12-15|每本只留一份正本：同标题作者的多版本/冗余记录归并，删除冗余与孤儿文件；FA 卡片同步剔除失效版本路径
+43d2ae1277e665504d9f74c95294831bf89c34ac|cef9af143250ed4dcb9010079c09eff60933f045|2026-12-15|导入弹窗回显队列明细：成功/重复合并/跳过/失败/卡片/隐藏数，定位注入与卡片差额
+cef9af143250ed4dcb9010079c09eff60933f045|ed59c2639341f7bc633995e9c87ed8bfc2f66853|2026-12-15|清理重复作品入口移到书库右上角菜单：干扫列命中，确认后归并正本并同步 FA 卡片
+ed59c2639341f7bc633995e9c87ed8bfc2f66853|3a8662981a161ad603f753ab452e594672ff5013|2026-12-15|目录删除改回左滑操作，移除常驻垃圾桶按钮避免误触
+3a8662981a161ad603f753ab452e594672ff5013|d207649df9087399ad7037601921883384e364f5|2026-12-15|本地重复作品归并清理；目录识别收敛：裸小节编号不再误判章节，相邻重复标题不重复入目录
+d207649df9087399ad7037601921883384e364f5|48b01784f361536df9bfaacd507cb56a36d69a23|2026-12-15|回收站新增一键清空：永久删除回收站全部作品本地文件与记录，带二次确认
+48b01784f361536df9bfaacd507cb56a36d69a23|6969ae7d621852f854584f4c7049a9a5e1ff6dc7|2026-12-15|修复跨页续段首行顶到画布最左：续段首行缩进对齐段落 headIndent，不再超出左边距
+6969ae7d621852f854584f4c7049a9a5e1ff6dc7|601df2dec1b7f602ac1ab11fb6a557e05fc37f33|2026-12-15|导入按标题+作者去重：命中旧条目覆盖正文并保留手工标记与进度；入库与阅读页全量展示头部/摘要/正文，不再裁剪隐藏
+601df2dec1b7f602ac1ab11fb6a557e05fc37f33|879d4541fa2d73297246830fc33a8c6040ce3c99|2026-12-15|目录支持删除误判的自动章节：按书持久化排除集合，自动项与手动项均可在目录面板删除
+879d4541fa2d73297246830fc33a8c6040ce3c99|774f0fbc9b2e36637a3f66ab6282e18a3dff77ab|2026-12-15|目录手动项删除入口改为右侧常驻垃圾桶按钮，不再依赖左滑
+774f0fbc9b2e36637a3f66ab6282e18a3dff77ab|58624358bd28de4c3c0dd688b417e6950d0a59d0|2026-12-15|修复：Chapter Summary 被误判章节起点导致前部章节被切；目录回灌幂等消除长按后主线程繁忙卡死；命中空指针防护
+58624358bd28de4c3c0dd688b417e6950d0a59d0|06dd6e2233cc84faae8b8c93d61c8c17e58d1dc3|2026-12-15|修复编译：NSRange 初始化、行高改用 CTLineGetTypographicBounds
+06dd6e2233cc84faae8b8c93d61c8c17e58d1dc3|bc3d8a19bdbba4f189228e8ccea5cc0577125594|2026-12-15|阅读页自定义目录：长按段落设书签，按书持久化、目录内可删；跨页续段第二页首行不再缩进
+bc3d8a19bdbba4f189228e8ccea5cc0577125594|8deecf07fcad09a4adda3f0e3d3ad7d438d37dcb|2026-12-15|撤销正文装饰行剔除：标题/眉题/摘要等段落全量展示，不再清洗隐藏；保留 Day n 自动目录识别
+8deecf07fcad09a4adda3f0e3d3ad7d438d37dcb|2d84e431e3cbe3722f25c0b8f755a1dbae8f8981|2026-12-15|目录修正：保留 Day n 裸眉题作为章节标题（进目录），仅剔除【Part】/带「」重复标题/书名号/TBC/END 等装饰
+2d84e431e3cbe3722f25c0b8f755a1dbae8f8981|92ece04689b690536394330b9489c8694c3be6f2|2026-12-15|探测识别429/5xx及边缘函数配额错误页：采集HTTP状态码+错误文案正则，过载拦截不再误标可连接
+92ece04689b690536394330b9489c8694c3be6f2|e5477d2002755c522692b7236369fbb5d84f1518|2026-12-15|TXT 正文清洗：剔除章节眉题/Part 标记/章末 TBC/END/独立书名号及章节摘要短句，入库解析与阅读展示双层兜底
+e5477d2002755c522692b7236369fbb5d84f1518|4806cbd0d3e89120ce7caed67c05185423294146|2026-12-15|耗电优化：隐藏页/后台停译文轮询，诊断探针降频到 6s，减少常驻 JS 求值
+4806cbd0d3e89120ce7caed67c05185423294146|92d28b002d4c6f0727fd4b3fc0bb5d8e3a5cbc7f|2026-12-15|修 takeSnapshot 参数标签
+92d28b002d4c6f0727fd4b3fc0bb5d8e3a5cbc7f|68efb643c0a8401eab700e83b03dc5dc5f30856d|2026-12-15|阅读浮层往返：进书前快照垫底，返回书库遮住 WebView 重绘间隙；补链路诊断日志
+68efb643c0a8401eab700e83b03dc5dc5f30856d|dd445b6657b08f2702ef1e993f773cecc2bd27c8|2026-12-15|修复常驻书库栈压盖胶囊底栏：胶囊层提至 zIndex 最顶层
+dd445b6657b08f2702ef1e993f773cecc2bd27c8|9bf6fd2ceecb5cc7c46ae666fb1cbc7da704cae3|2026-12-15|书库常驻层级不摘离：探测/镜像照旧卸载，书库 WebView 全程留层级；按 isActive 显隐并挂起/恢复前端、复位导航栏；补可见性与内存日志便于定位发热耗电
+9bf6fd2ceecb5cc7c46ae666fb1cbc7da704cae3|888e05a32e950cb4d446063a257f907e3cee99de|2026-12-15|复用挂回恢复纵向滚动位置：摘离前保存 offset，对齐后恢复纵向、横向归零，首帧 clamp 兜底再恢复一次
+888e05a32e950cb4d446063a257f907e3cee99de|bc6083d21824ba87fe91362bd5c440dd8112a38f|2026-12-15|复用挂回强制对齐：frame 对齐容器、归零横向 offset、派发 resize 重算视口，日志回读 innerWidth 定位宽屏误判
+bc6083d21824ba87fe91362bd5c440dd8112a38f|fedf44064fc8041c7eac25cb1f9747671dd32b99|2026-12-15|修复访问级别：LibrarySession 标 fileprivate，匹配 private FAWebView 嵌套 Coordinator 类型
+fedf44064fc8041c7eac25cb1f9747671dd32b99|f6b38547a341a957a0468f4bc34167923718d5f5|2026-12-15|书库 WebView 常驻复用：切页摘离不销毁，挂起压定时器/动画
+f6b38547a341a957a0468f4bc34167923718d5f5|1f78bcd281de818f066d539a55069e5592b81de7|2026-12-15|诊断包：埋点切回书库 webView 是否重建/加载耗时/前端计数器基线，写入运行日志待真机定位
+1f78bcd281de818f066d539a55069e5592b81de7|eceac1d49e3b252e6a4093cd4828eebf5202a478|2026-12-15|全局收口按键为花枝色：根视图 .tint 替换系统亮蓝，消除新增/菜单/书库顶栏切入闪蓝，swipe 编辑蓝换 accent
+eceac1d49e3b252e6a4093cd4828eebf5202a478|f1f52669806fd527cf26286ac209908d803202ee|2026-12-15|胶囊选中态改用花枝线描同色：浅#8ca6ca / 深#8fc6b5，选中图标加粗
+f1f52669806fd527cf26286ac209908d803202ee|5a3c79fb279ea983baef744d64b4af99eeeca167|2026-12-15|镜像/探测浅色配色对齐书库：暖米白底透出、标题深蓝灰/次要灰青，plain 列表去分组白卡，深色保留翻转
+5a3c79fb279ea983baef744d64b4af99eeeca167|0846d985c59dfdd74cfac9cb9031d7cc9f133bba|2026-12-15|镜像/探测原生页跟随系统深色：全局背景与胶囊按昼夜翻转，List 透出统一深浅底，配色对齐书库
+0846d985c59dfdd74cfac9cb9031d7cc9f133bba|1011e8022defea814ef6965a482d5d4f64d4775b|2026-12-15|fix: 锁定编辑弹窗只纵向滚动——CSS 防内部超宽 + 原生方向锁定禁横向橡皮筋搓动
+1011e8022defea814ef6965a482d5d4f64d4775b|566042cc7227bbae982033ef34559e3ba8d626c3|2026-12-15|书库 WebView 跟随系统深色：有效模式 effDark/effMode，原生推送系统昼夜并重绘，手动切换后锁定本地主题
+566042cc7227bbae982033ef34559e3ba8d626c3|9f7d19eef74d6af3f6e3c0adea7c5306a4c5ce0b|2026-12-15|修复阅读页花枝加载：资源平铺到 bundle 根，根目录优先再子目录兜底
+9f7d19eef74d6af3f6e3c0adea7c5306a4c5ce0b|a4cd08d56840efe199dc59d0b24e343b1b32a120|2026-12-15|CI: runner 回 macos-15（macos-14 arm64 配置不支持，latest 拥塞）
+a4cd08d56840efe199dc59d0b24e343b1b32a120|ccf97495f8ba4257db4f4b52395c0193f722945d|2026-12-15|CI: runner 切 macos-14 池（latest/15 均 not acquired）
+ccf97495f8ba4257db4f4b52395c0193f722945d|54ef9126026ad90719af99120ee7e52eeffc4cf4|2026-12-15|CI: runner 切 macos-latest 换池（macos-15 not acquired 拥塞）
+54ef9126026ad90719af99120ee7e52eeffc4cf4|4abde300b6dcefea9d248313b403f062c50e6450|2026-12-15|外观：书库深色整屏翻转覆盖；阅读页对齐档案卡配色并加四角贴边花枝
+4abde300b6dcefea9d248313b403f062c50e6450|c2415314a2a335ffb4eab5e3b7fd7a2ddf780ba7|2026-12-15|书库弹窗及内部滚动容器锁定纵向，禁止横向滑动跟手
+c2415314a2a335ffb4eab5e3b7fd7a2ddf780ba7|450d2285408ebdf4a76b61035a7e0d191ec954bb|2026-12-15|CI: macos-latest 连续 not acquired，切 macos-15 独立 arm64 池
+450d2285408ebdf4a76b61035a7e0d191ec954bb|77742c9d2246af5d83dd978cf01ba0df219b36ab|2026-12-14|v1.56-debug4: 修复进度条骨架分支无幂等守卫导致的Observer自激发热闭环
+77742c9d2246af5d83dd978cf01ba0df219b36ab|f276dcc2daddab1177898c713edc25922e87fe05|2026-12-14|CI: runner 回退 macos-latest（macos-13 已退役不可调度）
+f276dcc2daddab1177898c713edc25922e87fe05|44de5defa846c2d7081525d9477a54697f1d2811|2026-12-14|CI: runner 临时切 macos-13(x64) 避开 arm64 队列拥塞
+44de5defa846c2d7081525d9477a54697f1d2811|b485dc0abeaacfe0ddab6f72af141bc650d68bc1|2026-12-14|v1.56-debug3: 探针增加突变目标节点频次表Top5，一次日志看全触发源分布
+b485dc0abeaacfe0ddab6f72af141bc650d68bc1|caf36c46b059a18fa7e48dbef50877e50fd1117b|2026-12-14|v1.56-debug2: 探针记录Observer突变目标节点，定位反复改动DOM的元素
+caf36c46b059a18fa7e48dbef50877e50fd1117b|81ad0f7417b3472b8ca0116920910dac7d73676a|2026-12-14|v1.56-debug: 前台性能计数器埋点+定时采样，区分反复重绘与WebView渲染基线（诊断后回退）
+81ad0f7417b3472b8ca0116920910dac7d73676a|2feefb7ab5d87a617257db55d49ed1a2dec7ba95|2026-12-14|档案卡皮肤离线化：外链花枝转本地素材，去除色相滤镜链
+2feefb7ab5d87a617257db55d49ed1a2dec7ba95|a33d04bbe0a6e422e0c171ae44dd5b20d8d36da3|2026-12-14|v1.55: 后台驻留埋点 + 进后台主动释放
+a33d04bbe0a6e422e0c171ae44dd5b20d8d36da3|fddb0f9b25242d3cfb3e00560101152d0452060e|2026-12-14|v1.54: 备份恢复保留本机主题/皮肤/字体/开屏等外观，仅回作品与私人标记
+fddb0f9b25242d3cfb3e00560101152d0452060e|9e1dc0092f6973b06d8b414188885f72b7688fee|2026-12-14|收录档案卡皮肤（外置 JSON，不进 IPA）：上游 Studio 模板转为单套 FicArchiveSkin 格式，经前端皮肤面板导入；花枝为 HTTPS 图床外链，需在面板勾选允许图床图片
+9e1dc0092f6973b06d8b414188885f72b7688fee|f0cd9381b44e0f36da408dff58b055d6f820941e|2026-12-14|v1.53: 修复备份包(裸JSON/.zip后缀)被误判 ZIP 解压失败致书库空
+f0cd9381b44e0f36da408dff58b055d6f820941e|e547b667d4603cda4dd31d4c9a64a8fdd4cc8c5f|2026-12-14|v1.52-debug: 对照包关闭全屏壁纸层/模糊，定位发热耗电（验证后回退）
+e547b667d4603cda4dd31d4c9a64a8fdd4cc8c5f|592969a28ed7b4d75a38f4cee1734ff291884d63|2026-12-14|v1.51: 摘除调试诊断弹窗——onDiag 静默、移除 fa.html 资源诊断与 didFinish 就绪探测/启动体检段；保留错误上报（含页面加载失败/JS 错误）
+592969a28ed7b4d75a38f4cee1734ff291884d63|8d5878a879975e0fb0fcd57e20f672af486efc77|2026-12-14|v1.50: 修 CSP——指令含 sha256 hash 时 unsafe-inline 被忽略，移除 script-src 全部 hash 白名单仅留 unsafe-inline（本地离线）；补 didFinish 就绪探测回传页面状态/启动入口/本机 IndexedDB 可用性
+8d5878a879975e0fb0fcd57e20f672af486efc77|aa3e55889943c8e30273dd6d50901d635c0fa615|2026-12-14|v1.49: 原生层版本/加载诊断 + 注入脚本分段隔离——error/diag 加 [v1.49] 前缀以真机判定是否新包；补 didFailProvisionalNavigation/didFail 页面加载失败上报；makeUIView 原生回传 fa.html 路径与字节数；startJS/endJS/bridge 最外层 try/catch 按 source 回传错误
+aa3e55889943c8e30273dd6d50901d635c0fa615|47f0338a8d070a90e7cce8b77664949265f38c58|2026-12-14|v1.48: 修 CSP 拦截内联脚本——改动后哈希失配致主逻辑块/启动块不执行、书库灰空白；script-src 放开 unsafe-inline（本地离线）
+47f0338a8d070a90e7cce8b77664949265f38c58|0051293c129aa268ed0c1b6222b369d5ff7bfaef|2026-12-14|v1.47: 真机诊断增强——onerror 兜底+console 劫持+boot/bridge 错误回传堆栈；启动数据结构体检与 API 探测弹窗
+0051293c129aa268ed0c1b6222b369d5ff7bfaef|6f8383ce17c4aa0a421b3131984527beb9f861f3|2026-12-14|v1.46: 兜底脏记录 versions 非数组/非对象项，避免渲染抛错致书库空白（Script error.）
+6f8383ce17c4aa0a421b3131984527beb9f861f3|812a38ba6d2585ae8e14fd377b57a7eccc64f00c|2026-12-14|v1.45: 增强 JS 错误诊断，捞取 target/src/行列号与堆栈；collect 补 state 防御
+812a38ba6d2585ae8e14fd377b57a7eccc64f00c|e3afe457f804802bd821ede02af9648dfc8d8c40|2026-12-14|v1.44 修复备份构造参数顺序，标记字段随目录条目双份保存
+e3afe457f804802bd821ede02af9648dfc8d8c40|b6aa1bb7134a7a95164d04d60f20de5743a1ac81|2026-12-14|v1.44: FA 私人标记回写原生目录并纳入备份双份保存（收藏/喜欢/重读/隐藏/主CP/标签/读后感/结局）
+b6aa1bb7134a7a95164d04d60f20de5743a1ac81|994a73031fcb759dcef7a74e78f2b5f3ca56d7e4|2026-12-14|v1.43: 批量修改 confirm 弹原生确认框按结果回传；壁纸提取轮询限次后停止消除常驻发热
+994a73031fcb759dcef7a74e78f2b5f3ca56d7e4|993400dbe3936b674f5616df8261230d5a3cc7c2|2026-12-14|v1.42: 修二次整理稿正文空白——页脚/链接行不作为正文起点锚点
+993400dbe3936b674f5616df8261230d5a3cc7c2|04de5aca3782988d924d592344f4c38b581f5855|2026-12-14|v1.41: TXT 摘要按中文简介收口防正文混入；清洗 Character 后缀；正文剔除简介与重复标题
+04de5aca3782988d924d592344f4c38b581f5855|41da24c23d1a02e01671ea4ee44baa630118c30d|2026-12-14|v1.40: inflate 补 flush 参数 Z_NO_FLUSH
+41da24c23d1a02e01671ea4ee44baa630118c30d|c07f12241af42560ba2e835da510075bbe64c1f4|2026-12-14|v1.40: 私有解压方法改名 inflateRaw，避免遮蔽 zlib inflate
+c07f12241af42560ba2e835da510075bbe64c1f4|2df0f311d1b2eaedb053c9bfaa13f345ad56bdf6|2026-12-14|v1.40: 改用 libz raw inflate 解 ZIP deflate，链接 -lz
+2df0f311d1b2eaedb053c9bfaa13f345ad56bdf6|fc0f301e838d2e7c3c185f3ce183d7f4e3c12071|2026-12-14|v1.40: Compression 枚举改用 zlib 解 raw deflate，修正 C 宏不可见
+fc0f301e838d2e7c3c185f3ce183d7f4e3c12071|a4d55b5691c7ce4cf29c2ea7aaa968d7254db67a|2026-12-14|v1.40: 支持导入 ZIP 压缩包，解压后逐本 TXT 批量入库
+a4d55b5691c7ce4cf29c2ea7aaa968d7254db67a|19ee92275f2400be36fd462e923f8670d81f5ed1|2026-12-14|v1.39: 修参数名遮蔽私有函数致编译失败；阅读页去头，导出/投递/同步保留头部
+19ee92275f2400be36fd462e923f8670d81f5ed1|913e680bf88541e12143311a9ddff229424218b4|2026-12-14|v1.39: plainText 拆分开关——仅阅读页去掉头部元数据；导出 TXT/投递 Reeden/WebDAV 同步均保留头部
+913e680bf88541e12143311a9ddff229424218b4|f7c9b72c6f356fd7bb7760984458c038a1449e80|2026-12-14|v1.38: 阅读页/导出纯文本去掉 #preface 头部（标题/作者/标签/简介），只保留 #chapters 正文
+f7c9b72c6f356fd7bb7760984458c038a1449e80|4e884d06ab89e828371df8d26ddd09120feae618|2026-12-14|v1.37: 修复摘要数组值拷贝导致简介写不进本体、卡片显示未提取到简介；改用段标记直接追加 en/cn 本体数组
+4e884d06ab89e828371df8d26ddd09120feae618|b028aac75e6436a520d2bc59cdccf055ad93006b|2026-12-14|v1.36: 摘要中文头段/英文Summary段分离并优先英文；正文截取跳过AO3头部结构行与页脚；修复中文简介行清空已收摘要
+b028aac75e6436a520d2bc59cdccf055ad93006b|57d0324e09326c663b4ff1b0cad3b7be7f2faf7f|2026-12-14|v1.35: TXT 解析支持中文书名/作者/简介/预警头与全角冒号；Stats 合并行字数章节兜底；落盘 HTML 注入 AO3 #preface 头，FA 可解析出卡片标题/作者/标签
+57d0324e09326c663b4ff1b0cad3b7be7f2faf7f|ba122d064ba1d83d8b69ae338443bdb148b9e354|2026-12-14|v1.34: 修复纯文本解析正则无捕获组导致 rangeAtIndex:1 越界崩溃；firstMatch 无组时回退整段匹配
+ba122d064ba1d83d8b69ae338443bdb148b9e354|bf8d9359ba4c8be69ad5a2945706500eb36ff0b0|2026-12-14|v1.33: 菜单新增导入作品(TXT)文档选择器入口（系统授权拷贝）；257/258 权限拒绝时引导先存文件 App 再选择器导入
+bf8d9359ba4c8be69ad5a2945706500eb36ff0b0|e3359acf366fb0aadd3d8aec29dee66a9c70fd95|2026-12-14|v1.32 修: 移除不可用的云端下载状态资源键，仅保留 iCloud 云端标记
+e3359acf366fb0aadd3d8aec29dee66a9c70fd95|b9104d6925482b9863659de554c096f0b95fc97d|2026-12-14|v1.32: 导入文件先拷进沙盒临时目录再读；读取失败暴露错误码/文件名/iCloud 云端占位诊断，定位文件读取失败
+b9104d6925482b9863659de554c096f0b95fc97d|60426b25f5bf21a9f81b38aa9b6843403c8f1aa5|2026-12-14|v1.31 修: txtToHtml 无前缀标签调用，编码枚举显式化
+60426b25f5bf21a9f81b38aa9b6843403c8f1aa5|300811fe6fd5546e874308f1f92018c5765a46bc|2026-12-14|v1.31: iOS 分享/打开方式送入单本 AO3 TXT 可解析纯文本头入库成卡片；Info.plist 声明 txt 类型，新增纯文本元数据解析与简易 HTML 落盘
+300811fe6fd5546e874308f1f92018c5765a46bc|6a705c11ebe7bd6351cfdd095ffa35430b2cf1c9|2026-12-14|v1.30: 扩充机器人/JS 验证特征，挑战页不再误判空白；探测预算延至约 6 秒等自动通过
+6a705c11ebe7bd6351cfdd095ffa35430b2cf1c9|59606933a6ca4aae8c0f929cb9e12acefde47180|2026-12-14|v1.29: 探测识别空白未渲染页面（正文/搜索入口/链接皆缺），空壳站不再误标可连接
+59606933a6ca4aae8c0f929cb9e12acefde47180|0ad537218c09b3449ad0c6e31302e99dd41ece2e|2026-12-14|v1.28: 恢复期间 JS 层放行 FA 内部 confirm，修复快照被拦返回 restore-false
+0ad537218c09b3449ad0c6e31302e99dd41ece2e|a377e664c5736ce30e01d98318247843e14364ec|2026-12-14|v1.27: 错误/未捕获拒绝监听提前到文档起始注入，回传来源·目标·堆栈，定位第二次导入的 Script error
+a377e664c5736ce30e01d98318247843e14364ec|9f64d52e88eb53e3b1fd6784b58850acb9cb77c4|2026-12-13|v1.26: 备份包纳入镜像站点列表，导出/导入随书库一并带出与还原
+9f64d52e88eb53e3b1fd6784b58850acb9cb77c4|22904d11a6b6423c90d7a42aa7e4ceb3b1101684|2026-12-13|v1.25: 撤销 WebDAV 整包备份（后端 524 超时不可用），退回手动导出/导入备份；逐本 TXT WebDAV 同步保持不变
+22904d11a6b6423c90d7a42aa7e4ceb3b1101684|423bf296ca7512d2ce5c6f19dd31c31bb612a9cc|2026-12-13|v1.24: 整包备份目录由 03 改为软件英文名 AO3Mirror
+423bf296ca7512d2ce5c6f19dd31c31bb612a9cc|4e1c969bc69c9161d364e8116e05091526090302|2026-12-13|v1.23 修复：补 WebDAV 调用参数标签，消除未用变量
+4e1c969bc69c9161d364e8116e05091526090302|e946ee0bc189f3df040999b86a9baf8720ce3329|2026-12-13|v1.23: WebDAV 整包备份（03 目录，HTML 正文，传新删旧）+ 从 WebDAV 恢复最新备份；回前台可自动备份
+e946ee0bc189f3df040999b86a9baf8720ce3329|08e87482eee17a92f1561608648c9d11865b78d0|2026-12-13|v1.22: 诊断——JS 错误上报附带错误名/文件名/行号/堆栈，定位第二次备份恢复报错来源
+08e87482eee17a92f1561608648c9d11865b78d0|078c13b8e6f766256a8bc257f56d0bafa9b8c2a8|2026-12-13|v1.21: 剪贴板书号直接对应最近投递的书，弹窗一键确认绑定
+078c13b8e6f766256a8bc257f56d0bafa9b8c2a8|a00570604f1cecc7bfd2b1a57840fa404b562217|2026-12-13|v1.20: 回前台自动识别剪贴板 Reeden 书号，引导回填
+a00570604f1cecc7bfd2b1a57840fa404b562217|33ff0c7a85ad672bb9bf61e71cd6aca51c0f3332|2026-12-13|v1.19: 修复跨机恢复后正文不落盘；新增 Reeden 书号回填直达
+33ff0c7a85ad672bb9bf61e71cd6aca51c0f3332|6fb57b006d401e0f54abb06dba34ccaf6605b241|2026-12-13|v1.18: 最低系统版本降到 iOS 16.0，iOS16 设备可安装
+6fb57b006d401e0f54abb06dba34ccaf6605b241|46a2b6eb4fbddff7e27524cbc867d9cb92e57abd|2026-12-12|v1.17: 精简右上菜单（移除排障/诊断入口）；镜像/探测/书架/编辑页导航标题改 inline，消除顶部大白条
+46a2b6eb4fbddff7e27524cbc867d9cb92e57abd|8a15a8a3f849d915140b561899512615ead092e8|2026-12-12|v1.16: 备份导出前同样回写 FA 生效书名/作者（含人工覆盖），备份条目保存新名字
+8a15a8a3f849d915140b561899512615ead092e8|b35b92401a8d63c09f06fc462f7a50f0ca5ef37f|2026-12-12|v1.15: 同步前把 FA 生效书名/作者（含人工覆盖）回写我方目录，改书名后按新名上传并重置该本上传记录
+b35b92401a8d63c09f06fc462f7a50f0ca5ef37f|908efa2aa6fb5d19c25714e90a634f6960e1732f|2026-12-12|v1.14: 弹窗导航改 inline 消除顶部大块留白；保存配置按钮反馈态；底栏胶囊收窄精致
+908efa2aa6fb5d19c25714e90a634f6960e1732f|8cdb863a2f53e243a40137cc314eaf39cf340b60|2026-12-12|v1.13: 同步记录可清除——单本重传 / 全部重传，云盘删改后可重新推送
+8cdb863a2f53e243a40137cc314eaf39cf340b60|0f32e4d2a9ef1763681acec4b076cbb8ef2d9391|2026-12-12|v1.12: WebDAV 同步（仅上传）——设置页手填凭据，逐本上传 TXT + 侧车 JSON，增量跳过已传
+0f32e4d2a9ef1763681acec4b076cbb8ef2d9391|ca4dc4cab2908cdcbb0eaeb6744171b541130d60|2026-12-12|v1.11: FA 快照恢复等待扫描空闲再执行；弹窗回传具体失败原因（未含快照/报错）
+ca4dc4cab2908cdcbb0eaeb6744171b541130d60|2e6e999d7d2bc12b0486f418cc8cca6ffb7a09be|2026-12-12|v1.10: 启动回迁——同编号 HTML 优先，物理删除 TXT 残留，按 HTML 头部重解析元数据并重灌书库
+2e6e999d7d2bc12b0486f418cc8cca6ffb7a09be|664078c211748b986b5eacaba52b9371035eab2f|2026-12-12|v1.09: 回收站加一键恢复全部；恢复后主动发布目录变更触发回灌
+664078c211748b986b5eacaba52b9371035eab2f|4db31504e63b2dcfa3c1ec1f3f85149fb43af4de|2026-12-12|v1.08.1: 注入前按主干修复缺失后缀指向，确保恢复/回灌能读到现存 HTML
+4db31504e63b2dcfa3c1ec1f3f85149fb43af4de|c73ebf665b35cf2fb6b8cbeba01cd6b4cfa46613|2026-12-12|v1.08: pruneMissing 在目录在架为空时跳过，避免临时空态整批清掉 FA 卡片
+c73ebf665b35cf2fb6b8cbeba01cd6b4cfa46613|694ed0b41f494f3bc2e02431dee84879fcbd7add|2026-12-12|v1.07.1: 修复目录修复时 URL 取 lastPathComponent 的类型错误
+694ed0b41f494f3bc2e02431dee84879fcbd7add|d1d7bd1a1ae0f728d6eaec9d2d4bd2b8a0d77811|2026-12-12|v1.07: 打开/投递按文件名主干匹配并自动修复缺失后缀指向；prune 按主干比对避免误删卡片
+d1d7bd1a1ae0f728d6eaec9d2d4bd2b8a0d77811|92ebe124629c84f18a1e2b5a6f5a6cc8aaa78954|2026-12-12|v1.06: 备份/恢复正文改回原始 HTML（保留 AO3 头部供 FA 解析元数据）；TXT 仅留给后续 WebDAV 同步与投递
+92ebe124629c84f18a1e2b5a6f5a6cc8aaa78954|3675ea6bc1b688990945756f76d70bbb945e95e1|2026-12-12|v1.05: 导入改用原生文档选择器(拷贝入沙盒)，备份后缀改 zip，分享送入补通知触发
+3675ea6bc1b688990945756f76d70bbb945e95e1|4136a568b73effc556a96b50e53a461361ed9f93|2026-12-12|v1.04: 增加分享/打开方式直送备份入口，选择器补自定义 UTI 类型
+4136a568b73effc556a96b50e53a461361ed9f93|2b663cc4ef40210213b174da3eaa41b33ff27297|2026-12-12|v1.03.1: 补回 Info.plist 可执行名/包ID/版本号占位，修复安装映射失败
+2b663cc4ef40210213b174da3eaa41b33ff27297|95fbe4f17b62ed4b4cd6e8ed6411bfd7491b188c|2026-12-12|chore: 忽略解压临时目录 _ipacheck/_dl，移出误提交产物
+95fbe4f17b62ed4b4cd6e8ed6411bfd7491b188c|b439e9d468a77ec909603fd8af324990bc3631a7|2026-12-12|v1.03: 注册 .aobackup 文档类型与导入 UTI，放宽导入选择器，修复备份文件选不中
+b439e9d468a77ec909603fd8af324990bc3631a7|a1fa1ad6481e11fb278b76c3f825fce7e5ccafdb|2026-12-12|v1.02: 修正外层对嵌套 Coordinator 静态确认标记的引用限定
+a1fa1ad6481e11fb278b76c3f825fce7e5ccafdb|4def80b8f8fa9e7f73b55e0d4ddc2c4e1c11ef3d|2026-12-12|v1.02: 备份导入恢复——文件选择器读取 .aobackup，校验格式/版本/计数，写回 TXT 与目录清单，经桥接恢复 FA 快照；阅读器补 .txt 直读分支
+4def80b8f8fa9e7f73b55e0d4ddc2c4e1c11ef3d|bc01090fdac0bad8c808623d882846bd4a8897e0|2026-12-12|v1.01: 修复 FA 索引快照经桥接回调回传（原 Promise 未等待导致 faBackup 为空）；补解析 Additional Tags 附加标签并回填；元数据 HTML 实体解码
+bc01090fdac0bad8c808623d882846bd4a8897e0|4afa8bfd54fdd56f20e865610bfbb44015a09a76|2026-12-12|v1.00: 备份导出——在库作品目录元数据 + FA 索引快照 + 正文转 TXT 合成单文件；回收站与投递状态不进备份
+4afa8bfd54fdd56f20e865610bfbb44015a09a76|8014d15bf7a1306e5ae146844f547ebf8b15de12|2026-12-12|v0.99.3: 启动回填已有作品手工主 CP 到复用列表；重算 CSP 哈希
+8014d15bf7a1306e5ae146844f547ebf8b15de12|f48ecab44749102ee6a9e31c8069d1120728fa38|2026-12-12|v0.99.2: 主 CP 弹窗改用闭包导出的 pair.label 与 D.manualPairLabel，修复 pairingLabel 未定义；重算 CSP 哈希
+f48ecab44749102ee6a9e31c8069d1120728fa38|0f138849cc240f65d384388cde9b5288abedf23b|2026-12-12|v0.99.1: 修复编辑内联脚本后 CSP 哈希失配导致书库启动被拦截空白；胶囊镜像/探测位置互换
+0f138849cc240f65d384388cde9b5288abedf23b|e1841e62a4c90c5f4002ea68423f7876f8e668fa|2026-12-12|v0.99: 手工主 CP 存入复用列表可下拉选取；胶囊三按钮等宽垂直居中对齐，胶囊收窄贴合内容
+e1841e62a4c90c5f4002ea68423f7876f8e668fa|28bc292cec4798b60652f1616f308ac3be615534|2026-12-12|v0.99: 末卡底部空间改由 #view CSS padding 预留，避免 scrollView 内边距未生效导致胶囊遮挡按键
+28bc292cec4798b60652f1616f308ac3be615534|641bdf33869c371a3ceebfacf2a96dd67677523e|2026-12-12|v0.99: 加大底部留白（112pt + #view 底部内边距），避免胶囊盖住末卡读原文/编辑等按键
+641bdf33869c371a3ceebfacf2a96dd67677523e|ad70bba2f78eafffeb65e10c34456d18570d9539|2026-12-12|v0.99: 把我方推导的在读/已读状态回写到 FA 作品 status，修正状态分组与卡片标签全显示未读
+ad70bba2f78eafffeb65e10c34456d18570d9539|ff6d8062c2566540f02ef149191915d3096fd642|2026-12-12|v0.98 加固禁缩放：文档结束再覆盖 viewport；内联 16px 字号并监听新输入框，杜绝聚焦搜索框自动放大
+ff6d8062c2566540f02ef149191915d3096fd642|dd9cd4132a3b223c20f6c26c69d6493363ab8a76|2026-12-12|v0.98 修复：导入队列空闲后自动切回全部作品首页；跳转优先调用 navigate('all')，不再卡在本地导入面板
+dd9cd4132a3b223c20f6c26c69d6493363ab8a76|69cb79a1813ea11bf9b9f2cda9d47ada1da517fc|2026-12-12|v0.98 修复：会话已灌集合改为文件级引用类型 SessionImport，避免 View 结构体重建清空与不可变自赋值
+69cb79a1813ea11bf9b9f2cda9d47ada1da517fc|512307068c386c6a13a76720ae22ed027b0e1c4a|2026-12-12|v0.98: 进书库补灌关闭期间新下载；重载/就绪后回全部作品首页；输入框16px+视口禁缩放，搜索不再自动放大
+512307068c386c6a13a76720ae22ed027b0e1c4a|df4d248c9436c071f39192f610d358ed53d37eec|2026-12-12|v0.97 修复：onDone 去掉声明默认值以配合显式 init
+df4d248c9436c071f39192f610d358ed53d37eec|aa925bc841dc7100565e41e2b1c6ade90576d30a|2026-12-12|v0.97 修复：FicArchiveScreen 显式 init 暴露 onDone 参数
+aa925bc841dc7100565e41e2b1c6ade90576d30a|b5abfe44ac5238db542ed4dd9daf791f8ff42aa7|2026-12-12|v0.97: 底栏下线下载页；镜像网页书签按钮改进书库；书库从网页进入时左上角加完成按钮返回镜像页
+b5abfe44ac5238db542ed4dd9daf791f8ff42aa7|4262c272fc401e0a8155493d0719ff92e9891109|2026-12-12|v0.96: 隐藏 FA 自带开屏壳(#fic-startup)消初始化残留闪；readStatus 去掉强制点 all-nav 重渲染
+4262c272fc401e0a8155493d0719ff92e9891109|5def2d9cfd1d25daec0a0442c8266157f16bd502|2026-12-12|v0.95: updateUIView 不把已缓存壁纸覆盖为空；品牌栏只留 .side 一层毛玻璃，.brandbar 去重复底色
+5def2d9cfd1d25daec0a0442c8266157f16bd502|9fd2e17ee1daf67f572aa0bef7058ee2fc0b7a55|2026-12-12|v0.94: 章/字 meta 行与进度条一起先占骨架避免晚挂载；侧边品牌栏还原毛玻璃半透压回实心 paper
+9fd2e17ee1daf67f572aa0bef7058ee2fc0b7a55|104b8ee2c29cf46582c71f7f6f66dd83c323ca06|2026-12-12|v0.93: 壁纸会话内缓存跨 WebView 重建复用；桥接注入后立即提取壁纸；进度提前到 0.35s 回灌
+104b8ee2c29cf46582c71f7f6f66dd83c323ca06|e7ddd45aa018b43d5703c02891cd5589ab4f18c6|2026-12-12|v0.92: 文档结束再压一份皮肤样式到 head 末尾并在扫描时维持末位；进度条先占空轨骨架，避免回灌后新挂载冒一下
+e7ddd45aa018b43d5703c02891cd5589ab4f18c6|d7f36800709f27c788b9bc3c35b70abf4d10af50|2026-12-12|v0.91: 阅读页背景铺到安全区并递归盖住内部滚动视图默认底色；底栏背景贯通主题色
+d7f36800709f27c788b9bc3c35b70abf4d10af50|764ebff1a02781503d83ec602eb7f5d1db766a8f|2026-12-12|v0.90: 阅读页补行距/段距/边距可调滑块；铺底到子视图并延伸到安全区，压底部白条
+764ebff1a02781503d83ec602eb7f5d1db766a8f|4d62b68ee3c65291108634d63679ac142e5a28ee|2026-12-12|v0.89: 基础样式与当前皮肤改为文档起始注入，首帧直出目标外观，去掉首启延迟换肤
+4d62b68ee3c65291108634d63679ac142e5a28ee|e86572f8da43b7e3358132113c9b4386f37a8f68|2026-12-12|v0.88: 去掉 SwiftUI toolbarBackground/ColorScheme/tint 冲突层，顶栏只走 UIKit 直写，并补设 bar.backgroundColor
+e86572f8da43b7e3358132113c9b4386f37a8f68|a86548ed6dd2a4051bd2dbd2ae961776281c7fb4|2026-12-12|v0.87 修复: 去掉多余闭合括号
+a86548ed6dd2a4051bd2dbd2ae961776281c7fb4|b0dd87348d06d6f71619eb701fcc15dca5f69e17|2026-12-12|v0.87: 顶栏写色按运行时 traitCollection 判定昼夜，修正冷启动环境快照滞后导致整栏写浅色；诊断加运行时判定
+b0dd87348d06d6f71619eb701fcc15dca5f69e17|0e595218b8851414cd721b453e828a1986af29b3|2026-12-12|v0.86 修复: 结构体不能 weak self，去掉弱引用
+0e595218b8851414cd721b453e828a1986af29b3|c925bf1ccc42a341da4c625e883588b4169ea8ce|2026-12-12|v0.86: 诊断补读 live 栏 standard/scrollEdge 实际底色；布局后延迟二次写实例顶住 SwiftUI 回填
+c925bf1ccc42a341da4c625e883588b4169ea8ce|e2d96bd43a744ac5c016a8b3e1f6c4ecee9fe1ac|2026-12-12|v0.85: 直写 live 导航栏实例的 tint/barTint/不透明外观，SwiftUI 层补按钮 tint，修图标仍为系统蓝且半透明
+e2d96bd43a744ac5c016a8b3e1f6c4ecee9fe1ac|54d3e49a9f86a3b814cf775ce21d87cdd660b9c4|2026-12-12|v0.84: 顶栏诊断读取真机 live 导航栏实际 tint/背景/标题色与界面样式，对照预期与代理值
+54d3e49a9f86a3b814cf775ce21d87cdd660b9c4|43dcaf72b91dc07ddc29ec7d5d841485e23e2d9a|2026-12-12|v0.83: 书库顶栏跟随系统昼夜两套配色（不再跟随 FA 内部皮肤）
+43dcaf72b91dc07ddc29ec7d5d841485e23e2d9a|f1ce9d35322ecf9421f93eeee76861044bfbca8d|2026-12-12|v0.82: 撤回四页常驻方案（导致下半屏白空/布局塌陷），恢复单页切换；保留顶栏外观收口
+f1ce9d35322ecf9421f93eeee76861044bfbca8d|c0f9e53247037132062c3a41e0fef10e1c4af2c0|2026-12-12|v0.81: 四页常驻不重建，书库 WebView 保留；首帧垫主题底色压白闪；栏外观随可见性切换
+c0f9e53247037132062c3a41e0fef10e1c4af2c0|c722a8eddba1bac86bf89c3bdadb2a0b4551fbb6|2026-12-12|v0.80: 启动给系统默认导航外观；离开书库还原全局栏外观，消除泄漏到原生页的白条
+c722a8eddba1bac86bf89c3bdadb2a0b4551fbb6|3497e2b5efecb52cbf784e0de6a3d3ae4a3f5726|2026-12-12|v0.79 修复: 去掉 appearance 上不存在的 buttonTintColor，按钮色由导航栏 tintColor 指定
+3497e2b5efecb52cbf784e0de6a3d3ae4a3f5726|c0e0a348e4d92aa2b864d2e30de9bc92fd1e4068|2026-12-12|v0.79: 顶栏跟随 FA 自身深浅模式（body.dark）；补导航栏诊断；按钮图标色显式指定
+c0e0a348e4d92aa2b864d2e30de9bc92fd1e4068|af6992e4662220b4dfee9775d264ca603ce1c5d5|2026-12-12|v0.78 修复: 章节断点改用有序遍历，兼容当前 Swift 版本
+af6992e4662220b4dfee9775d264ca603ce1c5d5|cfb839d733774ad9147f7328d6d726786022193d|2026-12-12|v0.78: 章节标题强制另起一页，标题置顶，不在页底残留章名
+cfb839d733774ad9147f7328d6d726786022193d|98d3510f8b2d351634d4b9ffafc422f1c439c4b5|2026-12-12|v0.77: 翻页改为无动画；识别章节标题生成目录，点目录跳转到对应页
+98d3510f8b2d351634d4b9ffafc422f1c439c4b5|3dd58476ddecc663291ef5dd8b3cd3a26a803aa3|2026-12-12|v0.76: 底栏显示页码/百分比，阅读时常亮屏幕不自动锁屏
+3dd58476ddecc663291ef5dd8b3cd3a26a803aa3|0b4f49ab3681ba5865cc8e79aea1f1c57d7872a1|2026-12-12|v0.75 加固: 首行缩进 2 字、段间距收敛、配置未变时跳过重复分页避免闪页
+0b4f49ab3681ba5865cc8e79aea1f1c57d7872a1|80518928764d92285444b72a568028bcc9f3e722|2026-12-12|修复 v0.75: UIColor 补 alpha 参数，补存 background 属性
+80518928764d92285444b72a568028bcc9f3e722|4a2e9d6b794b865f867ec4aad7089454f294938a|2026-12-12|原型 v0.75: 阅读屏改为原生 CoreText 分页（移植 DZM 分页引擎最小集），替换 WebView 滚动，消除切字吞行
+4a2e9d6b794b865f867ec4aad7089454f294938a|cdf1120eca0fe7a0f55bbbcf9623a67e726787ce|2026-12-12|原型 v0.74: 恢复点按分区翻页与左右横滑翻页，底栏翻页模式切换按钮回归；默认自然滚动
+cdf1120eca0fe7a0f55bbbcf9623a67e726787ce|effafb5db48c3e1ff9bdb9aedf7d95014403b9ca|2026-12-12|原型 v0.73: 阅读器阅读源改为 TXT 纯文本（HTML 留底），套极简纯文本排版页
+effafb5db48c3e1ff9bdb9aedf7d95014403b9ca|49429f9a6ff9ade294e62e4ab7796683e5414b6f|2026-12-12|原型 v0.72: 确认 reeden:// scheme；已投递书籍点投递按钮拉起 Reeden，未投递走 TXT 分享面板
+49429f9a6ff9ade294e62e4ab7796683e5414b6f|7bee3cad4597212ad270f651f416b4e530602513|2026-12-12|原型 v0.71: 卡片加独立投递按钮，HTML 转 TXT 经系统分享面板投递外部阅读器，记录 deliveredAt
+7bee3cad4597212ad270f651f416b4e530602513|c7946841c29613d1cdc237f8c5a6bbaa77426103|2026-12-12|原型 v0.70 修: 导航栏外观走 UINavigationBar.appearance() 代理
+c7946841c29613d1cdc237f8c5a6bbaa77426103|97d400c4bbb1c2904f9fdd1228135810bef503fa|2026-12-12|原型 v0.70 修: 用 UIKit 导航栏外观刷不透明底色，解决内嵌 WebView 下工具栏背景被透明盖掉
+97d400c4bbb1c2904f9fdd1228135810bef503fa|35cd913ae801efb396c6f4ed07bb33704be65e3b|2026-12-12|原型 v0.70 修: 移除仅 iOS18 可用的 toolbarBackgroundVisibility
+35cd913ae801efb396c6f4ed07bb33704be65e3b|f14ff3eac9f3cc0c501812e4887715d07db4c0cd|2026-12-12|原型 v0.70 修: 导航栏按系统深浅给不透明底色，夜间压深
+f14ff3eac9f3cc0c501812e4887715d07db4c0cd|5ff036de5ba92d2b42a0505b39cab1cbea676e34|2026-12-12|原型 v0.70 修: navBarScheme 类型改为 ColorScheme
+5ff036de5ba92d2b42a0505b39cab1cbea676e34|80fdeea205f8fb09990c638de1fce052842c1c3a|2026-12-12|原型 v0.70 修复: 导航栏配色抽成计算属性，规避大视图类型检查超时
+80fdeea205f8fb09990c638de1fce052842c1c3a|e0aacf7e5e947464e49589f79d0f27cc3730ebbd|2026-12-12|原型 v0.70: 夜间模式导航栏压深色+浅色前景；胶囊标签改固定深色，避免夜间白字看不清
+e0aacf7e5e947464e49589f79d0f27cc3730ebbd|feb1ab7cb158e7a5039e1cf53b8f0fe7fe1d91d0|2026-12-12|原型 v0.69: 胶囊去掉毛玻璃材质，改纯半透明白底，消除材质灰雾
+feb1ab7cb158e7a5039e1cf53b8f0fe7fe1d91d0|e3bdae0e279f2bef7d22a7196d43f0fd8a992d55|2026-12-11|原型 v0.68 续: 夜间模式强制顶栏/侧栏/卡片深色底；胶囊改超轻薄材质+62%乳白减灰
+e3bdae0e279f2bef7d22a7196d43f0fd8a992d55|1cf33acb1551e55b6b6378283882709d85aa65bc|2026-12-11|原型 v0.68: 夜间模式保留 FA 深色底修白字看不清；胶囊改近白微透薄玻璃
+1cf33acb1551e55b6b6378283882709d85aa65bc|de3d32d6e777a19431050d9bfabdbf4a2c3a7c7d|2026-12-11|原型 v0.67 修复: JS 正则反斜杠在 Swift 字符串中转义
+de3d32d6e777a19431050d9bfabdbf4a2c3a7c7d|988d3d13793ad284957dfe4f18636fe0df06edc5|2026-12-11|原型 v0.67: 壁纸改为 WebView 后方原生固定 UIImageView，桥接提取壁纸 data URL；隐藏 WebKit 内滚动壁纸层
+988d3d13793ad284957dfe4f18636fe0df06edc5|97cec3ba2c60b1065bde541206afdfcd2957f511|2026-12-11|原型 v0.66: 升级壁纸诊断，输出伪元素/各层 position/transform/变换祖先链与滚动容器
+97cec3ba2c60b1065bde541206afdfcd2957f511|5ef6c661ce87919db6112ec92b18799326e1f464|2026-12-11|原型 v0.65: 按诊断定位钉住 FA 自带 .fic-wallpaper 壁纸层为 fixed 全屏；去掉自建重复背景层
+5ef6c661ce87919db6112ec92b18799326e1f464|5c63ae0d114ef8a5321a1640ead75af22d38ac15|2026-12-11|原型 v0.64 修复: 诊断消息经 onDiag 闭包回传视图，修复 Coordinator 作用域编译错误
+5c63ae0d114ef8a5321a1640ead75af22d38ac15|18d1ce7d9fbafe695cfa57bb9f93c8da13a8adde|2026-12-11|原型 v0.64: 增加壁纸诊断上报，定位背景图挂载元素；兜底扫描顶层容器抓取背景
+18d1ce7d9fbafe695cfa57bb9f93c8da13a8adde|18248eba68cd9fe8c2b91fdf5781c727ae5e7ec9|2026-12-11|原型 v0.63: CSS 直接禁用滚动的 body::before 伪元素壁纸，只保留真实 fixed 层；改从 CSS 变量取背景图，消除双层
+18248eba68cd9fe8c2b91fdf5781c727ae5e7ec9|b5478c7517722b5cc863baca7c798820ca93eb5e|2026-12-11|原型 v0.62: 修正壁纸抓取伪元素背景；固定到真实 fixed 层并缓存背景图，避免重扫丢失
+b5478c7517722b5cc863baca7c798820ca93eb5e|12b8f55b3bae8e6b8297bf794cf3b5764edbda3d|2026-12-11|原型 v0.61: 壁纸背景搬到 fixed 全屏层固定不随滚动；消除容器透白；卡片点标题直接打开阅读器
+12b8f55b3bae8e6b8297bf794cf3b5764edbda3d|b1ea6b59d5d6b42be5e9a17ab3ee30ba51b31850|2026-12-11|原型 v0.60: 下载页搜索框固定在列表顶部常驻可见，去掉收起态导航搜索
+b1ea6b59d5d6b42be5e9a17ab3ee30ba51b31850|f17f2eadfcb17105e52970c34bfb152c41c9678b|2026-12-11|原型 v0.59: 回退切回前台自动回填（回到手动重载）；收窄书库底部避让内边距减少空白；保留纯纵向滚动
+f17f2eadfcb17105e52970c34bfb152c41c9678b|9cac09270f21110a383da685bfea02808d63be69|2026-12-11|原型 v0.58: 去掉点按/横滑翻页只留自然上下滚动；面板移除翻页模式切换；切回前台静默回填不弹窗
+9cac09270f21110a383da685bfea02808d63be69|d178e090f113a8d674d39dd39face1d840415776|2026-12-11|原型 v0.57: 切回前台改为静默回填，不再弹导入提示、减少重复灌入闪烁
+d178e090f113a8d674d39dd39face1d840415776|0eb8c5450b0a6fec9b41190be527f362ef2e9c01|2026-12-11|原型 v0.56: 切回前台重新灌书库消除空白；点按翻页吸附到行网格对齐，减少边缘半行切字
+0eb8c5450b0a6fec9b41190be527f362ef2e9c01|113a66d56ff6774948375b570643d93653903457|2026-12-11|原型 v0.55: 修复重载后桥接/隐藏样式未重注入退回 FA 原版；重载后重新灌全部作品
+113a66d56ff6774948375b570643d93653903457|6c70f912c6c2b32ad0c557efe523c831e0b12349|2026-12-11|原型 v0.54: 阅读页排版完成后再次挂载手势并刷新分区，避免进入时当前翻页模式不生效
+6c70f912c6c2b32ad0c557efe523c831e0b12349|c6731a84547b99458395acd27a18ce43bdd80ecc|2026-12-11|原型 v0.53: 回退固定壁纸(消除拉到底图片上跳)；WebView 垫 FA 暖米色底，末尾不再露窗口白底
+c6731a84547b99458395acd27a18ce43bdd80ecc|20c1ab2ecea78a3b817ae1c006d1a9cf7ae435f6|2026-12-11|原型 v0.52: 胶囊回到 ultraThinMaterial 毛玻璃并叠 35% 白洗色，去灰偏亮
+20c1ab2ecea78a3b817ae1c006d1a9cf7ae435f6|7ee5f12f41bcf68e3389a319ded5aa88628e614f|2026-12-11|原型 v0.51: 胶囊再下移；书库末卡避让内边距加到 96；壁纸固定铺满滚动区消除底部空白
+7ee5f12f41bcf68e3389a319ded5aa88628e614f|d5918fad9c7f3195c62014fbf6d75e4be5185951|2026-12-11|原型 v0.50: 翻页改回接近一屏比例滚动，避免整行上取整漏行、回拉吸附重复
+d5918fad9c7f3195c62014fbf6d75e4be5185951|14d6abce6642468b60be68a1cf70177b6fc1261c|2026-12-11|原型 v0.49: 滚动/横滑模式补居中轻触切换区，底栏可正常收起
+14d6abce6642468b60be68a1cf70177b6fc1261c|0e8fdae6af905a5b581c585a7a27e1cbdd920cbf|2026-12-11|原型 v0.48: 翻页行数向上取整盖满整屏、去掉段落回拉吸附，消除上下页重复同一行
+0e8fdae6af905a5b581c585a7a27e1cbdd920cbf|5286305d13312a14dbb1ecf9c4e4b92397c97345|2026-12-11|原型 v0.47: 胶囊改近白不透明底配轻阴影去灰；阅读恢复状态栏+导航栏与 Home 区上下内边距
+5286305d13312a14dbb1ecf9c4e4b92397c97345|c09d182b2b298f1f2804a0e73c47a852b7513600|2026-12-11|原型 v0.46: 胶囊两侧收窄并改 ultraThinMaterial 毛玻璃背景；阅读翻页后顶部段落吸附到视口顶
+c09d182b2b298f1f2804a0e73c47a852b7513600|8c1738e5a05081b39120b849ffb5dcf00324d5c0|2026-12-11|原型 v0.45: 胶囊下移；阅读按整行步进翻页并保留底部安全区内边距，消除半行被切
+8c1738e5a05081b39120b849ffb5dcf00324d5c0|300ae9fcf80de524a76a03de891b67f79f2941d4|2026-12-11|原型 v0.44: 按实测框已预留安全区去掉阅读双层 inset、底部留白加宽；书库 WebView 下探底部安全区并垫 FA 底色消除白条
+300ae9fcf80de524a76a03de891b67f79f2941d4|f59f689798a108ed68be8f884526e5d922d6e9fc|2026-12-11|原型 v0.43: 书库诊断同样补 WebView 框原点/宽高与安全区，定位底部白条
+f59f689798a108ed68be8f884526e5d922d6e9fc|7710490ae020b951cdcb4751c2a6710419fb9b3c|2026-12-11|原型 v0.43: 诊断补 WebView 框原点/宽高与窗口边界，判定框是否压进导航栏/Home 指示条
+7710490ae020b951cdcb4751c2a6710419fb9b3c|33bc2f71f64766e925d569db1b8aea1047ac6ea2|2026-12-11|原型 v0.42: 阅读诊断补视口高/内容高/滚动位置/WebView框高与安全区读数，便于真机定位上下切字
+33bc2f71f64766e925d569db1b8aea1047ac6ea2|d07879f694dbdf5e6a37fbc2ed7d63e3fb3b81db|2026-12-11|原型 v0.41: 阅读加载后重设安全区内边距并填主题底色；书库底部垫 fa 基础暖底色去掉白条
+d07879f694dbdf5e6a37fbc2ed7d63e3fb3b81db|76c4c7a12d9dfd7613a041cb3060931e7008c8cb|2026-12-11|原型 v0.40: 胶囊改透白磨砂描边；书库导航栈背景透明；阅读页手动预留导航栏/底部安全区内边距，正文不被切
+76c4c7a12d9dfd7613a041cb3060931e7008c8cb|b9a4306cd4693b16ff98754675edcd35c7fcba46|2026-12-11|原型 v0.39: 胶囊加磨砂材质与描边提升可见度；保留透明根背景去掉胶囊下方白条
+b9a4306cd4693b16ff98754675edcd35c7fcba46|6a7580ab34ca6618e4ad8b86e449b2fa4c484796|2026-12-11|原型 v0.38: 回退强制 .never 避免阅读内容钻到导航栏下；底栏改自绘透明胶囊悬浮，去掉系统白填充，列表底部留栏高
+6a7580ab34ca6618e4ad8b86e449b2fa4c484796|a85336f37d81e6a51b3d9abfee1b8202d0030252|2026-12-11|原型 v0.37: 恢复系统 TabView 胶囊悬浮栏；阅读页禁用自动安全区内边距、底部内边距加大到安全区+固定值，末行不被切
+a85336f37d81e6a51b3d9abfee1b8202d0030252|09e87e482121ab8dc8aa593723798ed5ab2e7fc4|2026-12-11|原型 v0.36: 底栏回悬浮透明、壁纸贯通整屏，列表底部留 84pt 内边距；阅读页滚动视图加安全区内边距，末行不被切
+09e87e482121ab8dc8aa593723798ed5ab2e7fc4|1b80c20e18371e6a3664e6e1b109071eb84f69aa|2026-12-11|原型 v0.35: 阅读正文两端对齐(justify, 中文 inter-ideograph)，清零首行缩进；标题保持居中
+1b80c20e18371e6a3664e6e1b109071eb84f69aa|93870c169aac8017bff832f4eda2f260f9863093|2026-12-11|原型 v0.34: 底栏改固定栏预留高度不再压卡片；阅读页隐藏源站遗留 fixed/absolute 侧边挂件
+93870c169aac8017bff832f4eda2f260f9863093|d0f5490dadc18e24255fae119eda07f2ae4171d7|2026-12-11|原型 v0.33: 弃用系统 TabView 改自绘底部栏，彻底去掉悬浮胶囊白底；阅读页清理段落首尾全角/半角空白
+d0f5490dadc18e24255fae119eda07f2ae4171d7|c723e0a4ba34b39cb10e4cd80eeaafd15e9ec323|2026-12-11|原型 v0.32: WebView/滚动视图透明去白底；阅读页主题色铺满安全区；标签栏背景按各页隐藏；诊断补左右间隙与祖先边距读数
+c723e0a4ba34b39cb10e4cd80eeaafd15e9ec323|a00658849016cbe7832680ad713be5f4fcbd5d98|2026-12-11|原型 v0.31: 阅读页清零后代左右边距/内边距保证对称；标签栏背景隐藏并根背景透明
+a00658849016cbe7832680ad713be5f4fcbd5d98|1000cb575600050be36e449386ad8271c9bef141|2026-12-11|原型 v0.30: body 改 border-box 压掉左右内边距导致的 28px 右侧溢出；标签栏背景进一步透明
+1000cb575600050be36e449386ad8271c9bef141|c595db9329da846fb0b89bfda34d6e27df1e0d58|2026-12-11|原型 v0.29: 阅读信息页带布局诊断读数；标签栏背景隐藏
+c595db9329da846fb0b89bfda34d6e27df1e0d58|34ea8487908d358dd65ee743fa6c4f2cec46236c|2026-12-11|原型 v0.28: 底部标签栏透明去白底；阅读页宽度上限改用屏幕真实点宽并关闭横向回弹
+34ea8487908d358dd65ee743fa6c4f2cec46236c|1405f3f2c86c87d1d5f59055b806af432f8c13d8|2026-12-11|原型 v0.27: 书库常驻调试条收起为菜单按需查看；阅读页内联像素宽/断行加固右侧溢出
+1405f3f2c86c87d1d5f59055b806af432f8c13d8|a30eb83c1bf22924778be31b04aaae32a2ce579d|2026-12-11|原型 v0.26: 全局 max-width/盒模型/断行并隐藏横向溢出，固定宽度元素不再撑破右侧
+a30eb83c1bf22924778be31b04aaae32a2ce579d|a38e985da1ae45c6b0810b375fdc188097f58ae1|2026-12-11|原型 v0.25: 注入 viewport meta 与宽度/断词 CSS，避免无 viewport 元数据时 WebView 整体缩小致字号偏小
+a38e985da1ae45c6b0810b375fdc188097f58ae1|32f3592e3b9b7b1f953b87236b90a431c458836c|2026-12-11|原型 v0.24: 字号内联 important 覆盖 body 下全部元素，消除遗漏标签
+32f3592e3b9b7b1f953b87236b90a431c458836c|c470216b1b35690bd9673013f2bbf07167e6311f|2026-12-11|原型 v0.23: 字号用内联 setProperty important 写死，压过各书样式表 !important 规则
+c470216b1b35690bd9673013f2bbf07167e6311f|2a3ef3777db1a66e2ecb07a0e0ac7a11e273f35e|2026-12-11|原型 v0.22: 注入前清除各书内联字号，body* 强制继承，跨书滑杆基准一致且单调
+2a3ef3777db1a66e2ecb07a0e0ac7a11e273f35e|31ec79ef2ce9caba78751520d2a064f4addffb0b|2026-12-11|原型 v0.21: 内容元素强制继承 body 字号保证滑杆单调；底部控件蓝色改自适应中性灰
+31ec79ef2ce9caba78751520d2a064f4addffb0b|8eba82f324da615c198c82fe1effee567eb3cfff|2026-12-11|原型 v0.20: 阅读页字号改为 A−/滑杆/A+ 连续调节，不再逐点点按
+8eba82f324da615c198c82fe1effee567eb3cfff|203c72745aeb362dc37e500a4fc1818c28cb66c4|2026-12-11|原型 v0.19: 阅读页控件收进底部导航；九格点按区（1247 上一页/3689 下一页/5 呼出面板）
+203c72745aeb362dc37e500a4fc1818c28cb66c4|538e90c9880d01d4324a5b849a9d03a856543aa4|2026-12-11|原型 v0.18: 书库导航标题改内联显示，去掉顶部大标题白色区块
+538e90c9880d01d4324a5b849a9d03a856543aa4|a65624b2f491788cb0191c6181a0226707bfa99b|2026-12-11|原型 v0.17: FAWebView 关闭自动顶部滚动 inset 并透明背景，去掉书库标题下空白白条
+a65624b2f491788cb0191c6181a0226707bfa99b|4708b7d9c172688644c7c785a4f0d21f76f064ef|2026-12-11|原型 v0.16: 管理工具组保留「设置」入口（主题切换/界面美化）；隐藏工具栏无效的在线翻译「查看原文」条
+4708b7d9c172688644c7c785a4f0d21f76f064ef|a3619ba19cc5718fef64e3bc44d09b3af23988cb|2026-12-11|原型 v0.15: 恢复「设置」入口（浅色/深色主题切换 + 界面美化链接），隐藏头部冗余导入按钮
+a3619ba19cc5718fef64e3bc44d09b3af23988cb|be1b59953bb97d6b1ca64964a52644363ad61b32|2026-12-11|原型 v0.14: 内置官方两套 FA 皮肤（磨砂玻璃/超市小票），工具栏皮肤切换，CSS 经选择器别名映射注入
+be1b59953bb97d6b1ca64964a52644363ad61b32|a125f798848204844a6da2b793e3d266041a486d|2026-12-11|原型 v0.13: 批量管理删除作品接入我方回收站（批量软删 + FA 卡片同步移除）
+a125f798848204844a6da2b793e3d266041a486d|cf8028969ed5640a02ce13c4a16d58a875e27eca|2026-12-11|原型 v0.12: 书库回收站入口；隐藏 FA 自带状态 chip（进度条已展示在读/未读）
+cf8028969ed5640a02ce13c4a16d58a875e27eca|50a5c80c088f3ccf64d231a43aed193066cbdc18|2026-12-11|原型 v0.12: 书库工具栏加入回收站入口，复用同一恢复/彻底删除面板
+50a5c80c088f3ccf64d231a43aed193066cbdc18|ae06fc916db2b7235625488701df2bb3e558aa3d|2026-12-11|原型 v0.11: 软删除回收站(恢复/彻底删除) + 进度状态推导 + 隐藏译文管理/管理工具导航
+ae06fc916db2b7235625488701df2bb3e558aa3d|cd5f5951e4280a4b8db408af11b503e91fb0332d|2026-12-11|原型 v0.10: 精简卡片冗余元信息 + 书库删除桥接与本地/FA 双端清理
+cd5f5951e4280a4b8db408af11b503e91fb0332d|93258044117c730e94c2821a00a2d9d788c5a373|2026-12-11|修复: JS 正则转义
+93258044117c730e94c2821a00a2d9d788c5a373|f8352912b2ebbdbcf1aca2d325f598c7f1c0eae9|2026-12-11|原型 v0.9: 阅读器章节目录弹层 + 底部进度条拖动跳转
+f8352912b2ebbdbcf1aca2d325f598c7f1c0eae9|41abf721251daa43cde70c121d7d28c2d633f0a2|2026-12-11|原型 v0.8: 修复进度条 DOM 死循环卡死；rAF 防抖+签名去重，补 JS 错误与未匹配诊断
+41abf721251daa43cde70c121d7d28c2d633f0a2|2ef589ef764945a36877d919ff31d3e6d38e7d23|2026-12-11|原型 v0.7: 新下载自动入库；卡片注入阅读进度条；隐藏译本核对/重复检测/别名/健康等管理导航
+2ef589ef764945a36877d919ff31d3e6d38e7d23|b67a52c1149a0c6f1bd95b4a71e80a8a357ee0d9|2026-12-11|修复: 书库标签图标 bookshelf 改为 books.vertical
+b67a52c1149a0c6f1bd95b4a71e80a8a357ee0d9|0c75cf9b4d9d36eb7f93e84a71539add76fedb2d|2026-12-11|原型 v0.5: 书库卡片注入读原文按钮，桥接本地阅读器
+0c75cf9b4d9d36eb7f93e84a71539add76fedb2d|a6f1ce63eaf5824eb3b42a10fe73aa5c2fef6397|2026-12-11|原型 v0.4: 批量注入全部下载作品；操作收进右上角菜单
+a6f1ce63eaf5824eb3b42a10fe73aa5c2fef6397|3a3a440dafc6987cffd1c26059c3be346c69ae31|2026-12-11|原型 v0.3: 诊断自动切到全部作品视图，核对卡片渲染与首本元数据
+3a3a440dafc6987cffd1c26059c3be346c69ae31|770fa73238d8291c61052b1601c8bdc7b35f54ab|2026-12-11|原型 v0.2: 修正注入项结构为 {file,path}；增加导入队列诊断状态读取
+770fa73238d8291c61052b1601c8bdc7b35f54ab|8585c2fbaa08933701ebc801c773133421d0ed92|2026-12-11|fix: fa.html 资源按包根目录查找，兼容 XcodeGen 扁平化
+8585c2fbaa08933701ebc801c773133421d0ed92|2f8d02a355d7ed0044b1807db5a01fc290616657|2026-12-11|原型 v0.1: 内嵌 FicArchive 单文件 WebView 验证页；桥接注入本地 HTML 到 importFiles；新增书库标签页
+2f8d02a355d7ed0044b1807db5a01fc290616657|d49842f193bcf8c61a93bb1ef5ef958dd30124e0|2026-12-11|v3.15: 旧书元数据启动回填；新增鼠尾草绿/墨绿/热敏小票阅读主题（配色借鉴 FicArchive）
+d49842f193bcf8c61a93bb1ef5ef958dd30124e0|69f3571097a373041b46029c5559b2726a6b38a7|2026-12-11|fix: dateFormatter 访问级别改为内部，供书架行视图复用
+69f3571097a373041b46029c5559b2726a6b38a7|c94e08844cb49553ab4d50b3aeda029626bf0474|2026-12-11|v3.14: 元数据补全（圈子/CP/角色/标签/评级/简介等）；阅读进度记忆与未读/在读/已读状态；书架检索、筛选与排序
+c94e08844cb49553ab4d50b3aeda029626bf0474|6f7af91633f98515b5efd380674a54c6d14da56f|2026-12-06|v3.13: 翻页方式可选（点按/自然滑动/横滑翻页）；书架弹出层补导航栏修复返回键
+6f7af91633f98515b5efd380674a54c6d14da56f|3cec7eed8f81b846d0e862e77cc8148baa8f4e58|2026-12-06|fix: 滑动手势闭包不引用结构体 self，避免 weak 编译错误
+3cec7eed8f81b846d0e862e77cc8148baa8f4e58|a313cd5cdc004e2aa99bbacec6e580c8dc0c4893|2026-12-06|v3.12: 本地阅读支持横向滑动翻页，左滑下一屏/右滑上一屏
+a313cd5cdc004e2aa99bbacec6e580c8dc0c4893|d6706723f9e0774c7cb533fb035cec9462a84126|2026-12-06|v3.11: 阅读页左右点按翻页；书架弹出层补返回键；切回前台重套排版避免长空白
+d6706723f9e0774c7cb533fb035cec9462a84126|5b742771fabacac8a5c9e98ef17c312308d64e40|2026-12-06|v3.10: 探测提速——0.5s 节拍、连续两拍干净即判可连接、并发 3
+5b742771fabacac8a5c9e98ef17c312308d64e40|80dedec99ceb51df507964f36512787afc62b867|2026-12-06|v3.9: 探测改为仅检测镜像连通性；在线阅读页加快捷入口直达书架
+80dedec99ceb51df507964f36512787afc62b867|81d134753831605b094fbf88b8e9ac414506c789|2026-12-06|v3.8: 收窄本地阅读左右边距；修复分享面板被全屏页遮挡，导出失败给提示
+81d134753831605b094fbf88b8e9ac414506c789|f86f1dc1c120587fa9bcbbb3f349d517e1c9e37c|2026-12-06|fix: WKContentWorld 改用 .page
+f86f1dc1c120587fa9bcbbb3f349d517e1c9e37c|9a547c0ce03c01b51270f1f5370ec0dc1d5f2c78|2026-12-06|fix: callAsyncJavaScript 改用 async throws 签名；TXT 去标签块改用 NSRegularExpression
+9a547c0ce03c01b51270f1f5370ec0dc1d5f2c78|cdfeef5420ba063abe4991d1ed5d7a5c6fe55e15|2026-12-06|v3.7: WebView 内 fetch 导出绕过 Cloudflare 403；字号上限 44；书架内导出 TXT 并分享/另存
+cdfeef5420ba063abe4991d1ed5d7a5c6fe55e15|e307cca95c44c6fb2b7840133b14a9f7c0772cdc|2026-12-05|v3.6: 下载导出请求补浏览器 UA/Accept/Referer，修复镜像 403 拦截
+e307cca95c44c6fb2b7840133b14a9f7c0772cdc|fda430a10f75bfa765549daf00b644aff6ccfe03|2026-12-05|v3.5: 探测自动关闭站点提示弹窗；放宽结果条目与中英文计数识别
+fda430a10f75bfa765549daf00b644aff6ccfe03|55763736261a01e452c8880f7f0ce642835ab21b|2026-12-05|v3.4: 修复导出链接带 ?updated_at 查询串匹配失败；识别不到时兜底保存当前页面
+55763736261a01e452c8880f7f0ce642835ab21b|3205feb583921590b5355d50a1e94c918f351305|2026-12-05|v3.3: 下载改为抓取站点原生 HTML 导出链接，不再另存渲染 DOM
+3205feb583921590b5355d50a1e94c918f351305|b6dbb646768a20bc570c9915f123326a7d0b0f7a|2026-12-05|fix: 修正 JS 正则转义，避免 Swift 非法转义报错
+b6dbb646768a20bc570c9915f123326a7d0b0f7a|78f32c400b2f90cd3ca8464af57c75d485485cc3|2026-12-05|v3.2: 探测预算 12s、识别 Found 结果数与页面标题；阅读页加重载按钮
+78f32c400b2f90cd3ca8464af57c75d485485cc3|64f8af8f724c7690f21f2751bf130f979c93feeb|2026-12-05|fix: 镜像阅读页补完成按钮，可返回探测清单
+64f8af8f724c7690f21f2751bf130f979c93feeb|3cb47e138c182d6ef0efddf161db111d6506d77c|2026-12-05|fix: ReaderPrefs.save 引用静态 key 改用 Self.key
+3cb47e138c182d6ef0efddf161db111d6506d77c|da9e29a9f86468208045cefb8f9f7d04716d88e2|2026-12-05|v3: 下载入库 + 本地书架 + 本地阅读排版调节（字号/主题/行高）
+da9e29a9f86468208045cefb8f9f7d04716d88e2|6acb4d78c56e9311dc79be4a369eb4275caf89b9|2026-12-05|v2.1: 阅读页改全屏 fullScreenCover；探测并发 2、预算 8s，后台/消失释放 WebView
+6acb4d78c56e9311dc79be4a369eb4275caf89b9|f15d0f72cb0ba14189343080a1060250f9ad4280|2026-12-05|v2: 后台隐藏 WKWebView 探测，等待 JS 验证通过后读 DOM 判结果，并发 3
+f15d0f72cb0ba14189343080a1060250f9ad4280|4e5588f1dfd66d3242bac0e603627b5756f22cb8|2026-12-05|v1.1: 收紧拦截标记剔除 challenge-platform 误命中；新增需过 JS 验证状态
+4e5588f1dfd66d3242bac0e603627b5756f22cb8|cf64981d70b987d4a4760859e3325e3ad9cae6c1|2026-12-05|fix: 补全 scheme build/run/archive 段，修复 XcodeGen 解码
+cf64981d70b987d4a4760859e3325e3ad9cae6c1|40fcb60b20c71eabbad01d34c765637da7593785|2026-12-05|v1: AO3 镜像探测 App（并发探活 + 本地清单管理 + 内置 WebView）
+40fcb60b20c71eabbad01d34c765637da7593785|01d0146f24d6951f63031bb1463dd93d8b6f6a83|2026-12-02|Fix reader mode blank on home/browse/search pages
+01d0146f24d6951f63031bb1463dd93d8b6f6a83|8fdf8b861262d762cb9d5d792d4b92b063193b12|2026-12-02|Add windows probe job
+8fdf8b861262d762cb9d5d792d4b92b063193b12|32c8b76d054abaae83a96c21aaad7f4a1fd3aa4f|2026-12-02|Pin macos-15 runner
+32c8b76d054abaae83a96c21aaad7f4a1fd3aa4f|9121b88027a35abc1ffb60e6e842d1fcb29651c6|2026-12-02|Add Linux probe workflow
+9121b88027a35abc1ffb60e6e842d1fcb29651c6||2026-12-02|Initial AO3 Reader iOS client

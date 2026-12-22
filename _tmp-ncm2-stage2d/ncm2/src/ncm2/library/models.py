@@ -227,6 +227,18 @@ ARCHIVE_PREVIEW_INVALID = "invalid"
 ARCHIVE_PREVIEW_MISSING = "missing"
 ARCHIVE_PREVIEW_MISMATCH = "mismatch"
 
+# ---- 只读归档核验：本次观察状态（区别于数据库历史记录状态）----
+# 这些状态是运行时对当前文件的只读检查结论，不回写、不替代库里的 ``status``。
+OBS_OK = "ok"
+OBS_MISSING = "missing"
+OBS_SIZE_MISMATCH = "size_mismatch"
+OBS_HASH_MISMATCH = "hash_mismatch"
+OBS_PATH_INVALID = "path_invalid"
+OBS_INACCESSIBLE = "inaccessible"
+OBS_LINK_MISSING = "link_missing"
+OBS_VERSION_MISSING = "version_missing"
+OBS_LINK_CONFLICT = "link_conflict"
+
 
 @dataclass(frozen=True)
 class ArchiveChange:
@@ -262,6 +274,25 @@ class ArchiveEntryView:
     task_id: str | None
     note: str
     created_at: datetime | None
+
+
+@dataclass(frozen=True)
+class ArchiveProbeResult:
+    """单条归档副本的只读核验结果（C-2 R1）。
+
+    同时保留两类状态：
+    - ``recorded_status``：数据库历史记录里的 ``status``（只读回读，不修改）；
+    - ``observed``：本次对当前文件做存在性 / 大小 / 哈希 / 关联只读检查的结论。
+    ``conflict`` 表示记录称已核验、但本次观察未通过；二者不得混为一谈。
+    """
+
+    entry: ArchiveEntryView
+    observed: str
+    recorded_status: str
+    conflict: bool
+    detail: str
+    actual_size: int | None
+    actual_sha256: str | None
 
 
 @dataclass(frozen=True)

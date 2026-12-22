@@ -18,6 +18,7 @@ from PySide6.QtWidgets import QApplication
 from ..context import AppContext
 from ..core.hash_service import HashService
 from ..core.path_guard import PathGuard
+from ..library.archive_probe import ArchiveProbe
 from ..library.archive_service import ArchiveService, build_archive_handler
 from ..library.ingest import IngestService, build_import_handler
 from ..library.reader import HistoryReader, LibraryReader
@@ -57,6 +58,8 @@ class Ncm2Application:
 
         self.library_reader = LibraryReader(db)
         self.history_reader = HistoryReader(db)
+        # 归档副本只读核验：只读取回记录并检查当前文件，不回写库状态。
+        self.archive_probe = ArchiveProbe(db, self.context.paths)
         self.task_reader = TaskReader(db)
         grant_service = self.context.get("grant_service")
         self.writer = LibraryWriter(db, entry, grant_service)
@@ -96,6 +99,7 @@ class Ncm2Application:
             self.library_reader, self.task_reader,
             writer=self.writer, repo=self.repo, scheduler=self.scheduler,
             grant_tasks=self.grant_tasks, history_reader=self.history_reader,
+            archive_probe=self.archive_probe,
         )
 
         # 启动恢复：归位未完成任务（PENDING→QUEUED；RUNNING/CANCEL_REQUESTED→

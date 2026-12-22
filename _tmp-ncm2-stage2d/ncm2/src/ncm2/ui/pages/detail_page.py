@@ -19,7 +19,19 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ...library.models import BookDetail, RATING_LABELS
+from ...library.models import (
+    OBS_HASH_MISMATCH,
+    OBS_INACCESSIBLE,
+    OBS_LINK_CONFLICT,
+    OBS_LINK_MISSING,
+    OBS_MISSING,
+    OBS_OK,
+    OBS_PATH_INVALID,
+    OBS_SIZE_MISMATCH,
+    OBS_VERSION_MISSING,
+    BookDetail,
+    RATING_LABELS,
+)
 from ...library.orm import (
     ARCHIVE_KIND_CHANGED,
     ARCHIVE_KIND_DUPLICATE,
@@ -83,6 +95,19 @@ _ARCHIVE_KIND_LABELS = {
     ARCHIVE_KIND_DUPLICATE: "共享副本",
 }
 
+# 本次只读检查观察态（区别于数据库历史记录状态）。
+_OBSERVED_LABELS = {
+    OBS_OK: "当前检查通过",
+    OBS_MISSING: "副本缺失",
+    OBS_SIZE_MISMATCH: "大小不一致",
+    OBS_HASH_MISMATCH: "哈希不一致",
+    OBS_PATH_INVALID: "路径异常",
+    OBS_INACCESSIBLE: "无法检查",
+    OBS_LINK_MISSING: "资料关联缺失",
+    OBS_VERSION_MISSING: "版本不存在",
+    OBS_LINK_CONFLICT: "归属冲突",
+}
+
 
 def _label(mapping: dict[str, str], value: str) -> str:
     return mapping.get(value or "", "未知")
@@ -102,6 +127,7 @@ class DetailPage(QWidget):
         # 版本历史 / 归档副本只读数据（由主窗经只读 HistoryReader 拉取后传入）。
         self._versions: list | None = None
         self._archives: list | None = None
+        self._probes: list | None = None
         self._current = None
         self._history_error = False
         self._history_available = True
@@ -111,7 +137,8 @@ class DetailPage(QWidget):
         """隐私模式 / 准入结论变化后由主窗口触发刷新（D6-D）。"""
         self.load_detail(
             self._detail, versions=self._versions, archives=self._archives,
-            current=self._current, history_error=self._history_error,
+            probes=self._probes, current=self._current,
+            history_error=self._history_error,
             history_available=self._history_available,
         )
 
@@ -206,6 +233,7 @@ class DetailPage(QWidget):
         *,
         versions: list | None = None,
         archives: list | None = None,
+        probes: list | None = None,
         current=None,
         history_error: bool = False,
         history_available: bool = True,
@@ -213,6 +241,7 @@ class DetailPage(QWidget):
         self._detail = detail
         self._versions = versions
         self._archives = archives
+        self._probes = probes
         self._current = current
         self._history_error = bool(history_error)
         self._history_available = bool(history_available)
@@ -288,6 +317,7 @@ class DetailPage(QWidget):
 
         versions = self._versions or []
         archives = self._archives or []
+        probes = self._probes
 
         if not versions:
             self.version_list.addItem("暂无版本记录")
@@ -295,11 +325,18 @@ class DetailPage(QWidget):
             for v in versions:
                 self.version_list.addItem(QListWidgetItem(self._format_version(v)))
 
-        if not archives:
+        if probes is None:
+            # 未提供只读核验结果：回退纯记录视图，不伪造“当前检查通过”。
+            if not archives:
+                self.archive_list.addItem("暂无归档副本")
+            else:
+                for entry in archives:
+                    self.archive_list.addItem(QListWidgetItem(self._format_archive_entry(entry)))
+        elif not probes:
             self.archive_list.addItem("暂无归档副本")
         else:
-            for entry in archives:
-                self.archive_list.addItem(QListWidgetItem(self._format_archive(entry)))
+            for probe in probes:
+                self.archive_list.addItem(QListWidgetItem(self._format_probe(probe)))
 
     def _pres_error_text(self, fallback: str) -> str:
         if self._pres is not None:
@@ -328,7 +365,37 @@ class DetailPage(QWidget):
             parts.append(f"父版本 {_short_sha(v.parent_version_id)}")
         return " · ".join(parts)
 
-    def _format_archive(self, entry) -> str:
+    def _format_probe(self, probe) -> str:
+        entry = probe.entry
+        observed_label = _label(_OBSERVED_LABELS, probe.observed)
+        recorded_label = _label(_ARCHIVE_STATUS_LABELS, probe.recorded_status)
+        kind_label = _label(_ARCHIVE_KIND_LABELS, entry.kind)
+        parts = [f"[{kind_label}·检查:{observed_label}·记录:{recorded_label}]"]
+
+        if entry.version_no:
+            parts.append(f"版本 {entry.version_no}")
+        size = probe.actual_size if probe.actual_size is not None else entry.size
+        parts.append(f"大小 {size} 字节")
+        finger = probe.actual_sha256 or entry.archive_sha256 or entry.source_sha256
+
+        if self._pres is not None and self._pres.privacy_enabled:
+            parts.append(f"路径 {self._pres.path(entry.archive_path)}")
+            parts.append(f"指纹 {self._pres.fingerprint(finger)}")
+        else:
+            parts.append(f"路径 {entry.archive_path or '未知'}")
+            parts.append(f"指纹 {_short_sha(finger)}")
+
+        parts.append(_fmt_time(entry.created_at))
+        if probe.detail:
+            parts.append(probe.detail)
+        if probe.conflict:
+            parts.append("记录与实际冲突")
+        if entry.note:
+            note = self._pres.error_text(entry.note) if self._pres is not None else entry.note
+            parts.append(f"备注 {note}")
+        return " · ".join(parts)
+
+    def _format_archive_entry(self, entry) -> str:
         status_label = _label(_ARCHIVE_STATUS_LABELS, entry.status)
         kind_label = _label(_ARCHIVE_KIND_LABELS, entry.kind)
         parts = [f"[{kind_label}·{status_label}]"]

@@ -1,0 +1,4 @@
+PYTHON=Python 3.12.11
+PYTHONPATH=src QT_QPA_PLATFORM=offscreen
+IMPORT_OK 75 modules
+PLATFORM=Linux (vm); Windows 实测未完成，见台账

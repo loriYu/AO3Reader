@@ -11,6 +11,8 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QHBoxLayout,
     QLabel,
+    QListWidget,
+    QListWidgetItem,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
@@ -18,6 +20,22 @@ from PySide6.QtWidgets import (
 )
 
 from ...library.models import BookDetail, RATING_LABELS
+from ...library.orm import (
+    ARCHIVE_KIND_CHANGED,
+    ARCHIVE_KIND_DUPLICATE,
+    ARCHIVE_KIND_INITIAL,
+    ARCHIVE_STATUS_MISMATCH,
+    ARCHIVE_STATUS_MISSING,
+    ARCHIVE_STATUS_PENDING,
+    ARCHIVE_STATUS_REJECTED,
+    ARCHIVE_STATUS_VERIFIED,
+    REL_CHANGED,
+    REL_INITIAL,
+    REL_OTHER_PATH,
+    REL_UNCERTAIN,
+    VERSION_STATUS_CURRENT,
+    VERSION_STATUS_HISTORICAL,
+)
 from ...library.tags import parse_tags, tags_to_text
 from ...security import Action, Category, Scope
 from ..presentation import ENTRY_UNAVAILABLE, is_entry_enabled, is_entry_visible
@@ -32,6 +50,44 @@ def _fmt_time(value) -> str:
         return str(value)
 
 
+def _short_sha(sha: str) -> str:
+    """指纹短码：仅取前 8 位；空值返回未知占位。"""
+    if not sha:
+        return "未知"
+    return sha[:8]
+
+
+_VERSION_STATUS_LABELS = {
+    VERSION_STATUS_CURRENT: "当前",
+    VERSION_STATUS_HISTORICAL: "历史",
+}
+
+_RELATION_LABELS = {
+    REL_INITIAL: "首次入库",
+    REL_CHANGED: "同路径变化",
+    REL_OTHER_PATH: "跨路径同内容",
+    REL_UNCERTAIN: "待确认",
+}
+
+_ARCHIVE_STATUS_LABELS = {
+    ARCHIVE_STATUS_VERIFIED: "已核验",
+    ARCHIVE_STATUS_PENDING: "待核验",
+    ARCHIVE_STATUS_MISSING: "副本缺失",
+    ARCHIVE_STATUS_MISMATCH: "校验不一致",
+    ARCHIVE_STATUS_REJECTED: "已拒绝",
+}
+
+_ARCHIVE_KIND_LABELS = {
+    ARCHIVE_KIND_INITIAL: "初始归档",
+    ARCHIVE_KIND_CHANGED: "变更归档",
+    ARCHIVE_KIND_DUPLICATE: "共享副本",
+}
+
+
+def _label(mapping: dict[str, str], value: str) -> str:
+    return mapping.get(value or "", "未知")
+
+
 class DetailPage(QWidget):
     """资料详情页；返回请求通过 ``back_requested`` 发出，编辑请求通过 ``edit_requested``。"""
 
@@ -43,14 +99,21 @@ class DetailPage(QWidget):
         super().__init__(parent)
         self._detail: BookDetail | None = None
         self._pres = presentation
+        # 版本历史 / 归档副本只读数据（由主窗经只读 HistoryReader 拉取后传入）。
+        self._versions: list | None = None
+        self._archives: list | None = None
+        self._current = None
+        self._history_error = False
+        self._history_available = True
         self._build_ui()
 
     def refresh_presentation(self) -> None:
         """隐私模式 / 准入结论变化后由主窗口触发刷新（D6-D）。"""
-        if self._detail is not None:
-            self.load_detail(self._detail)
-        else:
-            self.load_detail(None)
+        self.load_detail(
+            self._detail, versions=self._versions, archives=self._archives,
+            current=self._current, history_error=self._history_error,
+            history_available=self._history_available,
+        )
 
     def _apply_entry_states(self) -> None:
         if self._pres is None:
@@ -116,11 +179,43 @@ class DetailPage(QWidget):
         ):
             form.addRow(row[0], row[1])
 
+        # ---- 版本历史 / 归档副本只读区块（C-2）----
+        self.version_title = QLabel("版本历史")
+        self.version_list = QListWidget()
+        self.version_list.setObjectName("VersionList")
+        self.version_list.setEditTriggers(QListWidget.NoEditTriggers)
+        self.version_list.setDragEnabled(False)
+
+        self.archive_title = QLabel("归档副本")
+        self.archive_list = QListWidget()
+        self.archive_list.setObjectName("ArchiveList")
+        self.archive_list.setEditTriggers(QListWidget.NoEditTriggers)
+        self.archive_list.setDragEnabled(False)
+
+        form.addRow(self.version_title)
+        form.addRow(self.version_list)
+        form.addRow(self.archive_title)
+        form.addRow(self.archive_list)
+
         scroll.setWidget(body)
         root.addWidget(scroll, stretch=1)
 
-    def load_detail(self, detail: BookDetail | None) -> None:
+    def load_detail(
+        self,
+        detail: BookDetail | None,
+        *,
+        versions: list | None = None,
+        archives: list | None = None,
+        current=None,
+        history_error: bool = False,
+        history_available: bool = True,
+    ) -> None:
         self._detail = detail
+        self._versions = versions
+        self._archives = archives
+        self._current = current
+        self._history_error = bool(history_error)
+        self._history_available = bool(history_available)
         if detail is None:
             self.title_label.setText("未找到对应资料")
             for label in (self.author_label, self.series_label, self.completion_label,
@@ -128,6 +223,7 @@ class DetailPage(QWidget):
                           self.tags_label, self.summary_label, self.created_label,
                           self.updated_label):
                 label.setText("—")
+            self._render_history()
             return
 
         b = detail.base
@@ -173,3 +269,84 @@ class DetailPage(QWidget):
         self.created_label.setText(_fmt_time(b.created_at))
         self.updated_label.setText(_fmt_time(b.updated_at))
         self._apply_entry_states()
+        self._render_history()
+
+    # ---- 版本历史 / 归档副本只读渲染（C-2）----
+
+    def _render_history(self) -> None:
+        self.version_list.clear()
+        self.archive_list.clear()
+
+        if not self._history_available:
+            self.version_list.addItem("历史记录未接入")
+            self.archive_list.addItem("历史记录未接入")
+            return
+        if self._history_error:
+            self.version_list.addItem(self._pres_error_text("读取失败"))
+            self.archive_list.addItem(self._pres_error_text("读取失败"))
+            return
+
+        versions = self._versions or []
+        archives = self._archives or []
+
+        if not versions:
+            self.version_list.addItem("暂无版本记录")
+        else:
+            for v in versions:
+                self.version_list.addItem(QListWidgetItem(self._format_version(v)))
+
+        if not archives:
+            self.archive_list.addItem("暂无归档副本")
+        else:
+            for entry in archives:
+                self.archive_list.addItem(QListWidgetItem(self._format_archive(entry)))
+
+    def _pres_error_text(self, fallback: str) -> str:
+        if self._pres is not None:
+            return self._pres.error_text(fallback)
+        return fallback
+
+    def _format_version(self, v) -> str:
+        status_label = _label(_VERSION_STATUS_LABELS, v.status)
+        relation_label = _label(_RELATION_LABELS, v.relation)
+        parts = [f"[{status_label}·{relation_label}]"]
+
+        parts.append(f"大小 {v.size} 字节")
+
+        if self._pres is not None and self._pres.privacy_enabled:
+            parts.append(f"指纹 {self._pres.fingerprint(v.sha256)}")
+            parts.append(f"来源 {self._pres.path(v.source_path)}")
+            parts.append(f"文件名 {self._pres.file_name(v.original_name)}")
+        else:
+            parts.append(f"指纹 {_short_sha(v.sha256)}")
+            parts.append(f"来源 {v.source_path or '未知'}")
+            parts.append(f"文件名 {v.original_name or '未知'}")
+
+        parts.append(_fmt_time(v.created_at))
+
+        if v.parent_version_id:
+            parts.append(f"父版本 {_short_sha(v.parent_version_id)}")
+        return " · ".join(parts)
+
+    def _format_archive(self, entry) -> str:
+        status_label = _label(_ARCHIVE_STATUS_LABELS, entry.status)
+        kind_label = _label(_ARCHIVE_KIND_LABELS, entry.kind)
+        parts = [f"[{kind_label}·{status_label}]"]
+
+        if entry.version_no:
+            parts.append(f"版本 {entry.version_no}")
+        parts.append(f"大小 {entry.size} 字节")
+
+        if self._pres is not None and self._pres.privacy_enabled:
+            parts.append(f"路径 {self._pres.path(entry.archive_path)}")
+            parts.append(f"指纹 {self._pres.fingerprint(entry.archive_sha256 or entry.source_sha256)}")
+        else:
+            parts.append(f"路径 {entry.archive_path or '未知'}")
+            parts.append(f"指纹 {_short_sha(entry.archive_sha256 or entry.source_sha256)}")
+
+        parts.append(_fmt_time(entry.created_at))
+
+        if entry.note:
+            note = self._pres.error_text(entry.note) if self._pres is not None else entry.note
+            parts.append(f"备注 {note}")
+        return " · ".join(parts)

@@ -20,7 +20,7 @@ from ..core.hash_service import HashService
 from ..core.path_guard import PathGuard
 from ..library.archive_service import ArchiveService, build_archive_handler
 from ..library.ingest import IngestService, build_import_handler
-from ..library.reader import LibraryReader
+from ..library.reader import HistoryReader, LibraryReader
 from ..library.seed import seed_sample
 from ..library.tasks_reader import TaskReader
 from ..library.writer import LibraryWriter
@@ -56,6 +56,7 @@ class Ncm2Application:
             seed_sample(db)
 
         self.library_reader = LibraryReader(db)
+        self.history_reader = HistoryReader(db)
         self.task_reader = TaskReader(db)
         grant_service = self.context.get("grant_service")
         self.writer = LibraryWriter(db, entry, grant_service)
@@ -94,7 +95,7 @@ class Ncm2Application:
         self.window = MainWindow(
             self.library_reader, self.task_reader,
             writer=self.writer, repo=self.repo, scheduler=self.scheduler,
-            grant_tasks=self.grant_tasks,
+            grant_tasks=self.grant_tasks, history_reader=self.history_reader,
         )
 
         # 启动恢复：归位未完成任务（PENDING→QUEUED；RUNNING/CANCEL_REQUESTED→

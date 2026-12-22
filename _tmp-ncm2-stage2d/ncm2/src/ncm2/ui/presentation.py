@@ -40,6 +40,9 @@ PRIVACY_STAT_COUNT = "资料若干"
 PRIVACY_TASK_NAME = "资料整理任务"
 PRIVACY_CHANGE = "变更详情已隐藏"
 PRIVACY_ERROR = "操作未能完成，请稍后重试"
+PRIVACY_FILE_NAME = "文件名隐藏"
+PRIVACY_PATH = "路径隐藏"
+PRIVACY_FINGERPRINT = "指纹隐藏"
 
 _GENERIC_EMPTY = "—"
 _FALLBACK_REASON = "未知原因"
@@ -194,6 +197,24 @@ class PresentationController:
         if not self._privacy:
             return _text(text)
         return PRIVACY_CHANGE
+
+    def file_name(self, text: Optional[str]) -> str:
+        """原始文件名；隐私模式下不暴露文件名（C-2 版本历史 / 归档副本）。"""
+        if not self._privacy:
+            return _text(text)
+        return PRIVACY_FILE_NAME
+
+    def path(self, text: Optional[str]) -> str:
+        """来源 / 归档路径；隐私模式下不暴露路径（C-2 版本历史 / 归档副本）。"""
+        if not self._privacy:
+            return _text(text)
+        return PRIVACY_PATH
+
+    def fingerprint(self, text: Optional[str]) -> str:
+        """内容指纹 SHA256；隐私模式下不暴露指纹明文（C-2 版本历史 / 归档副本）。"""
+        if not self._privacy:
+            return _text(text)
+        return PRIVACY_FINGERPRINT
 
     def error_text(self, detail: Optional[str]) -> str:
         """错误 / 校验原因 / 异常串的呈现文案。

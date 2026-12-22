@@ -20,11 +20,13 @@ from sqlalchemy.orm import Session
 from ..db.database import Database
 from .models import (
     COMPLETION_VALUES,
+    ArchiveEntryView,
     BookDetail,
     BookSummary,
     LibraryStatistics,
+    VersionView,
 )
-from .orm import BookRow
+from .orm import ArchiveEntryRow, BookRow, BookVersionRow, VERSION_STATUS_CURRENT
 
 
 # 允许的排序键；默认按标题拼音排序键。
@@ -190,4 +192,103 @@ class LibraryReader:
             tags=r.tags or "",
             created_at=r.created_at,
             updated_at=r.updated_at,
+        )
+
+
+class HistoryReader:
+    """版本历史 / 归档副本只读查询（C-2）。
+
+    口径：
+    - 只读：只查询 ``book_versions`` / ``book_archive_entries``，不提供恢复、替换、
+      删除、覆盖或重新归档入口；
+    - 复用 C-1 已验收的版本留痕与归档条目记录，不重复判定内容、不新建内容实体；
+    - 查询异常不吞掉：向上传播，由展示层捕获后明确显示“读取失败”，不伪造空成功；
+    - 字段缺失以空串 / ``None`` 表示，展示层标“未知”，不猜测补造。
+    """
+
+    def __init__(self, db: Database) -> None:
+        self._db = db
+
+    # ---- 版本历史 ----
+
+    def list_versions(self, book_id: str) -> list[VersionView]:
+        """列出某书全部版本（含历史 / 待确认），按观测时间、版本 id 升序。"""
+        if not book_id:
+            return []
+        with self._db.session() as s:
+            rows = list(
+                s.scalars(
+                    select(BookVersionRow)
+                    .where(BookVersionRow.book_id == book_id)
+                    .order_by(BookVersionRow.created_at, BookVersionRow.version_id)
+                ).all()
+            )
+            return [self._version_view(r) for r in rows]
+
+    def get_current_version(self, book_id: str) -> VersionView | None:
+        """取当前有效版本；无 current 返回 ``None``。"""
+        if not book_id:
+            return None
+        with self._db.session() as s:
+            row = s.scalars(
+                select(BookVersionRow)
+                .where(
+                    BookVersionRow.book_id == book_id,
+                    BookVersionRow.status == VERSION_STATUS_CURRENT,
+                )
+            ).first()
+            return self._version_view(row) if row is not None else None
+
+    # ---- 归档副本 ----
+
+    def list_archive_entries(self, book_id: str) -> list[ArchiveEntryView]:
+        """列出某书归档副本记录（只读既有留痕，不触发重新核验 / 回写）。"""
+        if not book_id:
+            return []
+        with self._db.session() as s:
+            rows = list(
+                s.scalars(
+                    select(ArchiveEntryRow)
+                    .where(ArchiveEntryRow.book_id == book_id)
+                    .order_by(ArchiveEntryRow.created_at.asc(), ArchiveEntryRow.entry_id.asc())
+                ).all()
+            )
+            return [self._archive_view(r) for r in rows]
+
+    # ---- 映射 ----
+
+    @staticmethod
+    def _version_view(r: BookVersionRow) -> VersionView:
+        return VersionView(
+            version_id=r.version_id,
+            book_id=r.book_id,
+            source_path=r.source_path or "",
+            sha256=r.sha256 or "",
+            size=int(r.size or 0),
+            status=r.status or "",
+            relation=r.relation or "",
+            basis=r.basis or "",
+            parent_version_id=r.parent_version_id or "",
+            original_name=r.original_name or "",
+            task_id=r.task_id or None,
+            created_at=r.created_at,
+        )
+
+    @staticmethod
+    def _archive_view(r: ArchiveEntryRow) -> ArchiveEntryView:
+        return ArchiveEntryView(
+            entry_id=r.entry_id,
+            book_id=r.book_id,
+            version_id=r.version_id or "",
+            version_no=int(r.version_no or 0),
+            archive_path=r.archive_path or "",
+            source_sha256=r.source_sha256 or "",
+            archive_sha256=r.archive_sha256 or "",
+            size=int(r.size or 0),
+            kind=r.kind or "",
+            status=r.status or "",
+            parent_entry_id=r.parent_entry_id or "",
+            task_id=r.task_id or None,
+            note=r.note or "",
+            created_at=r.created_at,
         )

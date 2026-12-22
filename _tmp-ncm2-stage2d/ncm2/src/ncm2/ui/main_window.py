@@ -53,6 +53,7 @@ class MainWindow(QMainWindow):
         repo=None,
         scheduler=None,
         grant_tasks=None,
+        history_reader=None,
         presentation: PresentationController | None = None,
         parent: QWidget | None = None,
     ) -> None:
@@ -66,6 +67,7 @@ class MainWindow(QMainWindow):
         self._repo = repo
         self._scheduler = scheduler
         self._grant_tasks = grant_tasks
+        self._history_reader = history_reader
         # 隐私脱敏为独立展示层能力，不依赖准入闸门；未注入控制器时兜底创建无闸门
         # 控制器（准入仍 unavailable 降级，不伪造模式来源，延续挂账①）。
         self._pres = presentation if presentation is not None else PresentationController()
@@ -161,7 +163,22 @@ class MainWindow(QMainWindow):
     def _open_detail(self, book_id: str) -> None:
         detail = self._library_reader.get_detail(book_id)
         self._current_detail = detail
-        self.detail_page.load_detail(detail)
+        versions = archives = current = None
+        history_error = False
+        history_available = self._history_reader is not None
+        if self._history_reader is not None:
+            try:
+                versions = self._history_reader.list_versions(book_id)
+                current = self._history_reader.get_current_version(book_id)
+                archives = self._history_reader.list_archive_entries(book_id)
+            except Exception:
+                # 读取失败不伪造空成功：区块明确显示读取失败，底层数据保持不变。
+                versions = archives = current = None
+                history_error = True
+        self.detail_page.load_detail(
+            detail, versions=versions, archives=archives, current=current,
+            history_error=history_error, history_available=history_available,
+        )
         self.stack.setCurrentIndex(_PAGE_DETAIL)
 
     def _back_to_library(self) -> None:

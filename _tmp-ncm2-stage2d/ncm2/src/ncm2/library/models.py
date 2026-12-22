@@ -262,3 +262,25 @@ class ArchiveEntryView:
     task_id: str | None
     note: str
     created_at: datetime | None
+
+
+@dataclass(frozen=True)
+class VersionView:
+    """版本历史只读视图：供详情页版本历史展示（C-2）。
+
+    字段对齐 C-1 ``book_versions`` 留痕记录；只读取回，不提供恢复 / 替换 / 删除入口。
+    缺省字段以空串 / ``None`` 表示，展示层明确标“未知”，不猜测补造。
+    """
+
+    version_id: str
+    book_id: str
+    source_path: str
+    sha256: str
+    size: int
+    status: str
+    relation: str
+    basis: str
+    parent_version_id: str
+    original_name: str
+    task_id: str | None
+    created_at: datetime | None

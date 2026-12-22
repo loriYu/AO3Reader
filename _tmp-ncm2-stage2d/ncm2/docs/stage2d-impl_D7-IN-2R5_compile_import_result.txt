@@ -1,0 +1,5 @@
+IMPORT_OK 75 modules
+PYTHON=Python 3.12.11
+PYTHONPATH=src QT_QPA_PLATFORM=offscreen
+PLATFORM=Linux (vm)
+Windows 实测见 stage2d-impl_D7-IN-2R5_windows_实测_result.txt

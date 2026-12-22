@@ -1,0 +1,82 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.11, pytest-9.2.0, pluggy-1.7.0 -- /opt/python3.12/bin/python
+cachedir: .pytest_cache
+rootdir: /home/user/Doubao/chats/38457041479142402/AO3Mirror-repo/_tmp-ncm2-stage2d/ncm2
+plugins: anyio-4.16.0, libtmux-0.70.0, platformdirs-4.15.1
+collecting ... collected 67 items
+
+tests/test_ingest_pipeline.py::test_ingest_new_txt_file PASSED           [  1%]
+tests/test_ingest_pipeline.py::test_ingest_directory_recursive PASSED    [  2%]
+tests/test_ingest_pipeline.py::test_ingest_gbk_encoding_recovered PASSED [  4%]
+tests/test_ingest_pipeline.py::test_ingest_sidecar_json_pairing PASSED   [  5%]
+tests/test_ingest_pipeline.py::test_duplicate_same_hash_marked PASSED    [  7%]
+tests/test_ingest_pipeline.py::test_candidate_same_title_author_diff_hash PASSED [  8%]
+tests/test_ingest_pipeline.py::test_path_level_idempotent_reimport PASSED [ 10%]
+tests/test_ingest_pipeline.py::test_failure_does_not_block_others PASSED [ 11%]
+tests/test_ingest_pipeline.py::test_unsupported_archive_and_other PASSED [ 13%]
+tests/test_ingest_pipeline.py::test_path_guard_rejects_outside_root PASSED [ 14%]
+tests/test_ingest_pipeline.py::test_import_handler_end_to_end PASSED     [ 16%]
+tests/test_ingest_pipeline.py::test_normal_txt_inside_root_imported PASSED [ 17%]
+tests/test_ingest_pipeline.py::test_symlink_file_to_outside_root_rejected PASSED [ 19%]
+tests/test_ingest_pipeline.py::test_symlink_dir_to_outside_not_recursed PASSED [ 20%]
+tests/test_ingest_pipeline.py::test_nested_legal_files_still_imported PASSED [ 22%]
+tests/test_ingest_pipeline.py::test_archive_and_temp_dirs_not_accepted_as_source PASSED [ 23%]
+tests/test_ingest_pipeline.py::test_utf8_text_reliable PASSED            [ 25%]
+tests/test_ingest_pipeline.py::test_gb18030_text_reliable PASSED         [ 26%]
+tests/test_ingest_pipeline.py::test_utf16_bom_reliable PASSED            [ 28%]
+tests/test_ingest_pipeline.py::test_low_readable_bytes_marked_unreliable PASSED [ 29%]
+tests/test_ingest_pipeline.py::test_utf8_bom_normal_reliable PASSED      [ 31%]
+tests/test_ingest_pipeline.py::test_utf8_with_nul_marked_unreliable PASSED [ 32%]
+tests/test_ingest_pipeline.py::test_utf8_bom_with_control_chars_marked_unreliable PASSED [ 34%]
+tests/test_ingest_pipeline.py::test_persist_midway_failure_rolls_back PASSED [ 35%]
+tests/test_ingest_pipeline.py::test_duplicate_registers_new_source_path PASSED [ 37%]
+tests/test_ingest_pipeline.py::test_keyword_completion_inferred_and_needs_confirm PASSED [ 38%]
+tests/test_ingest_pipeline.py::test_sidecar_completion_not_inferred PASSED [ 40%]
+tests/test_ingest_pipeline.py::test_handler_failclosed_when_grant_tasks_present PASSED [ 41%]
+tests/test_ingest_archive.py::test_zip_normal_txt_imported PASSED        [ 43%]
+tests/test_ingest_archive.py::test_zip_nested_directory_imported PASSED  [ 44%]
+tests/test_ingest_archive.py::test_zip_two_txt_both_imported PASSED      [ 46%]
+tests/test_ingest_archive.py::test_zip_sidecar_json_paired_inside PASSED [ 47%]
+tests/test_ingest_archive.py::test_zip_reimport_is_idempotent PASSED     [ 49%]
+tests/test_ingest_archive.py::test_same_content_two_packages_duplicate PASSED [ 50%]
+tests/test_ingest_archive.py::test_zip_traversal_member_rejected PASSED  [ 52%]
+tests/test_ingest_archive.py::test_zip_absolute_member_rejected PASSED   [ 53%]
+tests/test_ingest_archive.py::test_zip_symlink_member_rejected PASSED    [ 55%]
+tests/test_ingest_archive.py::test_encrypted_member_flag_detected PASSED [ 56%]
+tests/test_ingest_archive.py::test_zip_nested_archive_not_recursed PASSED [ 58%]
+tests/test_ingest_archive.py::test_zip_entry_count_limit_aborts PASSED   [ 59%]
+tests/test_ingest_archive.py::test_zip_entry_size_limit_skipped PASSED   [ 61%]
+tests/test_ingest_archive.py::test_zip_total_size_limit_aborts PASSED    [ 62%]
+tests/test_ingest_archive.py::test_corrupt_zip_failed_no_rows PASSED     [ 64%]
+tests/test_ingest_archive.py::test_regexp_and_other_formats_unsupported_boundary PASSED [ 65%]
+tests/test_ingest_archive.py::test_temp_dir_cleaned_after_success PASSED [ 67%]
+tests/test_ingest_archive.py::test_temp_dir_cleaned_after_failure PASSED [ 68%]
+tests/test_ingest_archive.py::test_rejected_members_produce_no_rows PASSED [ 70%]
+tests/test_ingest_archive.py::test_zip_low_reliable_marked_unreliable PASSED [ 71%]
+tests/test_ingest_archive.py::test_safety_rejects_traversal_absolute_illegal PASSED [ 73%]
+tests/test_ingest_archive.py::test_extractor_high_ratio_skipped PASSED   [ 74%]
+tests/test_ingest_archive.py::test_stream_actual_entry_limit_aborts PASSED [ 76%]
+tests/test_ingest_archive.py::test_stream_actual_total_limit_aborts PASSED [ 77%]
+tests/test_ingest_archive.py::test_over_limit_package_no_rows_and_temp_cleanup PASSED [ 79%]
+tests/test_ingest_archive.py::test_remove_partial_swallows_delete_failure PASSED [ 80%]
+tests/test_ingest_archive.py::test_total_limit_excludes_already_extracted_valid_entry PASSED [ 82%]
+tests/test_ingest_archive.py::test_declared_size_mismatch_treated_as_failed PASSED [ 83%]
+tests/test_ingest_archive.py::test_crc_error_member_failed PASSED        [ 85%]
+tests/test_ingest_archive.py::test_unsupported_algorithm_member_failed PASSED [ 86%]
+tests/test_ingest_archive.py::test_deflate_corruption_member_failed PASSED [ 88%]
+tests/test_ingest_archive.py::test_corrupt_member_keeps_valid_one PASSED [ 89%]
+tests/test_ingest_archive.py::test_truncated_central_directory_is_package_failure PASSED [ 91%]
+tests/test_ingest_archive.py::test_bad_archive_does_not_block_next_package PASSED [ 92%]
+tests/test_ingest_archive.py::test_duplicate_exact_name_rejected PASSED  [ 94%]
+tests/test_ingest_archive.py::test_dot_normalized_path_collision_rejected PASSED [ 95%]
+tests/test_ingest_archive.py::test_case_fold_collision_rejected PASSED   [ 97%]
+tests/test_ingest_archive.py::test_cleanup_failure_recorded_on_success_path PASSED [ 98%]
+tests/test_ingest_archive.py::test_cleanup_failure_keeps_over_limit_archive_failed PASSED [100%]
+
+=============================== warnings summary ===============================
+tests/test_ingest_archive.py::test_duplicate_exact_name_rejected
+  /opt/python3.12/lib/python3.12/zipfile/__init__.py:1611: UserWarning: Duplicate name: '甲.txt'
+    return self._open_to_write(zinfo, force_zip64=force_zip64)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 67 passed, 1 warning in 5.71s =========================

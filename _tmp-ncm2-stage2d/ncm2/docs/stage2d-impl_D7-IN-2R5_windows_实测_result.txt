@@ -1,0 +1,150 @@
+================================================================================
+D7-IN-2 R5 · Windows 真实环境实测原始记录（待独立复核，未验收）
+代码基线：db53bbbc680aed4d84808b0f9e51a7f1cb9b571a（R5 源码/测试笔）
+采集环境：本机 Windows（KEFIRA），隔离临时目录 + 隔离 SQLite；未连云盘、未写正式库。
+================================================================================
+
+=== 1. 运行环境 ===
+
+OS        : Microsoft Windows NT 10.0.22000.0
+系统名    : Microsoft Windows 11 专业版
+Python    : 3.13.16 (main, Oct 14 2026, 01:05:56) [MSC v.1944 64 bit (AMD64)]
+架构      : AMD64 64bit
+pytest    : 9.2.0（pluggy 1.7.0）
+SQLAlchemy: 2.1.10
+工作副本  : 临时目录克隆（depth 1），检出 SHA = db53bbbc680aed4d84808b0f9e51a7f1cb9b571a
+rootdir   : C:\Users\123\AppData\Local\Temp\ncm2-win-check\_tmp-ncm2-stage2d\ncm2
+环境变量  : PYTHONPATH=src  QT_QPA_PLATFORM=offscreen
+
+说明：该 Windows 副本为临时实测目录，非交付物；交付以 vm 仓库固定 commit 为准。
+
+=== 2. R5 定向用例（单文件超限 / 整包累计超限 / 无 rows / 合规条目不入库 /
+            临时目录无残留 / 清理成功 / 清理失败留痕）===
+
+命令：
+  python -m pytest tests\test_ingest_archive.py -v -k \
+    "stream_actual_entry_limit_aborts or stream_actual_total_limit_aborts or \
+     over_limit_package_no_rows or total_limit_excludes_already_extracted or \
+     cleanup_failure_recorded or cleanup_failure_keeps or \
+     temp_dir_cleaned_after_success"
+
+原始输出：
+------------------------------ test session starts ------------------------------
+platform win32 -- Python 3.13.16, pytest-9.2.0, pluggy-1.7.0
+cachedir: .pytest_cache
+rootdir: C:\Users\123\AppData\Local\Temp\ncm2-win-check\_tmp-ncm2-stage2d\ncm2
+collecting ... collected 39 items / 32 deselected / 7 selected
+
+tests/test_ingest_archive.py::test_temp_dir_cleaned_after_success PASSED [ 14%]
+tests/test_ingest_archive.py::test_stream_actual_entry_limit_aborts PASSED [ 28%]
+tests/test_ingest_archive.py::test_stream_actual_total_limit_aborts PASSED [ 42%]
+tests/test_ingest_archive.py::test_over_limit_package_no_rows_and_temp_cleanup PASSED [ 57%]
+tests/test_ingest_archive.py::test_total_limit_excludes_already_extracted_valid_entry PASSED [ 71%]
+tests/test_ingest_archive.py::test_cleanup_failure_recorded_on_success_path PASSED [ 85%]
+tests/test_ingest_archive.py::test_cleanup_failure_keeps_over_limit_archive_failed PASSED [100%]
+
+====================== 7 passed, 32 deselected in 2.84s =======================
+
+覆盖点对照（任务书 R5 第 1 点）：
+  [x] 单文件实际解压超限 —— test_stream_actual_entry_limit_aborts（PASSED）
+  [x] 整包累计实际解压超限 —— test_stream_actual_total_limit_aborts（PASSED）
+  [x] 超限异常后无 BookRow / BookFileRow —— test_over_limit_package_no_rows_and_temp_cleanup
+      （PASSED，断言 _count(db, BookRow)==0、_count(db, BookFileRow)==0）
+  [x] 已解压合规条目整包超限后不入库 —— test_total_limit_excludes_already_extracted_valid_entry
+      （PASSED）
+  [x] 临时目录无残留 —— 上述两例断言 ingest-extract 下无残留（PASSED）
+  [x] 清理成功路径 —— test_temp_dir_cleaned_after_success（PASSED）
+  [x] 清理失败被记录、不冒充成功、不改变超限不入库语义 —— 两个 cleanup_failure 用例（PASSED）
+
+句柄关闭后才删除半成品：由 R4 代码结构保证（_stream_extract 内只抛 _EntryLimit、
+句柄随 with 退出关闭，删除仅在调用方 except 分支执行）；Windows 端到端超限路径
+由 test_stream_actual_entry_limit_aborts / test_stream_actual_total_limit_aborts
+在真实 Windows 运行，未出现 PermissionError 覆盖限额归类。
+
+=== 3. 归档全量定向（Windows）===
+
+命令：
+  python -m pytest tests\test_ingest_archive.py -v
+
+结果：1 failed, 38 passed, 1 warning in 6.16s（退出码 1）
+
+唯一失败用例：
+  tests/test_ingest_archive.py::test_rejected_members_produce_no_rows
+  位置：tests/test_ingest_archive.py:376
+  断言：assert _count(db, BookRow) == 0
+  实际：1 == 0（落了 1 条 BookRow）
+
+失败片段（原始）：
+  def test_rejected_members_produce_no_rows(env):
+      db, svc, _, _, paths = env
+      members = {
+          "../../evil.txt": b"evil",
+          "/etc/abs.txt": b"abs",
+          "a\\b.txt": b"backslash",
+      }
+      _make_zip(paths.library / "混合.zip", members)
+      report = svc.import_paths([str(paths.library)])
+  >   assert _count(db, BookRow) == 0
+  E   assert 1 == 0
+  E    +  where 1 = _count(<ncm2.db.database.Database object ...>, BookRow)
+
+=== 4. 失败根因核验（以源码与实测为准，不作推测）===
+
+4.1 validate_member_name 直调核验（Windows，直接调用安全判定函数，不经夹具写包）
+
+  '../evil.txt'       -> (None, '条目名含父目录穿越分量 ../')
+  '../../evil.txt'    -> (None, '条目名含父目录穿越分量 ../')
+  '/etc/abs.txt'      -> (None, '条目名为绝对路径')
+  'a\\b.txt'          -> (None, '条目名含反斜杠（规范分隔符为 /）')
+  '..\\evil.txt'      -> (None, '条目名含反斜杠（规范分隔符为 /）')
+  'C:\\x.txt'         -> (None, '条目名含反斜杠（规范分隔符为 /）')
+  'a/b.txt'           -> ('a/b.txt', '')
+
+  结论：安全判定函数在 Windows 上对 ../ 穿越、绝对路径、含反斜杠条目（含
+  ..\ 与盘符 C:\）全部拒绝；唯一放行的 'a/b.txt' 是合法嵌套正斜杠路径，
+  落在解压目标目录内（二次边界复核在 root 内），未越界。
+
+4.2 zipfile 写包后读回条目名实证（Windows）
+
+  构造：ZipInfo('a\\b.txt') 写入后重新打开，namelist 读回 = ['a/b.txt']
+
+  结论：标准库 zipfile 在 Windows 写入侧把反斜杠规范化为正斜杠；夹具样本
+  'a\b.txt' 在写包后读回已是合法嵌套 'a/b.txt'，因此不再命中反斜杠拒绝分支，
+  被当作合规嵌套条目落库。同一份夹具在 Linux（vm）读回仍保留反斜杠并被拒绝，
+  故该用例在 Linux 通过、在 Windows 失败。
+
+4.3 定性（如实标注，不擅自收口）
+
+  - 该失败为【测试夹具跨平台行为差异】，不是安全判定函数放行穿越/绝对路径：
+    穿越与绝对路径两条样本在 Windows 仍被拒绝（诊断中 report 两项均为
+    unsupported，理由分别为父目录穿越 / 绝对路径）。
+  - 落库的 1 条 BookRow 对应规范化后的合法嵌套 'a/b.txt'，位于解压目录内，
+    不构成目录逃逸。
+  - 真实外部工具生成、保留反斜杠字节的归档，读入 info.filename 仍含 '\'，
+    由 validate_member_name 第 55 行拒绝（4.1 已直调验证）。
+  - 处置：本轮未修改该既有安全测试与防护源码；夹具跨平台适配（在 Windows 下
+    如何构造保留反斜杠字节的样本，或按平台区分断言）列为待独立复核裁定项，
+    见 R5 台账 §五。不得为过测试削弱穿越/反斜杠拒绝规则。
+
+=== 5. 与 Linux（vm）分组读数对照 ===
+
+  分组                Linux vm (Python 3.12.11)        Windows 本机 (Python 3.13.16)
+  -------------------  -------------------------------  -------------------------------
+  ingest 定向         67 passed, 0 failed              archive 38 passed, 1 failed
+  （pipeline 28 + archive 39）                          （失败为既有夹具跨平台差异，见 §4）
+  base 非 UI          619 passed, 0 failed             未跑（隔离非 UI 分组，本轮范围外）
+  Qt 三路径           19 passed, 0 failed             未跑（需 PySide6，隔离环境未装）
+  UI 三文件           8+5+12 = 25 passed              未跑（同上）
+  D6-D 三文件         15+7+13 = 35 passed              未跑（同上）
+  编译/导入           IMPORT_OK 75 modules             未跑
+
+  注：Windows 隔离副本未安装 PySide6；Qt/UI/D6-D 组不在本轮 Windows 实测范围，
+  不得视为 Windows 已验证通过。
+
+=== 6. 安全边界（本轮未越界）===
+
+  - 未连接真实云盘；未写正式数据库；未恢复小蓝云盘 S4；未触碰缤纷云。
+  - 未执行正式资料迁移 / 上传 / 删除 / 覆盖；未修改 D5/D6 已批准安全机制。
+  - 生产可信链仍受挂账①阻断，继续 fail-closed；D5 十项挂账、D3 未验证项、
+    D7 UV 清单继续保留，本批未销账。
+  - RAR / 7z / tar / gz 继续显式标记不支持，未接入未经审计的外部解压后端。

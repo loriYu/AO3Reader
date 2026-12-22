@@ -1,0 +1,3 @@
+== test_d5_three_paths_chain ==
+...................                                                      [100%]
+19 passed in 5.96s

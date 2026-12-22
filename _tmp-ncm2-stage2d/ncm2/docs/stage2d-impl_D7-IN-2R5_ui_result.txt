@@ -1,0 +1,9 @@
+== test_ui_app ==
+........                                                                 [100%]
+8 passed in 2.15s
+== test_ui_b5 ==
+.....                                                                    [100%]
+5 passed in 2.03s
+== test_ui_preview_consistency ==
+............                                                             [100%]
+12 passed in 2.65s

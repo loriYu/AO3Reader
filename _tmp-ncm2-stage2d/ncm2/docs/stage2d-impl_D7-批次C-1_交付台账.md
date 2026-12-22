@@ -166,6 +166,22 @@
 - 核验命令：`curl -sS -D - -o /tmp/rawdl.bin "<基址>/<rel>"`，取 `HTTP/` 状态、`Content-Length`、下载字节与 `sha256sum`；与本地 `sha256sum` / `stat -c %s` 比对，六文件全部一致。
 - 日志笔 / 台账笔的中文文件名 Raw 核验在两笔推送后按固定 SHA 补录；Raw 不可达时改用 GitHub API Contents 接口并区分 Raw 可达与 API 可取。
 
+### 日志笔（`20d6e45`）中文文件名 Raw 核验
+
+路径段中文已 percent-encode（`批次`→`%E6%89%B9%E6%AC%A1`，`实测`→`%E5%AE%9E%E6%B5%8B`）。全部 HTTP 200，`Content-Length` = 下载字节 = 本地字节，SHA-256 逐一一致；Raw 可达，未使用 API Contents 回退。
+
+| 固定 SHA | 文件（相对 `ncm2/docs/`） | 字节数 | SHA-256 |
+|---|---|---:|---|
+| `20d6e45` | `stage2d-impl_D7-批次C-1_base_result.txt` | 1620 | `15ffc0a04dc53c2f6eb59f78050d9bc09c2957c63e3c28e02430df13e833b191` |
+| `20d6e45` | `stage2d-impl_D7-批次C-1_compile_import_result.txt` | 162 | `b7f9506f5b75f8cbb6918f847434f8edb03f2fd30aa7578c512cc796d2a4db72` |
+| `20d6e45` | `stage2d-impl_D7-批次C-1_d6d_result.txt` | 599 | `534dda93c326a521e6df79f9d19e198550ceb5b6bfdbe5595d7a06585280bf30` |
+| `20d6e45` | `stage2d-impl_D7-批次C-1_ingest_result.txt` | 969 | `34885a2e20252be1e6197b0f7eaf32a47134703f387ec2ca457989c24da6ce2a` |
+| `20d6e45` | `stage2d-impl_D7-批次C-1_qt_result.txt` | 282 | `d670e15b518a9d7a3a6a50defa4eac01fde3ccbcfa73aeee5fdee7ea98daf5ba` |
+| `20d6e45` | `stage2d-impl_D7-批次C-1_ui_result.txt` | 555 | `4df6c9519b5dcac00a16ade322cfb88f61052e5c12a9f2845d7e3759dd350e6c` |
+| `20d6e45` | `stage2d-impl_D7-批次C-1_windows_实测_result.txt` | 2649 | `c54a8c3f3c0450f1a83e45194c6b5e5d61caf6117b77bc68729fe1ad415ff8fd` |
+
+> 台账文件自身随修订笔更新；其 Raw 以最后一笔固定 SHA 为准，不在本表列历史快照哈希，避免台账内容与其自身哈希互相漂移。
+
 ## 九、本地与远端状态
 
 - 工作区已跟踪改动清空；未跟踪项仅 `__pycache__/`、`dev/`（本地调试 / 缓存，不入库）。

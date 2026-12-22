@@ -387,7 +387,12 @@ class DetailPage(QWidget):
 
         parts.append(_fmt_time(entry.created_at))
         if probe.detail:
-            parts.append(probe.detail)
+            # 诊断 / 异常详情统一走隐私出口：隐私开启时剥离路径等敏感信息，
+            # 隐私关闭时保留原始诊断便于排查（R2 隐私脱敏接线）。
+            if self._pres is not None:
+                parts.append(self._pres.error_text(probe.detail))
+            else:
+                parts.append(probe.detail)
         if probe.conflict:
             parts.append("记录与实际冲突")
         if entry.note:

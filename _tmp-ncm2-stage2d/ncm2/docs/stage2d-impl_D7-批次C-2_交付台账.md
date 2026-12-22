@@ -232,3 +232,160 @@
 - 历史 C-1 及其 R1 / R1-5 提交链保留，未回退。
 - 工作区已跟踪改动清空；未跟踪项仅 `__pycache__/`、`dev/`（本地调试 / 缓存，不入库）。
 - 推送后核对远端 `main` 指向最终收口台账笔。
+
+---
+
+## 十一、C-2 R1 定向补修：归档副本真实状态只读核验
+
+> 本章为 C-2 收口后的定向补修记录；前九、十章 C-2 历史台账与提交链保留，不覆盖、不改写。
+> 本轮只修“归档副本当前真实状态未核验”这一缺口，不重做 C-2，不新增 D8，不进入 D / E / F 批次。
+
+### 11.1 复核缺口（源码事实）
+
+C-2 的 `HistoryReader` 仅回读数据库 `ArchiveEntryRow.status`，**未检查归档文件当前是否存在、大小是否一致、SHA-256 是否匹配，也未核对归档条目与 book / version 的关联**。页面可能把已经丢失或损坏的归档副本继续显示为“已核验”。
+
+### 11.2 修复件与只读边界
+
+复用现有归档目录配置、`PathGuard` 路径守卫、`HashService` 流式哈希与归档数据模型，未重复造轮子：
+
+| 文件（相对 `ncm2/`） | 改动 | 说明 |
+|---|---|---|
+| `src/ncm2/library/models.py` | +31 / −0 | 新增 9 个观察态常量与 frozen dataclass `ArchiveProbeResult`（`entry / observed / recorded_status / conflict / detail / actual_size / actual_sha256`） |
+| `src/ncm2/library/archive_probe.py` | +199 / −0（新建） | `ArchiveProbe(db, paths)`：`PathGuard([paths.archive])` 限定归档根 + `HashService()` 分块流式算 SHA；`probe_entries(book_id)` 逐条只读核验 |
+| `src/ncm2/ui/app.py` | +5 / −1 | 装配 `ArchiveProbe(db, context.paths)` 并传入主窗 |
+| `src/ncm2/ui/main_window.py` | +12 / −2 | 可选 `archive_probe` 注入；`_open_detail` 独立 try 拉取 probes，异常置 `probes=None` 且 `history_error=True`，不伪造空成功 |
+| `src/ncm2/ui/pages/detail_page.py` | +73 / −6 | 归档区块优先消费 probe 结果（观察态·记录态双标注、冲突单独标注、实际大小 / 哈希回退记录值）；无 probes 时回退纯记录视图；隐私模式路径 / 指纹脱敏 |
+
+**只读边界（严格保持，未降级）**：
+
+- 不调用会回写状态的 `verify_book` / `reconcile_pending`；不回写 `ArchiveEntryRow.status / note`；不改动 `archive_sha256 / size / archive_path` 等历史记录。
+- 不重新归档；不修复、删除、移动或覆盖归档文件；不自动把数据库旧状态改成新状态。
+- 路径先经 `PathGuard` 做根边界比较并逐级扫描重解析点，拒绝路径穿越与符号链接越根；哈希按块流式读取，不全量载入内存。
+- `ArchiveProbe` 不实例化 `ArchiveService`，无 `verify_book / reconcile_pending / archive / record_entry` 写回写方法（测试用例 `test_probe_does_not_invoke_writeback_service` 断言）。
+
+### 11.3 记录态 / 观察态 / 检查失败三态区分
+
+探针把两类状态分开表达，互不替代：
+
+- **数据库历史记录状态 `recorded_status`**：只读回读 `ArchiveEntryRow.status`，历史留痕，不修改。
+- **本次只读观察状态 `observed`**：对当前文件做存在性 / 大小 / 流式 SHA / 关联核对的结论。
+- **冲突标记 `conflict`**：`recorded_status == VERIFIED` 且 `observed != OK` 时为真；此时记录称已核验、但本次观察未通过，两类状态分别保留并标注“记录与实际冲突”。
+
+观察态枚举（`models.py`）：
+
+| 观察态 | 含义 |
+|---|---|
+| `ok` | 文件存在、大小匹配、哈希匹配、关联有效，当前检查通过 |
+| `missing` | 归档副本文件不存在 |
+| `size_mismatch` | 实际大小与记录不一致 |
+| `hash_mismatch` | 实际 SHA-256 与记录不一致（含记录哈希缺失 / 非法、副本与源哈希不一致） |
+| `path_invalid` | 路径不安全、越出归档根目录、为目录或被守卫拒绝 |
+| `inaccessible` | 无法访问 / 读状态或哈希读取抛异常，检查失败，不伪造通过 |
+| `link_missing` | 归档与资料关联缺失（version_id 空 / book 行不存在） |
+| `version_missing` | 归档关联的版本行不存在 |
+| `link_conflict` | 归档归属与资料 / 版本冲突（version.book_id ≠ entry.book_id） |
+
+只有当前文件存在、大小匹配、哈希匹配、关联有效，才展示为“当前检查通过”；记录原状态为 `VERIFIED` 但实际检查失败时，不再继续显示绿色 / 正常“已核验”。隐私模式继续隐藏路径、原始文件名与指纹。
+
+### 11.4 新增测试清单（`tests/test_archive_probe_c2r1.py`，10 例；隔离临时目录 + 隔离 SQLite，真实临时归档文件）
+
+| 用例 | 覆盖点 |
+|---|---|
+| `test_probe_ok_when_file_matches` | 文件存在、大小 / SHA 匹配 → 当前检查通过 |
+| `test_probe_missing_when_file_deleted` | 删除归档文件 → 副本缺失 |
+| `test_probe_hash_mismatch_when_content_changed` | 等长异字节篡改 → 哈希不一致 |
+| `test_probe_size_mismatch_when_size_changed` | 改变文件大小 → 大小不一致 |
+| `test_probe_path_invalid_outside_archive_root` | 路径越出允许根目录 → 拒绝访问并显示路径异常 |
+| `test_probe_link_conflict_and_missing` | book_id / version_id 不匹配、关联缺失 → 关联异常 |
+| `test_probe_verified_record_but_missing_flags_conflict` | 库内 `VERIFIED` 但文件已删 → 冲突标记，不显示当前通过 |
+| `test_probe_inaccessible_when_hash_read_fails` | 哈希读取抛异常 → 不可访问，不伪造通过 |
+| `test_probe_is_readonly_database_unchanged` | 只读检查前后数据库记录完全一致（快照比对） |
+| `test_probe_does_not_invoke_writeback_service` | 检查过程不调用任何回写状态的归档服务方法 |
+
+### 11.5 双端实测结果（实际运行，非旧日志替代）
+
+#### 11.5.1 Linux（vm）
+
+环境：Python 3.12.11，pytest 9.2.0，SQLAlchemy 2.1.9，PySide6 6.12.1；命令范式 `PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest <files> -q`。
+
+| 分组 | 结果 |
+|---|---|
+| C-2 R1 定向（probe + HistoryReader + C-1 版本回归） | 42 passed in 7.39s |
+| ingest / IN-next-A / pipeline / ingest_archive / migration / database | 125 passed, 1 warning in 14.79s |
+| archive 三文件 | 45 passed in 6.99s |
+| 既有 UI + C-2 UI | 31 passed in 6.48s |
+| D6-D 隐私 | 35 passed in 6.69s |
+| 三路径链（Qt 独立进程） | 19 passed in 6.64s |
+| base 全量（排除 7 个独立进程文件） | 706 passed, 1 warning in 81.53s |
+| 编译 / 导入枚举 | IMPORT_OK 78 modules |
+
+> base 排除的 7 个独立进程文件与 C-2 台账一致；禁用 `-k` 子串过滤。既有 C-1 版本回归、HistoryReader、UI 隐私与主题测试继续通过。
+
+#### 11.5.2 Windows（隔离副本 `%TEMP%\ncm2-win-check`，固定检出 `b7daa3d`，detached HEAD，副本内不提交）
+
+环境：Windows NT 10.0.22000.0 AMD64；Python 3.13.16（MSC v.1944 64bit）；pytest 9.2.0；SQLAlchemy 2.1.10；git 2.56.1.windows.1；**PySide6 未安装**。
+
+| 分组 | 结果 |
+|---|---|
+| probe + HistoryReader + C-1 版本回归（无 Qt） | 36 passed in 5.76s |
+| archive 三文件 | 45 passed in 7.24s |
+| ingest / migration / database | 123 passed, 2 failed, 1 warning in 13.34s |
+
+- 失败 2 例：`test_symlink_file_to_outside_root_rejected`、`test_symlink_dir_to_outside_not_recursed`，均 `OSError [WinError 1314]`（无 `SeCreateSymbolicLinkPrivilege`，软链夹具无法创建）；与 C-1 R1 / C-2 Windows 基线相同的环境权限限制，**非 C-2 R1 代码回归**。
+
+**Windows 未覆盖（不以 Linux 结果冒充）**：`test_ui_c2_history.py`、`test_ui_app.py`、`test_ui_b5.py`、`test_ui_preview_consistency.py`、`test_d6_d_privacy_*.py`、`test_d6_d_ui_presentation.py`、`test_d5_three_paths_chain.py`，collection 即 `ModuleNotFoundError: No module named 'PySide6'`；Qt 控件 / UI 展示 / D6-D 隐私 UI / 三路径链未能在 Windows 运行，继续挂账 R-WIN-1。
+
+### 11.6 Windows 隔离副本状态取证（只读，未 add / commit / reset / clean）
+
+- 取证时间：2026-12-22 16:49:49 +08:00。
+- `git rev-parse HEAD` = `b7daa3d599f23b3f3501b94d752ec2ff87185bc6`（= 远端固定检出 SHA，detached no branch）。
+- 父 SHA = `84201a44f2a25856dbcc198a48b76cb5dbd67603`。
+- `status --short --branch` = `## HEAD (no branch)`；`status --porcelain=v1 --untracked-files=all` 为空（无未跟踪且未被忽略文件）。
+- `diff --stat` 空：跟踪文件无未提交修改；`diff --cached --stat` 空：暂存区无已暂存源码修改。
+- `git log b7daa3d..HEAD` 为空：固定 SHA 之后无新提交，无副本内额外本地提交。
+- 被忽略缓存：`.pytest_cache/` 5 个文件（`.gitignore / CACHEDIR.TAG / README.md / v/cache/lastfailed / v/cache/nodeids`）；`__pycache__` 目录数 0；`dev/` 不存在。
+- 结论：HEAD 与远端固定 SHA 一致，无副本内额外本地提交；跟踪文件与暂存区干净；**源码未被测试改动**；仅存在被忽略的 pytest 缓存。“源码未污染”与“存在未跟踪缓存”已区分，未删除未跟踪文件。
+
+### 11.7 提交链与 Raw 核验
+
+| 序 | 笔类型 | 完整 SHA | 父 SHA | numstat |
+|---|---|---|---|---|
+| 1 | 源码 / 测试 | `b7daa3d599f23b3f3501b94d752ec2ff87185bc6` | `84201a44f2a25856dbcc198a48b76cb5dbd67603` | 6 文件，+621 / −9 |
+| 2 | 日志（Linux 8 + Windows 1） | `566a9ca09241b70e1c522dc15928cfb6b5f2d582` | `b7daa3d599f23b3f3501b94d752ec2ff87185bc6` | 9 文件，+86 / −0 |
+| 3 | 台账修订（本笔） | 见提交后 `git show --numstat` | `566a9ca09241b70e1c522dc15928cfb6b5f2d582` | 1 文件，见提交后 numstat |
+
+- Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；中文文件名路径段 `urllib.parse.quote(seg, safe="")` 分段编码。
+- 核验命令：Python `urllib.request` 取固定 SHA Raw URL，记录 HTTP 状态、最终响应 URL、`Content-Length`、实际下载字节与 `hashlib.sha256`；与本地 `read_bytes` 字节数 / SHA-256 比对，全部一致。
+
+#### 11.7.1 笔 1 源码 / 测试 Raw 核验（固定 `b7daa3d`，HTTP 200，CL = 下载字节 = 本地字节，SHA-256 逐一一致）
+
+| 文件（相对 `ncm2/`） | 字节数 | SHA-256 |
+|---|---:|---|
+| `src/ncm2/library/archive_probe.py` | 7690 | `11cc42f11bd8c0574b7cec217231ee13ac186f7435b29ae2ee5374bde42b9a98` |
+| `src/ncm2/library/models.py` | 8579 | `879d5022042d4ad23d4a1744234a37faac7415f7706c45eab3377d28b472ad2b` |
+| `src/ncm2/ui/app.py` | 5567 | `b5627f9053ca80b4da1d64e86e4c12f85057f6addf42c52bb14e04d7f8e80dbd` |
+| `src/ncm2/ui/main_window.py` | 15171 | `053deb4c901db1ee6960cc63c518bb9ded0312940151b60a17befb5c06830646` |
+| `src/ncm2/ui/pages/detail_page.py` | 15543 | `38e7702190f8af6aa18fff711c6e9994e11d89478d8ae72bd1045232b8e2e8fa` |
+| `tests/test_archive_probe_c2r1.py` | 11724 | `4593e9b67c56984316c6853d9da2c7577a4db88ebc8b9920757c60a4922333b7` |
+
+#### 11.7.2 笔 2 日志 Raw 核验（固定 `566a9ca`，中文文件名 percent-encode；HTTP 200，CL = 下载字节 = 本地字节，SHA-256 逐一一致；Raw 可达，未使用 API Contents 回退）
+
+| 文件（相对 `ncm2/docs/`） | 字节数 | SHA-256 |
+|---|---:|---|
+| `stage2d-impl_D7-批次C-2-R1_archive_result.txt` | 99 | `d7c975c4d8522cd635c2f9207049baf99e2b984db7a92d39697bf96435a4d7e3` |
+| `stage2d-impl_D7-批次C-2-R1_base_result.txt` | 1222 | `b1cc62d86f8ff901434bad99948a70ce226a2b11191240e0d9a3786064302bb2` |
+| `stage2d-impl_D7-批次C-2-R1_c2定向_result.txt` | 99 | `e0d8349621d3448ccd1fc412a674bd0a989922cde4fd145d0110722e74d15b8c` |
+| `stage2d-impl_D7-批次C-2-R1_compile_import_result.txt` | 21 | `95307ba1f8efcde5777648b13fdcc228a1aa5bbafd60b3fb9c92703e1d1ba3e3` |
+| `stage2d-impl_D7-批次C-2-R1_d6d_result.txt` | 99 | `ccac8bb47c4af8ca7b780441604bf8fa46543f71b979e023a180999f88887c6b` |
+| `stage2d-impl_D7-批次C-2-R1_ingest_result.txt` | 572 | `a3e85170c71c24ca80023f4ac0ef88328be49fa3d096decbce8118e634b211c6` |
+| `stage2d-impl_D7-批次C-2-R1_qt_result.txt` | 99 | `69e36058d4b22b91c63144ec63f633c7959a11a2c47549ba1dfa8bc61f0622d8` |
+| `stage2d-impl_D7-批次C-2-R1_ui_result.txt` | 99 | `44517918086366dd84147e8df8101473018b53f73a9fbc771b64c82e917e8270` |
+| `stage2d-impl_D7-批次C-2-R1_windows_实测_result.txt` | 3951 | `773da6b9456390db5d96bd438af0238762949044969db0bcc6de69d8fa77dce7` |
+
+- 台账文件自身随台账笔更新；其 Raw 以最后一笔固定 SHA 为准，不在本表列历史快照哈希，避免台账内容与其自身哈希互相漂移。
+
+### 11.8 边界与挂账沿用
+
+- 仅使用隔离库、隔离资料目录与临时测试数据；未触碰约三万本正式资料；未连接小蓝云盘 / S4 / 缤纷云；无真实上传 / 下载 / 删除 / 覆盖 / 迁移。
+- 未绕过 `GrantedTaskService`；未修改 D5 / D6 安全机制；未引入分布式锁或版本比较 UI；未清理、未删除历史记录。
+- 挂账沿用：R-C1-2、R-C1-3、R-C1-4、R-WIN-1、R-A3-1、R-A3-2、R-MIG-1、R-G2-1、R1fix-R2-NOTE；本轮不销账。

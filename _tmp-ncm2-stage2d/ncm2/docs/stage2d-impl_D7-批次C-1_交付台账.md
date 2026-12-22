@@ -269,9 +269,10 @@
 | 序 | 笔类型 | 完整 SHA | 父 SHA | 文件 / numstat |
 |---|---|---|---|---|
 | R1-1 | 源码 / 测试 | `a82ecbe6dfb4f8a3001235eb68976466b97a7529` | `e4510bfa9062357926a60935ca906300f82567a6` | 3 文件，+273 / −1 |
-| R1-2 | 日志（Linux 7 + Windows 1） | `e98145d523d589127ef7f2704426239269ef34e9` | `a82ecbe6dfb4f8a3001235eb68976466b97a7529` | 8 文件，+118 / −0 |
+| R1-2 | 日志（Linux 7 + Windows 1） | `e98145d523d589127ef7f2704426239269ef34e9` | `a82ecbe6dfb4f8a3001235eb68976466b97a7529` | 8 文件，+109 / −0 |
 | R1-3 | 台账（本节修订） | `e301608f3d69539ca8e1784d0b0b76ba3358236c` | `e98145d523d589127ef7f2704426239269ef34e9` | 1 文件，+101 / −3 |
-| R1-4 | 台账链表回填（R1-3 SHA / numstat） | 以 `git log` / `git ls-remote origin main` 为准 | `e301608f3d69539ca8e1784d0b0b76ba3358236c` | 1 文件，见 `git show --numstat` |
+| R1-4 | 台账链表回填（R1-3 SHA / numstat） | `3aa1a20ba229e00fa1f1a5a3de192a14661c3ad9` | `e301608f3d69539ca8e1784d0b0b76ba3358236c` | 1 文件，+3 / −2 |
+| R1-5 | 复核补证（R1-2 numstat 修正 + Windows 副本取证，仅文档） | 以 `git log` / `git ls-remote origin main` 为准 | `3aa1a20ba229e00fa1f1a5a3de192a14661c3ad9` | 1 文件，见 `git show --numstat` |
 
 **R1-1 源码 / 测试 Raw 核验（固定 `a82ecbe`，HTTP 200，Content-Length = 下载字节 = 本地字节，SHA-256 逐一一致）**
 
@@ -296,3 +297,74 @@
 
 - 核验命令：Python `urllib.request` 取固定 SHA Raw URL（路径段 `urllib.parse.quote(seg, safe="")` 分段编码），记录 HTTP 状态、最终响应 URL、`Content-Length`、实际下载字节与 `hashlib.sha256`；与本地 `read_bytes` 字节数 / SHA-256 比对，全部一致。
 - 台账文件自身随 R1-4 链表回填笔更新；其 Raw 以 R1-4 固定 SHA 为准，不在本表列历史快照哈希，避免台账内容与其自身哈希互相漂移。
+
+## 十一、R1 复核补证：R1-2 numstat 修正 + Windows 隔离副本状态取证
+
+> 性质：本节为远端独立复核后的**文档补证**，不改源码、不改测试、不改写历史提交，不在 Windows 隔离副本内提交。
+
+### 11.1 R1-2 numstat 修正（以远端补丁统计为准）
+
+远端提交 `e98145d523d589127ef7f2704426239269ef34e9` 的真实 `git show --numstat` 合计为 **8 文件，+109 / −0**；台账前版误记为 +118 / −0，已在上表 R1-2 行更正。逐文件 numstat（远端补丁，未按台账自述改写）：
+
+| 文件（相对 `ncm2/docs/`） | 增 / 删 |
+|---|---:|
+| `stage2d-impl_D7-批次C-1-R1_archive_result.txt` | 5 / 0 |
+| `stage2d-impl_D7-批次C-1-R1_base_result.txt` | 20 / 0 |
+| `stage2d-impl_D7-批次C-1-R1_compile_import_result.txt` | 4 / 0 |
+| `stage2d-impl_D7-批次C-1-R1_d6d_result.txt` | 12 / 0 |
+| `stage2d-impl_D7-批次C-1-R1_ingest_result.txt` | 12 / 0 |
+| `stage2d-impl_D7-批次C-1-R1_qt_result.txt` | 5 / 0 |
+| `stage2d-impl_D7-批次C-1-R1_ui_result.txt` | 12 / 0 |
+| `stage2d-impl_D7-批次C-1-R1_windows_实测_result.txt` | 39 / 0 |
+| **合计** | **109 / 0** |
+
+### 11.2 Windows 隔离副本状态取证（只读命令，未做 add / commit / reset / clean / checkout）
+
+- 副本路径：`%TEMP%\ncm2-win-check\_tmp-ncm2-stage2d\ncm2`；git 仓库根：`C:/Users/123/AppData/Local/Temp/ncm2-win-check`。
+- 固定检出提交：`a82ecbe6dfb4f8a3001235eb68976466b97a7529`（detached HEAD）。
+- 取证时间：`2026-12-22T16:05:54+08:00`（UTC `2026-12-22T08:05:54Z`）；平台 Windows NT 10.0.22000.0 AMD64，PowerShell 7.6.4。
+
+**命令与原始输出**
+
+```
+$repo = Join-Path $env:TEMP "ncm2-win-check\_tmp-ncm2-stage2d\ncm2"
+
+# 1) git -C $repo rev-parse HEAD
+a82ecbe6dfb4f8a3001235eb68976466b97a7529
+
+# 2) git -C $repo log -1 --format="%H%n%P%n%s"
+a82ecbe6dfb4f8a3001235eb68976466b97a7529
+e4510bfa9062357926a60935ca906300f82567a6
+fix(ncm2-stage2d-d7): D7 批次 C-1 R1 同路径内容变化接入真实入库链路——_process_one 路径既有身份优先判定，可靠同事务更新指纹并登记版本变更，冲突保守记 uncertain；补历史指纹回归复用分支与 12 项真实链路测试（隔离库·待独立复核，未验收）
+
+# 3) git -C $repo status --short --branch
+## HEAD (no branch)
+
+# 4) git -C $repo status --porcelain=v1 --untracked-files=all
+（空，无输出）
+
+# 5) git -C $repo diff --stat
+（空，无输出：工作区相对索引无跟踪文件修改）
+
+# 6) git -C $repo diff --cached --stat
+（空，无输出：暂存区相对 HEAD 无已暂存修改）
+
+# 7) git -C $repo log --oneline a82ecbe6dfb4f8a3001235eb68976466b97a7529..HEAD
+（空，无输出：固定 SHA 之后无新提交）
+```
+
+**状态结论（区分“源码未污染”与“存在未跟踪缓存”）**
+
+| 类别 | 结果 |
+|---|---|
+| HEAD 固定提交 | `a82ecbe6dfb4f8a3001235eb68976466b97a7529`，与固定检出一致；detached HEAD，无本地分支 |
+| 固定 SHA 之后的额外提交 | 无（`a82ecbe..HEAD` 区间为空） |
+| 跟踪文件未提交修改 | 无（`diff --stat` 空） |
+| 暂存区已暂存源码修改 | 无（`diff --cached --stat` 空） |
+| 未跟踪且未被忽略的文件 | 无（`status --porcelain=v1 --untracked-files=all` 空） |
+| 被忽略的测试缓存 | 仅 `.pytest_cache/`（5 个文件：`.gitignore`、`CACHEDIR.TAG`、`README.md`、`v/cache/lastfailed`、`v/cache/nodeids`）；该目录由 pytest 生成、内部自带 `.gitignore` 忽略自身，`!!` 标记，不进入主状态 |
+| `__pycache__/` | 0 个（递归计数为 0） |
+| `dev/` | 不存在 |
+| 源码工作区是否被改动 | **否**：跟踪与暂存区均无改动；测试产生的 `.pytest_cache` 属未跟踪忽略缓存，与源码污染区分，本轮未清理、未删除 |
+
+> 本副本仅用于检出与测试，未在副本内执行任何提交；主仓台账修订在主开发仓库单独一笔完成（见下节链表）。

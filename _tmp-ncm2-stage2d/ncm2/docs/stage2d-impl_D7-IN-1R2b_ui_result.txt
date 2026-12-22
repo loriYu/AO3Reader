@@ -1,0 +1,7 @@
+## UI 三文件（独立进程）
+=== test_ui_app ===
+8 passed in 2.18s
+=== test_ui_b5 ===
+5 passed in 2.03s
+=== test_ui_preview_consistency ===
+12 passed in 2.84s

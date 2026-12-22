@@ -18,7 +18,6 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -31,6 +30,7 @@ from ..orm import (
     DistinctPairRow,
 )
 from ..validation import clean_author
+from .normalize import match_normalize_title
 
 STATE_DUPLICATE = "duplicate"
 STATE_CANDIDATE = "candidate"
@@ -41,18 +41,9 @@ BASIS_HASH = "hash"
 BASIS_TITLE_AUTHOR = "title_author"
 BASIS_TITLE_ONLY = "title_only"
 
-_BRACKETS = re.compile(r"[《》〈〉「」『』]")
-_WS = re.compile(r"\s+")
-
-
-def _norm_title(value: str) -> str:
-    # 匹配用归一：去装饰括号、压掉全部空白、转小写；保留原始标题在 books.title。
-    text = _BRACKETS.sub("", value or "")
-    return _WS.sub("", text).lower()
-
 
 def _norm_author(value: str) -> str:
-    return _WS.sub("", clean_author(value)).lower()
+    return "".join(clean_author(value).split()).lower()
 
 
 def _is_distinct(session: Any, book_a: str | None, book_b: str | None) -> bool:
@@ -102,13 +93,14 @@ def lookup(
                 basis=BASIS_HASH,
             )
 
-    norm_title = _norm_title(title)
+    norm_title = match_normalize_title(title)
     norm_author = _norm_author(author)
     if not norm_title:
         return DedupeResult(state=STATE_NEW, reason="标题为空，不做题名候选比对")
 
     # 隔离库内遍历既有台账，在 Python 内做归一比对；百万级题名索引 / FTS 检索归后续专题。
-    # 比对以归一标题为准（括号 / 空白 / 标点 / 大小写差异均可对齐），原始标题保留在 books.title。
+    # 标题比对复用 normalize.match_normalize_title：仅去除共享装饰括号、对齐空白与大小写；
+    # 不删除标题内部其他标点或实质字符。原始标题保留在 books.title，不被覆盖。
     rows = session.scalars(select(BookRow)).all()
     for row in rows:
         # 跳过当前主体自身（重复扫描 / 再处理场景），不与自己比对。
@@ -118,7 +110,7 @@ def lookup(
         # 不再列为候选；不扩大为全局免查重。
         if _is_distinct(session, self_book_id, row.book_id):
             continue
-        if _norm_title(row.title) != norm_title:
+        if match_normalize_title(row.title) != norm_title:
             continue
         row_author = _norm_author(row.author)
         if norm_author:

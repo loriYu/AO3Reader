@@ -41,7 +41,10 @@ _ALIAS_TO_STANDARD: dict[str, str] = {
 for _standard in _PLATFORM_ALIASES:
     _ALIAS_TO_STANDARD.setdefault(_standard.lower(), _standard)
 
-_BRACKETS = re.compile(r"[《〉〈》「」『』【】\[\]（）()]+")
+# 标题装饰括号集合（查重匹配与展示归一共享，避免两套规则分叉）：
+# 成对书名号《》〈〉、日式引号「」『』、方括号【】[]、全角/半角圆括号（）()。
+# 仅去除包裹性装饰括号；不删除标题内部的其他标点或实质性字符，也不扩大为“所有标点全删”。
+_TITLE_DECOR_BRACKETS = re.compile(r"[《》〈〉「」『』【】\[\]（）()]+")
 _WS = re.compile(r"\s+")
 _TITLE_SUFFIX = re.compile(r"[\s·\-—–_]+$")
 
@@ -71,9 +74,19 @@ def normalize_platform(raw: str | None) -> PlatformNorm:
     return PlatformNorm(standard=text, known=False, source="unknown", hit_alias="")
 
 
+def match_normalize_title(raw: str | None) -> str:
+    """查重匹配用标题归一（与 dedupe 共享同一纯函数）。
+
+    去除装饰括号、压掉全部空白、转小写；不删除标题内部其他标点或实质字符。
+    匹配归一仅用于比对，原始标题保留在 ``books.title``，不被覆盖。
+    """
+    text = _TITLE_DECOR_BRACKETS.sub("", str(raw or ""))
+    return _WS.sub("", text).lower()
+
+
 def normalize_title(raw: str | None) -> str:
-    """标题归一候选线索：去装饰括号、压空白、去首尾分隔符；不改原始标题。"""
-    text = _BRACKETS.sub("", str(raw or ""))
+    """标题归一候选线索（展示 / 留痕用）：去装饰括号、压单空格、去尾分隔符；不改原始标题。"""
+    text = _TITLE_DECOR_BRACKETS.sub("", str(raw or ""))
     text = _WS.sub(" ", text).strip()
     text = _TITLE_SUFFIX.sub("", text)
     return text[:255]

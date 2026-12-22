@@ -490,6 +490,99 @@ def test_normalized_title_diff_author_not_candidate(env):
 
 
 # =====================================================================
+# R1fix-R2：标题归一规则统一（查重侧复用 normalize.match_normalize_title）
+# =====================================================================
+
+def _ingest_two_variant(env, base_title, var_title, base_author="沈既明", var_author="沈既明"):
+    """经真实 IngestService 链路入库两本：基准 + 变体，返回报告与候选列表。"""
+    db, svc, paths = env
+    _write(paths, "沈既明-基准.txt", _body("甲。" * 30))
+    _sidecar(paths, "沈既明-基准", {"title": base_title, "author": base_author})
+    svc.import_paths([str(paths.library)])
+
+    _write(paths, "二稿/沈既明-变体.txt", _body("乙。" * 30))
+    _sidecar(paths, "二稿/沈既明-变体", {"title": var_title, "author": var_author})
+    r = svc.import_paths([str(paths.library)])
+    return r, [it for it in r.items if it.state == STATE_CANDIDATE]
+
+
+@pytest.mark.parametrize(
+    "base_title,var_title",
+    [
+        ("北岸来信", "北岸（来信）"),       # 全角圆括号差异
+        ("北岸来信", "北岸(来信)"),         # 半角圆括号差异
+        ("北岸来信", "【北岸来信】"),       # 全角方括号差异
+        ("北岸来信", "[北岸来信]"),         # 半角方括号差异
+        ("北岸来信", "《北岸来信》"),       # 书名号差异
+        ("北岸来信", "北 岸 来信"),         # 空白差异
+        ("Beian Letter", "BEIAN LETTER"),  # 大小写差异
+    ],
+)
+def test_match_normalize_unified_bracket_whitespace_case(env, base_title, var_title):
+    """统一规则：括号/空白/大小写差异经 IngestService 链路归一后命中题名作者候选。"""
+    db, _svc, paths = env
+    _r, cand = _ingest_two_variant(env, base_title, var_title)
+    assert len(cand) == 1, f"{base_title!r} vs {var_title!r} 应归一后命中候选"
+    assert cand[0].candidate_of
+    with db.session() as s:
+        basis = s.scalars(select(orm.CandidateRow)).first().match_basis
+    assert basis == dedupe.BASIS_TITLE_AUTHOR
+
+
+def test_unified_normalize_diff_author_not_candidate(env):
+    """括号归一相同但作者不同：不得进入题名作者候选（作者约束在统一规则下仍生效）。"""
+    _r, cand = _ingest_two_variant(
+        env, "北岸来信", "北岸（来信）", base_author="张三", var_author="李四"
+    )
+    assert cand == []
+
+
+def test_match_normalize_preserves_semantic_characters():
+    """间隔号等实质性标题字符不被当作装饰括号删除。"""
+    raw = "北岸·来信"
+    # 匹配归一保留间隔号，未被当标点整体删掉。
+    assert normalize.match_normalize_title(raw) == "北岸·来信"
+
+
+def test_match_normalize_semantic_characters_not_overwritten_on_ingest(env):
+    """入库后 books.title 保留原始标题（含实质字符），归一值不覆盖正式元数据。"""
+    db, svc, paths = env
+    raw = "北岸·来信"
+    _write(paths, "沈既明-间隔号.txt", _body("甲。" * 30))
+    _sidecar(paths, "沈既明-间隔号", {"title": raw, "author": "沈既明"})
+    svc.import_paths([str(paths.library)])
+    with db.session() as s:
+        row = s.scalars(select(orm.BookRow)).first()
+        assert row.title == raw
+
+
+def test_dedupe_uses_shared_normalize_function():
+    """dedupe 查重侧引用与 normalize 共享同一归一纯函数，规则不再分叉。"""
+    assert dedupe.match_normalize_title is normalize.match_normalize_title
+    for raw in ["《北岸来信》", "北岸（来信）", "北岸(来信)", "[北岸来信]", "【北岸来信】", "北 岸 来信", "BEIAN"]:
+        assert dedupe.match_normalize_title(raw) == normalize.match_normalize_title(raw)
+
+
+def test_raw_title_not_overwritten_after_candidate(env):
+    """候选命中后 books.title 仍为原始标题，归一值不覆盖正式元数据。"""
+    db, svc, paths = env
+    _write(paths, "沈既明-基准.txt", _body("甲。" * 30))
+    _sidecar(paths, "沈既明-基准", {"title": "《北岸来信》", "author": "沈既明"})
+    svc.import_paths([str(paths.library)])
+
+    _write(paths, "二稿/沈既明-变体.txt", _body("乙。" * 30))
+    _sidecar(paths, "二稿/沈既明-变体", {"title": "北岸（来信）", "author": "沈既明"})
+    r = svc.import_paths([str(paths.library)])
+    assert any(it.state == STATE_CANDIDATE for it in r.items)
+    with db.session() as s:
+        titles = [row.title for row in s.scalars(select(orm.BookRow)).all()]
+    assert "《北岸来信》" in titles
+    assert "北岸（来信）" in titles
+    # 归一结果不得作为原始标题落库。
+    assert "北岸来信" not in titles
+
+
+# =====================================================================
 # 复核整改：章节顺序检测（保留原文顺序，不乱序误判）
 # =====================================================================
 

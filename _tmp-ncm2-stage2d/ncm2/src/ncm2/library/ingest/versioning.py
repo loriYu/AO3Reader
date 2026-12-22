@@ -157,9 +157,18 @@ def record_change(
 
     事务内先把既有 current 置 historical（不删除、不改其指纹），再插入新 current；
     父子版本经 ``parent_version_id`` 指向旧 current。同内容不重复建行。
+
+    历史指纹回归：若新指纹命中该书既有历史版本（历史内容再次出现），复用既有
+    历史行并将其恢复为 current，旧 current 转历史；不新增行、不删除任何历史记录，
+    既有行的父子链与指纹保持不变。
     """
     existing = _find_content(session, book_id, sha, size)
     if existing is not None:
+        current = _current(session, book_id)
+        if existing.status != VERSION_STATUS_CURRENT:
+            if current is not None and current.version_id != existing.version_id:
+                current.status = VERSION_STATUS_HISTORICAL
+            existing.status = VERSION_STATUS_CURRENT
         return existing
 
     previous = _current(session, book_id)

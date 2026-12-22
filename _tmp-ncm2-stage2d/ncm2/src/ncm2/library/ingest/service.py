@@ -310,8 +310,55 @@ class IngestService:
                 select(BookFileRow).where(BookFileRow.source_path == display)
             ).first()
             self_book_id = existing_file.book_id if existing_file is not None else None
+            existing_file_id = existing_file.file_id if existing_file is not None else ""
             ded = dedupe.lookup(
                 s, sha, meta.title, meta.author, self_book_id=self_book_id,
+            )
+
+        # 同一路径再处理：路径既有身份优先于题名 / 作者查重。
+        # 首次导入路径走下方新建 / 既有书补来源分支。
+        if existing_file is not None:
+            conflict = (
+                ded.state == dedupe.STATE_DUPLICATE
+                and ded.existing_book_id != self_book_id
+            ) or (
+                ded.state == dedupe.STATE_CANDIDATE
+                and ded.existing_book_id != self_book_id
+            )
+            if conflict:
+                # 路径身份与查重归属冲突：保守记 uncertain，不更新文件指纹、
+                # 不切换当前版本，交人工对照；不得据此错误合并两本资料。
+                self._register_path_uncertain(
+                    self_book_id, path, display, sha, size, task_id, ded.reason,
+                )
+                return IngestItemResult(
+                    source_path=display, original_name=path.name, state=STATE_CANDIDATE,
+                    book_id=self_book_id, sha256=sha, size=size,
+                    encoding=decoded.encoding, encoding_resolved=decoded.resolved,
+                    encoding_reliable=True, title=meta.title, author=meta.author,
+                    completion=completion, completion_inferred=completion_inferred,
+                    completion_signal=signal.state, completion_reason=signal.reason,
+                    chapter_count=signal.chapter_count, evidence=signal_evidence,
+                    needs_confirm=True, candidate_of=ded.existing_book_id,
+                    reason="路径既有身份与查重归属冲突：保守记 uncertain，待人工对照，未自动切换版本",
+                )
+
+            # 身份可靠（查重未指向另一本不同资料）：同路径内容变化，同一事务内
+            # 更新既有文件指纹并登记版本变更（旧 current 转历史，新版置 current）。
+            self._apply_path_update(
+                self_book_id, path, display, sha, size, existing_file_id, task_id,
+            )
+            return IngestItemResult(
+                source_path=display, original_name=path.name, state=STATE_INGESTED,
+                book_id=self_book_id, sha256=sha, size=size,
+                encoding=decoded.encoding, encoding_resolved=decoded.resolved,
+                encoding_reliable=True, title=meta.title, author=meta.author,
+                completion=completion, completion_inferred=completion_inferred,
+                completion_signal=signal.state, completion_reason=signal.reason,
+                chapter_count=signal.chapter_count, evidence=signal_evidence,
+                needs_confirm=meta.author_pending or completion_inferred
+                or completion == COMPLETION_UNKNOWN,
+                reason="同一路径内容变化：自动登记版本变更（旧版转历史，新版置 current）",
             )
 
         if ded.state == dedupe.STATE_DUPLICATE:
@@ -393,6 +440,53 @@ class IngestService:
                 original_name=path.name,
             )
         return True
+
+    def _apply_path_update(
+        self,
+        book_id: str,
+        path: Path,
+        source_path: str,
+        sha: str,
+        size: int,
+        existing_file_id: str,
+        task_id: str | None,
+    ) -> str:
+        """同一路径内容变化：同一事务内更新既有文件指纹并登记版本变更。
+
+        文件指纹更新与版本记录在同一 session 内提交；中途异常整体回滚，不留下
+        「指纹已更新、版本未更新」或反过来的半成品。版本变更规则见 ``versioning``。
+        """
+        now = datetime.now()
+        with self._db.session() as s:
+            file_row = s.get(BookFileRow, existing_file_id)
+            if file_row is None:
+                return ""
+            file_row.sha256 = sha
+            file_row.size = size
+            file_row.original_name = path.name
+            file_row.updated_at = now
+            row = versioning.record_change(
+                s, book_id=book_id, source_path=source_path, sha=sha, size=size,
+                original_name=path.name, task_id=task_id,
+            )
+            return row.version_id
+
+    def _register_path_uncertain(
+        self,
+        book_id: str,
+        path: Path,
+        source_path: str,
+        sha: str,
+        size: int,
+        task_id: str | None,
+        note: str,
+    ) -> None:
+        """路径身份与查重归属冲突：同事务登记 uncertain 线索，不更新指纹、不切 current。"""
+        with self._db.session() as s:
+            versioning.record_uncertain(
+                s, book_id=book_id, source_path=source_path, sha=sha, size=size,
+                original_name=path.name, task_id=task_id, note=note,
+            )
 
     def _persist(
         self,

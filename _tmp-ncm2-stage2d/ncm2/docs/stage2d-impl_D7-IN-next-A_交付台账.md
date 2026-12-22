@@ -133,7 +133,7 @@
 | R-A3-2 | 别名冲突（一个别名命中多标准名）裁决规则未实现 | 当前标准名优先反向映射；冲突裁决待后续专题 |
 
 ## 八、本地与远端状态
-- 全部提交已推送；`origin/main` = `4cfb671764c99d97b88c00dcfd3bba0f4be40b6c`（本地 HEAD 与远端一致，`git ls-remote origin main` 核验通过）。完整链：`ea46840` → `0216cb1` → `9a012b3` → `b619d6d` → `28bd94f` → `d8484ab` → `4cfb671`。
+- 全部提交已推送；核验时点 `origin/main` = `80f9c1c8e7274d3c7713052b4e3da0c7058fb23d`，本地 HEAD 与远端一致（`git ls-remote origin main` 核验通过）。完整链：`ea46840` → `0216cb1` → `9a012b3` → `b619d6d` → `28bd94f` → `d8484ab` → `4cfb671` → `80f9c1c`。本台账所在最后一笔为纯文档落账笔，其自身 SHA 以远端 `git ls-remote origin main` / `git log origin/main` 为准。
 - 工作区已跟踪改动清空；未跟踪项仅 `__pycache__/`、`dev/logs/`（本地调试 / 缓存，不入库）。
 - 本台账与日志为独立提交，提交 SHA / 父 SHA / diff 见下方交付提交记录。
 
@@ -162,6 +162,11 @@
 - 完整 SHA：`4cfb671764c99d97b88c00dcfd3bba0f4be40b6c`
 - 父 SHA：`d8484ab2decbf97c074938187d3fec4f82938fb7`
 - 文件数：**1 文件**；diff **+6 / −0**（仅台账，落账刷新笔 SHA 与完整链）
+
+### 落账笔（最终链 / 远端 SHA）
+- 完整 SHA：`80f9c1c8e7274d3c7713052b4e3da0c7058fb23d`
+- 父 SHA：`4cfb671764c99d97b88c00dcfd3bba0f4be40b6c`
+- 文件数：**1 文件**；diff **+6 / −2**（仅台账，落账完整链与远端核验时点 SHA）
 
 ### 台账笔（本说明）
 - 父 SHA：`9a012b3200a4102c9665ea1505bd4cacd6fabfbb`

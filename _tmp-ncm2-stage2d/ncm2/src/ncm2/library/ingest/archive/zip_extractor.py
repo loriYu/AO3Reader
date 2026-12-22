@@ -156,7 +156,12 @@ def extract_zip(
 
     with zf:
         for info in zf.infolist():
-            name = getattr(info, "filename", "") or ""
+            # 安全校验基于归档原始名（``orig_filename``）：stdlib 读取侧在 Windows 会
+            # 把条目名中的反斜杠规范化为正斜杠（``_sanitize_filename``），若使用清洗
+            # 后的 ``filename``，反斜杠拒绝规则会在 Windows 被绕过。``orig_filename``
+            # 保留中央目录解码后的原始名；``filename`` 仅作兜底。
+            name = (getattr(info, "orig_filename", None)
+                    or getattr(info, "filename", "") or "")
 
             if safety.is_dir_member(info):
                 continue

@@ -438,6 +438,7 @@ def test_safety_rejects_traversal_absolute_illegal(tmp_path: Path):
     assert validate_member_name("a/b.txt")[0] == "a/b.txt"
     assert validate_member_name("../evil.txt")[0] is None
     assert validate_member_name("/etc/evil.txt")[0] is None
+    assert validate_member_name("a\\b.txt")[0] is None
     assert validate_member_name("a<b.txt")[0] is None
     assert resolve_member_target("a/../../evil.txt", dest)[0] is None
 

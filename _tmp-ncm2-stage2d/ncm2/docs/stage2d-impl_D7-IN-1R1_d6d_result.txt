@@ -1,0 +1,10 @@
+## D6-D 三份（定向，独立进程）
+=== test_d6_d_privacy_leak_closure ===
+...............                                                          [100%]
+15 passed in 3.08s
+=== test_d6_d_privacy_platform_search ===
+.......                                                                  [100%]
+7 passed in 2.19s
+=== test_d6_d_ui_presentation ===
+.............                                                            [100%]
+13 passed in 2.77s

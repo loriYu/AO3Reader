@@ -32,6 +32,7 @@ from ncm2.library.ingest import (
     STATE_UNSUPPORTED,
     IngestService,
 )
+from ncm2.library.ingest import service as ingest_service
 from ncm2.library.ingest.archive import (
     ExtractLimits,
     extract_zip,
@@ -655,3 +656,52 @@ def test_case_fold_collision_rejected(tmp_path: Path):
     assert len(res.extracted) == 1
     assert res.extracted[0][0].read_bytes() == b"FIRST"
     assert any("重复" in r[1] for r in res.skipped)
+
+
+# ---- R5 补修：临时目录清理失败留痕 ----
+
+def test_cleanup_failure_recorded_on_success_path(monkeypatch, env):
+    """清理失败被正确记录（路径 / 异常 / 任务标识），不冒充已清理成功。"""
+    db, svc, _, _, paths = env
+    _make_zip(paths.library / "合规.zip", {"甲-一本.txt": _body("全文完").encode("utf-8")})
+
+    def _boom(*a, **k):
+        raise OSError("cleanup boom: 目录占用")
+
+    monkeypatch.setattr(ingest_service.shutil, "rmtree", _boom)
+
+    report = svc.import_paths([str(paths.library)])
+    assert len(svc.cleanup_failures) == 1
+    rec = svc.cleanup_failures[0]
+    assert rec["path"] and "ingest-extract" in rec["path"]
+    assert "cleanup boom" in rec["error"]
+    assert rec["task_id"] == ""
+    # 清理失败以 FAILED 留痕条目出现，不被吞掉。
+    cleanup_items = [it for it in report.items if "临时目录清理失败" in it.reason]
+    assert len(cleanup_items) == 1
+    assert cleanup_items[0].state == STATE_FAILED
+
+
+def test_cleanup_failure_keeps_over_limit_archive_failed(monkeypatch, env):
+    """清理失败不改变超限整包不入库语义；整包仍保持失败，无 BookRow/FileRow。"""
+    db, _, _, _, paths = env
+    guard = PathGuard([paths.library, paths.archive, paths.temp])
+    svc = IngestService(db, guard, paths, hash_service=HashService(),
+                        limits=ExtractLimits(max_entry_bytes=10 * 1024 * 1024,
+                                             max_total_bytes=128))
+    small = "合规正文第一段。".encode("utf-8")
+    big = ("超限正文段落内容。" * 200).encode("utf-8")
+    _make_zip(paths.library / "混合.zip", {"乙-合规.txt": small, "丙-超限.txt": big})
+
+    def _boom(*a, **k):
+        raise OSError("cleanup boom: 目录占用")
+
+    monkeypatch.setattr(ingest_service.shutil, "rmtree", _boom)
+
+    report = svc.import_paths([str(paths.library)])
+    assert _count(db, BookRow) == 0
+    assert _count(db, BookFileRow) == 0
+    assert all(it.state != STATE_INGESTED for it in report.items)
+    # 超限整包仍按失败留痕，清理失败也被记录；清理失败不把整包改成成功。
+    assert any(it.state == STATE_FAILED and "限额中止" in it.reason for it in report.items)
+    assert len(svc.cleanup_failures) == 1

@@ -74,6 +74,9 @@ class IngestService:
         self._paths = paths
         self._hash = hash_service or HashService()
         self._limits = limits
+        # 解压临时目录清理失败记录（路径 / 异常 / 任务标识），供后续恢复处理；
+        # 仅作留痕，不改变入库归类，也不把清理失败误报为入库成功。
+        self.cleanup_failures: list[dict[str, str]] = []
         # 入库受理根：只接受 Library 资料目录。守卫根集合虽同时含 archive / temp，
         # 但这些目录不作为普通入库来源；来源根在此单独收窄。
         self._source_root = Path(paths.library).resolve(strict=False)
@@ -422,7 +425,7 @@ class IngestService:
             )]
 
         label = self._archive_label(safe)
-        extract_dir = Path(self._paths.temp) / "ingest-extract" / uuid.uuid4().hex
+        extract_dir: Path = Path(self._paths.temp) / "ingest-extract" / uuid.uuid4().hex
         results: list[IngestItemResult] = []
         try:
             extract_dir.mkdir(parents=True, exist_ok=True)
@@ -482,8 +485,24 @@ class IngestService:
                 state=STATE_FAILED, reason=f"归档处理未预期异常: {exc}",
             )]
         finally:
-            # 任务级临时目录：成功 / 失败 / 中止均整体清理，不留解压残留。
-            shutil.rmtree(extract_dir, ignore_errors=True)
+            # 任务级临时目录：成功 / 失败 / 中止均整体清理。清理失败须留痕
+            # （路径 / 异常 / 任务标识），不冒充已清理成功，也不把清理失败误报为
+            # 入库成功；清理失败不改变超限整包不入库的语义。
+            try:
+                shutil.rmtree(extract_dir, ignore_errors=False)
+            except OSError as exc:
+                error = f"{type(exc).__name__}: {exc}"
+                self.cleanup_failures.append({
+                    "task_id": task_id or "",
+                    "path": str(extract_dir),
+                    "label": label,
+                    "error": error,
+                })
+                results.append(IngestItemResult(
+                    source_path=str(path), original_name=path.name, state=STATE_FAILED,
+                    reason=f"临时目录清理失败（未误报入库成功）: 路径={extract_dir}; "
+                           f"异常={error}; 任务={task_id or ''}",
+                ))
 
     def _archive_summary(
         self, path: Path, label: str, products: list[IngestItemResult],

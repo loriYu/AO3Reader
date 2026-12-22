@@ -525,3 +525,125 @@ R1 的 `ArchiveProbe` 核验逻辑与三态模型已通过独立检查，但 `de
 - 仅使用隔离库、隔离资料目录与临时测试数据；未触碰约三万本正式资料；未连接小蓝云盘 / S4 / 缤纷云；无真实上传 / 下载 / 删除 / 覆盖 / 迁移。
 - 未绕过 `GrantedTaskService`；未修改 D5 / D6 安全机制，本轮仅修复 C-2 展示层对既有 D6-D 隐私出口的接线；未引入分布式锁或版本比较 UI；未清理、未删除历史记录。
 - 挂账沿用：R-C1-2、R-C1-3、R-C1-4、R-WIN-1、R-A3-1、R-A3-2、R-MIG-1、R-G2-1、R1fix-R2-NOTE；本轮不销账。
+
+## 十三、D7 批次 D：模式权限闸门生产接入（第一轮实施）
+
+> 状态：隔离库实施完成，待 ChatGPT 独立复核；未经独立验收不视为批次 D 通过，不进入 E1。
+
+### 13.1 本轮目标与复用边界
+
+- 目标：把已验收的 D5/D6 安全机制接入真实生产装配链，使办公 / 居家模式、任务来源、授权范围、高风险确认共同形成可验证的生产权限闸门。
+- 复用不重建：ModeRegistry（模式状态 + 版本栅栏 + 共享锁）、GrantService（签发 / 核验 / 占用 / 消费 / 恢复）、GrantedTaskService（唯一可信提交入口）、PolicyGate（准入矩阵）、ProtectedOperationEntry（执行层唯一调用面）、AuditService（三档审计）、ConfirmService（高风险一次性凭证）、ModeSwitchService（分类 + 失效 + 留痕）、RecoveryRecheckService（三档重检）均为既有验收件，本轮只做生产接线，未改其判定规则。
+- 未重做：D5/D6 已验收机制的内部规则；未进入 E1–E4 / F 云端工作流；入库新对象授权快照模型未定型，import handler 继续 fail-closed（D5 挂账①子项）。
+
+### 13.2 生产装配链（源码事实，`ui/app.py` `Ncm2Application`）
+
+装配顺序：
+
+1. `attach_database()`；
+2. `attach_grant_service(db)`（启动恢复先于开放）；
+3. `attach_mode_registry()`（唯一可信模式 / 授权 / 代际来源，初始 office / rw / available=True）；
+4. `attach_audit_service(db)`（执行前意图三档持久化）；
+5. `attach_confirm_service(db)`（高风险凭证服务，绑定审计）；
+6. `attach_policy_gate()`（Provider 绑定注册表）；
+7. `attach_protected_entry(db)`（注入 registry / audit / confirm / grant_service；生产形态缺 registry / audit / grant 任一即装配期 RuntimeError fail-closed）；
+8. `LibraryWriter` / `ArchiveService` / `TaskRepository` / `TaskScheduler`；
+9. `GrantedTaskService(repo, grant_service, scheduler, mode_registry=registry, isolated_test=False)`；
+10. `ModeSwitchService(registry, repo, grant_service, audit)`、`RecoveryRecheckService(audit)`；
+11. `MainWindow(..., policy_gate=gate, mode_switch=...)`；
+12. `TaskRecovery.reconcile_on_start()` → `RecoveryRecheckService.reconcile_unfinished()` → `restore_pending()` → `scheduler.start()`。
+
+共享关系（装配烟雾核验，`test_assembly_shares_single_registry`）：entry._mode_registry / gate._provider / grant_tasks._mode_registry 为同一注册表实例；entry._audit_service 为同一审计实例；entry._confirm_service 已装配；entry.legacy_chain_allowed=False；grant_tasks._isolated_test=False。
+
+### 13.3 缺口与修复件（D-1 ～ D-4）
+
+| 编号 | 缺口（改动前源码事实） | 修复位置 | 接线口径 |
+|---|---|---|---|
+| D-1 | `SecurityContext` 固定 `local/rw` 内存快照，非真实运行状态；调用方可传模式 | `security/sec_context.py`；`context.py`；`tasks/grant_task_service.py` | 上下文绑定唯一注册表，`current()/snapshot()` 取注册表快照（含 mode_version）；编排服务生产形态模式只取注册表快照，忽略调用方伪造 mode；上下文缺失 / 不可用 / 异常 fail-closed |
+| D-2 | 闸门未装配、未注入 Provider；执行入口未注入 registry / audit / confirm；UI 提交前无准入 | `context.py`；`ui/app.py`；`ui/main_window.py` | 槽位 mode_registry / audit_service / confirm_service / policy_gate；闸门 Provider=注册表；入口注入三服务；`_admit()` 提交前准入，拒绝即不登记、不入队；生产 legacy 链关闭 |
+| D-3 | 办公 / 居家规则未在生产装配生效 | 复用既有矩阵，闸门 Provider=注册表后生效 | office 本地允许、云端默认拒绝；例外仅 CLOUD_UPLOAD + SINGLE/SELECTED + 明细非空 + 上限 20；home 仍过统一授权服务；居家不绕过授权 / 审计 / 确认 |
+| D-4 | 切换失效 / 恢复重检服务未在启动链接线 | `ui/app.py` | ModeSwitchService 装配；切换失效旧 ISSUED；RecoveryRecheckService 启动重检，三档不重放副作用；不确定保持拒绝 |
+
+生产 fail-closed 检查顺序（`context.attach_protected_entry`）：grant_service → registry → audit；任一缺失即装配期拒绝，不退回固定 local/rw 快照或无审计兜底形态。
+
+### 13.4 新增测试清单（`tests/test_d7_batch_d_production_gate.py`，18 例；纯 Python，无 PySide6 导入）
+
+夹具 `prod` 按生产装配顺序经 `AppContext` 装配（复刻 `Ncm2Application` 顺序），断言真实装配路径对象关系，不手搓独立类代替装配。
+
+| # | 用例 | 对应任务书要求 |
+|---|---|---|
+| 1 | test_assembly_shares_single_registry | ① 正常生产上下文读取；共享同一可信来源 |
+| 2 | test_production_assembly_is_not_isolated | 生产形态标识，旧链关闭 |
+| 3 | test_production_assembly_requires_registry | ④ 上下文缺失 / 来源不可信拒绝（装配期） |
+| 4 | test_production_assembly_requires_audit | ⑬ 审计不可用阻断（装配期要求） |
+| 5 | test_context_unavailable_blocks_write_decision | ② 上下文缺失拒绝写入 |
+| 6 | test_unknown_mode_is_rejected_not_fallback_home | ③ 来源不可信 / 非法模式拒绝，不回落居家 |
+| 7 | test_ro_authorization_blocks_write | 只读授权等级门槛拒绝 |
+| 8 | test_office_local_write_admitted | ⑤ 办公本地写入授权路径 |
+| 9 | test_office_cloud_upload_default_denied | ⑥ 办公云端默认拒绝 |
+| 10 | test_office_exception_binding_validated | ⑦ 例外对象 / 动作 / 范围 / 明细数量校验 |
+| 11 | test_home_still_requires_persisted_grant | ⑧ 居家仍过统一授权服务，闸门放行 ≠ 执行层放行 |
+| 12 | test_high_risk_requires_confirmation | ⑨ 高风险二次确认，无凭证拒绝 |
+| 13 | test_switch_invalidates_old_grant | ⑩ 切换后旧授权失效（模式 / 代际不符，转 expired） |
+| 14 | test_recovery_recheck_wired_and_idempotent | ⑫ 崩溃恢复重检接线且幂等 |
+| 15 | test_audit_failure_blocks_production_write | ⑬ 审计三档不可用阻断，零落盘 |
+| 16 | test_import_handler_production_fail_closed | ⑭ 入库写入口生产 fail-closed |
+| 17 | test_writer_production_legacy_disabled | ⑭ 元数据写编排无生产直写绕过 |
+| 18 | test_production_grant_task_requires_trusted_source | ④ 生产编排缺可信来源，确认签发 fail-closed |
+
+既有底层覆盖（不重复造测试）：闸门矩阵 / 例外 / ro-rw 门槛见 `test_policy_gate.py`；审计缺失阻断 / 凭证防重放 / 版本并发竞争见 `test_d6_entry_audit_gate.py`、`test_d6_c_workflow_version.py`、`test_d6_mode_switch.py`。
+
+### 13.5 双端实测结果（实际运行，非旧日志替代）
+
+#### 13.5.1 Linux（vm）
+
+- 环境：Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；`QT_QPA_PLATFORM=offscreen`。
+- 编译 / 导入：py_compile 6 文件 OK；关键模块导入 OK（日志 compile_import）。
+- 定向回归（D 新生产测试 + D5 授权链 + D6 模式 / 版本 / 确认 / 审计 + 闸门 + 入口 / 写入 / 归档 + 启动装配）：**281 passed**（日志 directed）。
+- base 全量（排除 7 个独立进程文件）：**732 passed, 1 warning**；7 个独立进程文件单独分组：**79 passed**（日志 base）。
+- 警告：`test_ingest_archive.py` 重复条目名 zipfile UserWarning（既有夹具），非本轮回归。
+
+#### 13.5.2 Windows（隔离副本 `%TEMP%\ncm2-win-check`）
+
+- 本轮 KEFIRA 设备 DEVICE_OFFLINE，副本未同步笔1 源码，未执行任何 Windows pytest；本批不含 Windows 通过 / 失败结论，不以 Linux 结果冒充（沿用挂账 R-WIN-1）。
+- 待上线补跑非 UI 分组（新生产测试纯 Python 无 Qt 依赖；既有 probe / reader / C-1 / 归档 / 入库 / DB）；UI·Qt 分组因 PySide6 未装继续标注未覆盖。命令清单见 Windows 日志。
+
+### 13.6 提交链与 Raw 核验
+
+| 序 | 笔类型 | 完整 SHA | 父 SHA | numstat |
+|---|---|---|---|---|
+| 1 | 源码 / 测试 | `5560ed97c431bf65eb096aaf5e3fb5f73b2df6d1` | `f26c2606fd0b6a580442d298203dcda3ab2e153a` | 6 文件，+563 / −23 |
+| 2 | 日志（Linux 3 + Windows 1） | `285e02f433df11146c022ec01b21145cd32effe0` | `5560ed97c431bf65eb096aaf5e3fb5f73b2df6d1` | 4 文件，+86 / −0 |
+| 3 | 台账修订（本笔） | 见提交后 `git show --numstat` | `285e02f433df11146c022ec01b21145cd32effe0` | 1 文件，见提交后 numstat |
+
+Raw 基址与核验命令同 12.7：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；中文文件名路径段 `urllib.parse.quote(seg, safe="")` 分段编码；记录 HTTP 状态、最终 URL、Content-Length、实际下载字节与 `hashlib.sha256`，与本地字节 / 哈希逐一比对。
+
+#### 13.6.1 笔1 源码 / 测试 Raw 核验（固定 `5560ed9`，HTTP 200，CL = 下载字节 = 本地字节，SHA-256 逐一一致）
+
+| 文件（相对 `ncm2/`） | 字节数 | SHA-256 |
+|---|---:|---|
+| `src/ncm2/context.py` | 10405 | `624e6065b8f8f93c0f0b3d4a7c8d07569849aa1e77f85d120296ea357cb0ae2a` |
+| `src/ncm2/security/sec_context.py` | 7011 | `bb5dd2137a0c5e7a298293794c6f87c1e54a4b13520cc68141e4e4b7e3226e67` |
+| `src/ncm2/tasks/grant_task_service.py` | 10500 | `5a220a8d1657cc09ae3328873e6f31f5861fbbd32786aa878466654d4f070817` |
+| `src/ncm2/ui/app.py` | 6768 | `5fe0ef3bfb75a8910582a93b08ca2bf826205b93a7f9884b0fdd9109e74f202e` |
+| `src/ncm2/ui/main_window.py` | 16607 | `4d0b2091fd684e10929368e4bb6daa342e7ca0b4a116b64f4f7732a2020fb50b` |
+| `tests/test_d7_batch_d_production_gate.py` | 15828 | `e18e9729e0c12125c42bec969ab2842bdfd441d8fd37aceefea910f341761f17` |
+
+#### 13.6.2 笔2 日志 Raw 核验（固定 `285e02f`，中文文件名 percent-encode；HTTP 200，CL = 下载字节 = 本地字节，SHA-256 逐一一致；Raw 可达，未使用 API Contents 回退）
+
+| 文件（相对 `ncm2/docs/`） | 字节数 | SHA-256 |
+|---|---:|---|
+| `stage2d-impl_D7-批次D_compile_import_result.txt` | 387 | `5883a529d7e54007ee62ab855bf6966455f35939204eded7d9b22a9470114e5f` |
+| `stage2d-impl_D7-批次D_directed_result.txt` | 717 | `dcd35edf1552c2c0159291e0c04b45de62446632bfb065cfc446565fd064438b` |
+| `stage2d-impl_D7-批次D_base_result.txt` | 2127 | `a6fd40cb430920017a8b1fd67161debb9b15bcbf51016b20c577c9501f4f8231` |
+| `stage2d-impl_D7-批次D_windows_实测_result.txt` | 2982 | `212000fdc0ba7b47371f6ae095ddff35751f7119eaf7b4dbd32311fc59660e39` |
+
+- 台账文件自身随台账笔更新；其 Raw 以最后一笔固定 SHA 为准，不在本表列历史快照哈希，避免台账内容与其自身哈希互相漂移。
+
+### 13.7 边界与挂账沿用
+
+- 仅使用隔离库、隔离目录与临时测试数据；未触碰约三万本正式资料；未连接小蓝云盘 / S4 / 缤纷云；无真实上传 / 下载 / 删除 / 覆盖 / 迁移。
+- 未绕过 `GrantedTaskService`；未修改 D5 / D6 已验收安全机制来规避问题；生产 fail-closed 未改为默认放行；测试专用上下文未当作生产可信上下文。
+- 未销账 D5 十项挂账其他项；入库新对象授权快照模型未定型，import handler 继续 fail-closed。
+- 未覆盖 / 未决：Windows 本轮离线未实测（R-WIN-1）；模式持久化 / 多端授权同步归后续阶段；办公 / 居家切换 UI 控件本轮未新增（服务层已接线，切换经 ModeSwitchService）；百万级 FTS / 索引（R-G2-1）等历史挂账沿用。
+- 状态：待 ChatGPT 独立读取源码 / 测试 / 日志 / 台账 / 提交链复核；未经独立验收不宣布批次 D 通过，不进入 E1。

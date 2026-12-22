@@ -38,7 +38,7 @@
 
 - 完整五级身份体系、清洗闭环、分布式版本锁定、云端版本管理；
 - 版本比较 UI（本轮只提供列表 / 当前版本查询接口）；
-- 入库链路对同路径哈希变化的**自动** changed 判定（当前 changed 切换经显式登记方法触发，见 R-C1-1）。
+- 入库链路对同路径哈希变化的**自动** changed 判定（首轮仅显式登记触发，缺口 R-C1-1；**R1 已接入真实入库链路，见第十节**）。
 
 ## 二、源码改动文件（源码 / 测试笔）
 
@@ -140,7 +140,7 @@
 | R-WIN-1 | Windows 覆盖不全：Qt / UI / D6-D / base 全量未跑；软链夹具受特权限制 | Windows 日志已明确标注，不冒充跨平台通过；PySide6 未装，未覆盖 |
 | R-G2-1 | 题名 FTS / 百万级索引未做；候选对照 UI 未做 | 本批隔离库内遍历 + 指纹比对；百万级索引 / UI 归后续专题 |
 | R1fix-R2-NOTE | 展示归一（压单空格、不 lower）与匹配归一（去全部空白、lower）为两套出口 | 括号集合同源；差异仅在展示可读性与匹配严格度，沿用 R1fix-R2 台账说明 |
-| R-C1-1 | 入库链路对同路径哈希变化的**自动** changed 判定未接线 | 当前 changed 切换仅经显式 `register_version_change` 触发；链路自动身份确认 / 人工对照归后续专题；`uncertain` 不切换当前版本 |
+| R-C1-1 | ~~入库链路对同路径哈希变化的自动 changed 判定未接线~~ **R1 已修复（见第十节）** | **修复前缺口**：首轮 C-1 的 changed 切换仅经显式 `register_version_change` 触发，同一路径内容改写后再经正常 `import_paths` 入库不会自动留版本链。**R1 修复后**：`_process_one` 路径既有身份优先判定——身份可靠时同事务更新文件指纹并调 `record_change` 自动登记版本变更；查重归属冲突时保守记 `uncertain`，不切当前版本、不误合并。证据见第十节调用路径与 5 例真实链路测试。 |
 | R-C1-2 | 多线程 / 分布式版本锁定未纳入 | 本批 `current` 唯一性由入库服务会话串行 + 数据库唯一约束 / 会话内顺序保证；分布式并发版本锁归后续专题 |
 | R-C1-3 | 版本行 `task_id` 在 `_persist` / `_register_source` 链路留空 | 现有 `_persist` 签名无 `task_id` 透传；最小改动下留空，后续按需把 `_process_one` 的 `task_id` 透传到版本行 |
 | R-C1-4 | 版本比较 / 历史对照 UI 未做 | 任务书明确本轮不要求；仅提供 `list_versions` / `get_current_version` 只读接口 |
@@ -193,7 +193,105 @@
 | 3 | 台账初版 | `d6e8de0e734bb5cd57271b117c62be784db945df` | `20d6e45ac7cbe59dfd34bf13a0cda1d7a295b51b` | 1 文件，+173 / −0 |
 | 4 | 台账修订（补录日志笔 Raw 核验表） | `739b2e6a30160571737b7bf1c496f6df5e2a470e` | `d6e8de0e734bb5cd57271b117c62be784db945df` | 1 文件，+16 / −0 |
 
-- 远端 `main` HEAD 以最后一笔 `739b2e6` 为准；台账文件自身 Raw 以 `739b2e6` 固定 SHA 为准。
+- 远端 `main` HEAD 以本轮 R1 收口台账笔为准（见第十节链表；首轮 C-1 五笔链 `2386705`→`20d6e45`→`d6e8de0`→`739b2e6`→`e4510bf` 作为历史保留，未回退）。
 - 工作区已跟踪改动清空；未跟踪项仅 `__pycache__/`、`dev/`（本地调试 / 缓存，不入库）。
 - 历史 R1/R2/R3/R4/R5/R6、首轮 IN-next-A、R1fix、R1fix-R2 提交链保留，未回退。
 - 本批完成后停止，等待 ChatGPT 独立复核；不进入异常数据核查、云端适配、删除工作流、凭据 Vault 或生产迁移。
+
+## 十、R1 定向补修：同路径内容变化接入真实入库链路
+
+> 性质：本节是 C-1 独立复核指出的缺口 **R-C1-1** 的定向补修记录；不是新批次，不新增 D8，不新增 E/F 阶段，不扩大 D7 总目标。A（免查重对接入链路）、C（章节顺序检测）已通过复核，本轮不重做；R-C1-2 / R-C1-3 / R-C1-4 未销账，继续挂账。
+
+### 10.1 修复前缺口（复核证据）
+
+首轮 C-1 远端已具备 `book_versions`、首次入库留痕、其他路径同内容关联、历史版本保护与显式版本登记接口，但**同一路径内容变化没有接入日常入库链路**：
+- `_process_one` 查重 `dedupe.lookup(self_book_id=...)` 跳过自身；同路径哈希变化后若不命中其他书，会走新建分支误建新本；
+- `_register_source` 按 `book_id + source_path` 查到同路径旧行直接返回，不更新 `BookFileRow` 指纹、不记版本变更；
+- changed 切换只能靠显式 `register_version_change`，正常 `import_paths` 入口不会触发。
+
+### 10.2 修复后源码改动（源码 / 测试笔 `a82ecbe`）
+
+| 文件 | 增 / 删 | 说明 |
+|---|---:|---|
+| `src/ncm2/library/ingest/service.py` | 94 / 0 | `_process_one` 查重会话内取 `existing_file`（按 `source_path` 查到的既有文件行）；`existing_file` 非空时路径既有身份优先：查重指向另一本（DUPLICATE / CANDIDATE 且 `existing_book_id != self_book_id`）→ `_register_path_uncertain` 记 uncertain、不更新指纹、不切 current；身份可靠 → `_apply_path_update` 同事务更新指纹并登记版本变更。新增 `_apply_path_update`（同 session 取 `BookFileRow` 更新 `sha256/size/original_name/updated_at` 后调 `versioning.record_change`）与 `_register_path_uncertain`（同 session 调 `record_uncertain`）。 |
+| `src/ncm2/library/ingest/versioning.py` | 9 / 0 | `record_change` 补历史指纹回归分支：新指纹命中该书既有历史版本时，复用既有历史行并恢复为 current，旧 current 转 historical；不新增行、不删除历史记录，既有行父子链与指纹不变。 |
+| `tests/test_versions_c1.py` | 170 / 1 | 新增 5 例经真实 `import_paths` 入口的服务层链路测试（见 10.3）。 |
+
+### 10.3 统一归一 / 版本登记调用路径（R1 实际经过）
+
+- 入口：`IngestService.import_paths` → `_ingest_file` → `_process_one`（守卫 → 读字节 → 哈希 → 编码回收 → `extract_meta` → 完结 / 章节线索 → 查重 `dedupe.lookup`）。
+- 路径身份判定：查重会话内按 `source_path` 取既有 `BookFileRow`，得 `self_book_id` / `existing_file_id`；查重 `self_book_id` 跳过自身。
+- 可靠分支：`_apply_path_update` 在**同一** `self._db.session()` 内更新既有文件指纹 + `versioning.record_change`；指纹更新与版本记录同事务，中途异常整体回滚（session 上下文 `commit` / `rollback` 边界）。
+- 冲突分支：`_register_path_uncertain` 同事务记 uncertain 线索；不更新文件指纹、不切换当前版本、不并入另一本。
+- 版本规则复用既有 `versioning`：`record_change`（旧 current 转历史、新 current、父子链）、历史回归复用、`record_uncertain`；未新增第二套规则。
+
+### 10.4 新增真实链路测试（`tests/test_versions_c1.py`，隔离临时目录 + 隔离 SQLite，经 `import_paths` 入口）
+
+| # | 用例 | 验证点 |
+|---:|---|---|
+| R1-1 | `test_r1_same_path_rewrite_auto_change_version` | 原路径覆盖改写后再入库自动生成 `same_path_changed`；旧版 `historical`、新版唯一 `current`；新版 `parent_version_id` 指向旧版；旧版哈希 / 大小 / 路径 / 原始文件名 / 时间 / 版本 ID 全部保留；新指纹与本次文件一致。 |
+| R1-2 | `test_r1_two_rewrites_full_chain_single_current` | 连续两次真实改写 + 重导入形成 v3→v2→v1 完整父子链；全程仅一条 `current`。 |
+| R1-3 | `test_r1_revert_to_history_no_second_current` | 内容变回历史指纹：复用既有历史行恢复 current，不新增第三行、不留两个 current；中间版转历史，历史记录未被删除 / 覆盖。 |
+| R1-4 | `test_r1_identity_conflict_uncertain_no_merge` | 路径身份与查重归属冲突：结果仍归原书、`needs_confirm`、当前版本未被切换；不误建 / 合并，仍两本；uncertain 线索登记到原书。 |
+| R1-5 | `test_r1_path_update_failure_rolls_back_partial` | 模拟版本登记中途抛错：整事务回滚，文件指纹未更新、版本表无新增、旧版仍 `current`，无半成品。 |
+
+> 首轮 13 例保留：首版留痕、同路径同内容幂等跳过、不同路径同内容关联、同名不同内容不误合并、不确定关系留痕、旧版保护、并发唯一 current、失败回滚、缺失 / 零字节保守处理、纯函数边界等；另 `test_schema_migration.py` 迁移约束用例保留。
+
+### 10.5 R1 测试结果（实际运行）
+
+**Linux（vm）** Python 3.12.11，pytest 9.2.0，SQLAlchemy 2.1.9，PySide6 6.12.1
+
+| 分组 | 结果 |
+|---|---|
+| ingest 定向（versions_c1 18 + innext_a 41 + pipeline + ingest_archive + migration + database） | **143 passed**, 0 failed, 1 warning（首轮 138 + R1 新增 5） |
+| 归档定向（archive + archive_service + archive_task） | **45 passed** |
+| base（排除 7 个独立进程文件） | **682 passed**, 0 failed, 1 warning（首轮 677 + R1 新增 5） |
+| Qt / D5 三路径链（独立进程） | **19 passed** |
+| UI 三文件（app 8 / b5 5 / preview 12） | **25 passed** |
+| D6-D 三文件（closure 15 / search 7 / presentation 13） | **35 passed** |
+| 编译 / 导入（`pkgutil.walk_packages` 枚举） | **IMPORT_OK 77 modules**，0 失败 |
+
+**Windows（隔离副本 `%TEMP%\ncm2-win-check`，固定 `a82ecbe`；Win NT 10.0.22000.0 AMD64 / Python 3.13.16 MSC v.1944 64bit / pytest 9.2.0 / SQLAlchemy 2.1.10 / PySide6 未安装）**
+
+| 分组 | 结果 |
+|---|---|
+| `test_versions_c1.py`（13 原 + R1 新增 5） | **18 passed** in 7.47s |
+| `test_ingest_innext_a.py`（41 例回归） | **41 passed** in 10.29s |
+| `test_schema_migration.py` + `test_database.py` | **15 passed** in 4.55s |
+| 归档定向（archive + archive_service + archive_task） | **45 passed** in 12.59s |
+| `test_ingest_pipeline.py` + `test_ingest_archive.py` | **67 passed, 2 failed**, 1 warning in 13.68s |
+
+- Windows 2 个 failed 仍为软链夹具用例（`test_symlink_file_to_outside_root_rejected` / `test_symlink_dir_to_outside_not_recursed`），setup 阶段 `OSError [WinError 1314]`（无 `SeCreateSymbolicLinkPrivilege`，HRESULT 80070005）；环境权限限制，非本批代码回归，沿用历史同一口径。
+- Windows 未覆盖（不冒充跨平台通过）：Qt / UI / D6-D 独立进程组、base 全量（副本未装 PySide6），继续挂账 R-WIN-1；本轮不要求重装 PySide6。
+
+### 10.6 R1 提交链与 Raw 核验
+
+| 序 | 笔类型 | 完整 SHA | 父 SHA | 文件 / numstat |
+|---|---|---|---|---|
+| R1-1 | 源码 / 测试 | `a82ecbe6dfb4f8a3001235eb68976466b97a7529` | `e4510bfa9062357926a60935ca906300f82567a6` | 3 文件，+273 / −1 |
+| R1-2 | 日志（Linux 7 + Windows 1） | `e98145d523d589127ef7f2704426239269ef34e9` | `a82ecbe6dfb4f8a3001235eb68976466b97a7529` | 8 文件，+118 / −0 |
+| R1-3 | 台账（本节修订） | 以 `git log` / `git ls-remote origin main` 为准 | `e98145d523d589127ef7f2704426239269ef34e9` | 1 文件，见 `git show --numstat` |
+
+**R1-1 源码 / 测试 Raw 核验（固定 `a82ecbe`，HTTP 200，Content-Length = 下载字节 = 本地字节，SHA-256 逐一一致）**
+
+| 文件（相对 `ncm2/`） | 字节数 | SHA-256 |
+|---|---:|---|
+| `src/ncm2/library/ingest/service.py` | 38504 | `613712ad7cd22ca601f501cd00fd680383ea4484844524a33d2b41931fe0a2d5` |
+| `src/ncm2/library/ingest/versioning.py` | 7802 | `c7fe18cc233e7b2349d681d31e895d2475783d6898f177d05d170fe88590d92f` |
+| `tests/test_versions_c1.py` | 21414 | `76411a383edf2d875ccb41d84d86052581626881c401e541f489435b081d5e87` |
+
+**R1-2 日志 Raw 核验（固定 `e98145d`，中文文件名 percent-encode；HTTP 200，CL = 下载字节 = 本地字节，SHA-256 逐一一致；Raw 可达，未使用 API Contents 回退）**
+
+| 文件（相对 `ncm2/docs/`） | 字节数 | SHA-256 |
+|---|---:|---|
+| `stage2d-impl_D7-批次C-1-R1_archive_result.txt` | 406 | `62f2111bdb7d1acf6175171d3b99bf9a306d54a06dd19582fc3008c37ee9f4da` |
+| `stage2d-impl_D7-批次C-1-R1_base_result.txt` | 1686 | `7d4cc185de02aeffd521a34b437907390495f94cd3bebe03c56aa7ab657ecf3c` |
+| `stage2d-impl_D7-批次C-1-R1_compile_import_result.txt` | 178 | `92d0330dac601f7a4f7d5419482eee0a2bd34a127a2b9e618b14df941b386d4d` |
+| `stage2d-impl_D7-批次C-1-R1_d6d_result.txt` | 615 | `b4c5e2ce9ffd3b40b6e9c7e205658fc45696c923bf5e96a55f73040ecbef656e` |
+| `stage2d-impl_D7-批次C-1-R1_ingest_result.txt` | 996 | `2830a7026890dafc3f44d2140b3f1dba5bc0d38af593751be260403bff646799` |
+| `stage2d-impl_D7-批次C-1-R1_qt_result.txt` | 298 | `091b19fa2c825151718b88245aeadbc34695cfbf5acba5766ac0d0d031ec4f0a` |
+| `stage2d-impl_D7-批次C-1-R1_ui_result.txt` | 571 | `48fc711e51dafd97c40257e3fb8199e2cb94ea497c0d971c327fe377eb53dede` |
+| `stage2d-impl_D7-批次C-1-R1_windows_实测_result.txt` | 2533 | `9ad1efd79ec6abf3f7c07f64092ed814b06d70a9ad0be017cbbc0790f412ed09` |
+
+- 核验命令：Python `urllib.request` 取固定 SHA Raw URL（路径段 `urllib.parse.quote(seg, safe="")` 分段编码），记录 HTTP 状态、最终响应 URL、`Content-Length`、实际下载字节与 `hashlib.sha256`；与本地 `read_bytes` 字节数 / SHA-256 比对，全部一致。
+- 台账文件自身随 R1-3 笔更新；其 Raw 以 R1-3 固定 SHA 为准，不在本表列历史快照哈希，避免台账内容与其自身哈希互相漂移。

@@ -300,8 +300,18 @@ class IngestService:
             for e in signal.evidence
         )
 
+        # 查重前取当前待入库资料对应的既有稳定身份（同来源路径已登记的书）：
+        # 再处理 / 版本更新场景下，该身份作为 self_book_id 透传给查重，使免查重对
+        # 严格限定在「当前主体 ↔ 既有书」之间，并避免自身与自身比对；查不到既有
+        # 身份时传 None（保守：不套用任何排除对，按正常规则查重）。
         with self._db.session() as s:
-            ded = dedupe.lookup(s, sha, meta.title, meta.author)
+            existing_file = s.scalars(
+                select(BookFileRow).where(BookFileRow.source_path == display)
+            ).first()
+            self_book_id = existing_file.book_id if existing_file is not None else None
+            ded = dedupe.lookup(
+                s, sha, meta.title, meta.author, self_book_id=self_book_id,
+            )
 
         if ded.state == dedupe.STATE_DUPLICATE:
             # R4：不重复建 BookRow；为既有书籍补登新来源文件记录（同 book_id 多来源）。

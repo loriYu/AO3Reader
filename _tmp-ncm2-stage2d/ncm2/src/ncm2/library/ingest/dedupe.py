@@ -46,6 +46,7 @@ _WS = re.compile(r"\s+")
 
 
 def _norm_title(value: str) -> str:
+    # 匹配用归一：去装饰括号、压掉全部空白、转小写；保留原始标题在 books.title。
     text = _BRACKETS.sub("", value or "")
     return _WS.sub("", text).lower()
 
@@ -103,36 +104,39 @@ def lookup(
 
     norm_title = _norm_title(title)
     norm_author = _norm_author(author)
-    if norm_title:
-        candidates = session.scalars(
-            select(BookRow).where(BookRow.title == title)
-        ).all()
-        for row in candidates:
-            # 跳过当前主体自身（重复扫描 / 再处理场景），不与自己比对。
-            if self_book_id and row.book_id == self_book_id:
-                continue
-            # 已登记为不同书的排除对：尊重人工判定，不再重复列候选。
-            if _is_distinct(session, self_book_id, row.book_id):
-                continue
-            if _norm_author(row.author) == norm_author and norm_author != "":
+    if not norm_title:
+        return DedupeResult(state=STATE_NEW, reason="标题为空，不做题名候选比对")
+
+    # 隔离库内遍历既有台账，在 Python 内做归一比对；百万级题名索引 / FTS 检索归后续专题。
+    # 比对以归一标题为准（括号 / 空白 / 标点 / 大小写差异均可对齐），原始标题保留在 books.title。
+    rows = session.scalars(select(BookRow)).all()
+    for row in rows:
+        # 跳过当前主体自身（重复扫描 / 再处理场景），不与自己比对。
+        if self_book_id and row.book_id == self_book_id:
+            continue
+        # 已登记为不同书的排除对：严格限定在当前主体与该既有书之间，尊重人工判定，
+        # 不再列为候选；不扩大为全局免查重。
+        if _is_distinct(session, self_book_id, row.book_id):
+            continue
+        if _norm_title(row.title) != norm_title:
+            continue
+        row_author = _norm_author(row.author)
+        if norm_author:
+            # 待入库有作者：必须作者归一相等才判同书候选；作者为空 / 不同作者不命中。
+            if row_author == norm_author:
                 return DedupeResult(
                     state=STATE_CANDIDATE,
                     existing_book_id=row.book_id,
-                    reason="题名作者相同但内容哈希不同，候选待确认",
+                    reason="题名作者归一相同但内容哈希不同，候选待确认",
                     basis=BASIS_TITLE_AUTHOR,
                 )
-        if norm_author == "":
-            for row in candidates:
-                if self_book_id and row.book_id == self_book_id:
-                    continue
-                if _is_distinct(session, self_book_id, row.book_id):
-                    continue
-                if _norm_title(row.title) == norm_title:
-                    return DedupeResult(
-                        state=STATE_CANDIDATE,
-                        existing_book_id=row.book_id,
-                        reason="题名相同且缺作者，候选待确认",
-                        basis=BASIS_TITLE_ONLY,
-                    )
+        else:
+            # 待入库缺作者：保守按题名归一列候选（title_only），不凭作者猜测。
+            return DedupeResult(
+                state=STATE_CANDIDATE,
+                existing_book_id=row.book_id,
+                reason="题名归一相同且待入库缺作者，候选待确认",
+                basis=BASIS_TITLE_ONLY,
+            )
 
     return DedupeResult(state=STATE_NEW, reason="未命中既有记录")

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -373,3 +374,178 @@ def test_unknown_platform_not_guessed():
         if raw:
             assert p.standard == raw
             assert p.known is False
+
+
+# =====================================================================
+# 复核整改：免查重对接入真实入库链路（服务层）
+# =====================================================================
+
+def _sidecar(paths: Ncm2Paths, rel_stem: str, data: dict) -> None:
+    (paths.library / f"{rel_stem}.json").write_text(
+        json.dumps(data, ensure_ascii=False), encoding="utf-8",
+    )
+
+
+def test_service_distinct_pair_excludes_on_reingest(env):
+    """再处理场景：同路径既有身份作为 self 透传，免查重对限定 A↔B，B 不再被列候选。"""
+    db, svc, paths = env
+    _write(paths, "沈既明-北岸来信.txt", _body("甲。" * 30))
+    r1 = svc.import_paths([str(paths.library)])
+    book_a = r1.items[0].book_id
+
+    _write(paths, "另一稿/沈既明-北岸来信.txt", _body("乙。" * 30))
+    r2 = svc.import_paths([str(paths.library)])
+    book_b = r2.items[0].book_id
+    assert r2.candidate == 1
+
+    pair_id = svc.register_distinct(book_a, book_b, reason="人工判定不同书", task_id="t1")
+    assert pair_id
+
+    # 覆盖 A 原文件为不同内容（不同哈希）：同路径既有身份作为 self 进入查重；
+    # 已登记的 A↔B 排除对生效，B 不再被列为候选，自身旧记录也不与自己比对。
+    p_a = paths.library / "沈既明-北岸来信.txt"
+    p_a.write_text(_body("丙。" * 30), encoding="utf-8")
+    r3 = svc.import_paths([str(p_a)])
+    assert r3.candidate == 0
+    assert [it for it in r3.items if it.candidate_of == book_b] == []
+
+
+def test_distinct_pair_only_scoped_to_registered_pair(env):
+    """免查重对只作用于已登记的两本；第三本同名同作者不在对中，仍正常列候选。"""
+    db, svc, paths = env
+    _write(paths, "沈既明-北岸来信.txt", _body("甲。" * 30))
+    svc.import_paths([str(paths.library)])
+    with db.session() as s:
+        book_a = s.scalars(select(orm.BookRow)).first().book_id
+
+    _write(paths, "另一稿/沈既明-北岸来信.txt", _body("乙。" * 30))
+    svc.import_paths([str(paths.library)])
+    with db.session() as s:
+        book_b = s.scalars(
+            select(orm.BookRow).where(orm.BookRow.book_id != book_a)
+        ).first().book_id
+    assert svc.register_distinct(book_a, book_b, reason="人工判定不同书")
+
+    _write(paths, "三稿/沈既明-北岸来信.txt", _body("丁。" * 30))
+    r3 = svc.import_paths([str(paths.library)])
+    # C 不在 A-B 排除对中，不应被错误豁免。
+    assert r3.candidate >= 1
+
+
+def test_distinct_pair_different_identity_not_exempted(env):
+    """身份不匹配：登记 A-B 后，self=A 不能豁免与 C（不同身份）的正常查重。"""
+    db, svc, paths = env
+    _write(paths, "沈既明-北岸来信.txt", _body("甲。" * 30))
+    svc.import_paths([str(paths.library)])
+    with db.session() as s:
+        book_a = s.scalars(select(orm.BookRow)).first().book_id
+
+    _write(paths, "另一稿/沈既明-北岸来信.txt", _body("乙。" * 30))
+    svc.import_paths([str(paths.library)])
+    with db.session() as s:
+        book_b = s.scalars(
+            select(orm.BookRow).where(orm.BookRow.book_id != book_a)
+        ).first().book_id
+    assert svc.register_distinct(book_a, book_b)
+
+    # 一本未登记进对的第三书 C：以 A 为 self 查重时，C 不享有 A-B 对的豁免。
+    _write(paths, "三稿/沈既明-北岸来信.txt", _body("戊。" * 30))
+    r3 = svc.import_paths([str(paths.library)])
+    candidates = [it for it in r3.items if it.state == STATE_CANDIDATE]
+    assert candidates, "未登记进对的资料不应被免查重关系错误放行"
+
+
+# =====================================================================
+# 复核整改：归一标题真正参与查重（保留作者约束）
+# =====================================================================
+
+def test_normalized_title_variants_match_candidate(env):
+    """括号 / 空白 / 大小写差异归一后标题相等、作者相同：列题名作者候选。"""
+    db, svc, paths = env
+    _write(paths, "沈既明-北岸来信.txt", _body("甲。" * 30))
+    _sidecar(paths, "沈既明-北岸来信", {"title": "《北岸来信》", "author": "沈既明"})
+    svc.import_paths([str(paths.library)])
+
+    _write(paths, "二稿/沈既明-北岸来信.txt", _body("乙。" * 30))
+    _sidecar(paths, "二稿/沈既明-北岸来信", {"title": "北岸 来信", "author": "沈既明"})
+    r = svc.import_paths([str(paths.library)])
+    cand = [it for it in r.items if it.state == STATE_CANDIDATE]
+    assert len(cand) == 1
+    assert cand[0].candidate_of
+    assert cand[0].title  # 原始标题保留在结果中
+
+
+def test_normalized_title_diff_author_not_candidate(env):
+    """归一标题相等但作者不同：不得判为同书候选（作者约束保留）。"""
+    db, svc, paths = env
+    _write(paths, "张三-同名书.txt", _body("甲。" * 30))
+    _sidecar(paths, "张三-同名书", {"title": "《同名书》", "author": "张三"})
+    svc.import_paths([str(paths.library)])
+
+    _write(paths, "李四-同名书.txt", _body("乙。" * 30))
+    _sidecar(paths, "李四-同名书", {"title": "同名 书", "author": "李四"})
+    r = svc.import_paths([str(paths.library)])
+    assert r.candidate == 0
+    assert _count(db, orm.BookRow) == 2
+
+
+# =====================================================================
+# 复核整改：章节顺序检测（保留原文顺序，不乱序误判）
+# =====================================================================
+
+def _chapter_seq(headers: list[str], tail: str = "") -> str:
+    parts: list[str] = []
+    for h in headers:
+        parts.append(h)
+        parts.append(_body(""))
+    return "\n".join(parts) + tail
+
+
+def test_chapter_continuous_no_partial():
+    """编号连续（1,2,3）：不报结构存疑。"""
+    signal = analyze_chapters(_chapter_seq(["第一章 初遇", "第二章 江南", "第三章 小城"]))
+    assert signal.chapter_numbers == (1, 2, 3)
+    assert signal.state != SIGNAL_PARTIAL
+
+
+def test_chapter_missing_number_flagged_jump():
+    """缺章（1,3）：识别跳号，结构存疑。"""
+    signal = analyze_chapters(_chapter_seq(["第一章 初遇", "第三章 江南"]))
+    assert signal.state == SIGNAL_PARTIAL
+    assert "跳号" in signal.reason
+    assert signal.chapter_numbers == (1, 3)
+
+
+def test_chapter_out_of_order_keeps_original_sequence():
+    """乱序（1,3,2）：按原文顺序识别回退，chapter_numbers 保持原文顺序不排序。"""
+    signal = analyze_chapters(_chapter_seq(["第一章 初遇", "第三章 江南", "第二章 小城"]))
+    assert signal.state == SIGNAL_PARTIAL
+    assert signal.chapter_numbers == (1, 3, 2)
+    assert "乱序" in signal.reason
+
+
+def test_chapter_duplicate_number_flagged():
+    """重复编号（1,2,2）：识别重复。"""
+    signal = analyze_chapters(_chapter_seq(["第一章 初遇", "第二章 江南", "第二章 小城"]))
+    assert signal.state == SIGNAL_PARTIAL
+    assert "重复" in signal.reason
+    assert signal.chapter_numbers == (1, 2, 2)
+
+
+def test_chapter_mixed_number_formats_ordered():
+    """中文 / 阿拉伯 / Chapter 混合编号：归一后连续，不报存疑。"""
+    body = "\n".join([
+        "第一章 初遇", _body(""),
+        "Chapter 2 重逢", _body(""),
+        "3、抉择", _body(""),
+    ])
+    signal = analyze_chapters(body)
+    assert signal.chapter_numbers == (1, 2, 3)
+    assert signal.state != SIGNAL_PARTIAL
+
+
+def test_chapter_unclear_stays_unknown():
+    """仅零散章节标题、无完结 / 未完标记：信息不足保留 unknown，不武断完结。"""
+    signal = analyze_chapters(_chapter_seq(["第一章 初遇"]))
+    assert signal.state == SIGNAL_UNKNOWN
+    assert signal.chapter_count == 1

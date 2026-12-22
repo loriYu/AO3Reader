@@ -158,13 +158,21 @@ def analyze_chapters(body: str) -> CompletionSignal:
     has_unfinished = any(m in tail for m in _UNFINISHED_MARKERS)
     has_finished = any(m in tail for m in _FINISHED_MARKERS)
     chapter_count = len(evidence)
-    numbers_sorted = sorted(numbers)
-    duplicate = len(numbers_sorted) != len(set(numbers_sorted))
+
+    # 编号按**原文出现顺序**保留（``numbers``），不得先排序再判乱序 / 跳号。
+    # - 重复编号：集合去重后数量减少；
+    # - 乱序：原文相邻编号出现回退（后一章编号 < 前一章）；
+    # - 跳号（缺号）：仅在排序后的编号集合上比较相邻差，识别缺失的中间号。
+    duplicate = len(numbers) != len(set(numbers))
+    out_of_order = False
+    for prev, curr in zip(numbers, numbers[1:]):
+        if curr < prev:
+            out_of_order = True
+            break
+    ordered = sorted(numbers)
     jumped = False
-    if len(numbers_sorted) >= 2:
-        jumped = any(
-            b - a > 1 for a, b in zip(numbers_sorted, numbers_sorted[1:])
-        )
+    if len(ordered) >= 2:
+        jumped = any(b - a > 1 for a, b in zip(ordered, ordered[1:]))
 
     # 1) 结尾未完标记优先：明确连载中，不被章节结构覆盖。
     if has_unfinished:
@@ -172,18 +180,26 @@ def analyze_chapters(body: str) -> CompletionSignal:
             state=SIGNAL_UNFINISHED,
             reason="结尾命中未完标记（待续 / 未完），线索为未完结",
             chapter_count=chapter_count,
-            chapter_numbers=tuple(numbers_sorted),
+            chapter_numbers=tuple(numbers),
             evidence=tuple(evidence),
             tail=tail,
         )
 
-    # 2) 编号重复 / 跳号：结构存疑，归 partial 候选，交人工核对。
-    if chapter_count >= 2 and (duplicate or jumped):
+    # 2) 编号重复 / 乱序 / 跳号：结构存疑，归 partial 候选，交人工核对。
+    structure_issue = duplicate or out_of_order or jumped
+    issue_bits = []
+    if duplicate:
+        issue_bits.append("编号重复")
+    if out_of_order:
+        issue_bits.append("章节乱序")
+    if jumped:
+        issue_bits.append("编号跳号")
+    if chapter_count >= 2 and structure_issue:
         return CompletionSignal(
             state=SIGNAL_PARTIAL,
-            reason="章节编号存在重复或跳号，结构存疑，待人工核对",
+            reason="章节编号存在" + "、".join(issue_bits) + "，结构存疑，待人工核对",
             chapter_count=chapter_count,
-            chapter_numbers=tuple(numbers_sorted),
+            chapter_numbers=tuple(numbers),
             evidence=tuple(evidence),
             tail=tail,
         )
@@ -195,7 +211,7 @@ def analyze_chapters(body: str) -> CompletionSignal:
                 state=SIGNAL_FINISHED,
                 reason="结尾命中完结标记且识别到章节结构，线索为已完结（仍须人工确认）",
                 chapter_count=chapter_count,
-                chapter_numbers=tuple(numbers_sorted),
+                chapter_numbers=tuple(numbers),
                 evidence=tuple(evidence),
                 tail=tail,
             )
@@ -215,7 +231,7 @@ def analyze_chapters(body: str) -> CompletionSignal:
             state=SIGNAL_TRUNCATED,
             reason="结尾无完结标记且末句未收束，疑似残篇 / 截断，待人工核对",
             chapter_count=chapter_count,
-            chapter_numbers=tuple(numbers_sorted),
+            chapter_numbers=tuple(numbers),
             evidence=tuple(evidence),
             tail=tail,
         )
@@ -224,7 +240,7 @@ def analyze_chapters(body: str) -> CompletionSignal:
         state=SIGNAL_UNKNOWN,
         reason="结尾无完结 / 未完标记，章节信息不足，保留未知待确认",
         chapter_count=chapter_count,
-        chapter_numbers=tuple(numbers_sorted),
+        chapter_numbers=tuple(numbers),
         evidence=tuple(evidence),
         tail=tail,
     )

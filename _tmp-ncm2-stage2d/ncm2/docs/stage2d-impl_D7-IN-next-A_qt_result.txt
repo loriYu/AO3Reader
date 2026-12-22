@@ -1,0 +1,4 @@
+# Qt 三路径链独立进程: test_d5_three_paths_chain.py
+# PLATFORM=Linux (vm)
+...................                                                      [100%]
+19 passed in 6.24s

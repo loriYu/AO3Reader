@@ -1,0 +1,63 @@
+# IN-next-A Windows 实测结果（隔离副本，固定 commit 0216cb1）
+
+## 环境
+- 系统：Windows 11 10.0.22000 SP0（AMD64），[System.Environment]::OSVersion = 10.0.22000.0
+- Python：3.13.16 (main, Oct 14 2026, 01:05:56) [MSC v.1944 64 bit (AMD64)]
+- pytest：9.2.0
+- SQLAlchemy：2.1.10
+- PySide6：**未安装**（`import PySide6` Traceback）；Qt / UI / D6-D 独立进程组本轮不在 Windows 运行
+- git：2.56.1.windows.1
+- 隔离副本：`$env:TEMP\ncm2-win-check`；`git fetch origin main` 后 `git checkout 0216cb1038b96175e6c6c3359c6f3f30a63f2153`
+- 命令前缀：`$env:PYTHONPATH="src"; $env:QT_QPA_PLATFORM="offscreen"`，工作目录 `_tmp-ncm2-stage2d/ncm2`
+
+## 实际运行结果
+
+### 1. 本批新增测试 test_ingest_innext_a.py
+命令：`python -m pytest tests/test_ingest_innext_a.py -q`
+结果：**17 passed** in 2.86s（退出码 0）
+覆盖：候选落库 / 幂等 / 免查重对排除 / 裁定 same-different / 撤销留痕 / 缺作者候选 / 同名异书不候选 / 缺书登记拒绝 / 排除对复用 / 章节五档线索 / 线索不回写正式完结字段 / 短正文 unknown / 平台别名矩阵 / 原始值保留 / 标题作者归一 / 未知平台不猜。
+
+### 2. 迁移与库测试 test_schema_migration.py + test_database.py
+命令：`python -m pytest tests/test_schema_migration.py tests/test_database.py -q`
+结果：**14 passed** in 2.63s（退出码 0）
+覆盖：新表 candidates / book_distinct_pairs 升级创建、唯一约束、外键约束、版本推进、幂等、隔离 DB 文件落地。
+
+### 3. 既有 IN-1 / IN-2 回归 test_ingest_pipeline.py + test_ingest_archive.py
+命令：`python -m pytest tests/test_ingest_pipeline.py tests/test_ingest_archive.py -q`
+结果：**67 passed, 2 failed, 1 warning**（退出码 1）
+
+失败用例（均为测试夹具 setup 阶段创建符号链接，非被测代码回归）：
+- FAILED test_symlink_file_to_outside_root_rejected
+- FAILED test_symlink_dir_to_outside_not_recursed
+- 异常：`OSError: [WinError 1314] 客户端没有所需的特权。`（os.symlink）
+
+探针核验（当前 Windows 进程直接 os.symlink 建链）：
+```
+SYMLINK_FAIL 1314 客户端没有所需的特权。
+```
+- 1314 为 Windows 进程缺少 SeCreateSymbolicLinkPrivilege（创建符号链接特权，需管理员或开发者模式）；与本轮 IN-next-A 改动无关，未触碰被测软链拒绝 / 不递归外部目录逻辑。
+- 该两例的软链拒绝 / 不递归外部目录逻辑在 Linux（vm）由 pipeline 28 例验证；Windows 侧因夹具无法建链而 setup 失败，按环境权限限制记录，不计为本批代码回归（沿用 D7-IN-2 R6 同一口径）。
+
+### 4. R6 归档定向清单继续通过（test_ingest_archive.py 显式用例）
+命令：`python -m pytest <file>::<用例> ... -q`
+结果：**10 passed** in 1.78s（退出码 0）
+
+- test_rejected_members_produce_no_rows（反斜杠 / 穿越 / 绝对路径拒绝，无 BookRow / BookFileRow）
+- test_stream_actual_entry_limit_aborts（单文件实际解压超限）
+- test_stream_actual_total_limit_aborts（整包累计实际解压超限）
+- test_over_limit_package_no_rows_and_temp_cleanup（超限整包无入库记录、临时目录清理）
+- test_total_limit_excludes_already_extracted_valid_entry（已解压合规条目不入库）
+- test_cleanup_failure_recorded_on_success_path（清理成功路径）
+- test_cleanup_failure_keeps_over_limit_archive_failed（清理失败不改变超限不入库语义）
+- test_temp_dir_cleaned_after_success（临时目录无残留）
+- test_corrupt_archive_cleanup_failure_recorded（损坏 ZIP + 清理失败留痕）
+- test_unexpected_exception_cleanup_failure_recorded（意外异常 + 清理失败留痕）
+
+## Windows 未覆盖项（不得视为 Windows 已验证通过）
+- Qt 三路径链、UI 三文件、D6-D 三文件：副本未装 PySide6，本轮未在 Windows 运行。
+- base 全量非 UI 分组：本轮 Windows 仅覆盖 ingest 定向 + 迁移/库 + 归档定向，未跑 base 全量。
+- 软链两类用例在 Windows 因特权不可建链；如后续在管理员 / 开发者模式环境复跑，需重新记录。
+
+## 安全边界（本轮未触碰）
+- 全程隔离临时库 / 隔离临时目录；未连接小蓝云盘、未恢复 S4、未接触缤纷云、未写正式库、未操作正式书库。
+- 未绕过生产可信链；候选 / 归一结果可撤销；未自动合并、删除或覆盖原始资料。

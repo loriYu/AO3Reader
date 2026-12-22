@@ -1,0 +1,4 @@
+# 命令: 遍历 ncm2 包全部子模块 importlib 导入
+# PLATFORM=Linux (vm)
+IMPORT_OK 76 modules
+PYTHON= 3.12.11

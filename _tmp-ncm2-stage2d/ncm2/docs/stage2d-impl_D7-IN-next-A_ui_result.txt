@@ -1,0 +1,4 @@
+# UI 独立进程: test_ui_app.py test_ui_b5.py test_ui_preview_consistency.py
+# PLATFORM=Linux (vm)
+.........................                                                [100%]
+25 passed in 4.90s

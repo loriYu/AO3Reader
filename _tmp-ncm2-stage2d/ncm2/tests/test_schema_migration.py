@@ -31,7 +31,9 @@ D6_TABLES = {"audit_intents", "confirm_credentials"}
 ALL_BATCH_D_TABLES = D3_TABLES | D6_TABLES
 # IN-next-A 新增：查重候选表与免查重对表（Schema 9）。
 IN_NEXT_A_TABLES = {"candidates", "book_distinct_pairs"}
-ALL_DROPPED_TABLES = ALL_BATCH_D_TABLES | IN_NEXT_A_TABLES
+# C-1 新增：入库侧本地版本留痕表（Schema 10）。
+C1_TABLES = {"book_versions"}
+ALL_DROPPED_TABLES = ALL_BATCH_D_TABLES | IN_NEXT_A_TABLES | C1_TABLES
 
 LEGACY_TABLES = {
     "books", "metadata_op_records", "book_files", "book_archive_entries",
@@ -181,6 +183,27 @@ def test_upgrade_creates_innext_a_tables_and_constraints(tmp_path: Path):
     pair_fk = {fk["referred_table"] for fk in inspector.get_foreign_keys("book_distinct_pairs")}
     assert "books" in cand_fk
     assert "books" in pair_fk
+    upgraded.close()
+
+
+def test_upgrade_creates_c1_version_table_and_constraints(tmp_path: Path):
+    """升级后 C-1 版本留痕表创建，唯一约束（书+哈希+大小）与外键在位。"""
+    path = tmp_path / "ncm2.db"
+    legacy = _build_schema6_legacy_db(path)
+    legacy.close()
+
+    upgraded = Database(path)
+    upgraded.create_all()
+
+    inspector = inspect(upgraded.engine)
+    tables = set(inspector.get_table_names())
+    assert C1_TABLES <= tables
+
+    ver_uniq = [u["column_names"] for u in inspector.get_unique_constraints("book_versions")]
+    assert sorted(["book_id", "sha256", "size"]) in [sorted(c) for c in ver_uniq]
+
+    ver_fk = {fk["referred_table"] for fk in inspector.get_foreign_keys("book_versions")}
+    assert "books" in ver_fk
     upgraded.close()
 
 

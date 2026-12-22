@@ -21,7 +21,7 @@ from sqlalchemy.pool import NullPool
 
 from .base import Base, SchemaMeta
 
-SCHEMA_VERSION = "9"  # IN-next-A：新增 candidates / book_distinct_pairs 查重候选与免查重对表
+SCHEMA_VERSION = "10"  # C-1：新增 book_versions 本地版本留痕表（入库侧同版识别）
 
 
 def _sqlite_pragmas(dbapi_connection, _record) -> None:

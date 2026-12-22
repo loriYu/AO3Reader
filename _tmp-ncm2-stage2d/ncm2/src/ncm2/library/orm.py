@@ -415,3 +415,52 @@ class DistinctPairRow(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now())
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
+
+# ---- 批次 C-1：本地最小版本留痕与同版识别（入库侧，隔离库）----
+
+# 版本状态：当前有效版本 / 历史版本。同一本书至多一条 current；历史版本不物理删除。
+VERSION_STATUS_CURRENT = "current"
+VERSION_STATUS_HISTORICAL = "historical"
+
+# 版本关系（与既有版本 / 来源路径的关系）：
+# initial            首次入库版本；
+# same_content_other_path 不同路径、内容哈希相同（同书多来源，不重复造内容实体）；
+# same_path_changed  同一路径、内容发生变化（新版本，旧版本转历史）；
+# uncertain          身份尚待确认，版本关系留待人工，不武断切换当前版本。
+REL_INITIAL = "initial"
+REL_OTHER_PATH = "same_content_other_path"
+REL_CHANGED = "same_path_changed"
+REL_UNCERTAIN = "uncertain"
+
+
+class BookVersionRow(Base):
+    """``book_versions`` 入库侧版本身份留痕（C-1，隔离库）。
+
+    一行对应某本书一次观测到的内容版本：记录 SHA256、大小、来源路径、观测时间、
+    当前 / 历史状态、与既有版本的关系及判定依据。同书同内容（哈希 + 大小一致）
+    不重复建行；旧版本只置 ``historical``，不物理删除、不被新版本覆盖内容。
+    """
+
+    __tablename__ = "book_versions"
+    __table_args__ = (
+        # 同书同内容版本唯一：同版跳过，不重复制造内容版本记录。
+        UniqueConstraint("book_id", "sha256", "size", name="uq_version_content"),
+    )
+
+    version_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    book_id: Mapped[str] = mapped_column(
+        String(32), ForeignKey("books.book_id"), index=True,
+    )
+    source_path: Mapped[str] = mapped_column(Text)
+    sha256: Mapped[str] = mapped_column(String(64), index=True)
+    size: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(
+        String(20), index=True, default=VERSION_STATUS_CURRENT,
+    )
+    relation: Mapped[str] = mapped_column(String(32), index=True, default=REL_INITIAL)
+    basis: Mapped[str] = mapped_column(Text, default="")
+    parent_version_id: Mapped[str] = mapped_column(String(64), default="", index=True)
+    original_name: Mapped[str] = mapped_column(String(400), default="")
+    task_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now())
+

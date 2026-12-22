@@ -47,6 +47,7 @@ from .clean import clean_body, clean_summary
 from .completion import analyze_chapters, detect_completion
 from .encoding import EncodingError, decode_bytes
 from .metadata import extract_meta
+from . import versioning
 from .models import (
     STATE_CANDIDATE,
     STATE_DUPLICATE,
@@ -386,6 +387,11 @@ class IngestService:
                 created_at=now,
                 updated_at=now,
             ))
+            # C-1：同内容不同路径——保留来源路径关系，不重复制造内容实体。
+            versioning.record_other_path(
+                s, book_id=book_id, source_path=source_path, sha=sha, size=size,
+                original_name=path.name,
+            )
         return True
 
     def _persist(
@@ -437,6 +443,11 @@ class IngestService:
                 created_at=now,
                 updated_at=now,
             ))
+            # C-1：首版版本留痕（current / initial），与书、文件身份同事务落库。
+            versioning.record_initial(
+                s, book_id=book_id, source_path=source_path, sha=sha, size=size,
+                original_name=path.name, task_id=None,
+            )
         return book_id
 
     # ---- 候选记录与免查重对（IN-next-A，隔离库）----
@@ -499,6 +510,80 @@ class IngestService:
 
     def _get_book(self, session: Any, book_id: str) -> BookRow | None:
         return session.get(BookRow, book_id)
+
+    # ---- 版本留痕与同版识别（C-1，隔离库）----
+
+    def _version_dict(self, r: Any) -> dict[str, Any]:
+        return {
+            "version_id": r.version_id,
+            "book_id": r.book_id,
+            "source_path": r.source_path,
+            "sha256": r.sha256,
+            "size": r.size,
+            "status": r.status,
+            "relation": r.relation,
+            "basis": r.basis,
+            "parent_version_id": r.parent_version_id,
+            "original_name": r.original_name,
+            "task_id": r.task_id or "",
+            "created_at": r.created_at.isoformat() if r.created_at else "",
+        }
+
+    def list_versions(self, book_id: str) -> list[dict[str, Any]]:
+        """列出某本书全部版本（含历史），按观测时间升序；只读，不合并 / 覆盖。"""
+        with self._db.session() as s:
+            return [self._version_dict(r) for r in versioning.list_versions(s, book_id)]
+
+    def get_current_version(self, book_id: str) -> dict[str, Any] | None:
+        """取当前有效版本；无 current 返回 None。"""
+        with self._db.session() as s:
+            r = versioning.get_current(s, book_id)
+            return self._version_dict(r) if r is not None else None
+
+    def register_version_change(
+        self,
+        book_id: str,
+        source_path: str,
+        sha: str,
+        size: int,
+        original_name: str = "",
+        task_id: str | None = None,
+    ) -> str:
+        """登记同路径内容变化为新版本：旧 current 转历史，新内容置 current。
+
+        书不存在或指纹为空时不建版本、返回空串（保守，不抛异常中断调用方）。
+        同内容已登记则复用既有版本，不重复建行。
+        """
+        if not book_id or not sha:
+            return ""
+        with self._db.session() as s:
+            if self._get_book(s, book_id) is None:
+                return ""
+            row = versioning.record_change(
+                s, book_id=book_id, source_path=source_path, sha=sha, size=size,
+                original_name=original_name, task_id=task_id,
+            )
+            return row.version_id
+
+    def register_version_uncertain(
+        self,
+        book_id: str,
+        source_path: str,
+        sha: str,
+        size: int,
+        original_name: str = "",
+        task_id: str | None = None,
+        note: str = "",
+    ) -> str:
+        """登记身份待确认的版本线索（uncertain），不切换当前版本。"""
+        if not book_id or not sha:
+            return ""
+        with self._db.session() as s:
+            row = versioning.record_uncertain(
+                s, book_id=book_id, source_path=source_path, sha=sha, size=size,
+                original_name=original_name, task_id=task_id, note=note,
+            )
+            return row.version_id
 
     def register_distinct(
         self, book_a: str, book_b: str, reason: str = "", task_id: str | None = None,

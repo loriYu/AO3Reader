@@ -40,7 +40,7 @@ from ncm2.library.ingest.archive import (
     resolve_member_target,
 )
 from ncm2.library.ingest.archive.safety import validate_member_name
-from ncm2.library.ingest.archive.zip_extractor import ArchiveError, _EntryLimit, _stream_extract
+from ncm2.library.ingest.archive.zip_extractor import ArchiveError, _EntryLimit, _remove_partial, _stream_extract
 from ncm2.library.orm import BookFileRow, BookRow
 from ncm2.security.entry_point import ProtectedOperationEntry
 from ncm2.security.issuer import PermitIssuer
@@ -431,7 +431,11 @@ def test_extractor_high_ratio_skipped(tmp_path: Path):
 # ---- R1 补修：实际解压字节硬限制（分块累计，不一次性载入） ----
 
 def test_stream_actual_entry_limit_aborts(tmp_path: Path):
-    """真实 DEFLATE 条目流式逐块累计；实际输出超单文件上限即中止并清半成品。"""
+    """真实 DEFLATE 条目流式逐块累计；实际输出超单文件上限即抛 _EntryLimit。
+
+    句柄打开期间不删除目标文件（Windows 占用会 PermissionError）；半成品由调用方在
+    句柄关闭后统一删除。
+    """
     data = ("正文段落内容。" * 300).encode("utf-8")
     archive = tmp_path / "entry.zip"
     dest = tmp_path / "out"
@@ -444,7 +448,8 @@ def test_stream_actual_entry_limit_aborts(tmp_path: Path):
         with pytest.raises(_EntryLimit):
             _stream_extract(zf, info, target,
                             ExtractLimits(max_entry_bytes=64), 0)
-        assert not target.exists()
+        # _stream_extract 内部未删除；句柄随 with 退出关闭后由调用方清理。
+        assert target.exists()
 
 
 def test_stream_actual_total_limit_aborts(tmp_path: Path):
@@ -461,7 +466,8 @@ def test_stream_actual_total_limit_aborts(tmp_path: Path):
         target = dest / "甲.txt"
         with pytest.raises(_EntryLimit):
             _stream_extract(zf, info, target, limits, limits.max_total_bytes - 10)
-        assert not target.exists()
+        # 句柄打开期间未删除，半成品留待调用方关闭句柄后清理。
+        assert target.exists()
 
 
 def test_over_limit_package_no_rows_and_temp_cleanup(env):
@@ -480,6 +486,43 @@ def test_over_limit_package_no_rows_and_temp_cleanup(env):
     leftovers = list(extract_root.rglob("*")) if extract_root.exists() else []
     assert leftovers == []
     assert any(it.state in (STATE_FAILED, STATE_UNSUPPORTED) for it in report.items)
+
+
+# ---- R4 补修：超限半成品清理跨平台语义（句柄关闭后由调用方删除） ----
+
+def test_remove_partial_swallows_delete_failure(monkeypatch, tmp_path: Path):
+    """删除失败（模拟 Windows 占用 PermissionError）不得向上抛、不得覆盖上层归类。"""
+    target = tmp_path / "半成品.txt"
+    target.write_bytes(b"partial")
+
+    def _boom(*a, **k):
+        raise PermissionError("being used by another process")
+
+    monkeypatch.setattr(Path, "unlink", _boom)
+    # 不抛异常即通过：OSError 被吞，半成品由临时目录 rmtree 兜底清理。
+    _remove_partial(target)
+    assert target.exists()  # 删除未成功，文件仍在，不冒充已清理
+
+
+def test_total_limit_excludes_already_extracted_valid_entry(env):
+    """整包超限中止：先前已解压的合规条目同样不进入入库流水线。"""
+    db, _, _, _, paths = env
+    guard = PathGuard([paths.library, paths.archive, paths.temp])
+    svc = IngestService(db, guard, paths, hash_service=HashService(),
+                        limits=ExtractLimits(max_entry_bytes=10 * 1024 * 1024,
+                                             max_total_bytes=128))
+    small = "合规正文第一段。".encode("utf-8")
+    big = ("超限正文段落内容。" * 200).encode("utf-8")
+    _make_zip(paths.library / "混合.zip", {"乙-合规.txt": small, "丙-超限.txt": big})
+
+    report = svc.import_paths([str(paths.library)])
+    assert _count(db, BookRow) == 0
+    assert _count(db, BookFileRow) == 0
+    extract_root = paths.temp / "ingest-extract"
+    leftovers = list(extract_root.rglob("*")) if extract_root.exists() else []
+    assert leftovers == []
+    # 整包按限额中止留痕；合规条目不被单独记为已入库。
+    assert all(it.state != STATE_INGESTED for it in report.items)
 
 
 def test_declared_size_mismatch_treated_as_failed(tmp_path: Path):

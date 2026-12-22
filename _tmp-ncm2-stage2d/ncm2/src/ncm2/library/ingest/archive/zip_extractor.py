@@ -81,6 +81,18 @@ def _suffix(name: str) -> str:
     return Path(name).suffix.lower()
 
 
+def _remove_partial(target: Path) -> None:
+    """删除半成品目标（调用方须确保句柄已关闭）。
+
+    删除失败（如 Windows 文件仍被占用抛 ``PermissionError``）静默忽略：半成品随临时
+    目录最终 ``rmtree`` 兜底清理；删除异常不得覆盖上层的限额 / 失败归类语义。
+    """
+    try:
+        target.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def _stream_extract(
     zf: zipfile.ZipFile,
     info: zipfile.ZipInfo,
@@ -103,12 +115,12 @@ def _stream_extract(
                     break
                 actual += len(chunk)
                 if actual > limits.max_entry_bytes:
-                    target.unlink(missing_ok=True)
+                    # 只抛限额异常；文件句柄仍打开，不在此处删除（Windows 占用会抛
+                    # PermissionError）。句柄由下方 with 退出关闭后，交由调用方删半成品。
                     raise _EntryLimit(
                         f"单文件实际输出 {actual} 字节超过上限 {limits.max_entry_bytes}"
                     )
                 if running_total + actual > limits.max_total_bytes:
-                    target.unlink(missing_ok=True)
                     raise _EntryLimit(
                         f"整包实际输出 {running_total + actual} 字节超过上限 "
                         f"{limits.max_total_bytes}"
@@ -200,13 +212,14 @@ def extract_zip(
             try:
                 actual = _stream_extract(zf, info, target, limits, uncompressed)
             except _EntryLimit as exc:
-                # 实际输出超限：整包中止，半成品目标删除，产物不入库。
-                target.unlink(missing_ok=True)
+                # _stream_extract 的 with 已退出、句柄关闭后再删半成品；删除失败不把
+                # 限额异常降级为普通条目失败，整包仍按 truncated 中止。
+                _remove_partial(target)
                 truncated = True
                 truncate_reason = str(exc)
                 break
             except _ENTRY_READ_ERRORS as exc:
-                target.unlink(missing_ok=True)
+                _remove_partial(target)
                 failed.append((name, _classify_entry_error(exc)))
                 continue
 

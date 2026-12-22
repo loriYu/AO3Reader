@@ -445,13 +445,24 @@ class IngestService:
                         source_path=f"{label}::{name}", original_name=Path(name).name,
                         state=STATE_UNSUPPORTED, reason=why,
                     ))
+                for name, why in archive.failed:
+                    results.append(IngestItemResult(
+                        source_path=f"{label}::{name}", original_name=Path(name).name,
+                        state=STATE_FAILED, reason=why,
+                    ))
                 return results
 
-            # 条目级拒绝 / 跳过留痕（穿越、软链、加密、嵌套归档、单文件超限等）。
+            # 条目级安全 / 策略拒绝留痕（穿越、软链、加密、嵌套归档、重复目标路径等）。
             for name, why in archive.skipped:
                 results.append(IngestItemResult(
                     source_path=f"{label}::{name}", original_name=Path(name).name,
                     state=STATE_UNSUPPORTED, reason=why,
+                ))
+            # 条目级损坏失败留痕（CRC 不符 / 截断 / 不支持算法 / 解压流错误）。
+            for name, why in archive.failed:
+                results.append(IngestItemResult(
+                    source_path=f"{label}::{name}", original_name=Path(name).name,
+                    state=STATE_FAILED, reason=why,
                 ))
 
             products: list[IngestItemResult] = []
@@ -465,6 +476,11 @@ class IngestService:
             results.append(self._archive_summary(path, label, products))
             results.extend(products)
             return results
+        except Exception as exc:  # 未预期异常：留痕失败，不逃出并中断整个批次
+            return [IngestItemResult(
+                source_path=str(path), original_name=path.name,
+                state=STATE_FAILED, reason=f"归档处理未预期异常: {exc}",
+            )]
         finally:
             # 任务级临时目录：成功 / 失败 / 中止均整体清理，不留解压残留。
             shutil.rmtree(extract_dir, ignore_errors=True)

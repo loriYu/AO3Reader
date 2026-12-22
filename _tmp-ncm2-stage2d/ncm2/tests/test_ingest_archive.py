@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import io
 import json
+import struct
 import zipfile
+import zlib
 from pathlib import Path
 
 import pytest
@@ -38,11 +40,29 @@ from ncm2.library.ingest.archive import (
     resolve_member_target,
 )
 from ncm2.library.ingest.archive.safety import validate_member_name
+from ncm2.library.ingest.archive.zip_extractor import ArchiveError, _EntryLimit, _stream_extract
 from ncm2.library.orm import BookFileRow, BookRow
 from ncm2.security.entry_point import ProtectedOperationEntry
 from ncm2.security.issuer import PermitIssuer
 from ncm2.security.sec_context import SecurityContext
 from ncm2.tasks import TaskRepository, TaskScheduler
+
+
+def _manual_zip(
+    name: str, data: bytes, compress_type: int = 0,
+    crc_override: int | None = None, usize_override: int | None = None,
+) -> bytes:
+    """构造单条目手工 ZIP 字节（用于 CRC 不符 / 不支持算法等标准库无法写出的样本）。"""
+    nb = name.encode()
+    crc = crc_override if crc_override is not None else (zlib.crc32(data) & 0xFFFFFFFF)
+    usize = usize_override if usize_override is not None else len(data)
+    comp = data
+    lh = struct.pack("<IHHHHHIIIHH", 0x04034b50, 20, 0, compress_type, 0, 0,
+                     crc, len(comp), usize, len(nb), 0) + nb + comp
+    cd = struct.pack("<IHHHHHHIIIHHHHHII", 0x02014b50, 20, 20, 0, compress_type, 0, 0,
+                     crc, len(comp), usize, len(nb), 0, 0, 0, 0, 0, 0) + nb
+    eocd = struct.pack("<IHHHHIIH", 0x06054b50, 0, 0, 1, 1, len(cd), len(lh), 0)
+    return lh + cd + eocd
 
 
 def _paths(tmp_path: Path) -> Ncm2Paths:
@@ -277,7 +297,7 @@ def test_zip_entry_size_limit_skipped(env):
     assert report.ingested == 1
     assert _count(db, BookRow) == 1
     rej = next(it for it in report.items if it.state == STATE_UNSUPPORTED)
-    assert "单文件大小" in rej.reason
+    assert "单文件上限" in rej.reason
 
 
 def test_zip_total_size_limit_aborts(env):
@@ -290,7 +310,7 @@ def test_zip_total_size_limit_aborts(env):
 
     report = svc.import_paths([str(paths.library)])
     assert _count(db, BookRow) == 0
-    assert any(it.state == STATE_FAILED and "总大小" in it.reason for it in report.items)
+    assert any(it.state == STATE_FAILED and "总量" in it.reason for it in report.items)
 
 
 def test_corrupt_zip_failed_no_rows(env):
@@ -406,3 +426,189 @@ def test_extractor_high_ratio_skipped(tmp_path: Path):
     result2 = extract_zip(archive2, dest, ExtractLimits(max_ratio=2.0))
     assert len(result2.extracted) == 0
     assert "压缩比" in result2.skipped[0][1]
+
+
+# ---- R1 补修：实际解压字节硬限制（分块累计，不一次性载入） ----
+
+def test_stream_actual_entry_limit_aborts(tmp_path: Path):
+    """真实 DEFLATE 条目流式逐块累计；实际输出超单文件上限即中止并清半成品。"""
+    data = ("正文段落内容。" * 300).encode("utf-8")
+    archive = tmp_path / "entry.zip"
+    dest = tmp_path / "out"
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("甲.txt", data)
+
+    with zipfile.ZipFile(archive) as zf:
+        info = zf.infolist()[0]
+        target = dest / "甲.txt"
+        with pytest.raises(_EntryLimit):
+            _stream_extract(zf, info, target,
+                            ExtractLimits(max_entry_bytes=64), 0)
+        assert not target.exists()
+
+
+def test_stream_actual_total_limit_aborts(tmp_path: Path):
+    """整包实际累计超限：传入接近上限的 running_total，当前条目实际输出触发整包限额。"""
+    data = ("正文段落内容。" * 300).encode("utf-8")
+    archive = tmp_path / "total.zip"
+    dest = tmp_path / "out"
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("甲.txt", data)
+
+    limits = ExtractLimits(max_total_bytes=256)
+    with zipfile.ZipFile(archive) as zf:
+        info = zf.infolist()[0]
+        target = dest / "甲.txt"
+        with pytest.raises(_EntryLimit):
+            _stream_extract(zf, info, target, limits, limits.max_total_bytes - 10)
+        assert not target.exists()
+
+
+def test_over_limit_package_no_rows_and_temp_cleanup(env):
+    """超限整包不产生 BookRow / BookFileRow，临时目录无半成品残留。"""
+    db, _, _, _, paths = env
+    guard = PathGuard([paths.library, paths.archive, paths.temp])
+    svc = IngestService(db, guard, paths, hash_service=HashService(),
+                        limits=ExtractLimits(max_entry_bytes=128, max_total_bytes=256))
+    data = ("正文段落内容。" * 200).encode("utf-8")
+    _make_zip(paths.library / "超限.zip", {"甲-一本.txt": data})
+
+    report = svc.import_paths([str(paths.library)])
+    assert _count(db, BookRow) == 0
+    assert _count(db, BookFileRow) == 0
+    extract_root = paths.temp / "ingest-extract"
+    leftovers = list(extract_root.rglob("*")) if extract_root.exists() else []
+    assert leftovers == []
+    assert any(it.state in (STATE_FAILED, STATE_UNSUPPORTED) for it in report.items)
+
+
+def test_declared_size_mismatch_treated_as_failed(tmp_path: Path):
+    """声明大小与实际不符（元数据造假）：解压层 CRC/一致性校验失败，条目记 failed、不落地。"""
+    data = b"0123456789" * 50
+    raw = _manual_zip("甲.txt", data, usize_override=10)
+    archive = tmp_path / "mismatch.zip"
+    archive.write_bytes(raw)
+    res = extract_zip(archive, tmp_path / "out", ExtractLimits())
+    assert len(res.failed) == 1
+    assert res.extracted == ()
+
+
+# ---- R2 补修：条目级 / 整包级异常分类收口 ----
+
+def test_crc_error_member_failed(tmp_path: Path):
+    """中央目录可读，但条目 CRC 不符 → 条目级 failed，不伪装成功。"""
+    raw = _manual_zip("甲.txt", b"0123456789" * 20, crc_override=123)
+    archive = tmp_path / "crc.zip"
+    archive.write_bytes(raw)
+    res = extract_zip(archive, tmp_path / "out", ExtractLimits())
+    assert len(res.failed) == 1
+    assert "CRC" in res.failed[0][1]
+    assert res.extracted == ()
+
+
+def test_unsupported_algorithm_member_failed(tmp_path: Path):
+    """压缩算法不支持（method=99）→ 条目级 failed，明确记录算法原因。"""
+    raw = _manual_zip("甲.txt", b"hello world", compress_type=99)
+    archive = tmp_path / "algo.zip"
+    archive.write_bytes(raw)
+    res = extract_zip(archive, tmp_path / "out", ExtractLimits())
+    assert len(res.failed) == 1
+    assert "算法" in res.failed[0][1]
+    assert res.extracted == ()
+
+
+def _flip_deflate_byte(archive: Path, index: int) -> None:
+    """翻转第 index 个条目压缩流首字节，制造 deflate 流损坏 / 截断样本。"""
+    with zipfile.ZipFile(archive) as zf:
+        info = zf.infolist()[index]
+    raw = bytearray(archive.read_bytes())
+    header_fixed = 30 + len(info.filename.encode()) + len(info.extra)
+    offset = info.header_offset + header_fixed
+    raw[offset] ^= 0xFF
+    archive.write_bytes(raw)
+
+
+def test_deflate_corruption_member_failed(tmp_path: Path):
+    """DEFLATE 压缩流损坏 → 条目级 failed（解压流错误）。"""
+    archive = tmp_path / "deflate.zip"
+    _make_zip(archive, {"坏.txt": b"def" * 50})
+    _flip_deflate_byte(archive, 0)
+    res = extract_zip(archive, tmp_path / "out", ExtractLimits())
+    assert len(res.failed) == 1
+    assert res.extracted == ()
+
+
+def test_corrupt_member_keeps_valid_one(tmp_path: Path):
+    """单条目损坏不阻断同包其他合规条目（安全可继续时逐条降级）。"""
+    archive = tmp_path / "mix.zip"
+    _make_zip(archive, {
+        "好.txt": _body("全文完").encode("utf-8"),
+        "坏.txt": b"def" * 50,
+    })
+    _flip_deflate_byte(archive, 1)
+    res = extract_zip(archive, tmp_path / "out", ExtractLimits())
+    assert len(res.failed) == 1
+    assert len(res.extracted) == 1
+
+
+def test_truncated_central_directory_is_package_failure(tmp_path: Path):
+    """中央目录 / EOCD 损坏 → 整包级 ArchiveError，整包失败不入库。"""
+    good = tmp_path / "g.zip"
+    _make_zip(good, {"a.txt": _body().encode("utf-8")})
+    raw = good.read_bytes()[: max(0, len(good.read_bytes()) - 40)]
+    bad = tmp_path / "cut.zip"
+    bad.write_bytes(raw)
+    with pytest.raises(ArchiveError):
+        extract_zip(bad, tmp_path / "out", ExtractLimits())
+
+
+def test_bad_archive_does_not_block_next_package(env):
+    """批次内一个坏包失败不阻断后续其他 ZIP 受理与入库。"""
+    db, svc, _, _, paths = env
+    (paths.library / "坏包.zip").write_bytes(b"not a zip at all" * 20)
+    _make_zip(paths.library / "好包.zip", {"乙-一本.txt": _body("全文完").encode("utf-8")})
+
+    report = svc.import_paths([str(paths.library)])
+    failed = [it for it in report.items if it.state == STATE_FAILED]
+    ingested = [it for it in report.items if it.state == STATE_INGESTED]
+    assert any("坏包" in it.source_path for it in failed)
+    assert any("好包" in it.source_path for it in ingested)
+    assert _count(db, BookRow) == 1
+
+
+# ---- R3 补修：归档内重复目标路径拒绝（不静默覆盖） ----
+
+def test_duplicate_exact_name_rejected(tmp_path: Path):
+    """完全重复条目名：只保留首条，重复条目录入 skipped，前一条内容不被替换。"""
+    archive = tmp_path / "dup.zip"
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("甲.txt", b"FIRST")
+        zf.writestr("甲.txt", b"SECOND")
+    res = extract_zip(archive, tmp_path / "out", ExtractLimits())
+    assert len(res.extracted) == 1
+    assert res.extracted[0][0].read_bytes() == b"FIRST"
+    assert any("重复" in r[1] for r in res.skipped)
+
+
+def test_dot_normalized_path_collision_rejected(tmp_path: Path):
+    """``./甲.txt`` 与 ``甲.txt`` 规范化后指向同一目标 → 拒绝后者。"""
+    archive = tmp_path / "dot.zip"
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("./甲.txt", b"FIRST")
+        zf.writestr("甲.txt", b"SECOND")
+    res = extract_zip(archive, tmp_path / "out", ExtractLimits())
+    assert len(res.extracted) == 1
+    assert res.extracted[0][0].read_bytes() == b"FIRST"
+    assert any("重复" in r[1] for r in res.skipped)
+
+
+def test_case_fold_collision_rejected(tmp_path: Path):
+    """大小写折叠冲突（A.txt / a.txt）→ 拒绝后者，不共用落地文件。"""
+    archive = tmp_path / "case.zip"
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("A.txt", b"FIRST")
+        zf.writestr("a.txt", b"SECOND")
+    res = extract_zip(archive, tmp_path / "out", ExtractLimits())
+    assert len(res.extracted) == 1
+    assert res.extracted[0][0].read_bytes() == b"FIRST"
+    assert any("重复" in r[1] for r in res.skipped)

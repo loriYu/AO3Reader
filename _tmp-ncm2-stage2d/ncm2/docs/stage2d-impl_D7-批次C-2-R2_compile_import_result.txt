@@ -1,0 +1,5 @@
+# 批次: D7 批次 C-2 R2（编译 / 导入枚举）
+# 环境: Linux；Python 3.12.11；PYTHONPATH=src
+# 命令: importlib 遍历 src/ncm2 包全部模块逐个导入，统计成功模块数。
+
+IMPORT_OK 78 modules

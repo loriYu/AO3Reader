@@ -1,0 +1,8 @@
+# 批次: D7 批次 C-2 R2 归档探针诊断信息隐私脱敏（Linux 定向回归）
+# 环境: Linux；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1
+# 命令范式: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest <files> -q
+
+# ---- 命令: R2 隐私回归 + R1 probe + C-2 HistoryReader + C-1 版本 + 既有 C-2 UI ----
+# python -m pytest tests/test_ui_c2_r2_privacy.py tests/test_archive_probe_c2r1.py tests/test_history_reader_c2.py tests/test_versions_c1.py tests/test_ui_c2_history.py -q
+..................................................                       [100%]
+50 passed in 9.26s

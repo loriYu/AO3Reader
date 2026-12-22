@@ -1,0 +1,8 @@
+# 批次: D7 批次 C-2 R2（Linux 三路径链 Qt 独立进程回归）
+# 环境: Linux；Python 3.12.11；pytest 9.2.0；PySide6 6.12.1
+# 命令范式: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest <files> -q
+
+# ---- 命令: 三路径链（Qt 独立进程） ----
+# python -m pytest tests/test_d5_three_paths_chain.py -q
+...................                                                      [100%]
+19 passed in 6.91s

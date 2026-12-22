@@ -1,0 +1,8 @@
+# 批次: D7 批次 C-2 R2（Linux 既有 UI + C-2 UI 回归）
+# 环境: Linux；Python 3.12.11；pytest 9.2.0；PySide6 6.12.1
+# 命令范式: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest <files> -q
+
+# ---- 命令: 既有 UI + C-2 UI ----
+# python -m pytest tests/test_ui_app.py tests/test_ui_b5.py tests/test_ui_preview_consistency.py tests/test_ui_c2_history.py -q
+...............................                                          [100%]
+31 passed in 6.39s

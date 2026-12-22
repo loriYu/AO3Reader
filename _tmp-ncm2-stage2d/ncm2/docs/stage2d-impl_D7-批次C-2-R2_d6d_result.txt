@@ -1,0 +1,8 @@
+# 批次: D7 批次 C-2 R2（Linux D6-D 隐私回归）
+# 环境: Linux；Python 3.12.11；pytest 9.2.0；PySide6 6.12.1
+# 命令范式: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest <files> -q
+
+# ---- 命令: D6-D 隐私三文件 ----
+# python -m pytest tests/test_d6_d_privacy_leak_closure.py tests/test_d6_d_privacy_platform_search.py tests/test_d6_d_ui_presentation.py -q
+...................................                                      [100%]
+35 passed in 6.50s

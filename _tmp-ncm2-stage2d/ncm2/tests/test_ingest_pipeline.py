@@ -27,6 +27,7 @@ from ncm2.library.ingest import (
     STATE_INGESTED,
     STATE_SKIPPED,
     STATE_UNSUPPORTED,
+    STATE_UNRELIABLE,
     IngestService,
     build_import_handler,
 )
@@ -36,6 +37,7 @@ from ncm2.security.entry_point import ProtectedOperationEntry
 from ncm2.security.issuer import PermitIssuer
 from ncm2.security.sec_context import SecurityContext
 from ncm2.tasks import TaskRepository, TaskScheduler, TaskStatus
+from ncm2.tasks.grant_task_service import GrantTaskError
 
 
 def _paths(tmp_path: Path) -> Ncm2Paths:
@@ -285,3 +287,239 @@ def test_import_handler_end_to_end(env):
     assert detail["counts"]["ingested"] == 2
     assert len(detail["results"]) == 2
     assert _count(db, BookRow) == 2
+
+
+# =====================================================================
+# D7-IN-1 定向整改：R1 路径安全（软链逃逸 / 来源根收窄）
+# =====================================================================
+
+# 低可读 / 含控制字符的不可信字节（latin-1 兜底可读性不达门槛）。
+_LOW_READABLE_BYTES = bytes(range(1, 32)) + bytes([0x80, 0x90, 0xA5, 0xB7, 0xC8, 0xD9])
+
+
+def test_normal_txt_inside_root_imported(env):
+    """根内普通 TXT 正常导入（R1 基线对照）。"""
+    db, svc, _, _, paths = env
+    _write(paths, "林晚照-河上月色.txt", _body("全文完"))
+    report = svc.import_paths([str(paths.library)])
+    assert report.ingested == 1
+    assert _count(db, BookRow) == 1
+    assert _count(db, BookFileRow) == 1
+
+
+def test_symlink_file_to_outside_root_rejected(env, tmp_path: Path):
+    """根内软链文件指向根外 TXT：拒绝读取，不留任何记录。"""
+    db, svc, _, _, paths = env
+    outside = tmp_path / "outside"
+    outside.mkdir(exist_ok=True)
+    (outside / "外来.txt").write_bytes(_body().encode("utf-8"))
+
+    link = paths.library / "指向外部.txt"
+    link.symlink_to(outside / "外来.txt")
+
+    report = svc.import_paths([str(paths.library)])
+    assert report.ingested == 0
+    assert _count(db, BookRow) == 0
+    assert _count(db, BookFileRow) == 0
+    rejected = [it for it in report.items if "符号链接" in it.reason]
+    assert rejected, "软链文件应被拒绝并留痕"
+
+
+def test_symlink_dir_to_outside_not_recursed(env, tmp_path: Path):
+    """根内软链目录指向根外目录：不得递归读取外部文件。"""
+    db, svc, _, _, paths = env
+    outside = tmp_path / "outside"
+    outside.mkdir(exist_ok=True)
+    (outside / "外部章节.txt").write_bytes(_body().encode("utf-8"))
+
+    linkdir = paths.library / "外链目录"
+    linkdir.symlink_to(outside, target_is_directory=True)
+
+    report = svc.import_paths([str(paths.library)])
+    assert report.ingested == 0
+    assert _count(db, BookRow) == 0
+    # 外部目录内文件未被枚举进入受理清单。
+    assert all("外部章节" not in it.source_path for it in report.items)
+
+
+def test_nested_legal_files_still_imported(env):
+    """多层目录中的合法文件仍能正常导入。"""
+    db, svc, _, _, paths = env
+    _write(paths, "一层/二层/三层/甲-深山来信.txt", _body("全文完"))
+    _write(paths, "一层/乙-北岸笔记.txt", _body())
+    report = svc.import_paths([str(paths.library)])
+    assert report.ingested == 2
+    assert _count(db, BookRow) == 2
+
+
+def test_archive_and_temp_dirs_not_accepted_as_source(env):
+    """守卫根虽含 archive/temp，但入库来源根收窄到 Library。"""
+    db, svc, _, _, paths = env
+    (paths.archive / "归档外来.txt").write_bytes(_body().encode("utf-8"))
+    (paths.temp / "临时外来.txt").write_bytes(_body().encode("utf-8"))
+    report = svc.import_paths([str(paths.archive), str(paths.temp)])
+    assert report.ingested == 0
+    assert _count(db, BookRow) == 0
+
+
+# =====================================================================
+# R2 编码可信度：低可信不得正常入库
+# =====================================================================
+
+def test_utf8_text_reliable(env):
+    db, svc, _, _, paths = env
+    _write(paths, "甲-utf8.txt", _body("全文完"), encoding="utf-8")
+    report = svc.import_paths([str(paths.library)])
+    it = report.items[0]
+    assert it.state == STATE_INGESTED
+    assert it.encoding_reliable is True
+
+
+def test_gb18030_text_reliable(env):
+    db, svc, _, _, paths = env
+    _write(paths, "甲-gb.txt", _body("全文完"), encoding="gb18030")
+    report = svc.import_paths([str(paths.library)])
+    it = report.items[0]
+    assert it.state == STATE_INGESTED
+    assert it.encoding == "gb18030"
+    assert it.encoding_reliable is True
+
+
+def test_utf16_bom_reliable(env):
+    db, svc, _, _, paths = env
+    (paths.library / "甲-utf16.txt").write_bytes(_body("全文完").encode("utf-16"))
+    report = svc.import_paths([str(paths.library)])
+    it = report.items[0]
+    assert it.state == STATE_INGESTED
+    assert it.encoding == "utf-16"
+    assert it.encoding_reliable is True
+
+
+def test_low_readable_bytes_marked_unreliable(env):
+    """低可读 / latin-1 兜底不达门槛：记待复核，不落正常入库记录。"""
+    db, svc, _, _, paths = env
+    _write(paths, "乱码-样本.txt", _LOW_READABLE_BYTES)
+    report = svc.import_paths([str(paths.library)])
+    it = report.items[0]
+    assert it.state == STATE_UNRELIABLE
+    assert it.encoding_reliable is False
+    assert it.needs_confirm is True
+    assert it.sha256 and it.size > 0 and it.reason
+    # 低可信不得生成 books / book_files 记录。
+    assert _count(db, BookRow) == 0
+    assert _count(db, BookFileRow) == 0
+
+
+# =====================================================================
+# R3 _persist 中途异常：事务回滚不留半成品
+# =====================================================================
+
+def test_persist_midway_failure_rolls_back(env, monkeypatch):
+    from ncm2.library.ingest import service as ingest_service
+
+    db, svc, _, _, paths = env
+    # 基线：一个文件先正常入库。
+    _write(paths, "甲-先成.txt", _body("全文完"))
+    svc.import_paths([str(paths.library)])
+    base_books = _count(db, BookRow)
+    base_files = _count(db, BookFileRow)
+
+    # 注入：BookRow 已 add、BookFileRow 构造时抛错，模拟同一事务中途失败。
+    _write(paths, "乙-中途失败.txt", _body())
+    orig_file_row = ingest_service.BookFileRow
+
+    def _boom(**kwargs):
+        raise RuntimeError("注入：file 行写入中途失败")
+
+    monkeypatch.setattr(ingest_service, "BookFileRow", _boom)
+    r1 = svc.import_paths([str(paths.library)])
+
+    # 回滚后两表均无半成品。
+    assert _count(db, BookRow) == base_books
+    assert _count(db, BookFileRow) == base_files
+    assert any(it.state == STATE_FAILED for it in r1.items)
+
+    # 恢复注入后，同批后续文件仍可正常处理。
+    monkeypatch.undo()
+    _write(paths, "丙-恢复后.txt", _body())
+    r2 = svc.import_paths([str(paths.library)])
+    assert r2.ingested >= 1
+    assert _count(db, BookRow) == base_books + 1
+
+
+# =====================================================================
+# R4 跨路径重复文件：补登新来源，不重复建书
+# =====================================================================
+
+def test_duplicate_registers_new_source_path(env):
+    db, svc, _, _, paths = env
+    content = _body("全文完")
+    _write(paths, "甲-正本.txt", content)
+    _write(paths, "副本目录/乙-副本.txt", content)
+
+    report = svc.import_paths([str(paths.library)])
+    assert report.ingested == 1
+    assert report.duplicate == 1
+    # 不重复建书，但两条来源路径都登记到 book_files。
+    assert _count(db, BookRow) == 1
+    assert _count(db, BookFileRow) == 2
+    with db.session() as s:
+        rows = s.scalars(select(BookFileRow)).all()
+        source_paths = {r.source_path for r in rows}
+    assert len(source_paths) == 2
+
+
+# =====================================================================
+# R5 完结 / 清洗状态口径防误导
+# =====================================================================
+
+def test_keyword_completion_inferred_and_needs_confirm(env):
+    """关键词推断的完结状态须待人工复核；规整不标记为完整精洗。"""
+    db, svc, _, _, paths = env
+    _write(paths, "甲-推断完结.txt", _body("全文完"))
+    report = svc.import_paths([str(paths.library)])
+    it = report.items[0]
+    assert it.completion == "已完结"
+    assert it.completion_inferred is True
+    assert it.needs_confirm is True
+    with db.session() as s:
+        row = s.scalars(select(BookRow)).first()
+    assert row.needs_confirm is True
+    # 本轮仅排版规整，未做广告 / 水印精洗，不得标记 body_cleaned 完成。
+    assert row.body_cleaned is False
+
+
+def test_sidecar_completion_not_inferred(env):
+    """sidecar 显式给定完结，不属于关键词推断。"""
+    db, svc, _, _, paths = env
+    _write(paths, "甲-带JSON.txt", _body())
+    (paths.library / "甲-带JSON.json").write_text(
+        json.dumps({"title": "甲-带JSON", "author": "林晚照", "completion": "已完结"},
+                   ensure_ascii=False),
+        encoding="utf-8",
+    )
+    report = svc.import_paths([str(paths.library)])
+    it = report.items[0]
+    assert it.completion == "已完结"
+    assert it.completion_inferred is False
+
+
+# =====================================================================
+# R6 生产可信链：grant_tasks 注入下 fail-closed，不回退无授权直跑
+# =====================================================================
+
+def test_handler_failclosed_when_grant_tasks_present(env):
+    """生产形态注入 grant_tasks：缺可信绑定即拒绝执行，不落库。"""
+    db, svc, repo, _, paths = env
+    _write(paths, "甲-一本.txt", _body())
+    handler = build_import_handler(svc, repo, grant_tasks=object())
+
+    task = repo.create(
+        task_type="import-books", name="批量本地入库",
+        params={"paths": [str(paths.library / "甲-一本.txt")]},
+    )
+    with pytest.raises(GrantTaskError):
+        handler(task, None)
+    # 拒绝执行后不得产生入库记录。
+    assert _count(db, BookRow) == 0
+    assert _count(db, BookFileRow) == 0

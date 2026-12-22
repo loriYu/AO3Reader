@@ -21,6 +21,9 @@ STATE_CANDIDATE = "candidate"
 STATE_SKIPPED = "skipped"
 # 压缩包 / 暂不支持的格式：本轮不受理，留痕待后续批次。
 STATE_UNSUPPORTED = "unsupported"
+# 编码可信度不足（乱码 / latin-1 兜底可读性不达门槛）：不落正常入库记录，
+# 保留原始 SHA256 / 路径 / 原因，交人工复核；不静默丢弃原始字节。
+STATE_UNRELIABLE = "unreliable"
 # 处理失败（编码不可救、读失败、落库异常等），单条失败不阻断其余条目。
 STATE_FAILED = "failed"
 
@@ -59,6 +62,12 @@ class IngestItemResult:
     candidate_of: str = ""
     # 编码是否经过换码回收（乱码先换编码重试，救回即 True）。
     encoding_resolved: bool = False
+    # 编码可信度是否达标；False 时不得作为正常正文入库。
+    encoding_reliable: bool = True
+    # 是否需人工复核（候选 / 缺作者 / 完结为关键词推断 / 编码低可信等）。
+    needs_confirm: bool = False
+    # 完结状态是否来自结尾关键词推断（非 sidecar 显式给定），须人工复核。
+    completion_inferred: bool = False
 
 
 @dataclass(frozen=True)
@@ -95,6 +104,10 @@ class IngestReport:
         return self._count(STATE_UNSUPPORTED)
 
     @property
+    def unreliable(self) -> int:
+        return self._count(STATE_UNRELIABLE)
+
+    @property
     def failed(self) -> int:
         return self._count(STATE_FAILED)
 
@@ -104,5 +117,6 @@ class IngestReport:
     def summary_text(self) -> str:
         return (
             f"入库 {self.ingested}，候选 {self.candidate}，重复 {self.duplicate}，"
-            f"跳过 {self.skipped}，不支持 {self.unsupported}，失败 {self.failed}"
+            f"跳过 {self.skipped}，不支持 {self.unsupported}，待复核 {self.unreliable}，"
+            f"失败 {self.failed}"
         )

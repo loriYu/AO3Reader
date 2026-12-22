@@ -18,6 +18,7 @@ from .models import (
     STATE_INGESTED,
     STATE_SKIPPED,
     STATE_UNSUPPORTED,
+    STATE_UNRELIABLE,
     ExtractedMeta,
     IngestItemResult,
     IngestReport,
@@ -35,5 +36,6 @@ __all__ = [
     "STATE_CANDIDATE",
     "STATE_SKIPPED",
     "STATE_UNSUPPORTED",
+    "STATE_UNRELIABLE",
     "STATE_FAILED",
 ]

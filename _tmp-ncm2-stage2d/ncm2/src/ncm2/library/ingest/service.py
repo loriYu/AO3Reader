@@ -36,6 +36,7 @@ from .models import (
     STATE_INGESTED,
     STATE_SKIPPED,
     STATE_UNSUPPORTED,
+    STATE_UNRELIABLE,
     ExtractedMeta,
     IngestItemResult,
     IngestReport,
@@ -60,6 +61,33 @@ class IngestService:
         self._guard = guard
         self._paths = paths
         self._hash = hash_service or HashService()
+        # 入库受理根：只接受 Library 资料目录。守卫根集合虽同时含 archive / temp，
+        # 但这些目录不作为普通入库来源；来源根在此单独收窄。
+        self._source_root = Path(paths.library).resolve(strict=False)
+
+    # ---- 路径安全（R1）----
+
+    def _within_source_root(self, resolved: Path) -> bool:
+        return resolved == self._source_root or self._source_root in resolved.parents
+
+    def _safe_resolve(self, raw: Path) -> tuple[Path | None, str]:
+        """逐个候选路径过守卫并收窄到来源根。
+
+        - 符号链接（文件 / 目录）一律拒绝、不跟随；
+        - 守卫越界 / 非法字符 / NUL 拒绝；
+        - 解析后必须落在 Library 来源根内；
+        返回 (resolved, "") 或 (None, 拒绝原因)。
+        """
+        p = Path(raw)
+        if p.is_symlink():
+            return None, "拒绝符号链接：不跟随软链文件 / 软链目录"
+        try:
+            resolved = self._guard.resolve(p)
+        except Exception as exc:  # 路径越界 / 非法：留痕拒绝
+            return None, f"路径被守卫拒绝: {exc}"
+        if not self._within_source_root(resolved):
+            return None, "来源根目录之外：入库只受理 Library 资料目录"
+        return resolved, ""
 
     # ---- 受理入口 ----
 
@@ -76,15 +104,21 @@ class IngestService:
         for raw in raw_paths:
             if raw is None or str(raw).strip() == "":
                 continue
-            try:
-                resolved = self._guard.resolve(str(raw))
-            except Exception as exc:  # 路径越界 / 非法：记失败条目，不阻断其余
-                unsupported.append((Path(str(raw)), f"路径被拒绝: {exc}"))
+            resolved, reason = self._safe_resolve(Path(str(raw)))
+            if resolved is None:
+                unsupported.append((Path(str(raw)), reason))
                 continue
             if resolved.is_dir():
-                for p in sorted(resolved.rglob("*")):
-                    if p.is_file():
-                        self._classify(p, collected, unsupported)
+                # 递归枚举的每个子项都重新过守卫 / 来源根；软链条目在此被拒绝，
+                # 不凭 is_file() 跟随读取。
+                for child in sorted(resolved.rglob("*")):
+                    child_res, child_reason = self._safe_resolve(child)
+                    if child_res is None:
+                        unsupported.append((child, child_reason))
+                        continue
+                    if child_res.is_dir():
+                        continue
+                    self._classify(child_res, collected, unsupported)
             elif resolved.is_file():
                 self._classify(resolved, collected, unsupported)
             else:
@@ -130,8 +164,14 @@ class IngestService:
             )
 
     def _process_one(self, path: Path, task_id: str | None) -> IngestItemResult:
+        # 读取前二次复核（TOCTOU）：收集阶段与读取阶段之间路径若被替换 / 越界，
+        # 在此重新过守卫与来源根。剩余边界：未做 inode / mtime 快照比对，
+        # 该能力由执行入口 snapshot 复核覆盖，本轮 ingest 未接入，记为已知局限。
+        safe, guard_reason = self._safe_resolve(path)
+        if safe is None:
+            return self._failed(path, guard_reason)
         try:
-            data = path.read_bytes()
+            data = safe.read_bytes()
         except OSError as exc:
             return self._failed(path, f"读取失败: {exc}")
 
@@ -158,25 +198,47 @@ class IngestService:
         except EncodingError as exc:
             return self._failed(path, str(exc), sha=sha, size=size)
 
+        # R2：编码可信度不达标 → 不落正常入库记录，保留身份指纹与原因，待人工复核。
+        if not decoded.reliable:
+            return IngestItemResult(
+                source_path=str(path), original_name=path.name, state=STATE_UNRELIABLE,
+                book_id="", sha256=sha, size=size,
+                encoding=decoded.encoding, encoding_resolved=decoded.resolved,
+                encoding_reliable=False, needs_confirm=True,
+                reason="编码可信度不足（疑似乱码 / latin-1 兜底可读性不达门槛），未入库，待人工复核",
+            )
+
         body = decoded.text
         meta = extract_meta(path, body)
         cleaned_body = clean_body(body)
         summary = clean_summary(meta.summary)
-        completion = meta.completion if meta.completion != COMPLETION_UNKNOWN else detect_completion(cleaned_body)
+
+        # 完结状态：sidecar 显式给定为可信值；否则结尾关键词推断，推断结果须人工复核。
+        completion_inferred = meta.completion == COMPLETION_UNKNOWN
+        completion = meta.completion if not completion_inferred else detect_completion(cleaned_body)
+        if completion_inferred and completion == COMPLETION_UNKNOWN:
+            completion_inferred = False
 
         with self._db.session() as s:
             ded = dedupe.lookup(s, sha, meta.title, meta.author)
 
         if ded.state == dedupe.STATE_DUPLICATE:
+            # R4：不重复建 BookRow；为既有书籍补登新来源文件记录（同 book_id 多来源）。
+            self._register_source(ded.existing_book_id, path, sha, size)
             return IngestItemResult(
                 source_path=str(path), original_name=path.name, state=STATE_DUPLICATE,
                 book_id=ded.existing_book_id, sha256=sha, size=size,
                 encoding=decoded.encoding, encoding_resolved=decoded.resolved,
-                title=meta.title, author=meta.author, completion=completion, reason=ded.reason,
+                encoding_reliable=True, title=meta.title, author=meta.author,
+                completion=completion, completion_inferred=completion_inferred,
+                reason=ded.reason,
             )
 
         is_candidate = ded.state == dedupe.STATE_CANDIDATE
-        needs_confirm = is_candidate or meta.author_pending or completion == COMPLETION_UNKNOWN
+        needs_confirm = (
+            is_candidate or meta.author_pending or completion_inferred
+            or completion == COMPLETION_UNKNOWN
+        )
         title_flagged = is_candidate
         book_id = self._persist(
             meta=meta, summary=summary, sha=sha, size=size, path=path,
@@ -188,9 +250,35 @@ class IngestService:
             state=STATE_CANDIDATE if is_candidate else STATE_INGESTED,
             book_id=book_id, sha256=sha, size=size,
             encoding=decoded.encoding, encoding_resolved=decoded.resolved,
-            title=meta.title, author=meta.author, completion=completion,
-            reason=ded.reason, candidate_of=ded.existing_book_id,
+            encoding_reliable=True, title=meta.title, author=meta.author,
+            completion=completion, completion_inferred=completion_inferred,
+            needs_confirm=needs_confirm, reason=ded.reason,
+            candidate_of=ded.existing_book_id,
         )
+
+    def _register_source(self, book_id: str, path: Path, sha: str, size: int) -> bool:
+        """为既有书籍补登一条新来源文件记录；同路径已登记则不重复插入。"""
+        now = datetime.now()
+        with self._db.session() as s:
+            exists = s.scalars(
+                select(BookFileRow).where(
+                    BookFileRow.book_id == book_id,
+                    BookFileRow.source_path == str(path),
+                )
+            ).first()
+            if exists is not None:
+                return False
+            s.add(BookFileRow(
+                file_id=uuid.uuid4().hex,
+                book_id=book_id,
+                source_path=str(path),
+                sha256=sha,
+                size=size,
+                original_name=path.name,
+                created_at=now,
+                updated_at=now,
+            ))
+        return True
 
     def _persist(
         self,
@@ -222,7 +310,9 @@ class IngestService:
                 confirmed=False,
                 needs_confirm=needs_confirm,
                 source_platform=meta.source_platform,
-                body_cleaned=True,
+                # R5：本轮只做换行 / 空行等排版规整，未做广告 / 引流 / 水印精洗；
+                # 不得把规整骨架标记为完整精洗完成，body_cleaned 保持 False。
+                body_cleaned=False,
                 title_flagged=title_flagged,
                 author_pending=meta.author_pending,
                 created_at=now,

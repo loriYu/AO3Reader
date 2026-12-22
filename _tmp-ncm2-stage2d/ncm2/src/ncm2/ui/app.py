@@ -16,7 +16,10 @@ from typing import Sequence
 from PySide6.QtWidgets import QApplication
 
 from ..context import AppContext
+from ..core.hash_service import HashService
+from ..core.path_guard import PathGuard
 from ..library.archive_service import ArchiveService, build_archive_handler
+from ..library.ingest import IngestService, build_import_handler
 from ..library.reader import LibraryReader
 from ..library.seed import seed_sample
 from ..library.tasks_reader import TaskReader
@@ -68,6 +71,20 @@ class Ncm2Application:
         self.scheduler.register(
             "archive-books",
             build_archive_handler(self.archive_service, self.repo, self.grant_tasks),
+        )
+
+        # D7-IN-1：本地入库服务与 import-books handler 声明式接线。
+        # 生产可信绑定受挂账①阻断：handler 在 grant_tasks 注入下 fail-closed；
+        # 此处不提供 scheduler.submit 直提交入口，任务创建只能经 GrantedTaskService。
+        ingest_guard = PathGuard([
+            self.context.paths.library, self.context.paths.archive, self.context.paths.temp,
+        ])
+        self.ingest_service = IngestService(
+            db, ingest_guard, self.context.paths, hash_service=HashService(),
+        )
+        self.scheduler.register(
+            "import-books",
+            build_import_handler(self.ingest_service, self.repo, grant_tasks=self.grant_tasks),
         )
 
         # 先创建主窗口并注册各类任务 handler，再启动调度器；避免启动后入队的

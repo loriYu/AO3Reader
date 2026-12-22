@@ -1,0 +1,5 @@
+# 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest tests/test_d6_d_privacy_leak_closure.py tests/test_d6_d_privacy_platform_search.py tests/test_d6_d_ui_presentation.py -q
+# PLATFORM=Linux (vm)  PYTHON=Python 3.12.11  pytest=9.2.0  SQLAlchemy=2.1.9  PySide6=6.12.1
+# 批次: D7 批次 C-2（D6-D 隐私机制回归，未新增绕过显示路径）
+...................................                                      [100%]
+35 passed in 6.91s

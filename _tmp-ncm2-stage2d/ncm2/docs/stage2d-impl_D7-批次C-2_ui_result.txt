@@ -1,0 +1,5 @@
+# 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest tests/test_ui_app.py tests/test_ui_b5.py tests/test_ui_preview_consistency.py tests/test_ui_c2_history.py -q
+# PLATFORM=Linux (vm)  PYTHON=Python 3.12.11  pytest=9.2.0  SQLAlchemy=2.1.9  PySide6=6.12.1
+# 批次: D7 批次 C-2（UI 既有页面 + 详情页版本/归档区块回归）
+...............................                                          [100%]
+31 passed in 6.59s

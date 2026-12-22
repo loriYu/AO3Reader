@@ -1,0 +1,47 @@
+# 批次: D7 批次 C-2 本地归档浏览与版本历史只读展示（Windows 隔离副本实测）
+# 环境: Windows NT 10.0.22000.0 AMD64；Python 3.13.16 (MSC v.1944 64bit)；pytest 9.2.0；SQLAlchemy 2.1.10；git 2.56.1.windows.1
+# 依赖: PySide6 未安装（ModuleNotFoundError: No module named 'PySide6'）
+# 隔离副本: %TEMP%\ncm2-win-check  固定检出 90f8e679348087db81fe356288348320206f2b51（detached HEAD，不在副本内提交）
+# 工作目录: _tmp-ncm2-stage2d\ncm2 ；env: PYTHONPATH=src  QT_QPA_PLATFORM=offscreen
+
+# ---- 命令 1: C-2 只读层 + C-1 版本回归（无 Qt）----
+# 命令: python -m pytest tests/test_history_reader_c2.py tests/test_versions_c1.py -q
+..........................                                               [100%]
+26 passed in 8.23s
+
+# ---- 命令 2: 入库 / 迁移 / 数据库回归 ----
+# 命令: python -m pytest tests/test_ingest_innext_a.py tests/test_ingest_pipeline.py tests/test_ingest_archive.py tests/test_schema_migration.py tests/test_database.py -q
+123 passed, 2 failed, 1 warning in 22.63s
+# 失败 1: tests/test_ingest_pipeline.py::test_symlink_file_to_outside_root_rejected
+# 失败 2: tests/test_ingest_pipeline.py::test_symlink_dir_to_outside_not_recursed
+# 失败原因: OSError [WinError 1314] 客户端没有所需的特权（无 SeCreateSymbolicLinkPrivilege），软链夹具无法创建；
+#           与 C-1 R1 Windows 基线相同的环境权限限制，非 C-2 代码回归。
+# 警告: tests/test_ingest_archive.py::test_duplicate_exact_name_rejected （zipfile 重复条目名 UserWarning，既有夹具）
+
+# ---- 命令 3: 归档副本回归 ----
+# 命令: python -m pytest tests/test_archive.py tests/test_archive_service.py tests/test_archive_task.py -q
+.............................................                            [100%]
+45 passed in 12.18s
+
+# ---- 未在 Windows 覆盖（PySide6 未安装，collection 即失败，不以 Linux 结果冒充）----
+# tests/test_ui_c2_history.py  命令: python -m pytest tests/test_ui_c2_history.py -q
+#   tests\test_ui_c2_history.py:18: from PySide6.QtWidgets import QApplication
+#   E   ModuleNotFoundError: No module named 'PySide6'
+#   ERROR tests/test_ui_c2_history.py  1 error during collection
+# 未覆盖文件: test_ui_c2_history.py / test_ui_app.py / test_ui_b5.py / test_ui_preview_consistency.py /
+#             test_d6_d_privacy_leak_closure.py / test_d6_d_privacy_platform_search.py / test_d6_d_ui_presentation.py /
+#             test_d5_three_paths_chain.py
+# 原因: Windows 隔离副本未安装 PySide6，Qt 控件 / UI 展示 / D6-D 隐私 UI / 三路径链未能在 Windows 运行；
+#       上述分组结果以 Linux (vm) offscreen 实测为准，Windows 侧标注未覆盖。
+
+# ---- 副本状态取证（只读，未 add/commit/reset/clean/checkout 之外的写操作）----
+# git rev-parse HEAD            = 90f8e679348087db81fe356288348320206f2b51
+# git log -1 父 SHA             = 1d2798de29619b8eeb4c9bbdcf4518688db05bc0
+# git status --short --branch   = ## HEAD (no branch)
+# git status --porcelain=v1 --untracked-files=all = （空：无未跟踪且未被忽略文件）
+# git diff --stat               = （空：跟踪文件无未提交修改）
+# git diff --cached --stat      = （空：暂存区无已暂存源码修改）
+# 被忽略缓存: .pytest_cache/ 5 个文件（.gitignore / CACHEDIR.TAG / README.md / v/cache/lastfailed / v/cache/nodeids）
+# __pycache__ 目录数: 0 ；dev/ 不存在
+# 结论: HEAD 与远端固定 SHA 一致，无副本内额外本地提交；跟踪文件与暂存区干净；
+#       源码未被测试改动；仅存在被忽略的 pytest 缓存，“源码未污染”与“存在未跟踪缓存”已区分。

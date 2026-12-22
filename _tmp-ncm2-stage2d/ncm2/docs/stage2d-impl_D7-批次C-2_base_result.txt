@@ -1,0 +1,20 @@
+# 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest tests/ -q --ignore=tests/test_d5_three_paths_chain.py --ignore=tests/test_ui_app.py --ignore=tests/test_ui_b5.py --ignore=tests/test_ui_preview_consistency.py --ignore=tests/test_d6_d_privacy_leak_closure.py --ignore=tests/test_d6_d_privacy_platform_search.py --ignore=tests/test_d6_d_ui_presentation.py
+# PLATFORM=Linux (vm)  PYTHON=Python 3.12.11  pytest=9.2.0  SQLAlchemy=2.1.9  PySide6=6.12.1
+# 批次: D7 批次 C-2（base 全量，排除 7 个独立进程 Qt/隐私文件）
+........................................................................ [ 10%]
+........................................................................ [ 20%]
+........................................................................ [ 31%]
+........................................................................ [ 41%]
+........................................................................ [ 51%]
+........................................................................ [ 62%]
+........................................................................ [ 72%]
+........................................................................ [ 82%]
+........................................................................ [ 93%]
+................................................                         [100%]
+=============================== warnings summary ===============================
+tests/test_ingest_archive.py::test_duplicate_exact_name_rejected
+  /opt/python3.12/lib/python3.12/zipfile/__init__.py:1611: UserWarning: Duplicate name: '甲.txt'
+    return self._open_to_write(zinfo, force_zip64=force_zip64)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+696 passed, 1 warning in 84.22s (0:01:24)

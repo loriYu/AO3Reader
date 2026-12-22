@@ -66,6 +66,34 @@ def _manual_zip(
     return lh + cd + eocd
 
 
+def _manual_zip_multi(members: dict[str, bytes], *, compress_type: int = 0) -> bytes:
+    """构造多条目手工 ZIP 字节；条目名原样写入本地头与中央目录，不经标准库分隔符规范化。
+
+    用于需要在文件名中真实保留反斜杠（``\\``）等 ``writestr`` 会规范化的样本；
+    Linux / Windows 共用同一份原始字节，保证两侧夹具一致。
+    """
+    locals_: list[bytes] = []
+    centrals: list[bytes] = []
+    entries: list[tuple[bytes, bytes, int, int, int]] = []
+    for name, data in members.items():
+        nb = name.encode()
+        crc = zlib.crc32(data) & 0xFFFFFFFF
+        entries.append((nb, data, crc, len(data), len(data)))
+    offset = 0
+    for nb, comp, crc, usize, csize in entries:
+        lh = struct.pack("<IHHHHHIIIHH", 0x04034b50, 20, 0, compress_type, 0, 0,
+                         crc, csize, usize, len(nb), 0) + nb + comp
+        locals_.append(lh)
+        cd = struct.pack("<IHHHHHHIIIHHHHHII", 0x02014b50, 20, 20, 0, compress_type, 0, 0,
+                         crc, csize, usize, len(nb), 0, 0, 0, 0, 0, offset) + nb
+        centrals.append(cd)
+        offset += len(lh)
+    cd_bytes = b"".join(centrals)
+    eocd = struct.pack("<IHHHHIIH", 0x06054b50, 0, 0, len(entries), len(entries),
+                       len(cd_bytes), offset, 0)
+    return b"".join(locals_) + cd_bytes + eocd
+
+
 def _paths(tmp_path: Path) -> Ncm2Paths:
     return Ncm2Paths(
         root=tmp_path, library=tmp_path / "Library", archive=tmp_path / "Archive",
@@ -371,11 +399,18 @@ def test_rejected_members_produce_no_rows(env):
         "/etc/abs.txt": b"abs",
         "a\\b.txt": b"backslash",
     }
-    _make_zip(paths.library / "混合.zip", members)
+    # 手工构造原始 ZIP 字节：条目名（含反斜杠）在本地头与中央目录原样保留，
+    # 不经 zipfile writestr 的分隔符规范化；Linux / Windows 共用同一份字节。
+    (paths.library / "混合.zip").write_bytes(_manual_zip_multi(members))
     report = svc.import_paths([str(paths.library)])
     assert _count(db, BookRow) == 0
     assert _count(db, BookFileRow) == 0
     assert all(it.state != STATE_INGESTED for it in report.items)
+    # 三类拒绝分别留痕：父目录穿越 / 绝对路径 / 反斜杠。
+    reasons = [it.reason for it in report.items]
+    assert any("父目录穿越" in r for r in reasons)
+    assert any("绝对路径" in r for r in reasons)
+    assert any("反斜杠" in r for r in reasons)
 
 
 # ---- 编码可信度沿用既有门槛 ----
@@ -704,4 +739,54 @@ def test_cleanup_failure_keeps_over_limit_archive_failed(monkeypatch, env):
     assert all(it.state != STATE_INGESTED for it in report.items)
     # 超限整包仍按失败留痕，清理失败也被记录；清理失败不把整包改成成功。
     assert any(it.state == STATE_FAILED and "限额中止" in it.reason for it in report.items)
+    assert len(svc.cleanup_failures) == 1
+
+
+# ---- R6 补修：提前返回路径下清理失败记录不得丢失 ----
+
+def test_corrupt_archive_cleanup_failure_recorded(monkeypatch, env):
+    """损坏 ZIP（整包 ArchiveError）+ 清理失败：归档失败与清理失败都须进入调用方结果。"""
+    db, svc, _, _, paths = env
+    (paths.library / "坏包.zip").write_bytes(b"bad")
+
+    def _boom(*a, **k):
+        raise OSError("cleanup boom: 目录占用")
+
+    monkeypatch.setattr(ingest_service.shutil, "rmtree", _boom)
+
+    report = svc.import_paths([str(paths.library)])
+    assert _count(db, BookRow) == 0
+    assert _count(db, BookFileRow) == 0
+    # 归档损坏失败留痕未被提前返回吞掉。
+    assert any(it.state == STATE_FAILED and "归档损坏或不可读" in it.reason for it in report.items)
+    # 清理失败记录进入调用方结果，不丢失。
+    cleanup_items = [it for it in report.items if "临时目录清理失败" in it.reason]
+    assert len(cleanup_items) == 1
+    assert cleanup_items[0].state == STATE_FAILED
+    assert len(svc.cleanup_failures) == 1
+
+
+def test_unexpected_exception_cleanup_failure_recorded(monkeypatch, env):
+    """非 ArchiveError 的意外解压异常 + 清理失败：异常失败与清理失败都须进入调用方结果。"""
+    db, svc, _, _, paths = env
+    _make_zip(paths.library / "意外.zip", {"甲-一本.txt": _body("全文完").encode("utf-8")})
+
+    def _unexpected(*a, **k):
+        raise RuntimeError("意外解压流异常")
+
+    monkeypatch.setattr(ingest_service, "extract_zip", _unexpected)
+
+    def _boom(*a, **k):
+        raise OSError("cleanup boom: 目录占用")
+
+    monkeypatch.setattr(ingest_service.shutil, "rmtree", _boom)
+
+    report = svc.import_paths([str(paths.library)])
+    assert _count(db, BookRow) == 0
+    assert _count(db, BookFileRow) == 0
+    # 未预期异常失败留痕未被提前返回吞掉。
+    assert any(it.state == STATE_FAILED and "未预期异常" in it.reason for it in report.items)
+    cleanup_items = [it for it in report.items if "临时目录清理失败" in it.reason]
+    assert len(cleanup_items) == 1
+    assert cleanup_items[0].state == STATE_FAILED
     assert len(svc.cleanup_failures) == 1

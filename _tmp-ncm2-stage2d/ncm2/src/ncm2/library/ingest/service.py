@@ -432,10 +432,11 @@ class IngestService:
             try:
                 archive = extract_zip(safe, extract_dir, self._limits)
             except ArchiveError as exc:
-                return [IngestItemResult(
+                results.append(IngestItemResult(
                     source_path=str(path), original_name=path.name,
                     state=STATE_FAILED, reason=f"归档损坏或不可读: {exc}",
-                )]
+                ))
+                return results
 
             # 限额中止：已落临时目录产物一律不入库，整包按失败留痕，临时目录随后清理。
             if archive.truncated:
@@ -480,10 +481,11 @@ class IngestService:
             results.extend(products)
             return results
         except Exception as exc:  # 未预期异常：留痕失败，不逃出并中断整个批次
-            return [IngestItemResult(
+            results.append(IngestItemResult(
                 source_path=str(path), original_name=path.name,
                 state=STATE_FAILED, reason=f"归档处理未预期异常: {exc}",
-            )]
+            ))
+            return results
         finally:
             # 任务级临时目录：成功 / 失败 / 中止均整体清理。清理失败须留痕
             # （路径 / 异常 / 任务标识），不冒充已清理成功，也不把清理失败误报为

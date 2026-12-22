@@ -1,0 +1,39 @@
+# IN-next-A R1fix-R2 Windows 实测结果（隔离副本，固定 commit 069ddaa）
+
+# 命令范式: $env:PYTHONPATH="src"; $env:QT_QPA_PLATFORM="offscreen"; python -m pytest <files> -q
+# 隔离副本: %TEMP%\ncm2-win-check（git fetch origin main 后 checkout 069ddaa24c3882615abdda3f789780f389fbbc75）
+
+## 环境
+- 系统：Microsoft Windows NT 10.0.22000.0（AMD64）
+- Python：3.13.16（64 bit）
+- pytest：9.2.0
+- SQLAlchemy：2.1.10
+- PySide6：未安装（importlib.util.find_spec 为空）；Qt / UI / D6-D 独立进程组与 base 全量本轮不在 Windows 运行
+
+## 实测结果（固定 069ddaa）
+
+### 1. test_ingest_innext_a.py（含 R1fix-R2 新增归一一致性服务层用例，文件合计 41 例）
+结果：**41 passed** in 9.89s（退出码 0）
+
+### 2. test_schema_migration.py + test_database.py
+结果：**14 passed** in 3.75s（退出码 0）
+
+### 3. 归档定向：test_ingest_archive.py + test_archive.py + test_archive_service.py + test_archive_task.py
+结果：**86 passed**, 1 warning in 13.24s（退出码 0）
+
+### 4. test_ingest_pipeline.py + test_ingest_archive.py
+结果：**67 passed, 2 failed**, 1 warning in 9.91s（退出码 1）
+- FAILED test_ingest_pipeline.py::test_symlink_file_to_outside_root_rejected
+- FAILED test_ingest_pipeline.py::test_symlink_dir_to_outside_not_recursed
+- 失败原因：两个软链夹具用例在 setup 阶段需创建符号链接；当前 Windows 进程无 SeCreateSymbolicLinkPrivilege。
+
+## 探针核验（当前 Windows 进程直接创建符号链接）
+- SYMLINK_FAIL Administrator privilege required for this operation（即 WinError 1314 / HRESULT 80070005 无创建符号链接特权，需管理员或开发者模式）。
+- 该两例的软链拒绝 / 不递归外部目录逻辑在 Linux（vm）由 pipeline 用例验证；Windows 侧因夹具无法建链而 setup 失败，按环境权限限制记录，不计为本批代码回归（沿用 D7-IN-2 R6 / IN-next-A R1fix 同一口径）。
+
+## Windows 未覆盖项（不得视为 Windows 已验证通过）
+- Qt 三路径链（test_d5_three_paths_chain.py）：未在 Windows 运行（PySide6 未安装）。
+- UI 三文件（test_ui_app / test_ui_b5 / test_ui_preview_consistency）：未在 Windows 运行。
+- D6-D 三文件（privacy_leak_closure / privacy_platform_search / ui_presentation）：未在 Windows 运行。
+- base 全量非 UI 分组：本轮 Windows 仅覆盖 ingest 定向 + 迁移/库 + 归档定向 + pipeline/archive，未跑 base 全量。
+- 如后续在管理员 / 开发者模式环境复跑软链用例，需重新记录结果。

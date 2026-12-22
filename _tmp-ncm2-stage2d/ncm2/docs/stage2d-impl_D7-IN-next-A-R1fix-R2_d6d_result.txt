@@ -1,0 +1,5 @@
+# 命令: pytest tests/test_d6_d_privacy_leak_closure.py tests/test_d6_d_privacy_platform_search.py tests/test_d6_d_ui_presentation.py -q
+# PLATFORM=Linux (vm)  PYTHON=Python 3.12.11
+# 批次: IN-next-A R1fix-R2
+...................................                                      [100%]
+35 passed in 6.10s

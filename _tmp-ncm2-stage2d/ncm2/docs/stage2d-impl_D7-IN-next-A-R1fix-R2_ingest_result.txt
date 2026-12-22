@@ -1,0 +1,12 @@
+# 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest tests/test_ingest_pipeline.py tests/test_ingest_archive.py tests/test_ingest_innext_a.py tests/test_schema_migration.py tests/test_database.py -q
+# PLATFORM=Linux (vm)  PYTHON=Python 3.12.11
+# 批次: IN-next-A R1fix-R2（标题归一规则统一）
+........................................................................ [ 58%]
+....................................................                     [100%]
+=============================== warnings summary ===============================
+tests/test_ingest_archive.py::test_duplicate_exact_name_rejected
+  /opt/python3.12/lib/python3.12/zipfile/__init__.py:1611: UserWarning: Duplicate name: '甲.txt'
+    return self._open_to_write(zinfo, force_zip64=force_zip64)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+124 passed, 1 warning in 12.47s

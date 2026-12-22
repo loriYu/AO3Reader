@@ -1,0 +1,5 @@
+# 命令: pytest tests/test_ui_app.py tests/test_ui_b5.py tests/test_ui_preview_consistency.py -q
+# PLATFORM=Linux (vm)  PYTHON=Python 3.12.11
+# 批次: IN-next-A R1fix-R2
+.........................                                                [100%]
+25 passed in 5.06s

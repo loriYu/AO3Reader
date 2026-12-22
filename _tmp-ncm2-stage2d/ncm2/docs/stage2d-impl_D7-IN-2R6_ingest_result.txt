@@ -1,0 +1,8 @@
+.....................................................................    [100%]
+=============================== warnings summary ===============================
+tests/test_ingest_archive.py::test_duplicate_exact_name_rejected
+  /opt/python3.12/lib/python3.12/zipfile/__init__.py:1611: UserWarning: Duplicate name: '甲.txt'
+    return self._open_to_write(zinfo, force_zip64=force_zip64)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+69 passed, 1 warning in 6.04s

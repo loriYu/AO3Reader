@@ -1,0 +1,9 @@
+=== test_ui_app.py ===
+........                                                                 [100%]
+8 passed in 2.04s
+=== test_ui_b5.py ===
+.....                                                                    [100%]
+5 passed in 2.00s
+=== test_ui_preview_consistency.py ===
+............                                                             [100%]
+12 passed in 2.67s

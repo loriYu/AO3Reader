@@ -1,0 +1,145 @@
+================================================================================
+D7-IN-2 R6 · Windows 真实环境实测原始记录（待独立复核，未验收）
+代码基线：539c1331915e943389a67fa271aae78ee04fe268（R6 第二笔，源码/测试）
+采集环境：本机 Windows（KEFIRA），隔离临时目录 + 隔离 SQLite；未连云盘、未写正式库。
+================================================================================
+
+=== 1. 运行环境 ===
+
+OS        : Microsoft Windows NT 10.0.22000.0
+系统名    : Microsoft Windows 11 专业版（Build 22000）
+Python    : 3.13.16 (MSC v.1944 64 bit AMD64)
+架构      : AMD64 64bit
+pytest    : 9.2.0（pluggy 1.7.0）
+工作副本  : 临时目录副本，检出 SHA = 539c1331915e943389a67fa271aae78ee04fe268
+rootdir   : C:\Users\123\AppData\Local\Temp\ncm2-win-check\_tmp-ncm2-stage2d\ncm2
+环境变量  : PYTHONPATH=src  QT_QPA_PLATFORM=offscreen
+
+说明：该 Windows 副本为临时实测目录，非交付物；交付以 vm 仓库固定 commit 为准。
+
+=== 2. 归档全量（test_ingest_archive.py，Windows）===
+
+命令：
+  python -m pytest tests\test_ingest_archive.py -q
+
+原始输出（节选，完整落盘于临时副本）：
+.........................................................................
+[100%]
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+41 passed, 1 warning in 6.10s
+
+结果：41 passed, 0 failed, 0 skipped, 1 warning（退出码 0）。
+
+唯一 warning：test_duplicate_exact_name_rejected 触发 stdlib
+UserWarning: Duplicate name: '甲.txt'（重复名夹具的既有告警，非失败）。
+
+=== 3. R6 / R5 定向用例（显式节点列表，未使用 -k 子串过滤）===
+
+命令：
+  python -m pytest <10 个测试节点> -v
+
+原始输出：
+============================= test session starts =============================
+platform win32 -- Python 3.13.16, pytest-9.2.0, pluggy-1.7.0
+rootdir: C:\Users\123\AppData\Local\Temp\ncm2-win-check\_tmp-ncm2-stage2d\ncm2
+collecting ... collected 10 items
+
+tests/test_ingest_archive.py::test_rejected_members_produce_no_rows PASSED [ 10%]
+tests/test_ingest_archive.py::test_stream_actual_entry_limit_aborts PASSED [ 20%]
+tests/test_ingest_archive.py::test_stream_actual_total_limit_aborts PASSED [ 30%]
+tests/test_ingest_archive.py::test_over_limit_package_no_rows_and_temp_cleanup PASSED [ 40%]
+tests/test_ingest_archive.py::test_total_limit_excludes_already_extracted_valid_entry PASSED [ 50%]
+tests/test_ingest_archive.py::test_cleanup_failure_recorded_on_success_path PASSED [ 60%]
+tests/test_ingest_archive.py::test_cleanup_failure_keeps_over_limit_archive_failed PASSED [ 70%]
+tests/test_ingest_archive.py::test_temp_dir_cleaned_after_success PASSED [ 80%]
+tests/test_ingest_archive.py::test_corrupt_archive_cleanup_failure_recorded PASSED [ 90%]
+tests/test_ingest_archive.py::test_unexpected_exception_cleanup_failure_recorded PASSED [100%]
+
+============================= 10 passed in 3.44s ==============================
+
+覆盖点对照：
+  [x] 手工恶意 ZIP 三类拒绝（父目录穿越 / 绝对路径 / 反斜杠），无 BookRow /
+      BookFileRow —— test_rejected_members_produce_no_rows（PASSED）
+  [x] 单文件实际解压超限 —— test_stream_actual_entry_limit_aborts（PASSED）
+  [x] 整包累计实际解压超限 —— test_stream_actual_total_limit_aborts（PASSED）
+  [x] 超限后无 rows / 临时目录清理 —— test_over_limit_package_no_rows_and_temp_cleanup
+  [x] 合规条目整包超限后不入库 —— test_total_limit_excludes_already_extracted_valid_entry
+  [x] 清理成功路径 —— test_temp_dir_cleaned_after_success（PASSED）
+  [x] 清理失败留痕（成功路径 / 超限路径）—— 两个 cleanup_failure 用例（PASSED）
+  [x] 损坏 ZIP + 清理失败，调用方结果含归档失败与清理失败记录 ——
+      test_corrupt_archive_cleanup_failure_recorded（PASSED）
+  [x] 意外解压异常 + 清理失败，调用方结果含异常失败与清理失败记录 ——
+      test_unexpected_exception_cleanup_failure_recorded（PASSED）
+
+=== 4. pipeline（test_ingest_pipeline.py，Windows）===
+
+命令：
+  python -m pytest tests\test_ingest_pipeline.py -q
+
+结果：26 passed, 2 failed, 0 skipped（7.36s，退出码 1）。
+
+两例失败（原始异常）：
+  FAILED test_symlink_file_to_outside_root_rejected
+  FAILED test_symlink_dir_to_outside_not_recursed
+
+失败发生在测试夹具 setup 阶段调用 Path.symlink_to / os.symlink，被测解压 /
+入库逻辑尚未执行：
+
+  E   OSError: [WinError 1314] 客户端没有所需的特权。
+      ... -> '...\Library\指向外部.txt'
+
+探针核验（当前 Windows 进程直接 os.symlink 建链）：
+  SYMLINK_FAIL 1314 [WinError 1314] 客户端没有所需的特权。
+
+定性（以源码与实测为准，不作推测）：
+  - 1314 为 Windows 进程缺少 SeCreateSymbolicLinkPrivilege（创建符号链接特权，
+    需管理员或开发者模式）；与本轮 orig_filename 改动无关，不涉及被测软链
+    拒绝判定逻辑。
+  - 该两例的软链拒绝 / 不递归外部目录逻辑在 Linux（vm）已由 pipeline 28 例
+    全绿覆盖；Windows 端到端软链用例需在具备软链特权的环境复跑。
+  - 不得把这两例记为通过；保留为 Windows 环境特权受限下的未覆盖项。
+
+=== 5. 反斜杠拒绝根因核验（R6 相对 R5 的定位演进，历史结论并存）===
+
+R5 台账 §4.2 当时定性：标准库 zipfile 在 Windows 写入侧把反斜杠规范化为
+正斜杠（ZipInfo('a\b.txt') 写包后 namelist 读回 ['a/b.txt']）。
+
+R6 进一步读取标准库源码核验（Windows Python 3.13.16 zipfile/__init__.py）：
+  - ZipInfo.orig_filename 保留中央目录解码后的原始条目名；
+  - ZipInfo.filename 经 _sanitize_filename() 归一化；在 Windows 上
+    os.sep == '\\'，_sanitize_filename 第 383-386 行把 os.sep / os.altsep
+    替换为 '/'；这是读取侧规范化，手工构造原始 ZIP 字节也无法在读回后保留
+    反斜杠到 filename。
+  - 诊断：手工字节 ZIP（本地头 / 中央目录原样写入 0x5C）读回
+    info.filename = 'a/b.txt'，info.orig_filename = 'a\\b.txt'。
+
+R6 修复（zip_extractor.py）：条目名安全校验改用 orig_filename（filename 兜底），
+使反斜杠 / 穿越 / 绝对路径判定基于归档原始名；不放宽 safety.validate_member_name()，
+不删除反斜杠拒绝测试，不把反斜杠样本改成合法路径后再声称测了反斜杠拒绝。
+
+函数级补充：test_safety_rejects_traversal_absolute_illegal 新增
+validate_member_name("a\\b.txt")[0] is None 直接断言。
+
+=== 6. 与 Linux（vm）分组读数对照 ===
+
+分组                Linux vm (Python 3.12.11)              Windows 本机 (Python 3.13.16)
+------------------- --------------------------------------- ---------------------------------------
+ingest 定向         69 passed（pipeline 28 + archive 41）  archive 41 passed, 0 failed
+                                                            pipeline 26 passed, 2 failed
+                                                            （软链两例 1314 setup 特权失败）
+base 非 UI          621 passed, 0 failed                    未跑（隔离副本未装 PySide6，范围外）
+Qt 三路径           19 passed, 0 failed                    未跑（同上）
+UI 三文件           8+5+12 = 25 passed                      未跑（同上）
+D6-D 三文件         15+7+13 = 35 passed                     未跑（同上）
+编译/导入           IMPORT_OK 75 modules                    未跑
+
+注：Windows 隔离副本未安装 PySide6；Qt/UI/D6-D 组不在本轮 Windows 实测范围，
+不得视为 Windows 已验证通过。
+
+=== 7. 安全边界（本轮未越界）===
+
+  - 未连接真实云盘；未写正式数据库；未恢复小蓝云盘 S4；未触碰缤纷云。
+  - 未执行正式资料迁移 / 上传 / 删除 / 覆盖；未修改 D5/D6 已批准安全机制。
+  - 生产可信链仍受挂账①阻断，继续 fail-closed；D5 十项挂账、D3 未验证项、
+    D7 UV-1～10 继续保留，本批未销账。
+  - RAR / 7z / tar / gz 继续显式标记不支持，未接入未经审计的外部解压后端。

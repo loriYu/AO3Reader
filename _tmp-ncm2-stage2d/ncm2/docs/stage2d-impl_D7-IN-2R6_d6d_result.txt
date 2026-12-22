@@ -1,0 +1,9 @@
+=== test_d6_d_privacy_leak_closure.py ===
+...............                                                          [100%]
+15 passed in 2.93s
+=== test_d6_d_privacy_platform_search.py ===
+.......                                                                  [100%]
+7 passed in 2.12s
+=== test_d6_d_ui_presentation.py ===
+.............                                                            [100%]
+13 passed in 2.76s

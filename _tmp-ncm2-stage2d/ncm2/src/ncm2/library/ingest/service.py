@@ -23,7 +23,17 @@ from typing import Any, Callable, Iterable
 from sqlalchemy import select
 
 from ..models import COMPLETION_UNKNOWN
-from ..orm import BookFileRow, BookRow
+from ..orm import (
+    CANDIDATE_STATUS_DIFFERENT,
+    CANDIDATE_STATUS_PENDING,
+    CANDIDATE_STATUS_SAME,
+    DISTINCT_STATUS_ACTIVE,
+    DISTINCT_STATUS_REVOKED,
+    BookFileRow,
+    BookRow,
+    CandidateRow,
+    DistinctPairRow,
+)
 from ...core.hash_service import HashService
 from . import dedupe
 from .archive import (
@@ -34,7 +44,7 @@ from .archive import (
     rar_unsupported_reason,
 )
 from .clean import clean_body, clean_summary
-from .completion import detect_completion
+from .completion import analyze_chapters, detect_completion
 from .encoding import EncodingError, decode_bytes
 from .metadata import extract_meta
 from .models import (
@@ -283,6 +293,13 @@ class IngestService:
         if completion_inferred and completion == COMPLETION_UNKNOWN:
             completion_inferred = False
 
+        # A2 章节扫描只读线索：只留痕信号 / 原因 / 证据位置，不回写 books.completion。
+        signal = analyze_chapters(cleaned_body)
+        signal_evidence = tuple(
+            {"line_no": e.line_no, "kind": e.kind, "text": e.text}
+            for e in signal.evidence
+        )
+
         with self._db.session() as s:
             ded = dedupe.lookup(s, sha, meta.title, meta.author)
 
@@ -295,6 +312,8 @@ class IngestService:
                 encoding=decoded.encoding, encoding_resolved=decoded.resolved,
                 encoding_reliable=True, title=meta.title, author=meta.author,
                 completion=completion, completion_inferred=completion_inferred,
+                completion_signal=signal.state, completion_reason=signal.reason,
+                chapter_count=signal.chapter_count, evidence=signal_evidence,
                 reason=ded.reason,
             )
 
@@ -309,6 +328,16 @@ class IngestService:
             source_path=display,
             completion=completion, needs_confirm=needs_confirm, title_flagged=title_flagged,
         )
+        if is_candidate:
+            self._record_candidate(
+                new_book_id=book_id,
+                existing_book_id=ded.existing_book_id,
+                meta=meta,
+                basis=ded.basis,
+                reason=ded.reason,
+                sha=sha,
+                task_id=task_id,
+            )
 
         return IngestItemResult(
             source_path=display, original_name=path.name,
@@ -317,6 +346,8 @@ class IngestService:
             encoding=decoded.encoding, encoding_resolved=decoded.resolved,
             encoding_reliable=True, title=meta.title, author=meta.author,
             completion=completion, completion_inferred=completion_inferred,
+            completion_signal=signal.state, completion_reason=signal.reason,
+            chapter_count=signal.chapter_count, evidence=signal_evidence,
             needs_confirm=needs_confirm, reason=ded.reason,
             candidate_of=ded.existing_book_id,
         )
@@ -397,6 +428,160 @@ class IngestService:
                 updated_at=now,
             ))
         return book_id
+
+    # ---- 候选记录与免查重对（IN-next-A，隔离库）----
+
+    def _record_candidate(
+        self, *, new_book_id: str, existing_book_id: str, meta: ExtractedMeta,
+        basis: str, reason: str, sha: str, task_id: str | None,
+    ) -> None:
+        """候选命中落 ``candidates``；同对已有记录则幂等不重复插入。"""
+        now = datetime.now()
+        with self._db.session() as s:
+            exists = s.scalars(
+                select(CandidateRow).where(
+                    CandidateRow.new_book_id == new_book_id,
+                    CandidateRow.existing_book_id == existing_book_id,
+                )
+            ).first()
+            if exists is not None:
+                return
+            s.add(CandidateRow(
+                candidate_id=uuid.uuid4().hex,
+                new_book_id=new_book_id,
+                existing_book_id=existing_book_id,
+                title_norm=meta.normalized_title,
+                author_norm=meta.normalized_author,
+                match_basis=basis,
+                status=CANDIDATE_STATUS_PENDING,
+                reason=reason,
+                sha256=sha,
+                task_id=task_id,
+                created_at=now,
+            ))
+
+    def list_candidates(self, status: str | None = None) -> list[dict[str, Any]]:
+        """读候选记录（供后续 UI 候选对照）；只读，不做合并 / 覆盖。"""
+        with self._db.session() as s:
+            stmt = select(CandidateRow).order_by(CandidateRow.created_at)
+            if status:
+                stmt = stmt.where(CandidateRow.status == status)
+            rows = s.scalars(stmt).all()
+            return [
+                {
+                    "candidate_id": r.candidate_id,
+                    "new_book_id": r.new_book_id,
+                    "existing_book_id": r.existing_book_id,
+                    "title_norm": r.title_norm,
+                    "author_norm": r.author_norm,
+                    "match_basis": r.match_basis,
+                    "status": r.status,
+                    "reason": r.reason,
+                    "sha256": r.sha256,
+                    "task_id": r.task_id or "",
+                    "created_at": r.created_at.isoformat() if r.created_at else "",
+                    "resolved_at": r.resolved_at.isoformat() if r.resolved_at else "",
+                    "resolved_by": r.resolved_by,
+                    "note": r.note,
+                }
+                for r in rows
+            ]
+
+    def _get_book(self, session: Any, book_id: str) -> BookRow | None:
+        return session.get(BookRow, book_id)
+
+    def register_distinct(
+        self, book_a: str, book_b: str, reason: str = "", task_id: str | None = None,
+    ) -> str:
+        """登记两本既有书为不同书（免查重对，无序）。
+
+        两本书必须已在隔离库；缺任一记录则不建对、返回空串（不抛异常中断调用方）。
+        已存在生效对则复用并更新原因，不重复插入；撤销对后重新登记视为重新生效。
+        """
+        if not book_a or not book_b or book_a == book_b:
+            return ""
+        low, high = sorted((book_a, book_b))
+        now = datetime.now()
+        with self._db.session() as s:
+            if self._get_book(s, low) is None or self._get_book(s, high) is None:
+                return ""
+            existing = s.scalars(
+                select(DistinctPairRow).where(
+                    DistinctPairRow.book_a == low,
+                    DistinctPairRow.book_b == high,
+                )
+            ).first()
+            if existing is not None:
+                existing.status = DISTINCT_STATUS_ACTIVE
+                existing.reason = reason
+                existing.task_id = task_id
+                existing.revoked_at = None
+                return existing.pair_id
+            pair_id = uuid.uuid4().hex
+            s.add(DistinctPairRow(
+                pair_id=pair_id, book_a=low, book_b=high,
+                status=DISTINCT_STATUS_ACTIVE, reason=reason,
+                task_id=task_id, created_at=now,
+            ))
+            return pair_id
+
+    def resolve_candidate(
+        self, candidate_id: str, decision: str,
+        resolved_by: str = "", note: str = "",
+    ) -> bool:
+        """人工对照裁定候选：``same`` 确认同书；``different`` 确认不同书并登记免查重对。
+
+        本方法只更新候选状态与（不同书时）建排除对；不合并、不删除、不覆盖既有
+        资料。候选不存在或决策非法时返回 False，不抛异常中断调用方。
+        """
+        now = datetime.now()
+        with self._db.session() as s:
+            row = s.get(CandidateRow, candidate_id)
+            if row is None:
+                return False
+            if decision == "same":
+                row.status = CANDIDATE_STATUS_SAME
+            elif decision == "different":
+                row.status = CANDIDATE_STATUS_DIFFERENT
+                self._activate_distinct_in_session(s, row.new_book_id, row.existing_book_id, note)
+            else:
+                return False
+            row.resolved_at = now
+            row.resolved_by = resolved_by
+            row.note = note
+        return True
+
+    def _activate_distinct_in_session(
+        self, session: Any, book_a: str, book_b: str, reason: str = "",
+    ) -> None:
+        low, high = sorted((book_a, book_b))
+        existing = session.scalars(
+            select(DistinctPairRow).where(
+                DistinctPairRow.book_a == low,
+                DistinctPairRow.book_b == high,
+            )
+        ).first()
+        now = datetime.now()
+        if existing is not None:
+            existing.status = DISTINCT_STATUS_ACTIVE
+            existing.revoked_at = None
+            if reason:
+                existing.reason = reason
+            return
+        session.add(DistinctPairRow(
+            pair_id=uuid.uuid4().hex, book_a=low, book_b=high,
+            status=DISTINCT_STATUS_ACTIVE, reason=reason, created_at=now,
+        ))
+
+    def revoke_distinct(self, pair_id: str) -> bool:
+        """撤销一条免查重对（置 revoked 留痕，不物理删除）。"""
+        with self._db.session() as s:
+            row = s.get(DistinctPairRow, pair_id)
+            if row is None or row.status == DISTINCT_STATUS_REVOKED:
+                return False
+            row.status = DISTINCT_STATUS_REVOKED
+            row.revoked_at = datetime.now()
+        return True
 
     # ---- 压缩包受理与安全解压（D7-IN-2）----
 

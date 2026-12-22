@@ -21,7 +21,7 @@ from sqlalchemy.pool import NullPool
 
 from .base import Base, SchemaMeta
 
-SCHEMA_VERSION = "8"  # D6-C：新增 confirm_credentials 高风险动作一次性确认凭证表
+SCHEMA_VERSION = "9"  # IN-next-A：新增 candidates / book_distinct_pairs 查重候选与免查重对表
 
 
 def _sqlite_pragmas(dbapi_connection, _record) -> None:

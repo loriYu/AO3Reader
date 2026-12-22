@@ -43,6 +43,13 @@ class ExtractedMeta:
     completion: str = "未知"
     author_pending: bool = False
     title_from_filename: bool = False
+    # A3 归一候选线索（不覆盖上面的原始值）。
+    normalized_title: str = ""
+    normalized_author: str = ""
+    normalized_platform: str = ""
+    platform_known: bool = False
+    platform_source: str = ""
+    platform_hit_alias: str = ""
 
 
 @dataclass(frozen=True)
@@ -70,6 +77,11 @@ class IngestItemResult:
     needs_confirm: bool = False
     # 完结状态是否来自结尾关键词推断（非 sidecar 显式给定），须人工复核。
     completion_inferred: bool = False
+    # A2 章节扫描只读线索（不写正式完结字段）：信号状态 / 原因 / 章节计数 / 证据位置。
+    completion_signal: str = ""
+    completion_reason: str = ""
+    chapter_count: int = 0
+    evidence: tuple = ()
 
 
 @dataclass(frozen=True)

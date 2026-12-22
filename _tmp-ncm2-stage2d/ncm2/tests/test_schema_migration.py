@@ -29,6 +29,9 @@ from ncm2.tasks import models as task_models
 D3_TABLES = {"auth_grants", "auth_grant_objects", "security_audit_events"}
 D6_TABLES = {"audit_intents", "confirm_credentials"}
 ALL_BATCH_D_TABLES = D3_TABLES | D6_TABLES
+# IN-next-A 新增：查重候选表与免查重对表（Schema 9）。
+IN_NEXT_A_TABLES = {"candidates", "book_distinct_pairs"}
+ALL_DROPPED_TABLES = ALL_BATCH_D_TABLES | IN_NEXT_A_TABLES
 
 LEGACY_TABLES = {
     "books", "metadata_op_records", "book_files", "book_archive_entries",
@@ -87,7 +90,7 @@ def _build_schema6_legacy_db(path: Path) -> Database:
     db = Database(path)
     db.create_all()
     with db.engine.connect() as conn:
-        for table in ALL_BATCH_D_TABLES:
+        for table in ALL_DROPPED_TABLES:
             conn.execute(text(f"DROP TABLE IF EXISTS {table}"))
         conn.commit()
     _seed_legacy_data(db)
@@ -155,6 +158,32 @@ def test_upgrade_creates_d3_tables_and_indexes(tmp_path: Path):
     upgraded.close()
 
 
+def test_upgrade_creates_innext_a_tables_and_constraints(tmp_path: Path):
+    """升级后 IN-next-A 候选表 / 免查重对表创建，唯一约束与外键列在位。"""
+    path = tmp_path / "ncm2.db"
+    legacy = _build_schema6_legacy_db(path)
+    legacy.close()
+
+    upgraded = Database(path)
+    upgraded.create_all()
+
+    inspector = inspect(upgraded.engine)
+    tables = set(inspector.get_table_names())
+    assert IN_NEXT_A_TABLES <= tables
+
+    cand_uniq = [u["column_names"] for u in inspector.get_unique_constraints("candidates")]
+    assert sorted(["new_book_id", "existing_book_id"]) in [sorted(c) for c in cand_uniq]
+
+    pair_uniq = [u["column_names"] for u in inspector.get_unique_constraints("book_distinct_pairs")]
+    assert sorted(["book_a", "book_b"]) in [sorted(c) for c in pair_uniq]
+
+    cand_fk = {fk["referred_table"] for fk in inspector.get_foreign_keys("candidates")}
+    pair_fk = {fk["referred_table"] for fk in inspector.get_foreign_keys("book_distinct_pairs")}
+    assert "books" in cand_fk
+    assert "books" in pair_fk
+    upgraded.close()
+
+
 def test_schema_version_advances_to_7(tmp_path: Path):
     """升级后 schema_meta 版本记为当前版本（7）。"""
     path = tmp_path / "ncm2.db"
@@ -184,7 +213,7 @@ def test_repeated_migration_is_idempotent(tmp_path: Path):
         assert s.get(orm.BookRow, "b-mig-1") is not None
         assert s.scalar(select(func.count()).select_from(orm.BookRow)) == 1
         tables = set(inspect(db.engine).get_table_names())
-        assert ALL_BATCH_D_TABLES <= tables
+        assert ALL_DROPPED_TABLES <= tables
     db.close()
 
 

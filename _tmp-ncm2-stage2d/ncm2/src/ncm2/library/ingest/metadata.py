@@ -15,6 +15,7 @@ import re
 from pathlib import Path
 
 from ..validation import clean_author
+from . import normalize
 from .models import ExtractedMeta
 
 # 文件名作者 / 书名分隔符。
@@ -104,6 +105,7 @@ def extract_meta(txt_path: Path, body: str) -> ExtractedMeta:
             title = first_line
 
     author_pending = not author
+    plat = normalize.normalize_platform(source_platform)
     return ExtractedMeta(
         title=title[:255],
         author=author,
@@ -114,4 +116,10 @@ def extract_meta(txt_path: Path, body: str) -> ExtractedMeta:
         completion=completion,
         author_pending=author_pending,
         title_from_filename=title_from_name,
+        normalized_title=normalize.normalize_title(title),
+        normalized_author=normalize.normalize_author(author),
+        normalized_platform=plat.standard[:40],
+        platform_known=plat.known,
+        platform_source=plat.source,
+        platform_hit_alias=plat.hit_alias[:40],
     )

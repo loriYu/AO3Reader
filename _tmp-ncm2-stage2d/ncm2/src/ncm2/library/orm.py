@@ -14,7 +14,15 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..db.base import Base
@@ -331,3 +339,79 @@ class ConfirmCredentialRow(Base):
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now())
+
+
+# ---- 批次 B · IN-next-A：查重候选记录与人工免查重对 ----
+
+# 候选记录状态：待人工对照 → 人工确认同书 / 不同书。
+# 本批只登记候选与对照线索，不自动合并、不自动删除、不覆盖既有资料。
+CANDIDATE_STATUS_PENDING = "pending"
+CANDIDATE_STATUS_SAME = "confirmed_same"
+CANDIDATE_STATUS_DIFFERENT = "confirmed_different"
+
+# 免查重对状态：生效中 / 已撤销。
+DISTINCT_STATUS_ACTIVE = "active"
+DISTINCT_STATUS_REVOKED = "revoked"
+
+
+class CandidateRow(Base):
+    """``candidates`` 查重候选记录（IN-next-A，隔离库）。
+
+    一条记录对应「新入库主体 ↔ 既有台账书」一次候选命中：保留命中的既有
+    ``existing_book_id``、归一标题/作者快照、判定依据（哈希 / 题名作者 / 题名）、
+    原因、内容指纹与时间。候选状态流转只经人工对照确认；本批不据此自动合并。
+    """
+
+    __tablename__ = "candidates"
+    __table_args__ = (
+        UniqueConstraint("new_book_id", "existing_book_id", name="uq_candidate_pair"),
+    )
+
+    candidate_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    new_book_id: Mapped[str] = mapped_column(
+        String(32), ForeignKey("books.book_id"), index=True,
+    )
+    existing_book_id: Mapped[str] = mapped_column(String(32), index=True)
+    title_norm: Mapped[str] = mapped_column(String(512), default="")
+    author_norm: Mapped[str] = mapped_column(String(512), default="")
+    match_basis: Mapped[str] = mapped_column(String(32), index=True, default="")
+    status: Mapped[str] = mapped_column(
+        String(20), index=True, default=CANDIDATE_STATUS_PENDING,
+    )
+    reason: Mapped[str] = mapped_column(Text, default="")
+    sha256: Mapped[str] = mapped_column(String(64), default="", index=True)
+    task_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now())
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    resolved_by: Mapped[str] = mapped_column(String(64), default="")
+    note: Mapped[str] = mapped_column(Text, default="")
+
+
+class DistinctPairRow(Base):
+    """``book_distinct_pairs`` 人工登记的「不同书」免查重对（IN-next-A，隔离库）。
+
+    人工在候选对照中确认两本既有书为不同书后登记排除对；后续查重尊重该排除
+    关系，不再把这两本互相列为候选。``book_a`` / ``book_b`` 由应用层按 id 排序
+    后落库，唯一约束作用于无序对。撤销只置 ``revoked``，不物理删除留痕。
+    """
+
+    __tablename__ = "book_distinct_pairs"
+    __table_args__ = (
+        UniqueConstraint("book_a", "book_b", name="uq_distinct_pair"),
+    )
+
+    pair_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    book_a: Mapped[str] = mapped_column(
+        String(32), ForeignKey("books.book_id"), index=True,
+    )
+    book_b: Mapped[str] = mapped_column(
+        String(32), ForeignKey("books.book_id"), index=True,
+    )
+    status: Mapped[str] = mapped_column(
+        String(20), index=True, default=DISTINCT_STATUS_ACTIVE,
+    )
+    reason: Mapped[str] = mapped_column(Text, default="")
+    task_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now())
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+

@@ -116,7 +116,8 @@ class DeleteService:
         self._grant = grant_service
         self._confirm = confirm_service
         self._audit = audit
-        self._head_ok = True
+        # 远端读取成功状态不落在实例级共享字段：每次 head 读取的结论随本次调用
+        # 结果返回，避免并发任务互相覆盖读取成败（R1-1 竞态收口）。
         self._transports: dict[str, DeleteTransport] = {}
         for key, transport in (transports or {}).items():
             self._transports[self._backend_value(key)] = transport
@@ -227,8 +228,19 @@ class DeleteService:
         # 删除服务层硬约束：ALL 不得成为删除入口（不依赖授权服务层对 HOME ALL 的放行口径）。
         if scope_enum is policy.Scope.ALL:
             return self._abort(row, "删除禁止全库 / 目录 / 分类等隐式扩展范围（ALL）", "scope_forbidden")
-        if scope_enum is policy.Scope.SINGLE and row.object_count != 1:
-            return self._abort(row, "SINGLE 删除范围必须恰好绑定 1 个对象", "scope_forbidden")
+        # 当前单对象任务模型下，SINGLE 与 SELECTED 都必须恰好绑定 1 个对象；
+        # 多对象选择应拆分为多个独立删除任务，各自预览 / 授权 / 确认 / 审计 / 执行，
+        # 不得用一个授权对象、一个目标键或一张确认凭证代表多个对象。
+        if (
+            not isinstance(row.object_count, int)
+            or isinstance(row.object_count, bool)
+            or row.object_count < 1
+        ):
+            return self._abort(row, "删除对象数量必须为正整数", "invalid_object_count")
+        if scope_enum in (policy.Scope.SINGLE, policy.Scope.SELECTED) and row.object_count != 1:
+            return self._abort(
+                row, f"{scope_enum.value} 删除范围必须恰好绑定 1 个对象", "scope_forbidden",
+            )
 
         self._gate_check(scope_enum, object_count=row.object_count, source=source)
 
@@ -236,6 +248,11 @@ class DeleteService:
             return self._abort(row, "持久化授权服务未装配，fail-closed", "grant_unavailable")
         if self._confirm is None:
             return self._abort(row, "高风险确认服务未装配，fail-closed", "confirm_unavailable")
+
+        # 高风险不可逆删除：远端大小未知（None）不得被伪造为零字节进入授权对象；
+        # 大小证据不足时 fail-closed（即使有 SHA-256，也不允许未知大小冒充 0）。
+        if row.remote_size is None:
+            return self._abort(row, "远端大小未知，身份证据不足，拒绝授权删除", "size_unknown")
 
         objects = self._grant_objects(row)
         record = self._grant.submit_request(
@@ -361,8 +378,17 @@ class DeleteService:
         except Exception as exc:
             return self._abort(row, f"确认凭证核验未通过: {exc}", "confirm_rejected")
 
-        # 启动资格必须可靠持久化，否则阻断副作用分发。
-        if self._audit is not None and not self._audit.mark_started(row.intent_id):
+        # 启动资格必须可靠持久化；审计服务缺失 / 意图无效 / 启动登记失败或抛异常，
+        # 均阻断删除，不得跳过审计检查继续执行（fail-closed）。
+        if self._audit is None:
+            return self._abort(row, "执行阶段审计服务未装配，阻断删除", "audit_unavailable")
+        if not row.intent_id:
+            return self._abort(row, "执行意图缺失或无效，阻断删除", "intent_missing")
+        try:
+            started = self._audit.mark_started(row.intent_id)
+        except Exception as exc:
+            return self._abort(row, f"启动资格登记异常: {exc}", "audit_start_unavailable")
+        if not started:
             return self._abort(row, "启动资格未可靠登记，阻断删除", "audit_start_unavailable")
 
         row.status = DELETE_TASK_DELETING
@@ -387,8 +413,8 @@ class DeleteService:
         row.phase = "verifying"
         self._save(row)
 
-        remote = self._safe_head(transport, row)
-        if remote is None and self._last_head_ok:
+        remote, ok = self._safe_head(transport, row)
+        if ok and remote is None:
             # 复核确认对象已不存在。
             self._grant.consume(
                 row.grant_id,
@@ -442,8 +468,8 @@ class DeleteService:
 
         for row in rows:
             transport = self._transport_for(row.backend)
-            remote = self._safe_head(transport, row)
-            if remote is None and self._last_head_ok:
+            remote, ok = self._safe_head(transport, row)
+            if ok and remote is None:
                 row.status = DELETE_TASK_COMPLETED
                 row.phase = "recovered_verified"
                 row.verify_state = DELETE_VERIFY_GONE
@@ -468,23 +494,25 @@ class DeleteService:
 
     # ---------------------------------------------------------------- 内部
 
-    @property
-    def _last_head_ok(self) -> bool:
-        return getattr(self, "_head_ok", True)
+    def _safe_head(
+        self, transport: DeleteTransport, row: DeleteTaskRow,
+    ) -> tuple[Optional[base.RemoteObject], bool]:
+        """读取远端现状；返回 ``(remote, ok)``，成败结论随本次调用独立返回。
 
-    def _safe_head(self, transport: DeleteTransport, row: DeleteTaskRow) -> Optional[base.RemoteObject]:
+        ``ok=True``：读取成功（``remote`` 为 ``None`` 表示确认对象不存在）；
+        ``ok=False``：读取异常 / 超时 / 失败，``remote`` 恒为 ``None``。读取失败
+        不得被解释成对象不存在。成败状态不落实例级共享字段，并发任务互不影响。
+        """
         try:
             remote = transport.head_object(_normalize_backend(row.backend), row.target_key)
-            self._head_ok = True
-            return remote
+            return remote, True
         except Exception:
-            self._head_ok = False
-            return None
+            return None, False
 
     def _recheck_remote(self, row: DeleteTaskRow, transport: DeleteTransport) -> Optional[DeleteTaskView]:
         """执行前重读远端现状并与预览快照比对；阻断时返回中止视图，否则返回 ``None``。"""
-        remote = self._safe_head(transport, row)
-        if not self._last_head_ok:
+        remote, ok = self._safe_head(transport, row)
+        if not ok:
             return self._abort(row, "执行前远端读取失败，阻断删除", "remote_read_failed")
         if remote is None:
             return self._abort(row, "执行前远端对象已不存在，阻断删除", "remote_absent")
@@ -517,11 +545,14 @@ class DeleteService:
             )
 
     def _grant_objects(self, row: DeleteTaskRow) -> list[GrantObject]:
+        # size 为授权对象既有 int 契约；授权门槛已保证 remote_size 非 None（未知大小
+        # 已在 request_authorization fail-closed），这里保留真实大小：0 即合法零字节，
+        # 绝不把未知大小 None 伪造为 0。
         return [GrantObject(
             book_id=row.book_id,
             file_id=row.file_id,
             object_hash=row.remote_fingerprint if row.fingerprint_algorithm == "sha256" else "",
-            size=row.remote_size if row.remote_size is not None else 0,
+            size=row.remote_size,  # type: ignore[arg-type]  # 门槛保证非 None
             version_snapshot=row.version_snapshot,
         )]
 

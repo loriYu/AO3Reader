@@ -44,11 +44,12 @@
   - 写副本（行 304）`_compatible_permit`：binding 非空→`None` 交入口内部签发；仅 `_isolated_test` 才 `issue_permit`；写副本 `entry.execute(WRITE, create_only=True)`。
   - `entry_point.py`：`issue_permit`（行 123）注释明确仅显式隔离测试形态；生产业务层不得直签；只读路径不占持久 grant、不登记审计意图（行 805），但仍要求 permit 存在并经 `_issuer.verify` / `_context.covers` / `permit.check`。
 - **已完成证据**：归档取源字节只读性质可确认；隔离归档链有 C-1/C-2 用例（`test_archive_service.py`、`test_archive_task.py`、`test_archive_probe_c2r1.py`）；写副本生产形态已按 binding 收口（无 binding 留空，入口 fail-closed）。
-- **尚未完成的缺口**：
+- **尚未完成的缺口（源码核查 + 试改后判定）**：
   1. 只读取源在生产形态仍由业务层 `issue_permit` 直签，未纳入统一凭证核验；与写副本 `_compatible_permit` 的形态判断口径不一致。
-  2. 既有归档测试全部 `isolated_test=True` 装配（`test_archive_service.py` 行 60）；**缺生产形态（`isolated_test=False` + grant_service/audit）归档取源 / 写入的 fail-closed 负向用例**；缺"未授权取源零归档读取 + PERMISSION_DENIED 审计落库"断言。
-- **是否阻止正式启用**：**是（A，安全收口）**。
-- **最小修复方案**：归档只读取源按形态判断（对齐 writer `_compatible_permit` / `legacy_chain_allowed` 口径）：隔离测试形态才直签；生产形态无持久化绑定不直签、不读源字节，由入口在持久化核验阶段 fail-closed 拒绝。生产形态只读核验路径（不占 ONCE 授权的入口只读许可签发）待 UV-10 可信链接线后补，不在本笔虚构。
+  2. 既有归档 / 授权链测试全部 `isolated_test=True` 或既有持久化兼容链路；**缺生产形态（`isolated_test=False` + grant_service/audit）归档取源 / 写入的 fail-closed 负向用例**；缺"未授权取源零归档读取 + PERMISSION_DENIED 审计落库"断言。
+  3. **架构卡点（试改确认）**：曾尝试把只读取源按形态收口，发现入口只读路径（`READ_ONLY_QUERY`）非 `side_effect`，不走 persisted 内部签发分支；生产形态下业务层不直签后，`entry.execute` 缺少入口内部只读许可签发，会被"未持有许可"拒绝。该卡点与 UV-10 可信链相邻，本轮不在隔离内硬补，避免半成品破坏既有持久化兼容链路（`test_archive_full_chain_success` 已验证回退后恢复绿）。
+- **是否阻止正式启用**：**是（A，安全收口）**；生产形态只读许可签发路径待可信链接线后收口。
+- **最小修复方案**：在可信上下文（2.1）接线后，为入口补"生产形态只读查询的内部只读许可签发 / 凭证核验"路径（不占 ONCE 授权）；归档取源与写副本同口径交入口核验；生产形态无绑定即 fail-closed、零读取、落拒绝审计。隔离测试形态保留旧当场凭证链兼容。
 - **验收测试与通过标准**：生产形态无 binding 归档取源→拒绝、零归档读取副作用；`PERMISSION_DENIED` 事件落审计；成功路径授权 / 审计 / 回读哈希一致。隔离形态既有断言不回归。
 - **环境依赖**：先 Linux 隔离；正式书库接管前复核并入 2.6a。
 - **风险及回滚**：越权读取归档。回滚：收口前归档读保持受控入口；生产形态只读链路未就绪前不开放归档取源。
@@ -62,11 +63,13 @@
   - `cloud/delete_service.py`：preview 行 203 基于当时远端快照算 digest 落库；`request_authorization` 行 272 `finalize_preview` 固化；`execute` 行 331 `_recheck_remote` 重读远端 + `_compare_remote` 比对；行 349 `verify` 比对 `record.preview_digest`；行 367 确认凭证带 `row.preview_digest`。
   - `cloud/upload_service.py`：`_recheck_source`（行 467）执行前复读本地源字节重算 sha256 / size；`_resolve_version_id`（行 308）重比对版本身份；verify 带 param/preview digest。
 - **已完成证据**：执行前复读源文件 / 远端 head 复核；指纹 / 大小矛盾阻断；身份 / 大小 / 指纹漂移既有负向用例（`test_identity_changed_after_preview_aborts`、`test_size_changed_after_preview_aborts`、`test_object_mismatch_confirm_rejected`、`test_r1_cross_object_authorization_detail_blocked` 等）。
-- **尚未完成的缺口**：
-  1. `_compare_remote` 只比对 fingerprint 与 size（`delete_service.py` 行 651–660）；**不比对 version_snapshot、不比对 etag**；而 digest 输入含 version_snapshot 与 etag。执行前未用本次重建对象重算摘要并与授权绑定摘要比对。
-  2. 摘要层不完整：etag / version_snapshot 漂移目前不经摘要阻断，依赖集合比对兜底。
-- **是否阻止正式启用**：**是（A，正确性收口）**。
-- **最小修复方案**：delete 侧在 `_recheck_remote` 身份比对通过后，用本次新读远端构造快照重算 `compute_preview_digest`，与 `row.preview_digest` 比对；不一致 abort `identity_changed`。upload 侧 `_recheck_source` 已复读本地哈希 / 大小，核对 version_snapshot / etag 口径后纳入同一复核层。
+- **尚未完成的缺口（源码核查后判定）**：
+  1. `_compare_remote` 只比对 fingerprint 与 size（`delete_service.py` 行 651–660）；不比对 version_snapshot、不比对 etag；而 digest 输入含 version_snapshot 与 etag。
+  2. 单对象链路下，本地源 / 远端对象的哈希、大小、版本身份漂移已由执行前复读 + 身份比对阻断；摘要重算的独立增量有限。
+  3. **etag 既有定位为辅助描述、不构成身份**（清单与 `delete_model` 口径：ETag 不冒充 SHA-256）。本笔曾尝试在执行前强比对重算 digest，发现会把 etag 正常刷新误判为身份漂移，已回退；不在单对象链路把 etag 纳入执行前强比对。
+  4. 多对象 / 重建对象集合的摘要一致性，当前模型未覆盖，归属 D5-3 批量授权模型（C 类）一并设计；真实远端摘要复核并入 2.7-B。
+- **是否阻止正式启用**：**是（A，正确性收口，分类沿用主清单；降级与否交独立复核裁定）**。
+- **最小修复方案**：delete 侧维持执行前 head 身份比对兜底；待多对象批量模型定型后，按授权对象集合重算摘要并纳入执行前复核；upload 侧 `_recheck_source` 复读本地哈希 / 大小 + `_resolve_version_id` 版本身份重比对，核对其摘要口径与授权 digest 一致。
 - **验收测试与通过标准**：对象漂移 / 重建前后摘要不一致用例阻断；零误放行；成功路径摘要一致。隔离 Mock 收口；真实远端复核并入 2.7 云端沙箱（B）。
 - **环境依赖**：先 Linux 隔离 Mock；不前置依赖 2.7。
 - **风险及回滚**：误认漂移后对象为同一对象。回滚：维持执行前 head 复核兜底阻断。
@@ -139,7 +142,7 @@
 | 8 | 监控目录自动发现入库 | 未实现（无目录监听 / 自动发现） | 无 | 自动入库副作用；涉去重 / 解压安全 | **首版暂不开放**，首版仅手动入库 |
 | 9 | 拆分子任务 | 未实现 | 无 | 任务自动拆分；涉粒度与权限继承 | **首版暂不开放** |
 
-- **已完成证据**：#1–4 代码路径与既有隔离用例存在；#5–9 无实现代码。
+- **已完成证据**：#1–4 代码路径与既有隔离用例存在；#5–9 无实现代码。本笔定向回归 29 passed（`test_recovery` / `test_task_recovery_runtime` / `test_scheduler` / `test_grant_startup_resilience` / `test_zzz_grant_startup_wiring`）；源码排查无 `retry/auto_retry`、自动续跑、目录监听、子任务拆分路径；`poll_interval` 为进程内内存轮询间隔，非定时 cron；`requeue_and_schedule` 属人工核验后重跑（#4）；`mode_switch` 明确不自动续跑已失效部分。
 - **本轮缺口 / 边界**：回归确认 #1–4 未引入失败自动重试、中断自动续跑或其他自动副作用重放；#5–9 保持未实现、不开放。
 - **分类**：#1–4 为 C（受控能力已实现，对真实数据开放随 A 门禁）；#5–9 为 C（首版暂不开放）。
 - **验收**：#1–4 回归既有用例绿；代码中无自动重试 / 自动续跑触发路径。
@@ -209,12 +212,12 @@
 
 ## 6. 本笔变更确认与下一笔计划
 
-- **本笔变更**：仅新增本台账文档；`src/ncm2/` 无改动；`tests/` 既有断言无改动；未连接任何真实云盘 / 正式书库；未使用真实凭据；未解除 fail-closed。
-- **基线回归**：1141 passed / 0 failed（`dev/logs/g0_baseline_full.log`）。
-- **下一笔候选（待本笔复核后推进，隔离内）**：
-  1. D5-2：归档只读取源形态判断收口 + 生产形态 fail-closed 负向用例（取源零读取 + 审计失败）。
-  2. D5-6：delete 执行前摘要重算比对 + etag / version_snapshot 漂移负向用例；upload 侧复核层核对。
-  3. D5-9：空变更不落审计事件断言核对（不改 Outcome）。
-  4. D5-10：受保护写旁路生产形态负向用例四查（DB / 授权 / 目标数据 / 审计）。
-  5. UV-6 #1–4 定向回归；全量回归取证。
+- **本笔变更**：仅新增 / 修订本台账文档；`src/ncm2/` 无改动。D5-6 服务层曾试做执行前摘要强比对（etag 非身份、会误判漂移）已回退；D5-2 归档只读取源曾试做形态收口，发现生产形态缺少入口内部只读许可签发的架构卡点（与 UV-10 相邻），已回退，`git diff` 源码为空；`tests/` 既有断言无改动；未连接任何真实云盘 / 正式书库；未使用真实凭据；未解除 fail-closed。
+- **基线回归**：1141 passed / 0 failed（`dev/logs/g0_baseline_full.log`）；归档 / writer / 授权链定向复跑绿（`test_archive_full_chain_success` 回退后恢复）。
+- **下一笔候选（待本笔复核后推进，隔离内；受 2.1 可信链前置约束）**：
+  1. D5-2：待入口补生产形态只读查询的内部许可签发 / 凭证核验路径后，归档取源纳入统一入口；配套生产形态 fail-closed 负向用例（取源零读取 + PERMISSION_DENIED 审计失败落库）。
+  2. D5-9：空变更不落审计事件断言核对（不改 Outcome、不补占授权）。
+  3. D5-10：受保护写旁路生产形态负向用例四查（DB 状态 / 授权状态 / 目标数据 / 审计记录）；清洗 / 复核工作流记录路径单独标注闸门层级。
+  4. UV-6 #1–4 定向回归；全量回归取证。
+  5. D5-6：维持单对象身份比对兜底；多对象集合摘要一致性随 D5-3 批量模型设计。
 - **状态**：停在待 ChatGPT 独立复核；本笔不宣布 G0 通过、不宣布生产启用准备通过、不启动真实云端或正式书库操作。

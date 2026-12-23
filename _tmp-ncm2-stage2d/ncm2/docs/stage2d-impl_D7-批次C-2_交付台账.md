@@ -603,18 +603,26 @@ R1 的 `ArchiveProbe` 核验逻辑与三态模型已通过独立检查，但 `de
 - base 全量（排除 7 个独立进程文件）：**732 passed, 1 warning**；7 个独立进程文件单独分组：**79 passed**（日志 base）。
 - 警告：`test_ingest_archive.py` 重复条目名 zipfile UserWarning（既有夹具），非本轮回归。
 
-#### 13.5.2 Windows（隔离副本 `%TEMP%\ncm2-win-check`）
+#### 13.5.2 Windows（隔离副本 `%TEMP%\ncm2-win-check`，2026-12-23 上线后补跑，实际执行）
 
-- 本轮 KEFIRA 设备 DEVICE_OFFLINE，副本未同步笔1 源码，未执行任何 Windows pytest；本批不含 Windows 通过 / 失败结论，不以 Linux 结果冒充（沿用挂账 R-WIN-1）。
-- 待上线补跑非 UI 分组（新生产测试纯 Python 无 Qt 依赖；既有 probe / reader / C-1 / 归档 / 入库 / DB）；UI·Qt 分组因 PySide6 未装继续标注未覆盖。命令清单见 Windows 日志。
+- 环境：Windows AMD64（PowerShell 7.6.4）；Python 3.13.16；pytest 9.2.0；SQLAlchemy 2.1.10；git 2.56.1；**PySide6 未安装**。副本快进到 `89bafd6`（与 origin/main 一致）。
+- 定向组（probe / reader / C-1 版本 / 归档 / 授权链 / 闸门 / 版本代际 / 确认 / 模式切换 + D 新生产测试，14 文件）：**301 passed**（34.80s，0 failed）；其中 D 新生产形态 18 例在 Windows 全部通过。
+- 全量（排除 9 个收集期即失败的 Qt 文件）：**14 failed, 703 passed, 1 skipped, 1 warning**（74.21s）。失败 / 跳过按根因分类，均为平台或环境限制，非本轮 D 接线引入的功能缺陷：
+  - **PySide6 未装 · UI 链未覆盖（C1+C2，共 14 例）**：收集期 ERROR 9 文件（`test_d5_three_paths_chain`、`test_d6_d_privacy_leak_closure`、`test_d6_d_privacy_platform_search`、`test_d6_d_ui_presentation`、`test_ui_app`、`test_ui_b5`、`test_ui_c2_history`、`test_ui_c2_r2_privacy`、`test_ui_preview_consistency`）；运行期经 `main → ncm2.ui.app` 链失败 5 例（`test_context::test_entrypoint_builds_isolated_app`、`test_grant_startup_resilience::test_recovery_failure_preserves_original_error…`、`test_zzz_grant_startup_wiring` 三例）。以 Linux offscreen 实测为准，Windows 标注未覆盖。
+  - **audit journal 目录项持久化平台限制（C3，7 例，`test_d6_audit_service.py`）**：Windows 上 `os.open(目录, O_RDONLY)` 抛 PermissionError [Errno 13]，目录句柄不可开，journal 兜底判 `unavailable`、`persisted=False`；fail-closed 语义被遵守，但 journal 落盘成功路径未在 Windows 验证。本轮未改 D6 已验收的 `audit_service` 规避。
+  - **软链创建特权限制（C4，WinError 1314）**：`test_ingest_pipeline` 软链 file/dir 2 failed；`test_path_guard.py:81` 主动 skip 1 例。沿用既有 R-A3 / R-MIG 基线。
+  - 警告：`test_ingest_archive.py` 重复条目名 zipfile UserWarning（既有夹具）。
+- 完整命令、清单与根因取证见 Windows 日志 `stage2d-impl_D7-批次D_windows_实测_result.txt`。
 
 ### 13.6 提交链与 Raw 核验
 
 | 序 | 笔类型 | 完整 SHA | 父 SHA | numstat |
 |---|---|---|---|---|
 | 1 | 源码 / 测试 | `5560ed97c431bf65eb096aaf5e3fb5f73b2df6d1` | `f26c2606fd0b6a580442d298203dcda3ab2e153a` | 6 文件，+563 / −23 |
-| 2 | 日志（Linux 3 + Windows 1） | `285e02f433df11146c022ec01b21145cd32effe0` | `5560ed97c431bf65eb096aaf5e3fb5f73b2df6d1` | 4 文件，+86 / −0 |
-| 3 | 台账修订（本笔） | 见提交后 `git show --numstat` | `285e02f433df11146c022ec01b21145cd32effe0` | 1 文件，见提交后 numstat |
+| 2 | 日志（Linux 3 + Windows 1 离线记录） | `285e02f433df11146c022ec01b21145cd32effe0` | `5560ed97c431bf65eb096aaf5e3fb5f73b2df6d1` | 4 文件，+86 / −0 |
+| 3 | 台账修订（D 批次十三章） | `89bafd611145bddbb2849b06e669fdc03a13710d` | `285e02f433df11146c022ec01b21145cd32effe0` | 1 文件，+122 / −0 |
+| 4 | Windows 上线补跑日志回填 | `cdd2926cbdf4eb558f1217b0e6ba8caf8cc1e43b` | `89bafd611145bddbb2849b06e669fdc03a13710d` | 1 文件，+80 / −32 |
+| 5 | 台账补证（本笔，Windows 实测回填） | 见提交后 `git show --numstat` | `cdd2926cbdf4eb558f1217b0e6ba8caf8cc1e43b` | 1 文件，见提交后 numstat |
 
 Raw 基址与核验命令同 12.7：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；中文文件名路径段 `urllib.parse.quote(seg, safe="")` 分段编码；记录 HTTP 状态、最终 URL、Content-Length、实际下载字节与 `hashlib.sha256`，与本地字节 / 哈希逐一比对。
 
@@ -638,6 +646,14 @@ Raw 基址与核验命令同 12.7：`https://raw.githubusercontent.com/loriYu/AO
 | `stage2d-impl_D7-批次D_base_result.txt` | 2127 | `a6fd40cb430920017a8b1fd67161debb9b15bcbf51016b20c577c9501f4f8231` |
 | `stage2d-impl_D7-批次D_windows_实测_result.txt` | 2982 | `212000fdc0ba7b47371f6ae095ddff35751f7119eaf7b4dbd32311fc59660e39` |
 
+> 注：上表 Windows 日志哈希为笔2 `285e02f` 时点的离线记录快照；该文件在笔4 被上线补跑结果替换，新快照见 13.6.3。
+
+#### 13.6.3 笔4 Windows 日志回填 Raw 核验（固定 `cdd2926`，中文文件名 percent-encode；HTTP 200，CL = 下载字节 = 本地字节，SHA-256 一致）
+
+| 文件（相对 `ncm2/docs/`） | 字节数 | SHA-256 |
+|---|---:|---|
+| `stage2d-impl_D7-批次D_windows_实测_result.txt` | 6781 | `512eca0cdb440509e50e55a87645166a3a6796fd30d8e5d74c0aa5fccbccdb97` |
+
 - 台账文件自身随台账笔更新；其 Raw 以最后一笔固定 SHA 为准，不在本表列历史快照哈希，避免台账内容与其自身哈希互相漂移。
 
 ### 13.7 边界与挂账沿用
@@ -645,5 +661,5 @@ Raw 基址与核验命令同 12.7：`https://raw.githubusercontent.com/loriYu/AO
 - 仅使用隔离库、隔离目录与临时测试数据；未触碰约三万本正式资料；未连接小蓝云盘 / S4 / 缤纷云；无真实上传 / 下载 / 删除 / 覆盖 / 迁移。
 - 未绕过 `GrantedTaskService`；未修改 D5 / D6 已验收安全机制来规避问题；生产 fail-closed 未改为默认放行；测试专用上下文未当作生产可信上下文。
 - 未销账 D5 十项挂账其他项；入库新对象授权快照模型未定型，import handler 继续 fail-closed。
-- 未覆盖 / 未决：Windows 本轮离线未实测（R-WIN-1）；模式持久化 / 多端授权同步归后续阶段；办公 / 居家切换 UI 控件本轮未新增（服务层已接线，切换经 ModeSwitchService）；百万级 FTS / 索引（R-G2-1）等历史挂账沿用。
+- 未覆盖 / 未决：Windows 非 UI 组已于 2026-12-23 补跑（定向 301、全量 703 passed）；Windows 仍未覆盖 —— 全部 PySide6 · UI 组（收集 9 + 运行期 5，R-WIN-1）、audit journal 目录项持久化（目录句柄 Errno 13，C3）、软链逃逸夹具（WinError 1314，C4）；模式持久化 / 多端授权同步归后续阶段；办公 / 居家切换 UI 控件本轮未新增（服务层已接线，切换经 ModeSwitchService）；百万级 FTS / 索引（R-G2-1）等历史挂账沿用。
 - 状态：待 ChatGPT 独立读取源码 / 测试 / 日志 / 台账 / 提交链复核；未经独立验收不宣布批次 D 通过，不进入 E1。

@@ -28,10 +28,14 @@ from ncm2.library.identity import (  # noqa: E402
     VersionIdentity,
 )
 from ncm2.library.orm import (  # noqa: E402
+    REL_INITIAL,
     REMOTE_LINK_MATCHED,
     REMOTE_LINK_MISMATCH,
     REMOTE_LINK_MISSING,
     REMOTE_LINK_READ_FAILED,
+    VERSION_STATUS_CURRENT,
+    BookRow,
+    BookVersionRow,
 )
 
 BODY_A = "line1\r\nline2  \r\n\r\n\r\nline3"
@@ -81,6 +85,18 @@ def _snap(sha: str, size: int) -> IdentitySnapshot:
     )
 
 
+def _seed_current(db: Database, *, version_id: str, sha: str, size: int,
+                  book_id: str = "b1", status: str = VERSION_STATUS_CURRENT) -> None:
+    """播种本地权威当前版本行（R1.3：核验时重读版本表，不再读入队快照）。"""
+    with db.session() as s:
+        s.add(BookRow(book_id=book_id))
+        s.add(BookVersionRow(
+            version_id=version_id, book_id=book_id, source_path=PATH,
+            sha256=sha, size=size, status=status, relation=REL_INITIAL,
+            basis="R1.2 隔离夹具", parent_version_id="", original_name="",
+        ))
+
+
 def _closed_loop(svc: CleanService, adapter: MockRemoteAdapter) -> tuple[str, Any]:
     raw = BODY_A.encode("utf-8")
     sha = HashService.hash_bytes(raw)
@@ -90,6 +106,7 @@ def _closed_loop(svc: CleanService, adapter: MockRemoteAdapter) -> tuple[str, An
     )
     view = svc.preview(view.task_id)
     view = svc.apply(view.task_id, adapter=adapter)
+    _seed_current(svc._db, version_id="v1", sha=sha, size=len(raw))
     return view.task_id, view
 
 

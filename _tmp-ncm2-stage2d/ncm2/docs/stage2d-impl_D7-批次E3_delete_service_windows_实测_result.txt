@@ -1,0 +1,94 @@
+# 批次: D7 批次 E3（云端删除工作流 · 高风险操作 · 隔离实现）Windows 隔离副本实测 / 未覆盖记录
+# 取证时间: 2026-12-23 13:00:27 +08:00
+# 环境: Windows AMD64；Python 3.13.16；pytest 9.2.0；SQLAlchemy 2.1.10；git 2.56.1.windows.1；PySide6 未安装
+# 副本: %TEMP%\ncm2-win-check（隔离副本，副本内不提交、不改动历史）
+# 基线: 远端 main ea29c4283602131cc7faffcdc65fd2e2587b078f（E3 源码 + 测试 + Linux 日志三笔已推送）
+
+# ============ 1. 副本状态取证 ============
+# 命令: git -C <副本> fetch origin main
+# 输出: From https://github.com/loriYu/AO3Reader
+#        * branch  main  -> FETCH_HEAD
+#          94d727b..ea29c42  main  -> origin/main
+# 命令: git -C <副本> rev-parse origin/main
+# 输出: ea29c4283602131cc7faffcdc65fd2e2587b078f（远端 main）
+# 命令: git -C <副本> checkout ea29c4283602131cc7faffcdc65fd2e2587b078f
+# 说明: checkout 后工作区干净（除 __pycache__ 临时物）；副本内不产生提交。
+#       E3 源码 src/ncm2/cloud/delete_model.py / delete_transport.py / delete_service.py，
+#       ORM 新增 delete_tasks 表常量，装配 context.py / ui/app.py / cloud/__init__.py，
+#       测试 tests/test_d7_e3_delete_service.py（20 例）均就位。
+
+# ============ 2. E3 隔离可跑子集（Windows 实测，不经真实应用启动装配链）============
+# 前置: $env:PYTHONPATH=<ncm2>\src；$env:QT_QPA_PLATFORM=offscreen；工作目录 <ncm2>
+# 命令: python -m pytest tests/test_d7_e3_delete_service.py -q
+# 结果: 19 passed, 1 failed in 4.69s（0 断言失败；1 例失败为 PySide6 阻断，见第 3 节）
+# 复核: python -m pytest tests/test_d7_e3_delete_service.py -q -k "not assembled_in_real_application"
+# 结果: 19 passed, 1 deselected in 4.27s
+# Windows 实际运行通过的 19 例（纯服务层 / DB / 内存 mock，不导入 ui/app.py）:
+#   1  test_home_single_delete_closed_loop —— HOME 单对象删除闭环（授权 + 一次性确认 + 复核 gone）。
+#   2  test_office_delete_denied_zero_delete —— OFFICE 拒绝，delete 调用零。
+#   3  test_office_exception_cannot_allow_delete —— OFFICE 例外白名单不含 CLOUD_DELETE，不放行。
+#   4  test_context_unavailable_zero_delete —— 上下文不可用拒绝，delete 零调用。
+#   5  test_missing_grant_service_fails_closed —— 缺 GrantService → grant_unavailable，fail-closed。
+#   6  test_missing_confirm_service_fails_closed —— 缺 ConfirmService → confirm_unavailable，fail-closed。
+#   7  test_audit_intent_not_persisted_zero_delete —— 审计意图未持久化 → audit_unavailable，delete 零调用。
+#   8  test_credential_missing_rejected —— 缺确认凭证阻断，delete 零调用。
+#   9  test_credential_replay_rejected —— 凭证重放（已消费）拒绝，二次执行不触达传输。
+#  10  test_object_mismatch_confirm_rejected —— 授权对象明细与确认绑定不一致拒绝。
+#  11  test_identity_changed_after_preview_aborts —— 预览后身份变化阻断，delete 零调用。
+#  12  test_size_changed_after_preview_aborts —— 预览后大小变化阻断，delete 零调用。
+#  13  test_remote_read_failure_aborts —— 执行前远端读取失败阻断，不删除。
+#  14  test_enqueue_idempotent_same_identity —— 同身份重复入队幂等。
+#  15  test_repeat_execute_no_second_delete —— 重复执行不造成二次删除。
+#  16  test_timeout_uncertain_no_replay —— 超时 / 回执不确定 → UNCERTAIN，不自动重放。
+#  17  test_verify_still_present_not_success —— 复核对象仍存在 → FAILED(verify_present)，不标成功。
+#  18  test_recover_gone_present_uncertain —— 恢复三态 gone / present / uncertain / identity_uncertain。
+#  19  test_all_scope_forbidden —— Scope.ALL 编排层硬拒绝；SINGLE 必须恰好 1 对象。
+# 说明: E3 删除服务为纯 Python 标准库 + SQLAlchemy + 既有安全服务，不经 ui/app.py 装配链，
+#       不依赖 PySide6；在未装 PySide6 的 Windows 副本可实际运行。19 例与 Linux 同一文件、
+#       同一隔离口径（内存 mock 删除传输、隔离库 / tmp_path）。
+
+# ============ 3. E3 真实装配子集（Windows 未覆盖，不以 Linux 结果冒充）============
+# 阻断最小复现:
+#   命令: python -c "import ncm2.ui.app"
+#   输出（尾部）:
+#     File "...\src\ncm2\ui\app.py", line 16, in <module>
+#       from PySide6.QtWidgets import QApplication
+#     ModuleNotFoundError: No module named 'PySide6'
+# 1 例经 main.create_application 真实实例化 Ncm2Application，导入链触发 app.py:16 的 PySide6，
+#   Windows 副本未装 PySide6，运行即被阻断，**在 Windows 未覆盖运行**:
+#   F1 test_delete_service_assembled_in_real_application
+#       （真实启动装配 cloud_delete_service、复用同一 gate/registry、生产 transports=None、
+#         不暴露窗口 / 任务中心删除入口）
+# 该例以 Linux offscreen 实测为准（Linux E3 20 passed，含真实装配例）；Windows 仅覆盖不经
+# 装配链的 19 例服务层隔离子集。
+
+# ============ 4. E1 / E2 既有回归（Windows 实测）============
+# 命令: python -m pytest tests/test_d7_e1_cloud_reconcile.py -q
+# 结果: 27 passed in 2.16s（0 failed）
+# 命令: python -m pytest tests/test_d7_e1_r1_cloud_read_assembly.py -q
+#         -k "not real_application and not exposed_to_ui and not home_allows and not office_denies and not unavailable_context"
+# 结果: 6 passed, 5 deselected in 1.18s（R1 真实装配 5 例沿用既有 PySide6 阻断记录，不在本批重复）
+# 命令: python -m pytest tests/test_d7_e2_upload_service.py -q
+# 结果: 25 passed, 1 failed in 4.47s（0 断言失败；1 例为既有上传真实装配例 PySide6 阻断，沿用记录）
+
+# ============ 5. D 批次非启动类定向子集（Windows 实测）============
+# 命令: python -m pytest tests/test_d7_batch_d_production_gate.py
+#                          tests/test_d7_batch_d_r2_trusted_mode.py tests/test_policy_gate.py -q
+# 结果: 74 passed in 4.65s（0 failed）
+# 说明: 仅运行不经真实应用启动装配链的闸门 / 可信模式 / 策略测试；未纳入 UI 与真实启动文件。
+
+# ============ 6. 沿用既有平台限制挂账（不在本轮销账）============
+#   C1/C2 · PySide6 未装: UI 组收集期文件 + 运行期真实装配例；本轮 E3 真实装配 1 例同被阻断。
+#   C3 · audit journal 目录项持久化: Windows os.open(目录, O_RDONLY) 抛 PermissionError [Errno 13]；
+#        fail-closed 语义被遵守，落盘成功路径未在 Windows 验证。
+#   C4 · 软链特权限制 WinError 1314: ingest 软链 2 failed；path_guard 主动 skip 1 例。
+#
+# Windows 补跑前提: 安装 PySide6 且 git 协议 / raw HTTPS 网络恢复后，在隔离副本 checkout 本批提交，
+# 用 QT_QPA_PLATFORM=offscreen 运行 E3 真实装配例与 D 批次真实启动测试文件。
+
+# ============ 7. 边界 ============
+# 未连接真实小蓝云盘 / 缤纷云 / 小蓝 S4，未使用真实凭据；无真实上传 / 下载 / 删除 / 覆盖 / 移动 /
+# 复制 / 迁移；未改约三万本正式资料；未改 D5/D6 已验收机制；未改 E1 / ORM 既有表结构；未销历史挂账；
+# 未进入 E4/F。
+# 隔离 mock 删除通过不代表真实云端删除链路已验证；本批不提供真实云端删除入口，未开放 UI / 任务中心
+# 删除按钮；E3 完成不代表允许真实云端操作，E4/F 尚未开始。

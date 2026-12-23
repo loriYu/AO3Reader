@@ -39,6 +39,8 @@ from ncm2.cloud import (
     CloudRateLimitedError,
     CloudRequestFailedError,
     CloudTimeoutError,
+    IsolatedTestAuthorizer,
+    PolicyCloudReadAuthorizer,
     TransportResponse,
 )
 from ncm2.cloud.cloudreve import CloudreveAdapter
@@ -51,7 +53,6 @@ from ncm2.cloud.reconcile import (
 from ncm2.cloud.s3 import S3CompatAdapter
 from ncm2.db.database import Database
 from ncm2.library.orm import BookFileRow, BookRow
-from ncm2.security.context_provider import LocalModeProvider
 from ncm2.security.mode_registry import ModeRegistry
 from ncm2.security.policy import Action, Category, Scope
 from ncm2.security.policy_gate import PolicyGate
@@ -102,6 +103,16 @@ def _xml_response(status: int, xml_text: str) -> TransportResponse:
         headers={"Content-Type": "application/xml"},
         body=xml_text.encode("utf-8"),
     )
+
+
+def _isolated_auth() -> IsolatedTestAuthorizer:
+    """隔离测试豁免授权器；仅隔离测试使用，生产装配不使用该形态。"""
+    return IsolatedTestAuthorizer()
+
+
+def _policy_auth(gate: Any, registry: Any) -> PolicyCloudReadAuthorizer:
+    """生产口径授权器：经既有闸门 + 注册表快照核验 CLOUD_READ。"""
+    return PolicyCloudReadAuthorizer(gate, registry)
 
 
 def _config(
@@ -163,7 +174,7 @@ def test_cloudreve_list_pagination_and_metadata() -> None:
         },
     })
     transport = ScriptedTransport([page1, page2])
-    adapter = CloudreveAdapter(_config(page_size=2), transport)
+    adapter = CloudreveAdapter(_config(page_size=2), transport, _isolated_auth())
 
     first = adapter.list_dir("")
     assert len(first.items) == 2
@@ -191,7 +202,7 @@ def test_cloudreve_head_object_metadata() -> None:
         "updated_at": "2026-12-23T05:06:07Z", "etag": "\"abc123\"",
     }})
     transport = ScriptedTransport([resp])
-    adapter = CloudreveAdapter(_config(), transport)
+    adapter = CloudreveAdapter(_config(), transport, _isolated_auth())
     obj = adapter.head_object("单本.txt")
     assert obj.name == "单本.txt"
     assert obj.size == 44
@@ -225,7 +236,7 @@ _S3_PAGE2 = """<?xml version="1.0" encoding="UTF-8"?>
 def test_s3_list_pagination_and_metadata() -> None:
     transport = ScriptedTransport([_xml_response(200, _S3_PAGE1),
                                     _xml_response(200, _S3_PAGE2)])
-    adapter = S3CompatAdapter(_config(CloudBackend.S3_COMPAT), transport)
+    adapter = S3CompatAdapter(_config(CloudBackend.S3_COMPAT), transport, _isolated_auth())
 
     first = adapter.list_dir("dir/")
     assert len(first.items) == 2
@@ -256,7 +267,7 @@ def test_s3_head_object_from_headers() -> None:
     transport = ScriptedTransport([TransportResponse(
         status=200, headers=headers, body=b"",
     )])
-    adapter = S3CompatAdapter(_config(CloudBackend.S3_COMPAT), transport)
+    adapter = S3CompatAdapter(_config(CloudBackend.S3_COMPAT), transport, _isolated_auth())
     obj = adapter.head_object("dir/单本.txt")
     assert obj.size == 44
     assert obj.etag == "head-etag"
@@ -270,7 +281,7 @@ def test_s3_head_object_from_headers() -> None:
 def test_empty_directory_is_not_an_error() -> None:
     resp = _json_response(200, {"data": {"page": 1, "total": 0, "objects": []}})
     transport = ScriptedTransport([resp])
-    adapter = CloudreveAdapter(_config(), transport)
+    adapter = CloudreveAdapter(_config(), transport, _isolated_auth())
     page = adapter.list_dir("empty/")
     assert page.is_empty
     assert page.truncated is False
@@ -279,7 +290,7 @@ def test_empty_directory_is_not_an_error() -> None:
 def test_request_failure_is_not_masked_as_empty_directory() -> None:
     bad = _json_response(200, {"data": "not-an-object"})
     transport = ScriptedTransport([bad])
-    adapter = CloudreveAdapter(_config(), transport)
+    adapter = CloudreveAdapter(_config(), transport, _isolated_auth())
     with pytest.raises(CloudRequestFailedError):
         adapter.list_dir("")
 
@@ -287,7 +298,7 @@ def test_request_failure_is_not_masked_as_empty_directory() -> None:
         status=200, headers={}, body=b"{not-json",
     )
     transport2 = ScriptedTransport([malformed])
-    adapter2 = CloudreveAdapter(_config(), transport2)
+    adapter2 = CloudreveAdapter(_config(), transport2, _isolated_auth())
     with pytest.raises(CloudRequestFailedError):
         adapter2.list_dir("")
 
@@ -298,14 +309,14 @@ def test_request_failure_is_not_masked_as_empty_directory() -> None:
 def test_access_denied_distinct_from_not_found() -> None:
     denied = _json_response(403, {"message": "forbidden"})
     transport = ScriptedTransport([denied])
-    adapter = CloudreveAdapter(_config(), transport)
+    adapter = CloudreveAdapter(_config(), transport, _isolated_auth())
     with pytest.raises(CloudAccessDeniedError) as exc:
         adapter.head_object("locked.txt")
     assert not isinstance(exc.value, CloudNotFoundError)
 
     not_found = _json_response(404, {"message": "missing"})
     transport2 = ScriptedTransport([not_found])
-    adapter2 = CloudreveAdapter(_config(), transport2)
+    adapter2 = CloudreveAdapter(_config(), transport2, _isolated_auth())
     with pytest.raises(CloudNotFoundError):
         adapter2.head_object("missing.txt")
 
@@ -313,13 +324,13 @@ def test_access_denied_distinct_from_not_found() -> None:
 def test_s3_access_denied_and_not_found() -> None:
     denied = TransportResponse(status=403, headers={}, body=b"")
     transport = ScriptedTransport([denied])
-    adapter = S3CompatAdapter(_config(CloudBackend.S3_COMPAT), transport)
+    adapter = S3CompatAdapter(_config(CloudBackend.S3_COMPAT), transport, _isolated_auth())
     with pytest.raises(CloudAccessDeniedError):
         adapter.head_object("locked.txt")
 
     missing = TransportResponse(status=404, headers={}, body=b"")
     transport2 = ScriptedTransport([missing])
-    adapter2 = S3CompatAdapter(_config(CloudBackend.S3_COMPAT), transport2)
+    adapter2 = S3CompatAdapter(_config(CloudBackend.S3_COMPAT), transport2, _isolated_auth())
     with pytest.raises(CloudNotFoundError):
         adapter2.head_object("missing.txt")
 
@@ -332,7 +343,7 @@ def test_cloudreve_record_without_hash_is_not_sha256() -> None:
         {"name": "books/no-hash.txt", "size": 9,
          "updated_at": "2026-12-23T01:02:03Z", "etag": "\"x\""},
     ]}})
-    adapter = CloudreveAdapter(_config(), ScriptedTransport([resp]))
+    adapter = CloudreveAdapter(_config(), ScriptedTransport([resp]), _isolated_auth())
     obj = adapter.list_dir("").items[0]
     assert obj.fingerprint is None
     assert obj.has_sha256() is False
@@ -349,6 +360,7 @@ def test_s3_etag_like_hex_is_not_treated_as_sha256() -> None:
 </ListBucketResult>"""
     adapter = S3CompatAdapter(
         _config(CloudBackend.S3_COMPAT), ScriptedTransport([_xml_response(200, xml)]),
+        _isolated_auth(),
     )
     obj = adapter.list_dir().items[0]
     assert obj.fingerprint_algorithm == "etag"
@@ -359,7 +371,7 @@ def test_object_missing_name_is_metadata_incomplete() -> None:
     resp = _json_response(200, {"data": {"page": 1, "total": 1, "objects": [
         {"size": 5},
     ]}})
-    adapter = CloudreveAdapter(_config(), ScriptedTransport([resp]))
+    adapter = CloudreveAdapter(_config(), ScriptedTransport([resp]), _isolated_auth())
     with pytest.raises(CloudMetadataIncompleteError):
         adapter.list_dir("")
 
@@ -373,7 +385,7 @@ def test_cloudreve_truncated_without_cursor_is_pagination_error() -> None:
         "objects": [{"name": "a.txt", "size": 1,
                      "updated_at": "2026-12-23T01:02:03Z"}],
     }})
-    adapter = CloudreveAdapter(_config(), ScriptedTransport([resp]))
+    adapter = CloudreveAdapter(_config(), ScriptedTransport([resp]), _isolated_auth())
     with pytest.raises(CloudPaginationError):
         adapter.list_dir("")
 
@@ -387,6 +399,7 @@ def test_s3_truncated_without_token_is_pagination_error() -> None:
 </ListBucketResult>"""
     adapter = S3CompatAdapter(
         _config(CloudBackend.S3_COMPAT), ScriptedTransport([_xml_response(200, xml)]),
+        _isolated_auth(),
     )
     with pytest.raises(CloudPaginationError):
         adapter.list_dir("")
@@ -401,14 +414,14 @@ class _TimeoutTransport:
 
 
 def test_transport_timeout_classified_as_timeout() -> None:
-    adapter = CloudreveAdapter(_config(), _TimeoutTransport())
+    adapter = CloudreveAdapter(_config(), _TimeoutTransport(), _isolated_auth())
     with pytest.raises(CloudTimeoutError):
         adapter.list_dir("")
 
 
 def test_rate_limited_429_is_distinct_from_missing() -> None:
     transport = ScriptedTransport([TransportResponse(status=429, headers={}, body=b"")])
-    adapter = CloudreveAdapter(_config(), transport)
+    adapter = CloudreveAdapter(_config(), transport, _isolated_auth())
     with pytest.raises(CloudRateLimitedError):
         adapter.head_object("x.txt")
 
@@ -417,7 +430,7 @@ def test_malformed_s3_xml_is_request_failed_not_empty() -> None:
     transport = ScriptedTransport([TransportResponse(
         status=200, headers={}, body=b"<not-well-formed",
     )])
-    adapter = S3CompatAdapter(_config(CloudBackend.S3_COMPAT), transport)
+    adapter = S3CompatAdapter(_config(CloudBackend.S3_COMPAT), transport, _isolated_auth())
     with pytest.raises(CloudRequestFailedError):
         adapter.list_dir("")
 
@@ -461,7 +474,7 @@ def _remote_directory_payload() -> dict[str, Any]:
 def test_reconcile_seven_statuses_with_basis(tmp_path: Path) -> None:
     db = _seed_reconcile_db(tmp_path)
     transport = ScriptedTransport([_json_response(200, _remote_directory_payload())])
-    adapter = CloudreveAdapter(_config(), transport)
+    adapter = CloudreveAdapter(_config(), transport, _isolated_auth())
     engine = ReconcileEngine(adapter, isolated_test=True)
 
     report = engine.reconcile(collect_local_inventory(db))
@@ -484,7 +497,7 @@ def test_remote_read_failure_is_not_remote_missing(tmp_path: Path) -> None:
     transport = ScriptedTransport([TransportResponse(
         status=500, headers={}, body=b"",
     )])
-    adapter = CloudreveAdapter(_config(), transport)
+    adapter = CloudreveAdapter(_config(), transport, _isolated_auth())
     engine = ReconcileEngine(adapter, isolated_test=True)
 
     report = engine.reconcile(collect_local_inventory(db))
@@ -497,11 +510,13 @@ def test_remote_read_failure_is_not_remote_missing(tmp_path: Path) -> None:
 
 
 def test_gate_denies_cloud_read_and_skips_adapter(tmp_path: Path) -> None:
+    """OFFICE 模式 CLOUD_READ 受控拒绝：授权端口拒绝，底层 transport 调用为零。"""
     db = _seed_reconcile_db(tmp_path)
     transport = ScriptedTransport([])
-    gate = PolicyGate(LocalModeProvider("office", available=False))
-    adapter = CloudreveAdapter(_config(), transport)
-    engine = ReconcileEngine(adapter, gate=gate)
+    registry = ModeRegistry("office", "rw", available=True)
+    gate = PolicyGate(registry)
+    adapter = CloudreveAdapter(_config(), transport, _policy_auth(gate, registry))
+    engine = ReconcileEngine(adapter)
 
     with pytest.raises(CloudAccessDeniedError):
         engine.reconcile(collect_local_inventory(db))
@@ -509,11 +524,13 @@ def test_gate_denies_cloud_read_and_skips_adapter(tmp_path: Path) -> None:
 
 
 def test_registry_unavailable_denies_and_skips_adapter(tmp_path: Path) -> None:
+    """权威上下文不可用：授权端口拒绝，底层 transport 调用为零。"""
     db = _seed_reconcile_db(tmp_path)
     transport = ScriptedTransport([])
     registry = ModeRegistry(None, "", available=False)
-    adapter = CloudreveAdapter(_config(), transport)
-    engine = ReconcileEngine(adapter, registry=registry)
+    gate = PolicyGate(registry)
+    adapter = CloudreveAdapter(_config(), transport, _policy_auth(gate, registry))
+    engine = ReconcileEngine(adapter)
 
     with pytest.raises(CloudAccessDeniedError):
         engine.reconcile(collect_local_inventory(db))
@@ -521,23 +538,22 @@ def test_registry_unavailable_denies_and_skips_adapter(tmp_path: Path) -> None:
 
 
 def test_production_missing_trusted_source_denies(tmp_path: Path) -> None:
+    """生产缺闸门 / 注册表：授权器构造期 fail-closed，不会触达适配器或 transport。"""
     db = _seed_reconcile_db(tmp_path)
     transport = ScriptedTransport([])
-    adapter = CloudreveAdapter(_config(), transport)
-    engine = ReconcileEngine(adapter)  # 无 gate / registry，非隔离测试
-
     with pytest.raises(CloudAccessDeniedError):
-        engine.reconcile(collect_local_inventory(db))
+        _policy_auth(None, None)
     assert transport.calls == []
 
 
 def test_home_context_allows_readonly_reconcile(tmp_path: Path) -> None:
+    """HOME 模式放行 CLOUD_READ：授权端口通过，远端只读请求到达 transport。"""
     db = _seed_reconcile_db(tmp_path)
     transport = ScriptedTransport([_json_response(200, _remote_directory_payload())])
-    gate = PolicyGate(LocalModeProvider("home", authorization="rw", available=True))
     registry = ModeRegistry("home", "rw", available=True)
-    adapter = CloudreveAdapter(_config(), transport)
-    engine = ReconcileEngine(adapter, gate=gate, registry=registry)
+    gate = PolicyGate(registry)
+    adapter = CloudreveAdapter(_config(), transport, _policy_auth(gate, registry))
+    engine = ReconcileEngine(adapter)
 
     report = engine.reconcile(collect_local_inventory(db))
     assert report.backend == "cloudreve"
@@ -562,7 +578,7 @@ def test_reconcile_does_not_write_local_db(tmp_path: Path) -> None:
     transport = ScriptedTransport([_json_response(200, {"data": {
         "total": 0, "page": 1, "objects": [],
     }})])
-    adapter = CloudreveAdapter(_config(), transport)
+    adapter = CloudreveAdapter(_config(), transport, _isolated_auth())
     ReconcileEngine(adapter, isolated_test=True).reconcile(collect_local_inventory(db))
 
     after = _db_snapshot(db)
@@ -578,9 +594,9 @@ def test_s4_paused_backend_rejected_at_construction() -> None:
         capabilities=Capabilities(),
     )
     with pytest.raises(CloudRequestFailedError, match="暂停"):
-        CloudreveAdapter(paused, ScriptedTransport([]))
+        CloudreveAdapter(paused, ScriptedTransport([]), _isolated_auth())
     with pytest.raises(CloudRequestFailedError, match="暂停"):
-        S3CompatAdapter(paused, ScriptedTransport([]))
+        S3CompatAdapter(paused, ScriptedTransport([]), _isolated_auth())
 
 
 def test_adapters_expose_no_write_methods() -> None:
@@ -595,7 +611,7 @@ def test_adapters_expose_no_write_methods() -> None:
 def test_transport_sees_only_read_methods(tmp_path: Path) -> None:
     db = _seed_reconcile_db(tmp_path)
     transport = ScriptedTransport([_json_response(200, _remote_directory_payload())])
-    adapter = CloudreveAdapter(_config(), transport)
+    adapter = CloudreveAdapter(_config(), transport, _isolated_auth())
     ReconcileEngine(adapter, isolated_test=True).reconcile(collect_local_inventory(db))
 
     assert transport.calls, "至少应发起一次只读请求"
@@ -616,7 +632,7 @@ def test_error_message_never_carries_credential() -> None:
         credential_ref="plain-secret-abc123",
         capabilities=Capabilities(list_objects=True, head_object=True),
     )
-    adapter = CloudreveAdapter(cfg, _LeakyTransport())
+    adapter = CloudreveAdapter(cfg, _LeakyTransport(), _isolated_auth())
     try:
         adapter.list_dir("")
         pytest.fail("应抛出 CloudError")

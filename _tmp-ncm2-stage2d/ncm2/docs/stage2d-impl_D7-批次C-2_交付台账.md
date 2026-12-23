@@ -3033,7 +3033,7 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 | 44 | 第六轮 · F5 测试（27 例） | `4764e3e220aa994979672c0e4b9513cb624475f8` | `ff8a1d17717daa8dd74a3891b9a7c20ba293df0a` | 1 文件，+131 / −9（`tests/test_d7_f5_backup_restore_rollback.py`） |
 | 45 | 第六轮 · Linux 实测日志 | `827351594efe3163d49883575374018a90e82f74` | `4764e3e220aa994979672c0e4b9513cb624475f8` | 1 文件，+47 / −31 |
 | 46 | 第六轮 · Windows 未运行记录 | `b69f4148991f70b602af74e3ea5f25016691327c` | `827351594efe3163d49883575374018a90e82f74` | 1 文件，+11 / −10 |
-| 47 | 第六轮 · 台账主体（本章） | 本笔（SHA / 父 SHA 以 `git log` 为准） | `b69f4148991f70b602af74e3ea5f25016691327c` | 1 文件，见提交后 `git show --numstat`（台账；自身 SHA 经回填笔落定） |
+| 47 | 第六轮 · 台账主体（本章） | `21e1e05d7fdd68b2c0ed68079811fb04fe672d08` | `b69f4148991f70b602af74e3ea5f25016691327c` | 1 文件，+23 / −15（台账；自身 SHA 经回填笔落定） |
 
 > 上表笔 1–47 父子链与 numstat 已逐笔按 `git show --numstat` 核实，与真实父子链一致；笔 22、笔 32、笔 38、笔 47 自身 SHA 经回填笔落定；历史提交不改写。Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；中文文件名路径段 `urllib.parse.quote(seg, safe="")` 分段编码；固定 SHA 核验以 `curl -sL` 下载字节与 SHA-256 比对为准。
 

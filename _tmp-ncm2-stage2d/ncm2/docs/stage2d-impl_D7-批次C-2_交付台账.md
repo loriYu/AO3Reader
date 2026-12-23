@@ -1709,3 +1709,121 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 - 真实 HTTP 删除传输（Cloudreve v4 / S3 删除接口）未接入，归后续批次；本轮全部 mock transport。真实云端删除尚未在真实小蓝云盘 / 缤纷云 / 小蓝 S4 验证，隔离 mock 通过不代表真实链路可用。
 - 既有平台限制挂账沿用不销：C1/C2 PySide6（Windows 未装，真实启动装配例阻断）、C3 audit journal 目录句柄 Errno 13、C4 软链 WinError 1314；跨进程 / 跨机器并发定序、多端授权同步、真实删除回执一致性与远端复核协调沿用历史挂账。
 - 状态：待 ChatGPT 独立复核（2026-12-23）。本批不宣布 E3 通过，不进入 E4/F；E3 完成不代表允许真实云端操作，真实云盘删除尚未验证，未开放任何真实云端删除入口。
+
+## 二十二、D7 批次 E3-R1：删除竞态收口 / SELECTED 单对象 / 执行审计强制 / None 与 0 区分（定向修复）
+
+> 状态：待 ChatGPT 独立复核（2026-12-23）。修复基线 E3 首轮台账提交 `ffa3883bf3f35d8174639a8007f1aa944e03a20b`；E1、D、E2 均已通过复核。本轮只修复首轮独立复核指出的四项缺口，不重做 E3，不追加新功能，不进入 E4/F。
+> 边界沿用：隔离库 / 临时数据 / 内存 Mock Transport；不连真实小蓝云盘 / 缤纷云 / 小蓝 S4，不用真实凭据，不碰正式资料；不改 E1、D5、D6 已验收机制，不改 ORM 既有表结构，不重写授权 / 确认 / 审计机制。
+
+### 22.1 复核缺口与本轮目标
+
+1. **并发远端读取状态竞态**：原 `DeleteService` 用实例级共享 `_head_ok` 保存读取成败，并发任务互相覆盖结论。本轮删除该实例字段，每次 `_safe_head` 独立返回 `(remote, ok)` 不可共享结果；调用方只依据本次读取结论——`ok=True` 且 `remote=None` 确认不存在，`ok=True` 且对象存在则仍存在，`ok=False` 读取异常 / 超时 / 失败进入待核验；读取失败不得解释成对象不存在。
+2. **SELECTED 对象明细与授权数量不一致**：原模型每个任务只有一个 `target_key` / 一个 `GrantObject`，但 `SELECTED` 可带入 `object_count>1`。本轮保守收口（不扩展多对象删除模型）：单对象模型下 `SINGLE` 与 `SELECTED` 都必须恰好 1 对象；`object_count` 必须为正整数（非 int / bool / 0 / 负 / 非整数阻断）；授权明细与 `target_key / book_id / file_id / 身份快照` 一一对应；多对象选择拆成多个独立删除任务，各自预览 / 授权 / 确认 / 审计 / 执行；不用一个授权对象、一个目标键或一张确认凭证代表多个对象。
+3. **执行阶段审计服务必须强制存在**：原执行逻辑 `if self._audit is not None and not mark_started(...)`，审计为 `None` 时跳过检查继续执行，违反 fail-closed。本轮执行阶段先判 `_audit` 存在，再判 `intent_id` 非空有效；`mark_started` 经 `try` 包裹，返回 `False` 或抛异常均阻断；只有启动资格可靠持久化后才进入删除传输；不允许跳过审计检查继续执行。
+4. **未知大小 None 与零字节 0 混淆**：原 `_grant_objects` 将 `remote_size=None` 转成 `0`，把未知大小伪造为零字节。本轮保留 `GrantObject.size` 的 D5 既有 `int` 契约（不改写）；授权门槛保证 `remote_size` 非 `None`，未知大小在 `request_authorization` 即 `size_unknown` fail-closed；`0` 直接保留为合法零字节；授权 / 确认 / 执行前复核使用同一身份表达，大小、哈希、版本快照逐项一致。
+
+### 22.2 源码事实（改动仅限 `cloud/delete_service.py`，不改 ORM 表结构）
+
+- **竞态收口**：删除 `self._head_ok = True` 与 `_last_head_ok` property；`_safe_head(transport, row) -> tuple[Optional[RemoteObject], bool]`，成功 `(remote, True)`、异常 `(None, False)`；`_recheck_remote`、`execute` 删除后复核段、`recover_pending` 全部改为解包本次 `(remote, ok)` 判断，不再读实例级共享状态。
+- **数量 / 明细校验**：`request_authorization` 在 ALL 硬拒绝之后，先校验 `object_count` 为正整数（`isinstance(..., int)` 且非 `bool` 且 `≥1`，否则 `invalid_object_count`）；`SINGLE / SELECTED` 必须 `==1`（否则 `scope_forbidden`）；闸门核验、服务装配校验、未知大小校验依次在后。
+- **审计强制**：执行段在删除传输前依次判 `self._audit is None → audit_unavailable`、`not row.intent_id → intent_missing`、`mark_started` 抛异常 → `audit_start_unavailable`、返回 `False` → `audit_start_unavailable`；任一不通过即 `_abort`，不触达删除传输。
+- **None / 0 区分**：`request_authorization` 授权前 `row.remote_size is None → _abort(size_unknown)`；`_grant_objects` 的 `size=row.remote_size`（门槛保证非 None），保留真实大小，不再 `else 0` 归一。
+- 未改动：删除任务模型 / 状态机 / 预览摘要 / 删除传输抽象 / 幂等键 / 恢复档位 / 授权绑定 / 凭证一次性消费 / 审计意图与结果记录；未新增第二条绕开既有授权、确认、审计的执行通道。
+
+### 22.3 测试清单（`tests/test_d7_e3_delete_service.py`，既有 20 + R1 新增 20 = 40 例）
+
+既有 20 例保留未删、未放宽断言（见 21.3）；R1 新增 20 例如下：
+
+| # | 用例 | 断言对象 |
+|---|---|---|
+| 21 | `test_r1_concurrent_head_failure_isolated` | Barrier 强制真交错：A head 异常、B head 成功；A=`(None,False)` 落 uncertain 待核验、不得 COMPLETED，B 读取成功对象存在、复核 present；结论互不覆盖 |
+| 22 | `test_r1_concurrent_head_reverse_interleave` | Event 编排反向交错：成功先进入、异常后进入；异常任务仍 uncertain，成功任务不被牵连 |
+| 23 | `test_r1_selected_single_closed_loop` | `SELECTED + count=1` 单对象闭环可通过 |
+| 24 | `test_r1_selected_multi_object_blocked_zero_delete` | `SELECTED + count=2` 阻断（`scope_forbidden`），delete 零调用 |
+| 25 | `test_r1_selected_non_positive_count_blocked[0]` | `count=0` 阻断（`invalid_object_count`） |
+| 26 | `test_r1_selected_non_positive_count_blocked[-1]` | 负数 `-1` 阻断（`invalid_object_count`） |
+| 27 | `test_r1_selected_non_positive_count_blocked[-3]` | 负数 `-3` 阻断（`invalid_object_count`） |
+| 28 | `test_r1_selected_non_integer_count_blocked` | 非整数非法数量阻断（`invalid_object_count`），delete 零调用 |
+| 29 | `test_r1_cross_object_authorization_detail_blocked` | 把对象 A 授权明细用于对象 B：凭证拒绝消费，零删除 |
+| 30 | `test_r1_split_tasks_authorization_summary_isolated` | 两独立任务授权对象 `book_id / hash / size` 摘要互不混淆 |
+| 31 | `test_r1_audit_service_missing_at_execute_zero_delete` | 授权确认后 `audit` 依赖置 `None`：`ABORTED(audit_unavailable)`，零删除 |
+| 32 | `test_r1_mark_started_false_zero_delete` | `mark_started` 返回 `False`：`audit_start_unavailable`，零删除 |
+| 33 | `test_r1_mark_started_raises_zero_delete` | `mark_started` 抛异常：`audit_start_unavailable`，零删除 |
+| 34 | `test_r1_invalid_intent_id_zero_delete` | `intent_id` 空 / 无效：`intent_missing`，零删除 |
+| 35 | `test_r1_normal_audit_path_closed_loop` | 正常审计路径完整闭环仍可完成（未被强制收口误拦） |
+| 36 | `test_r1_zero_byte_object_size_zero_in_grant` | 零字节对象授权对象 `size=0`，闭环完成 |
+| 37 | `test_r1_unknown_size_not_coerced_to_zero` | `remote_size=None`：`size_unknown` 拒绝，不伪造 0，零删除 |
+| 38 | `test_r1_sha_available_size_unknown_conservative_reject` | 有 SHA-256 但大小未知：保守拒绝，不进入授权 / 删除 |
+| 39 | `test_r1_insufficient_identity_fail_closed` | 哈希与大小均不足：入队即 `identity_incomplete` |
+| 40 | `test_r1_grant_confirm_execute_identity_summary_consistent` | 授权 / 确认 / 执行前复核对象身份表达逐项一致（大小、哈希、版本快照） |
+
+### 22.4 双端实测结果（实际运行，非旧日志替代）
+
+#### 22.4.1 Linux（vm，offscreen）
+
+- 环境：Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；`QT_QPA_PLATFORM=offscreen`；取证时间 2026-12-23 13:51:07 +0800。
+- E3 删除服务层全量：**40 passed**（9.01s，0 failed；既有 20 + R1 新增 20）。
+- E1 / E2 云端既有回归：**64 passed**（11.98s，0 failed；E1 27 + E1-R1 11 + E2 26）。
+- D 批次已验收机制定向回归：**40 passed**（7.90s，0 failed）。
+- D4/D5/D6 授权 / 安全链路回归：**357 passed**（59.59s，0 failed）。
+- 全量：**936 passed, 1 warning**（151.89s，0 真实失败）。时序观察：`test_scheduler.py::test_failed_task_does_not_block_later_tasks` 全量串行中偶发未在 3.0s 内进入 `failed`（调度器时序敏感），单独重跑通过、整套 `test_scheduler.py` 9 passed；与本轮改动无关，属既有时序 flaky，非断言失败。警告为既有 `test_ingest_archive.py` zipfile 重复名 UserWarning，非本轮引入。
+- 编译 / 导入：`py_compile` OK；`ncm2.cloud` 包导入 OK，懒加载无循环导入。
+
+#### 22.4.2 Windows（隔离副本 `%TEMP%\ncm2-win-check`，实际取证）
+
+- 环境：Windows AMD64；Python 3.13.16；pytest 9.2.0；SQLAlchemy 2.1.10；git 2.56.1.windows.1；**PySide6 未安装**。取证时间 2026-12-23 13:56:38 +08:00；基线 `origin/main=ebbdd96`，checkout 后取证，副本内不提交。
+- E3 隔离可跑子集：**39 passed, 1 failed**（8.79s，0 断言失败；1 例失败为 PySide6 环境阻断，非断言失败）；排除真实装配例复核 **39 passed, 1 deselected**（8.35s）。既有 19 纯服务层 + R1 新增 20 纯服务层在 Windows 实际通过。
+- E1 / E2 排除真实装配链：**58 passed, 6 deselected**（6.07s，0 断言失败；6 例 deselected 为 PySide6 装配阻断）。
+- D 三文件排除装配 / 启动链：**31 passed, 9 deselected**（5.32s，0 断言失败）。
+- 授权纯服务层（grant / d6_audit / d6_confirm / d4_entry）：**159 passed, 7 failed**（24.63s；7 例失败为既有 C3 audit journal 目录句柄阻断，非本轮引入）。
+- **未覆盖**：真实装配类用例经 `main.create_application` 实例化 `Ncm2Application`，导入链触发 `app.py:16` 的 `from PySide6.QtWidgets import QApplication`，副本未装 PySide6，运行即被 `ModuleNotFoundError: No module named 'PySide6'` 阻断；以 Linux offscreen 实测为准，**不以 Linux 结果冒充 Windows 通过**。
+- 沿用既有平台限制（不在本轮销账）：C1/C2 PySide6 未装；C3 audit journal 目录句柄 Errno 13；C4 软链 WinError 1314。
+- 完整取证见 Windows 日志 `stage2d-impl_D7-批次E3-R1_delete_service_windows_实测_result.txt`。
+
+### 22.5 提交链与 Raw 核验
+
+| 序 | 笔类型 | 完整 SHA | 父 SHA | numstat |
+|---|---|---|---|---|
+| 1 | 源码（`cloud/delete_service.py`） | `35b1d478f2f9d2d965aeeb9e943eee046da74e46` | `ffa3883bf3f35d8174639a8007f1aa944e03a20b` | 1 文件，+51 / −20 |
+| 2 | 隔离测试（`tests/test_d7_e3_delete_service.py`） | `1d3ad3d30bd955dffe8465a36686950ca917402f` | `35b1d478f2f9d2d965aeeb9e943eee046da74e46` | 1 文件，+504 / −0 |
+| 3 | Linux 日志 | `ebbdd961a649ecb5136a6576a7aaffaaffe1141e` | `1d3ad3d30bd955dffe8465a36686950ca917402f` | 1 文件，+127 / −0 |
+| 4 | Windows 日志 | `7247f21dda1b1af073e6444dd22fe254846c9c75` | `ebbdd961a649ecb5136a6576a7aaffaaffe1141e` | 1 文件，+115 / −0 |
+| 5 | 台账（二十二章，本笔） | 见提交后 `git show --numstat` | `7247f21dda1b1af073e6444dd22fe254846c9c75` | 1 文件，见提交后 numstat |
+
+提交链连续：`ffa3883 → 35b1d47 → 1d3ad3d → ebbdd96 → 7247f21 → 台账笔`；祖先链未改写，远端 `main` 指针与本地 HEAD 一致后推送。
+
+Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；中文文件名路径段 `urllib.parse.quote(seg, safe="")` 分段编码；下列各笔固定 SHA 核验均为 HTTP 200，下载字节 = 本地字节，下载 SHA-256 = 本地 SHA-256。
+
+#### 22.5.1 笔1 源码 Raw 核验（固定 `35b1d47`，相对 `ncm2/src/ncm2/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `cloud/delete_service.py` | 30746 | `7c61c30de7be13a2f0a4625502ec772f4392476b71a255aacfadaeb2a45a4479` |
+
+#### 22.5.2 笔2 测试 Raw 核验（固定 `1d3ad3d`，相对 `ncm2/tests/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `test_d7_e3_delete_service.py` | 51077 | `fdad9858a87fbc7fdb71ac47a4cbc6a038364e0d85258c54be72a45b45b4760f` |
+
+#### 22.5.3 笔3 Linux 日志 Raw 核验（固定 `ebbdd96`，相对 `ncm2/docs/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `stage2d-impl_D7-批次E3-R1_delete_service_result.txt` | 11209 | `f03c2cd61de131c943ce3bb7db8a8ccdf8775716f4f0c70de6d8059715c1a9c8` |
+
+#### 22.5.4 笔4 Windows 日志 Raw 核验（固定 `7247f21`，相对 `ncm2/docs/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `stage2d-impl_D7-批次E3-R1_delete_service_windows_实测_result.txt` | 8542 | `f9ea0d729595c00f1f7248c699cc558eb5cf67a7ab50ae1b603bb28659a0512c` |
+
+> 台账文件自身随台账笔更新；其 Raw 以最后一笔固定 SHA 为准，不在本表列历史快照哈希，避免台账内容与其自身哈希互相漂移。
+
+### 22.6 边界与挂账沿用
+
+- 仅使用隔离库、隔离目录与临时测试数据；未触碰约三万本正式资料；未连接真实小蓝云盘 / 缤纷云 / 小蓝 S4；无真实上传 / 下载 / 删除 / 覆盖 / 移动 / 复制 / 迁移；未使用真实云端凭据。
+- 未改 E1 只读适配层 / 对账采集层；未改 ORM 既有表结构；未重写 D5/D6 授权 / 确认 / 审计已验收机制；生产 fail-closed 未改为默认放行；未开放 UI / 任务中心真实删除入口。
+- 真实 HTTP 删除传输（Cloudreve v4 / S3 删除接口）未接入，归后续批次；本轮全部 mock transport。真实云端删除尚未在真实小蓝云盘 / 缤纷云 / 小蓝 S4 验证，隔离 mock 通过不代表真实链路可用。
+- 既有平台限制挂账沿用不销：C1/C2 PySide6（Windows 未装，真实启动装配例阻断）、C3 audit journal 目录句柄 Errno 13、C4 软链 WinError 1314；跨进程 / 跨机器并发定序、多对象批量删除拆分编排、真实删除回执一致性与远端复核协调沿用历史挂账。
+- 状态：待 ChatGPT 独立复核（2026-12-23）。本轮不宣布 E3 通过，不进入 E4/F；E3-R1 完成不代表允许真实云端操作，真实云盘删除尚未验证，未开放任何真实云端删除入口。

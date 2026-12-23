@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sqlite3
 import uuid
 from pathlib import Path
@@ -39,6 +40,7 @@ from ncm2.core.snapshot_backup import (
     IncompatibleVersionError,
     LocalSnapshotBackup,
     RestoreVerificationError,
+    SnapshotError,
     _canonical_json,
 )
 from ncm2.db.database import Database
@@ -284,25 +286,35 @@ def test_backup_interrupt_leaves_no_valid_backup(env, monkeypatch):
 
 
 # --------------------------------------------------------------------------- #
-# 7. 恢复中途失败，当前有效数据不受破坏
+# 7. 恢复切换中途失败：分阶段真实变更后回退，当前有效数据完整恢复
 # --------------------------------------------------------------------------- #
 
-def test_restore_failure_keeps_current_data(env, monkeypatch):
+def _protect_dirs(paths: Ncm2Paths) -> list[Path]:
+    return [p for p in paths.temp.iterdir() if p.name.startswith("protect-")]
+
+
+def test_switch_failure_after_db_replaced_rolls_back(env, monkeypatch):
+    """DB 已替换、Library 复制阶段失败 → 从保护副本完整回退，副本清理。"""
     paths, db, guard, hs, audit, svc, bid, lib = env
     rec = svc.backup(label="基线")
 
-    # 当前库再加一本，用于判断恢复是否被部分落地。
+    # 切换前再加一本，回退必须回到这个两本状态。
     with db.session() as s:
         s.add(BookRow(book_id=uuid.uuid4().hex, title="当前保留", author="x"))
 
-    def _boom(_self, _restore_stage, _manifest):
-        raise RuntimeError("模拟受控切换失败")
+    real_copytree = shutil.copytree
 
-    monkeypatch.setattr(LocalSnapshotBackup, "_switch_in", _boom)
+    def flaky_copytree(src, dst, *a, **k):
+        if Path(src).parent.name.startswith("restore-stage"):
+            # DB 已 os.replace；Library 源已展开，复制阶段模拟失败。
+            raise RuntimeError("DB 已替换后 Library 复制阶段模拟失败")
+        return real_copytree(src, dst, *a, **k)
+
+    monkeypatch.setattr(shutil, "copytree", flaky_copytree)
     with pytest.raises(RuntimeError):
         svc.restore(rec["backup_id"])
 
-    # 当前数据未被破坏：库可打开，仍是切换前状态。
+    # 回退后数据库可重新打开，仍是切换前两本状态。
     reopened = _reopen(paths)
     try:
         titles = [b["title"] for b in _books(reopened)]
@@ -310,6 +322,79 @@ def test_restore_failure_keeps_current_data(env, monkeypatch):
         assert "河上月色" in titles
     finally:
         reopened.close()
+
+    # Library 资料完整恢复：初始书文件存在且内容未变。
+    assert lib.exists()
+    assert lib.read_bytes() == BODY
+
+    # 回退成功且校验通过后，保护副本已清理。
+    assert _protect_dirs(paths) == []
+
+
+def test_switch_failure_mid_library_copy_rolls_back(env, monkeypatch):
+    """Library 已删除、复制只完成一部分时失败 → 回退完整恢复 DB + Library。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    rec = svc.backup(label="基线")
+
+    with db.session() as s:
+        s.add(BookRow(book_id=uuid.uuid4().hex, title="当前保留", author="x"))
+
+    real_copytree = shutil.copytree
+
+    def partial_copytree(src, dst, *a, **k):
+        if Path(src).parent.name.startswith("restore-stage"):
+            real_copytree(src, dst, *a, **k)
+            # 模拟复制只完成一部分：删掉目标内除第一个外的资料文件。
+            files = [f for f in Path(dst).rglob("*") if f.is_file()]
+            for f in files[1:]:
+                f.unlink()
+            raise OSError("Library 复制中途模拟中断")
+        return real_copytree(src, dst, *a, **k)
+
+    monkeypatch.setattr(shutil, "copytree", partial_copytree)
+    with pytest.raises(OSError):
+        svc.restore(rec["backup_id"])
+
+    reopened = _reopen(paths)
+    try:
+        titles = [b["title"] for b in _books(reopened)]
+        assert "当前保留" in titles
+        assert "河上月色" in titles
+    finally:
+        reopened.close()
+
+    assert lib.exists()
+    assert lib.read_bytes() == BODY
+    assert _protect_dirs(paths) == []
+
+
+def test_protect_rollback_failure_retains_copy_fail_closed(env, monkeypatch):
+    """保护副本回退本身失败：副本保留，系统 fail-closed，不删唯一可用副本。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    rec = svc.backup(label="基线")
+
+    # 先让切换阶段在 DB 已替换后失败，进入回退分支。
+    real_copytree = shutil.copytree
+
+    def flaky_copytree(src, dst, *a, **k):
+        if Path(src).parent.name.startswith("restore-stage"):
+            raise RuntimeError("切换阶段模拟失败")
+        return real_copytree(src, dst, *a, **k)
+
+    monkeypatch.setattr(shutil, "copytree", flaky_copytree)
+
+    # 模拟保护副本回退本身失败。
+    def _rollback_fail(_self, _protect_dir, _summary):
+        raise SnapshotError("模拟保护副本回退失败")
+
+    monkeypatch.setattr(LocalSnapshotBackup, "_rollback_from_protect", _rollback_fail)
+    with pytest.raises(SnapshotError):
+        svc.restore(rec["backup_id"])
+
+    # 回退失败时保护副本必须保留，供人工处理。
+    retained = _protect_dirs(paths)
+    assert len(retained) == 1
+    assert (retained[0] / "ncm2.db").exists()
 
 
 # --------------------------------------------------------------------------- #
@@ -343,52 +428,102 @@ def test_backup_restore_idempotent(env):
 
 
 # --------------------------------------------------------------------------- #
-# 9. 新版本发布失败后回滚到上一版本
+# 9. 新版本发布失败后，真实回滚到上一有效数据快照
 # --------------------------------------------------------------------------- #
 
 def test_release_failure_then_rollback_to_previous(env):
     paths, db, guard, hs, audit, svc, bid, lib = env
 
-    v1 = svc.register_release("v1", [
-        {"rel": "db/ncm2.db", "size": 1, "sha256": "a" * 64, "kind": "db"},
-    ])
-    v2 = svc.register_release("v2", [
-        {"rel": "db/ncm2.db", "size": 1, "sha256": "b" * 64, "kind": "db"},
-    ])
+    # v1 快照：初始书（河上月色）+ 其 Library 文件。
+    b1 = svc.backup(label="v1 快照")
 
-    # 新版本发布失败留痕。
+    # 当前库再加一本并落地 Library 文件，形成内容不同的 v2 快照。
+    lib2 = paths.library / "第二本.txt"
+    lib2.write_bytes(BODY)
+    bid2 = uuid.uuid4().hex
+    fid2 = uuid.uuid4().hex
+    with db.session() as s:
+        s.add(BookRow(book_id=bid2, title="第二本", author="x"))
+        s.add(BookFileRow(
+            file_id=fid2, book_id=bid2, source_path=str(lib2),
+            sha256=hs.hash_file(lib2), size=lib2.stat().st_size,
+            original_name=lib2.name,
+        ))
+    b2 = svc.backup(label="v2 快照")
+
+    # 从两份真实快照实体建立发布单元。
+    svc.register_release("v1", b1["backup_id"])
+    svc.register_release("v2", b2["backup_id"])
+
+    # 新版本发布失败留痕（事件落在失败时点的 v2 库）。
     svc.mark_release_failed("v2")
+    failed_actions = {e["action"] for e in audit.list_events()}
+    assert "release_failed" in failed_actions
 
-    # 回滚到上一有效版本单元。
+    # 回滚前当前库是 v2 状态（两本）。
+    pre = _reopen(paths)
+    try:
+        assert {b["title"] for b in _books(pre)} == {"河上月色", "第二本"}
+    finally:
+        pre.close()
+
+    # 真正回滚到 v1 数据快照（复用受控恢复链路，恢复真实 DB + Library）。
     rolled = svc.rollback_release("v1")
     assert rolled["backup_id"] == "v1"
     assert rolled["rolled_back_at"]
 
-    # 审计留有发布失败与回滚结果记录。
-    events = audit.list_events()
-    actions = {e["action"] for e in events}
-    assert "release_failed" in actions
-    assert "release_rollback" in actions
+    # 重开数据库核对确实回到 v1：仅河上月色。
+    reopened = _reopen(paths)
+    try:
+        titles = [b["title"] for b in _books(reopened)]
+        assert titles == ["河上月色"]
+    finally:
+        reopened.close()
+
+    # Library 资料确实回到 v1：v2 的文件已不存在，v1 文件完整。
+    assert not lib2.exists()
+    assert lib.exists()
+    assert lib.read_bytes() == BODY
+
+    # 回滚动作结果事件落在回滚后的 v1 库。
+    rollback_actions = {e["action"] for e in audit.list_events()}
+    assert "release_rollback" in rollback_actions
 
 
 # --------------------------------------------------------------------------- #
-# 10. 回滚目标损坏 / 缺失 fail-closed
+# 10. 回滚目标损坏 / 缺失 / 哈希不符 fail-closed，当前数据不破坏
 # --------------------------------------------------------------------------- #
 
 def test_rollback_target_missing_or_corrupted_fail_closed(env):
     paths, db, guard, hs, audit, svc, bid, lib = env
-    svc.register_release("v1", [
-        {"rel": "db/ncm2.db", "size": 1, "sha256": "c" * 64, "kind": "db"},
-    ])
+    b1 = svc.backup(label="v1 快照")
+    svc.register_release("v1", b1["backup_id"])
 
     # 目标缺失。
     with pytest.raises(BackupNotFoundError):
         svc.rollback_release("nonexistent")
 
-    # 目标清单损坏。
+    # 目标清单损坏（坏 JSON）。
     (paths.root / "Releases" / "v1" / "manifest.json").write_text("{bad json")
     with pytest.raises(RestoreVerificationError):
         svc.rollback_release("v1")
+
+    # 清单哈希不符：恢复有效清单后篡改发布单元内 Library 文件内容。
+    svc2 = LocalSnapshotBackup(paths, db, guard, hs, audit=audit)
+    svc2.register_release("v1b", b1["backup_id"])
+    for f in (paths.root / "Releases" / "v1b").rglob("library/*"):
+        if f.is_file():
+            f.write_bytes("篡改内容".encode("utf-8"))
+    with pytest.raises(RestoreVerificationError):
+        svc2.rollback_release("v1b")
+
+    # 当前数据未被破坏：重开仍是初始状态。
+    reopened = _reopen(paths)
+    try:
+        titles = [b["title"] for b in _books(reopened)]
+        assert titles == ["河上月色"]
+    finally:
+        reopened.close()
 
 
 # --------------------------------------------------------------------------- #

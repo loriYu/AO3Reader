@@ -2828,7 +2828,7 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 | 批次项 | 复核指出缺口 | 本轮处置 | 状态口径 |
 |---|---|---|---|
 | F1 | ZIP 解压后完整进入正式入库链未证明；三层身份 / current 唯一未断言 | 新增虚构 ZIP 全链用例：受理→解压→路径安全→识别→查重→版本留痕→正式入库；断言 books/book_files/book_versions 身份一致、current 唯一、指纹对齐、重复提交不重复、穿越成员不逃逸 | Linux 隔离补测通过（F1 合计 8 例）；Windows 未运行 |
-| F2 | 授权链只断言 ISSUED/QUEUED；无完整执行路径；审计事件未实际落库；缺审计持久化失败 fail-closed | 新增完整授权执行链（登记→确认入队→调度执行→授权 CONSUMED / 任务 SUCCEEDED / 目标写回 / EXEC_SUCCESS 事件落库 / 意图闭环）；新增 STARTED 持久化不可用 fail-closed（零副作用、意图 failed、无成功事件） | Linux 隔离补测通过（F2 合计 11 例）；Windows 未运行 |
+| F2 | 授权链只断言 ISSUED/QUEUED；无完整执行路径；审计事件未实际落库；缺审计持久化失败 fail-closed；复核指出失败用例直接调 writer 绕过 TaskScheduler | 成功路径：登记→确认入队→调度执行→授权 CONSUMED / 任务 SUCCEEDED / 目标写回 / EXEC_SUCCESS 落库 / 意图闭环（保留未删未放宽）。审计失败路径（本轮改造）：register_request→confirm_and_enqueue→注入 mark_started=False→启动真实 TaskScheduler 由注册 handler 实际执行→等待 FAILED 终态；DB 断言任务 failed 无 queued/running 残留、目标未改、授权 consumed/uses_remaining=0/consumed_at 已写/绑定 task_id、意图 failed、无 EXEC_SUCCESS、只落 EXEC_FAILURE/failed | Linux 隔离补测通过（F2 合计 11 例）；Windows 未运行 |
 | F3 | head_object 异常直接上抛，任务可能遗留 UPLOADING 非终态 | 最小收敛 execute 与 recover_pending 传输异常：落 FAILED 可恢复态、verify_state unverified、授权草稿回收、审计失败闭环；异常仍上抛；新增 head/put 两异常用例，断言 DB 最终态、授权、审计、远端调用次数、恢复不重复上传 | Linux 隔离补测通过（F3 合计 4 例）；Windows 未运行 |
 | F4 | 现有并发范围保留 | 保留既有 3 例；不实现跨进程 / 跨机器分布式锁，UV-7 继续未验证 | Linux 隔离补测通过（3 例）；Windows 未运行 |
 
@@ -2874,3 +2874,46 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 | 4 | Windows 补证记录 | `17b6746d84395308d1c70b71b0ed9d20a4ab7692` | `60867f33e662613a766d5fd874987eb6a613456c` | 1 文件，+45 / −0 |
 | 5 | 台账补充（本章） | `a5b38df557704cf1d7e4e1f55f67caff2ae95ac3` | `17b6746d84395308d1c70b71b0ed9d20a4ab7692` | 1 文件，+58 / −2（台账主体；自身 SHA 经回填笔落定） |
 | 6 | 台账回填笔 | `4fccd0936ef32aa328f7742809de36cc80b90160` | `a5b38df557704cf1d7e4e1f55f67caff2ae95ac3` | 1 文件，+1 / −1 |
+| 7 | 台账链表补录 | `c03b8142b3136eb79c984a0ea192070d7389b4ed` | `4fccd0936ef32aa328f7742809de36cc80b90160` | 1 文件，+2 / −1 |
+
+> 上表七笔父子链与 numstat 已逐笔按 `git show --numstat` 核实，与真实父子链一致；历史提交不改写。本轮（F2 调度器补证）新链见 §30.9.7。
+
+#### 30.9.7 F2 审计失败路径定向补证（基线 `c03b8142b3136eb79c984a0ea192070d7389b4ed`）
+
+> 状态：待 ChatGPT 独立复核。本轮只补 F2 审计失败路径缺口；F1 ZIP 入库、F3 put/head 异常收敛、F4 并发/幂等范围已由独立复核通过，不返工、不扩范围；不宣布 F2 或 F 批次通过，不进入 F5，不新增 D8。
+
+**复核结论与本轮处置**
+
+- 独立复核：F1 通过；F3 通过；F4 当前并发、幂等范围通过（UV-7 保留）；F2 成功执行路径通过；审计失败路径仍缺真实调度器执行与任务终态断言。
+- 旧失败用例在 `audit.mark_started = lambda ...: False` 后直接执行 `writer.apply_edit()`，绕过 TaskScheduler。本轮改造为完整真实隔离执行链：`GrantedTaskService.register_request()` 登记 → `confirm_and_enqueue()` 确认入队 → 注入 `mark_started` 持久化失败 → 启动真实 `TaskScheduler`，由注册的 `meta-edit` handler 实际执行 → 等待明确终态。
+- DB 持久化断言（非内存返回值）：任务 `failed` 终态、无 `queued`/`running` 残留；目标资料未被改写；授权按现有 ONCE 契约终态 `consumed`、`uses_remaining=0`、`consumed_at` 已写、绑定 `task_id`，不可复用；审计意图 `outcome=failed`；无 `EXEC_SUCCESS`；只落 `EXEC_FAILURE/failed`。
+- 本轮无 `src/ncm2/` 源码改动：现有调度器 `_execute` 异常 → `_fail` 落 FAILED 的收敛机制、入口授权占用与审计 STARTED 顺序、授权 ONCE 占用不回滚语义即可满足上述断言；未重写 D5/D6，未删除或放宽成功路径断言。
+- 生产可信上下文挂账①仍未接通，继续 fail-closed；本轮只在已有合法隔离测试形态下验证，未伪造生产上下文接通。
+
+**Linux 定向 / 分组结果（本轮未重复全量 1102）**
+
+- F2 定向：**11 passed**（3.14s，0 failed）。
+- D5/D6/F1/F3/F4 受影响分组：**32 passed**（9.77s，0 failed）。
+- 日志：`docs/stage2d-impl_D7-批次F_F2调度器补证_Linux_result.txt`。
+
+**Windows 口径**
+
+- 客户端环境未接入，F2 改造用例未在 Windows 实跑，不计 Windows 通过数，不以 Linux 冒充。
+- 记录：`docs/stage2d-impl_D7-批次F_F2调度器补证_windows_实测_result.txt`。
+
+**本轮提交链**
+
+| 序 | 笔类型 | 完整 SHA | 父 SHA | numstat |
+|---|---|---|---|---|
+| 1 | 测试（F2 调度器版） | `41b1e4b7d804ee0d0b034960f80a214dc8f8c69d` | `c03b8142b3136eb79c984a0ea192070d7389b4ed` | 1 文件，+37 / −13（`tests/test_d7_f2_permission_task_chain.py`） |
+| 2 | Linux 补证日志 | `420892ae4ceafc4f32851cb79d3112aee9bafb19` | `41b1e4b7d804ee0d0b034960f80a214dc8f8c69d` | 1 文件，+52 / −0 |
+| 3 | Windows 补证记录 | `be5ee36c65b69a8fcd92df991393a40661d684bb` | `420892ae4ceafc4f32851cb79d3112aee9bafb19` | 1 文件，+39 / −0 |
+| 4 | 台账主体（本章） | 见提交后 `git show --numstat` | `be5ee36c65b69a8fcd92df991393a40661d684bb` | 1 文件，见提交后 numstat（自身 SHA 经回填笔落定） |
+| 5 | 台账回填笔 | 见回填后 `git show --numstat` | 笔 4 台账主体 | 1 文件，见回填后 numstat |
+
+**保留阻断项（不销账）**
+
+- F5 备份 / 恢复 / 发布回滚：占位实现，未演练；UV-5 保持未验证。
+- 挂账①（生产统一上下文提供者未接线，UV-10）：生产可信路径继续 fail-closed，不绕过、不放开生产写入口。
+- UV-7（跨进程 / 跨机器并发线性化）：未实现分布式锁，保持未验证。
+- E4 归档口径：对话记录中 E4-R1.3.1 已经 ChatGPT 独立复核给出通过结论；仓库台账各章仍记“待复核”，属台账归档滞后（台账记录与对话验收结论不一致），等待统一归档修正；不写成 E4 从未验收，也不据此推定 F 已验收。

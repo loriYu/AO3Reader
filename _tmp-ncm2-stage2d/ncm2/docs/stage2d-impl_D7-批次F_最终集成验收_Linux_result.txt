@@ -1,0 +1,98 @@
+# 批次: D7 批次 F · F 批次最终集成验收（跨模块隔离串联）Linux offscreen 实测记录
+# 环境: Linux；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；cryptography 51.0.1；PySide6 6.12.1；QT_QPA_PLATFORM=offscreen
+# 基线: baa9e2c104fb5d039fd23a4c768eab1ff1dc1cdf（F5 第六轮收尾笔；F1–F4 原有独立通过结论维持，F5 经 ChatGPT 独立复核通过，UV-5 Linux 隔离演练项通过）
+# 取证时间: 2026-12-23 23:26:42 +0800
+# 范围: 原计划 D7-F 批次最终集成验收；只读盘点 F1–F5 真实入口 / 依赖 / 装配顺序 / 数据对象 / 任务状态 / 审计事件，
+#       再在同一隔离库 / 临时目录 / 虚构资料 / 内存 Mock 云端内做真正跨模块串联验证；不新增 D8，不扩展 F5 功能，
+#       无源码缺口即不为制造提交改业务代码（本轮未改 src/ 业务源码，仅新增跨模块集成测试 + 文档）。
+# 口径: 全部远端交互经注入内存 Mock Adapter，隔离库 / tmp_path / offscreen；隔离测试只用专门生成的假资料；
+#       断言以数据库实际持久化的任务状态、授权记录、书籍 / 文件 / 版本身份、上传任务清单、审计事件与意图状态为准，
+#       并核对文件系统最终状态；不只检查内存返回值。不改写 E1/E2/E3/E4/D5/D6/F1–F5 已验收机制与既有断言。
+# 边界: 隔离 Mock 与服务层通过不等于真实云端链路已验证；本轮不连真实小蓝云盘 / 缤纷云 / 小蓝 S4，不持真实凭据，
+#       不碰正式资料，不做正式部署，不开放真实云端写入口；不解除生产 fail-closed；完成后停在待 ChatGPT 独立复核状态。
+
+# ============ 0. 编译 / 导入检查 ============
+# 命令: python -m py_compile（本轮新增 1 个测试文件）
+#             tests/test_d7_f_batch_integration.py
+# py_compile: OK（COMPILE_OK）
+# import: OK（无模块循环导入；本轮未改 src/ 源码）
+
+# ============ 1. 跨模块集成测试（1 文件 6 例，直查 DB 持久化状态 + 文件系统最终状态）============
+# 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest
+#             tests/test_d7_f_batch_integration.py -q
+# 结果: 6 passed in 2.92s（0 failed）
+# 串联路径与断言（真正跨模块调用，非单模块重跑）:
+#   PASSED test_integration_f1_ingest_then_f5_snapshot_restore_identity
+#       F1 入库 → books/book_files/book_versions 落库；F5 备份 → 再入库第二本偏离当前库 → 恢复快照；
+#       重开独立连接核对书籍身份、file/version 指纹与 Library 逐文件 rel/size/SHA-256 回到入库时点，第二本不残留。
+#   PASSED test_integration_f2_authorized_edit_persists_into_f5_snapshot
+#       F2 授权登记 → 确认入队 → 真实调度器执行写回：授权 consumed、EXEC_SUCCESS、意图 recorded/success 落库；
+#       F5 备份 → 标题被后续改动覆盖 → 恢复快照；重开核对授权记录仍 consumed、目标书标题回到定稿、EXEC_SUCCESS 事件保留。
+#   PASSED test_integration_f3_upload_f4_idempotent_f5_snapshot_upload_tasks
+#       F3 上传核验 MATCHED → F4 同身份重复入队返回既有任务（DB 单行、不重复 put）；F5 备份 → 第二本任务入队偏离 →
+#       恢复快照；重开核对 upload_tasks 单行、completed/matched、指纹对齐本地版本身份。
+#   PASSED test_integration_f3_remote_failure_f4_no_replay_f5_snapshot_failed_state
+#       F3 远端 head 抛 OSError → 任务 failed/unverified/transport_error、授权 revoked、意图 failed；
+#       F4 recover_pending 落 retry_pending 待核验、不产生第二次 put；F5 备份 → 恢复快照；重开核对失败态 / 回收授权 / 失败意图保留。
+#   PASSED test_integration_f2_audit_started_failure_f4_no_replay
+#       F2 注入 mark_started=False（调度器执行前）→ 真实调度器执行 → FAILED、零副作用、授权按 ONCE 契约 consumed、
+#       无 EXEC_SUCCESS、落 EXEC_FAILURE；F4 reconcile_on_start 后 restore_pending=0，终态不自动重放；
+#       F5 备份 → 恢复快照；重开核对失败意图保留。
+#   PASSED test_integration_f1_repeat_ingest_idempotent_f4_failed_task_not_replayed
+#       F1 同文件重复入库路径级幂等跳过，books/files/versions 不增；失败探针任务终态 FAILED，
+#       重启 reconcile 后 restore_pending=0，不被二次启动。
+
+# ============ 2. F1–F5 既有定向回归 ============
+# 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest
+#             tests/test_d7_f1_local_ingest_chain.py tests/test_d7_f2_permission_task_chain.py
+#             tests/test_d7_f3_cloud_isolation_chain.py tests/test_d7_f4_concurrency_idempotency.py
+#             tests/test_d7_f5_backup_restore_rollback.py -q
+# 结果: 53 passed in 13.70s（0 failed）
+# 覆盖: F1 入库身份 / 重复提交 / 目录批量 / 不支持格式 / 生产绑定缺失 fail-closed；
+#       F2 模式矩阵 / 例外通道约束 / 授权链登记入队 / 审计失败 fail-closed / 终态不重放；
+#       F3 上传删除闭环 / OFFICE 零调用 / 远端读取失败 / 写入失败；F4 幂等单行 / 并发原子消费 / 终态不重放；
+#       F5 备份 / 恢复 / 保护副本回滚 / 失败审计闭环等 27 例（断言未删、未放宽、未改写）。
+
+# ============ 3. D5 / D6 关键分组回归 ============
+# 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest
+#             tests/test_d5_grant_task_chain.py tests/test_d5_r2_batch_grant.py
+#             tests/test_d5_r2_empty_change.py tests/test_d5_r3_empty_change_production.py
+#             tests/test_d5_task_chain_concurrency.py tests/test_d5_three_paths_chain.py
+#             tests/test_d6_audit_chain.py tests/test_d6_audit_service.py
+#             tests/test_d6_c_confirm.py tests/test_d6_c_workflow_version.py
+#             tests/test_d6_d_privacy_leak_closure.py tests/test_d6_d_privacy_platform_search.py
+#             tests/test_d6_d_ui_presentation.py tests/test_d6_entry_audit_gate.py
+#             tests/test_d6_mode_switch.py tests/test_d6_mode_version.py
+#             tests/test_d6_permission_denied_audit.py -q
+# 结果: 199 passed in 45.65s（0 failed）
+# 覆盖: D5 授权登记 / 确认入队 / 绑定重建 / 消费原子性 / 并发竞争 / 批量授权 / 空变更；
+#       D6 模式切换 / 失效 / 重放拒绝 / 审计失败 fail-closed / 确认服务 / 隐私脱敏 / 入口审计闸门。
+
+# ============ 4. Linux 全量回归 ============
+# 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest tests/ -q
+# 结果: 1141 passed in 183.55s（0 failed）
+# 构成: 本轮新增跨模块集成 6 例 + F1–F5 既有定向 53 例 + D5/D6 199 例 + E1–E4 及其余既有分组；数量以本次实测为准。
+# 警告: ① snapshot_backup.py 两处 raw.connection SADeprecationWarning（既有观察警告，非本轮引入）；
+#       ② tests/test_ingest_archive.py::test_duplicate_exact_name_rejected zipfile 重复名 UserWarning（既有观察警告）。
+
+# ============ 5. 观察项与既有 flaky 记录（不销账、不以单例重跑覆盖）============
+# 5.1 既有并发 flaky: tests/test_d5_three_paths_chain.py::test_meta_edit_object_set_drift_denied
+#     历史分组偶发、单独重跑通过；本轮 D5/D6 分组与全量均未触发，保留观察项登记，不据此销账。
+# 5.2 既有异常收敛观察: UploadService.execute 对 transport.head_object 传输层读取异常未做 try/except 收敛，
+#     异常直接上抛（既有行为，非本轮引入）；对应用例按“异常上抛即 fail-closed、不落 matched/completed”口径断言。
+
+# ============ 6. 生产阻断项（隔离测试不可销账，单独列账）============
+# 挂账① / UV-10: 生产统一可信上下文未接线，生产写路径继续 fail-closed，不绕过、不放开生产写入口，未伪造生产上下文接通。
+# UV-7: 跨进程 / 跨机器并发线性化未验证；未实现分布式锁，保持未验证。
+# C1–C4、D5 十项及其他历史挂账: 按原登记保留，本轮隔离测试不销账。
+# Windows: 未实跑，不计通过（见 Windows 未运行记录）。
+# 程序文件版本回滚: 架构边界阻断，本轮不解除。
+# 真实云端 / 正式资料: 未授权操作，隔离 Mock 演练不代表真实云端链路已验证。
+
+# ============ 7. 四态口径（台账逐项区分，不把单项通过扩大为 F 批次通过）============
+# 已独立验收通过: F1–F4 原有独立通过结论维持；F5 经 ChatGPT 独立复核通过（UV-5 Linux 隔离演练项通过）。
+# 集成验证通过（隔离 Mock）: 本轮 6 例跨模块串联，覆盖 F1→F5 快照接管、F2 授权/审计→F5 快照、F3 上传→F4 幂等→F5、
+#       F3 失败→F4 不重放→F5 失败态保留、F2 审计失败→F4 不重放、F1 重复入库幂等+失败任务不重放。
+# 环境未测: Windows 全部分组未实跑；真实云端远端副作用端到端未测。
+# 生产阻断: 挂账①/UV-10、UV-7、C1–C4、D5 十项、程序文件版本回滚、真实云端/正式资料操作未授权（见第 6 节）。
+# 本轮不宣布 F5 或 F 批次整体通过；停在待 ChatGPT 独立复核状态；不新增 D8，不启动正式部署。

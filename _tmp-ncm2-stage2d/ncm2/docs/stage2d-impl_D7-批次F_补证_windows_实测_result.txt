@@ -1,0 +1,45 @@
+# 批次: D7 批次 F（F1–F4 定向补证）Windows 隔离副本实测 / 未覆盖记录
+# 取证时间: 2026-12-23 18:31:49 +0800
+# 修复基线: 44308731810aabceee371b9ea804892f6a9cab06
+# 取证环境: 本轮取证时段仅 Linux 云主机（Python 3.12.11 / cryptography 51.0.1 / PySide6 6.12.1）在线；
+#           Windows 客户端环境未接入（无 Windows 解释器、无隔离副本目录、无桌面通道）。
+# 口径: 不擅自 pip 安装缺依赖；不以 Linux 结果冒充 Windows 通过；未在 Windows 实跑的用例一律记为
+#       “环境未接入 · 未运行”，不计入 Windows 通过数。本轮补测实测结果以 Linux offscreen 日志为准
+#       （docs/stage2d-impl_D7-批次F_补证_Linux_result.txt）。
+
+# ============ 1. 本轮 Windows 可达性取证 ============
+# 环境枚举: 仅 env_id=vm（云主机 / Linux）在线，无 Windows 环境条目。
+# 桌面通道: 当前云主机无桌面 GUI 通道，无法在 Windows 侧拉起 PowerShell 隔离副本（%TEMP%\ncm2-win-check）。
+# 结论: 本轮 F1–F4 补证新增 / 改动用例未在 Windows 执行；未生成 Windows 实测通过记录。既有 D5/D6/E4 Windows
+#       记录属于历史提交记录，不沿用作本轮 F 批次的 Windows 通过证据。
+
+# ============ 2. 本轮新增 / 改动用例 · Windows 侧预判（待环境接入后补跑，非实测通过）============
+# 改动 / 新增测试文件（3 个；F4 未改）:
+#   - tests/test_d7_f1_local_ingest_chain.py（既有 5 + 本轮新增 3 = 8 例）
+#   - tests/test_d7_f2_permission_task_chain.py（既有 9 + 本轮新增 2 = 11 例）
+#   - tests/test_d7_f3_cloud_isolation_chain.py（既有 2 + 收敛重写 / 新增 2 = 4 例）
+# 源码改动: src/ncm2/cloud/upload_service.py（execute / recover_pending 传输异常最小收敛，纯服务层）。
+# 导入链核对: 三个测试文件顶层均无 cryptography、无 PySide6 直接导入（已逐文件 grep 核对）；
+#           调用链为服务层 / 隔离 SQLite / 临时目录 / 内存 Mock transport。
+# 依赖预判: 纯服务层 + SQLAlchemy + 标准库；既有同链路 d5/d6 服务层在历史 Windows 记录中可运行。
+# 状态: 环境未接入，未在 Windows 实跑；待 Windows 在线后按既有隔离副本口径补跑确认。
+# 覆盖要点（Linux 已验，Windows 待复跑）:
+#   F1 ZIP 三层身份 / 重复去重 / 穿越拒绝；
+#   F2 完整授权执行链 + 审计 EXEC_SUCCESS 落库 / 审计持久化失败 fail-closed；
+#   F3 head/put 传输异常落 FAILED、授权回收、审计失败闭环、恢复不重复上传。
+
+# ============ 3. 既有 D5 / D6 / E1–E4 用例 · Windows 侧口径（本轮未重跑）============
+# 本轮改动: 仅上述 3 个测试文件 + src/ncm2/cloud/upload_service.py 最小收敛 + docs 台账 / 日志；
+#           未删 / 未放宽 / 未改写既有断言。
+# 既有 D5/D6/E1–E4 Windows 口径沿用各自历史 Windows 日志：cryptography 链阻断项（Vault 等）未运行，
+#       纯服务层理论可运行但环境未接入未实跑。上述用例在 Windows 侧待在线后按同口径复跑确认；
+#       本轮不沿用作通过证据。
+
+# ============ 4. F5 备份 / 恢复 / 发布回滚 · Windows 侧口径 ============
+# 现有代码为占位实现（BackupStorage Protocol + Placeholder，backup/restore 抛 NotImplementedError），
+#       Linux 侧亦无可演练真实链路；Windows 侧同样未实现，不标记为已验证能力。UV-5 保持未验证。
+
+# ============ 5. 未运行原因汇总 ============
+# 5.1 客户端环境未接入: 无 Windows 解释器、无隔离副本目录、无桌面 / PowerShell 通道。
+# 5.2 未取得 Windows 实测通过数；本轮所有 Windows 用例记“环境阻断未测”。
+# 5.3 不以 Linux offscreen 结果冒充 Windows 通过；不把 Mock 云端隔离演练描述为真实云端验证。

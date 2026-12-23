@@ -33,7 +33,6 @@ from ncm2.security import (
     GrantObject,
     GrantService,
     Mode,
-    Outcome,
     PolicyGate,
     Scope,
     SecurityContext,
@@ -346,37 +345,62 @@ def test_f2_authorized_task_full_execution_persists_audit(full_chain):
     assert intent.event_id
 
 
-def test_f2_audit_persist_failure_fail_closed_no_side_effect(full_chain):
-    """审计持久化不可用：fail-closed，业务失败、零副作用、意图按失败回写、无成功事件。"""
-    db, writer, repo = full_chain["db"], full_chain["writer"], full_chain["repo"]
+def test_f2_audit_persist_failure_fail_closed_via_scheduler(full_chain):
+    """审计 STARTED 持久化不可用：经真实 TaskScheduler 执行，任务终态 FAILED、零副作用。
+
+    链路：register_request → confirm_and_enqueue → 注入 mark_started=False →
+    启动真实调度器，由注册的 meta-edit handler 实际执行 → 等待明确终态 FAILED。
+    不直接调用 writer 代替调度器执行。
+
+    断言 DB 持久化：任务最终为 FAILED（不残留 QUEUED / RUNNING 等非终态）；
+    目标资料未改；授权按现有 ONCE 契约终态不可复用；意图 outcome=failed；
+    无 EXEC_SUCCESS 成功事件；不因审计失败执行目标写入。
+    """
+    db, repo = full_chain["db"], full_chain["repo"]
     grant_tasks = full_chain["grant_tasks"]
+    grant_service = full_chain["grant_service"]
+    scheduler = full_chain["scheduler"]
     audit = full_chain["audit"]
 
     task, pending = grant_tasks.register_request(
-        task_type="meta-edit", name="审计失败阻断",
+        task_type="meta-edit", name="审计失败阻断(调度器)",
         params={"book_id": BID1, "draft": {"title": "阻断标题"}},
         action=Action.METADATA_WRITE, scope=Scope.SINGLE, source=Source.CONFIRMED,
         objects=[GrantObject(book_id=BID1)], target_drive="local", target_path=BID1,
         mode=Mode.HOME,
     )
     grant_tasks.confirm_and_enqueue(pending.grant_id)
-    binding = grant_tasks.resolve_binding(
-        repo.get(task.task_id), object_provider=lambda _t: [GrantObject(book_id=BID1)],
-    )
 
-    # 模拟 STARTED 在库 / journal 任一载体都未可靠登记成功。
+    # 模拟 STARTED 在库 / journal 任一载体都未可靠登记成功（调度器执行前注入）。
     audit.mark_started = lambda *a, **k: False  # noqa: SLF001
 
-    res = writer.apply_edit(BID1, {"title": "阻断标题"}, binding=binding)
+    scheduler.start()
+    try:
+        _wait(repo, task.task_id, TaskStatus.FAILED)
+    finally:
+        scheduler.stop()
 
-    assert res.outcome == Outcome.FAILED, res.reason
+    # 任务最终为明确终态 FAILED，不残留 QUEUED / RUNNING 等非终态。
+    final = repo.get(task.task_id)
+    assert final.status == TaskStatus.FAILED.value
+
     # 零副作用：目标资料未被改写。
     with db.session() as s:
         assert s.get(BookRow, BID1).title != "阻断标题"
-    # 意图按失败回写留痕，不凭 STARTED 推断成功，也不重执行业务副作用。
+
+    # 授权终态：按现有 ONCE 契约，资格登记临界区先占用、STARTED 失败不回滚单次契约；
+    # 授权已占用为 consumed、uses_remaining=0、consumed_at 已写，不可复用，
+    # 不得残留 issued 被复用；占用与业务执行结果分离（占用成功不代表副作用落定）。
+    record = grant_service.get(pending.grant_id)
+    assert record.status == "consumed"
+    assert record.uses_remaining == 0
+    assert record.consumed_at is not None
+    assert record.task_id == task.task_id
+
+    # 意图按失败回写留痕；只落 EXEC_FAILURE，未产生 EXEC_SUCCESS 成功事件。
     with db.session() as s:
         rows = list(s.query(AuditIntentRow).filter_by(task_id=task.task_id))
     assert rows and rows[0].outcome == "failed"
-    # 未产生 EXEC_SUCCESS 成功事件。
     events = audit.list_events(task_id=task.task_id)
     assert not [e for e in events if e["event_type"] == "EXEC_SUCCESS"]
+    assert any(e["event_type"] == "EXEC_FAILURE" and e.get("result") == "failed" for e in events)

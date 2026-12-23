@@ -1,0 +1,98 @@
+# 批次: D7 批次 E1 R1（云端只读服务受控装配 + 授权收口 + 零字节清单）Linux offscreen 实测
+# 环境: Linux；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；QT_QPA_PLATFORM=offscreen
+# 范围: 定向修复 E1 复核三缺口——
+#   ① 云端只读服务接入真实 Ncm2Application 装配链（装配不开放入口）；
+#   ② 适配器直调路径经受控授权端口收口，绕过 ReconcileEngine 不能绕过 CLOUD_READ 闸门；
+#   ③ collect_local_inventory 零字节文件 size=0 保留，不误判大小缺失。
+# 改动: 新增 cloud/authorizer.py、cloud/read_service.py；cloud/cloudreve.py、cloud/s3.py、
+#       cloud/reconcile.py、cloud/__init__.py、context.py、ui/app.py 接线；
+#       新增 tests/test_d7_e1_r1_cloud_read_assembly.py；tests/test_d7_e1_cloud_reconcile.py 夹具随签名更新。
+# 口径: 全部远端交互经注入内存 ScriptedTransport（mock transport），隔离库 / tmp_path / offscreen；
+#       不连真实小蓝云盘 / 缤纷云 / 小蓝 S4，不使用真实凭据，无上传/下载/删除/覆盖/移动/复制/迁移；
+#       不改约三万本正式资料；不重写 D5/D6 已验收权限机制；不进入 E2–E4/F；不销既有历史挂账。
+
+# ============ 0. 编译 / 导入检查 ============
+# 命令: PYTHONPATH=src python -m py_compile src/ncm2/cloud/*.py src/ncm2/context.py src/ncm2/ui/app.py
+#             tests/test_d7_e1_cloud_reconcile.py tests/test_d7_e1_r1_cloud_read_assembly.py
+# py_compile: OK
+# import: OK（ncm2.cloud 包可导入；PolicyCloudReadAuthorizer / IsolatedTestAuthorizer /
+#         CloudReadService / 适配器 / 对账引擎可见；context 懒加载 read_service 无循环导入）
+
+# ============ A. 真实应用装配（经 main.create_application 真实实例化 Ncm2Application）============
+# 命令: QT_QPA_PLATFORM=offscreen PYTHONPATH=src python -m pytest tests/test_d7_e1_r1_cloud_read_assembly.py -q
+# 结果: 11 passed in 2.69s（0 failed）
+#
+# 1 test_cloud_read_service_assembled_in_real_application
+#    真实启动后 app.cloud_read_service 已装配，context 槽 cloud_read_service 同一实例；
+#    授权器绑定的 gate / registry 与应用既有 policy_gate / 可信注册表为同一实例。
+# 2 test_no_cloud_entry_exposed_to_ui
+#    MainWindow 构造参数不含 cloud_read_service；公开方法名不含云端入口（list_remote / head_object /
+#    reconcile / upload / cloudreve / s3 等）；窗口实例不持有云端服务引用。
+
+# ============ B. 授权收口：所有远端读取经 CLOUD_READ 端口，拒绝路径 transport 调用为零 ============
+# 3 test_home_allows_read_transport_receives_request
+#    HOME 模式 switch_to(home, rw)：授权端口通过，mock transport 收到 GET 只读请求；
+#    全部请求方法为 GET/HEAD。
+# 4 test_office_denies_read_transport_zero
+#    OFFICE 模式：CLOUD_READ 矩阵受控拒绝，授权端口在触达传输前抛 CloudAccessDeniedError，
+#    transport.calls == []。
+# 5 test_unavailable_context_denies_transport_zero
+#    空库首启权威上下文 available=False：授权端口按上下文不可用拒绝，transport.calls == []。
+# 6 test_production_missing_source_authorizer_fails_closed
+#    生产缺闸门 / 注册表：PolicyCloudReadAuthorizer(None, None) 构造期即抛 CloudAccessDeniedError，
+#    不留下可放行的只读端口。
+# 7 test_direct_adapter_call_cannot_bypass_gate_office
+#    绕过对账引擎直调 CloudreveAdapter / S3CompatAdapter 的 list_dir / head_object：
+#    OFFICE 拒绝，两个适配器各自 transport.calls == []。
+# 8 test_engine_call_also_protected_office
+#    经 ReconcileEngine 调用：适配器内置授权端口兜底，抛 CloudAccessDeniedError，transport.calls == []。
+
+# ============ C. 零字节本地清单 ============
+# 9 test_zero_byte_file_size_preserved
+#    BookFileRow.size=0：collect_local_inventory 输出 LocalItem.size == 0 且 is not None；
+#    合法零字节不被误判为大小元数据缺失。
+
+# ============ D. 隔离形态边界 ============
+# 10 test_service_has_no_real_transport_assembled
+#    受控装配不接真实 HTTP 传输；CloudReadService(gate, registry) 无 transports 注入时，
+#    list_remote 抛 CloudRequestFailedError（transport_unavailable），不联网。
+# 11 test_isolated_test_authorizer_is_explicit_only
+#    IsolatedTestAuthorizer 仅隔离测试显式构造使用；check_read 不查闸门 / 注册表；
+#    该豁免形态不在生产装配路径自动启用。
+
+# ============ E. E1 既有 27 例回归（签名随授权端口收口更新）============
+# 命令: QT_QPA_PLATFORM=offscreen PYTHONPATH=src python -m pytest tests/test_d7_e1_cloud_reconcile.py -q
+# 结果: 27 passed in 1.80s（0 failed）
+# 合并 E1 + R1: 38 passed in 3.32s（0 failed）
+
+# ============ F. D 批次已验收机制定向回归（未重写 D5/D6）============
+# 命令: pytest tests/test_d7_batch_d_production_gate.py tests/test_d7_batch_d_r2_application_boot.py
+#             tests/test_d7_batch_d_r2_trusted_mode.py -q
+# 结果: 40 passed in 6.30s（0 failed）
+
+# ============ G. 全量回归 ============
+# 命令: QT_QPA_PLATFORM=offscreen PYTHONPATH=src python -m pytest -q
+# 结果: 871 passed, 1 warning in 97.15s（0 failed）
+# 警告: 既有 zipfile 重复名 UserWarning（test_ingest_archive.py::test_duplicate_exact_name_rejected），
+#       非本轮引入，沿用既有观察项。
+
+# ============ 只读约束如何由代码与测试保证 ============
+# 1. 接口面: 适配器仅 list_dir / list_objects / head_object 只读描述；无 upload/delete/put/copy/
+#    move/multipart/download/overwrite/rename 方法（既有 test_adapters_expose_no_write_methods 静态核验保留）。
+# 2. 传输方法: 实测 transport 记录方法均为 GET/HEAD（既有 test_transport_sees_only_read_methods 保留）。
+# 3. 授权收口: 适配器 _request 先 authorizer.check_read() 再触达底层传输；拒绝在传输前抛出，
+#    拒绝路径 transport 调用次数为零（用例 4/5/7/8 断言 calls == []）。
+# 4. 动作固定: 授权端口动作固定 CLOUD_READ，不接受调用方改判 CLOUD_UPLOAD 等写动作；
+#    模式 / 授权只取自注册表快照，无参数可伪造当前模式。
+# 5. fail-closed: 生产缺 gate/registry 构造期拒绝；上下文不可用 / OFFICE 受控拒绝均不放行；
+#    IsolatedTestAuthorizer 仅隔离测试显式使用，不进生产回退路径。
+# 6. 本地只读: 对账清单采集只读；既有 test_reconcile_does_not_write_local_db 前后快照一致保留。
+# 7. S4 暂停: 暂停后端构造期 require_not_paused 拦截，不发起任何请求（既有用例保留）。
+# 8. 装配边界: 云端服务挂 context 槽，不传入 MainWindow / 任务中心；服务不装配真实传输 / 凭据，
+#    内置隔离配置仅指向 example.test 保留域。
+
+# ============ 未覆盖 / 挂账沿用 ============
+# - 真实 HTTP 传输（Cloudreve v4 / S3 兼容）未接入，归后续批次；本轮全部 mock transport。
+# - 既有平台限制挂账沿用不销: C1/C2 PySide6（Windows 未装，真实启动测试阻断）、C3 audit journal
+#   目录句柄 Errno 13、C4 软链 WinError 1314；Linux 本批无新增阻断。
+# - 本批不提供真实云端访问入口；E1 完成不代表允许真实云端操作，E2 上传核验补缺未开始。

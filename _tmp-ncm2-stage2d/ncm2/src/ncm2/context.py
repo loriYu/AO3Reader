@@ -31,6 +31,7 @@ _SLOTS: tuple[str, ...] = (
     "policy_gate",       # D 批次 D-2：准入策略闸门（Provider=注册表）
     "cloud_read_service",  # E1 R1：受控云端只读服务门面（装配不开放入口）
     "cloud_upload_service",  # E2：受控云端上传编排服务（装配不开放入口；隔离传输）
+    "cloud_delete_service",  # E3：受控云端删除编排服务（装配不开放入口；隔离传输）
 )
 
 
@@ -247,6 +248,38 @@ class AppContext:
             hash_service=HashService(),
         )
         self.attach("cloud_upload_service", service)
+        return service
+
+    def attach_cloud_delete_service(self, database=None):
+        """E3：受控装配云端删除编排服务（复用既有闸门 / 注册表 / 授权 / 确认 / 审计）。
+
+        生产形态要求可信注册表、策略闸门、授权服务、确认服务、审计服务已先挂载；
+        任一缺失即在装配期 fail-closed，不留可放行的删除编排。本轮不装配真实 HTTP 删除
+        传输、不持真实凭据；``transports`` 留空，首次执行若命中未注册后端即阻断，
+        不在 UI / 任务中心暴露云端删除入口。
+        """
+        from .cloud.delete_service import DeleteService
+
+        registry = self.get("mode_registry")
+        gate = self.get("policy_gate")
+        if registry is None or gate is None:
+            raise RuntimeError(
+                "生产装配：可信注册表 / 策略闸门未先挂载，拒绝装配云端删除服务"
+            )
+        grant_service = self.get("grant_service")
+        confirm_service = self.get("confirm_service")
+        audit = self.get("audit_service")
+        db = database if database is not None else self.get("db_session")
+        service = DeleteService(
+            db,
+            gate=gate,
+            registry=registry,
+            grant_service=grant_service,
+            confirm_service=confirm_service,
+            audit=audit,
+            transports=None,
+        )
+        self.attach("cloud_delete_service", service)
         return service
 
     def attach(self, name: str, service: Any) -> None:

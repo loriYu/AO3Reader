@@ -63,6 +63,9 @@ class Ncm2Application:
         # E2：受控上传 / 补缺编排服务（复用同一闸门 / 注册表 / 授权 / 审计；
         # 只装配服务，不向 MainWindow / 任务中心暴露云端写入口，本轮不接真实传输 / 凭据。
         self.cloud_upload_service = self.context.attach_cloud_upload_service(db)
+        # E3：受控删除编排服务（复用同一闸门 / 注册表 / 授权 / 确认 / 审计；
+        # 只装配服务，不向 MainWindow / 任务中心暴露云端删除入口，本轮不接真实传输 / 凭据。
+        self.cloud_delete_service = self.context.attach_cloud_delete_service(db)
         self.context.attach_protected_entry(db)
         entry = self.context.get("entry")
 

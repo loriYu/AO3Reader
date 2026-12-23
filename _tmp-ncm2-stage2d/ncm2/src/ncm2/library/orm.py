@@ -60,6 +60,23 @@ UPLOAD_VERIFY_MATCHED = "matched"              # 远端指纹与本地 SHA-256 �
 UPLOAD_VERIFY_HASH_UNAVAILABLE = "hash_unavailable"  # 远端无可用哈希，无法内容级验证
 UPLOAD_VERIFY_MISMATCH = "mismatch"             # 指纹 / 大小矛盾
 
+# ---- E3 云端删除任务阶段（隔离库留痕；状态机见 cloud.delete_model）----
+DELETE_TASK_QUEUED = "queued"                  # 候选入队，待远端现状核验
+DELETE_TASK_PREVIEWED = "previewed"            # 预览快照已固化，待授权 / 二次确认
+DELETE_TASK_AUTHORIZED = "authorized"         # 授权签发 + 一次性确认凭证已签发
+DELETE_TASK_DELETING = "deleting"              # 删除传输调用中（带检查点）
+DELETE_TASK_VERIFYING = "verifying"            # 删除后远端复核中
+DELETE_TASK_COMPLETED = "completed"            # 远端复核确认对象已不存在
+DELETE_TASK_FAILED = "failed"                  # 可恢复失败 / 待核验（不自动重复删）
+DELETE_TASK_ABORTED = "aborted"                # 拒绝 / 取消 / 身份冲突 / 不确定，停止
+DELETE_TASK_UNKNOWN = "unknown"                # 崩溃后不确定，重启先远端核验再定
+
+# 删除后远端复核结论。
+DELETE_VERIFY_UNVERIFIED = "unverified"
+DELETE_VERIFY_GONE = "gone"                    # 复核确认对象已不存在
+DELETE_VERIFY_PRESENT = "present"              # 复核对象仍存在，删除未完成
+DELETE_VERIFY_UNCERTAIN = "uncertain"          # 复核读取失败 / 身份不确定，待核验
+
 
 class BookRow(Base):
     """books 主表只读映射（批次 A 子集）。"""
@@ -542,6 +559,58 @@ class UploadTaskRow(Base):
     )
     grant_id: Mapped[str] = mapped_column(String(64), default="")
     intent_id: Mapped[str] = mapped_column(String(64), default="")
+    fail_reason: Mapped[str] = mapped_column(Text, default="")
+    error_kind: Mapped[str] = mapped_column(String(32), default="")
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=lambda: datetime.now(), onupdate=lambda: datetime.now(),
+    )
+
+
+class DeleteTaskRow(Base):
+    """``delete_tasks`` 云端删除任务留痕（D7 批次 E3，隔离库）。
+
+    一行对应一次对某后端远端对象的明确选定删除尝试。身份不由路径单独判定：
+    幂等键 = 后端 + 规范化远端键 + 远端身份指纹（哈希 / 大小 / 版本快照）；路径相同
+    身份不同不视为同一任务。
+
+    边界：本表只承载删除任务阶段、检查点与复核结论；本轮全部经隔离 mock 传输，
+    不连真实云盘、不持真实凭据。删除回执成功不等于已核实：崩溃 / 中断 / 结果不确定
+    任务停留 ``unknown`` / ``failed``，重启先远端核验现状再决定，不自动重复删除。
+    """
+
+    __tablename__ = "delete_tasks"
+    __table_args__ = (
+        # 幂等键唯一：重复提交同身份对象不新建删除任务。
+        UniqueConstraint("idempotency_key", name="uq_delete_idempotency"),
+    )
+
+    task_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    idempotency_key: Mapped[str] = mapped_column(String(64), index=True)
+    backend: Mapped[str] = mapped_column(String(20), index=True)
+    target_key: Mapped[str] = mapped_column(Text)
+    book_id: Mapped[str] = mapped_column(String(32), index=True, default="")
+    file_id: Mapped[str] = mapped_column(String(32), default="")
+    remote_fingerprint: Mapped[str] = mapped_column(String(64), default="")
+    fingerprint_algorithm: Mapped[str] = mapped_column(String(20), default="")
+    # None 表示大小未知（与远端元数据口径一致）；0 是合法零字节大小，不得压成未知。
+    remote_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    etag: Mapped[str] = mapped_column(String(200), default="")
+    version_snapshot: Mapped[str] = mapped_column(String(64), default="")
+    scope: Mapped[str] = mapped_column(String(16), default="")
+    object_count: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(
+        String(20), index=True, default=DELETE_TASK_QUEUED,
+    )
+    phase: Mapped[str] = mapped_column(String(20), default="")
+    verify_state: Mapped[str] = mapped_column(
+        String(20), default=DELETE_VERIFY_UNVERIFIED,
+    )
+    grant_id: Mapped[str] = mapped_column(String(64), default="")
+    credential_id: Mapped[str] = mapped_column(String(64), default="")
+    intent_id: Mapped[str] = mapped_column(String(64), default="")
+    preview_digest: Mapped[str] = mapped_column(String(64), default="")
     fail_reason: Mapped[str] = mapped_column(Text, default="")
     error_kind: Mapped[str] = mapped_column(String(32), default="")
     attempts: Mapped[int] = mapped_column(Integer, default=0)

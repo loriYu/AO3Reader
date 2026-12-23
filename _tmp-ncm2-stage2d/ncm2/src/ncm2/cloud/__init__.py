@@ -1,4 +1,4 @@
-"""云端适配层：E1 只读适配 / 对账，E2 隔离上传编排。
+"""云端适配层：E1 只读适配 / 对账，E2 隔离上传编排，E3 隔离删除编排。
 
 子模块：
 - :mod:`ncm2.cloud.errors`：远端错误分类（不存在 / 无权 / 失败 / 超时 / 限流 / 分页 /
@@ -9,10 +9,13 @@
 - :mod:`ncm2.cloud.reconcile`：本地清单与远端对象的只读对账引擎；
 - :mod:`ncm2.cloud.upload_model`：E2 上传任务模型 / 状态机 / 补缺候选分类；
 - :mod:`ncm2.cloud.upload_transport`：E2 上传传输抽象（隔离 mock；真实 HTTP 归后续）；
-- :mod:`ncm2.cloud.upload_service`：E2 上传 / 补缺编排（复用既有授权 / 审计机制）。
+- :mod:`ncm2.cloud.upload_service`：E2 上传 / 补缺编排（复用既有授权 / 审计机制）；
+- :mod:`ncm2.cloud.delete_model`：E3 删除任务模型 / 状态机 / 远端身份快照；
+- :mod:`ncm2.cloud.delete_transport`：E3 删除传输抽象（隔离 mock；真实 HTTP 归后续）；
+- :mod:`ncm2.cloud.delete_service`：E3 高风险删除编排（复用既有授权 / 确认 / 审计机制）。
 
-边界：E2 上传编排全部经注入内存 mock 传输，不连真实云盘、不持凭据明文、不开放
-真实云端写入口；删除 / 覆盖 / 移动 / 复制 / 迁移等动作不在本层实现。
+边界：上传 / 删除编排全部经注入内存 mock 传输，不连真实云盘、不持凭据明文、不开放
+真实云端写入口；覆盖 / 移动 / 复制 / 迁移等动作不在本层实现。
 """
 
 from .base import (
@@ -59,6 +62,9 @@ from .upload_model import (
 )
 from .upload_transport import UploadResult, UploadTransport, iter_chunks
 from .upload_service import LocalSourceReader, UploadService, UploadTaskView
+from .delete_model import DeleteCandidate, DeleteStage, RemoteTargetSnapshot
+from .delete_transport import DeleteResult, DeleteTransport
+from .delete_service import DeleteService, DeleteTaskView
 
 __all__ = [
     "Capabilities",
@@ -101,4 +107,11 @@ __all__ = [
     "LocalSourceReader",
     "UploadService",
     "UploadTaskView",
+    "DeleteCandidate",
+    "DeleteStage",
+    "RemoteTargetSnapshot",
+    "DeleteResult",
+    "DeleteTransport",
+    "DeleteService",
+    "DeleteTaskView",
 ]

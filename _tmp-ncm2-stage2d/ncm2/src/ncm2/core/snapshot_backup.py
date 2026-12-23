@@ -208,6 +208,7 @@ class LocalSnapshotBackup:
         backup_id = uuid.uuid4().hex
         stage_dir = Path(self._paths.temp) / f"backup-stage-{backup_id}"
         audit_handle = self._begin_audit(action="backup", label=label, ref=backup_id)
+        self._audit_ready(audit_handle)
         try:
             stage_dir.mkdir(parents=True, exist_ok=True)
             entries: list[BackupEntry] = []
@@ -236,7 +237,12 @@ class LocalSnapshotBackup:
             # 4. 暂存内完整校验：清单自哈希 + 逐项回读 + DB 快照可打开。
             self._verify_manifest(stage_dir, manifest)
 
-            # 5. 原子提交；已存在有效备份拒绝覆盖。
+            # 5. 正式提交前推进 STARTED：未可靠持久化则拒绝提交，不得先替换
+            #    正式备份目录再补审计。
+            if not self._mark_started(audit_handle):
+                raise SnapshotError("STARTED 未可靠持久化，拒绝提交备份")
+
+            # 原子提交；已存在有效备份拒绝覆盖。
             final_dir = self._backup_root / backup_id
             if final_dir.exists():
                 if self._load_manifest(final_dir) is not None:
@@ -301,6 +307,7 @@ class LocalSnapshotBackup:
         """
         audit_handle = self._begin_audit(action=audit_action, label=manifest.label,
                                          ref=ref)
+        self._audit_ready(audit_handle)
         stage_dir = Path(self._paths.temp) / f"restore-stage-{uuid.uuid4().hex}"
         protect_dir: Optional[Path] = None
         protect_summary: Optional[dict[str, Any]] = None
@@ -320,7 +327,12 @@ class LocalSnapshotBackup:
             protect_dir = self._make_protect_copy()
             protect_summary = self._summary_from_protect(protect_dir)
 
-            # 4. 分阶段受控切换；阶段随真实文件变更实时写回 state。
+            # 4. 破坏性切换前推进 STARTED：未可靠持久化则拒绝替换 DB/Library，
+            #    不得先替换 DB 或 Library 再补审计。
+            if not self._mark_started(audit_handle):
+                raise SnapshotError("STARTED 未可靠持久化，拒绝切换 DB/Library")
+
+            # 5. 分阶段受控切换；阶段随真实文件变更实时写回 state。
             self._switch_in_phase(stage_dir, manifest, state)
 
             # 5. 重新打开核对关键表与身份摘要。
@@ -359,11 +371,12 @@ class LocalSnapshotBackup:
                                  reason=f"{type(exc).__name__}: {exc}")
             raise
         finally:
-            # 隔离暂存目录无论成功 / 失败都清理；保护副本仅在成功或回退成功后清理。
+            # 隔离暂存目录无论成功 / 失败都清理；保护副本仅在成功或回退成功后
+            # 清理。切换前失败（state=none，受控位置未变更）保护副本是临时复制，
+            # 可安全清理；已发生变更后回退失败的保护副本保留供人工处理。
             shutil.rmtree(stage_dir, ignore_errors=True)
             if protect_dir is not None and not protect_retained:
-                # 仅在成功恢复或回退成功且校验通过后清理保护副本；回退失败保留。
-                if success or rollback_ok:
+                if success or rollback_ok or state["phase"] == "none":
                     shutil.rmtree(protect_dir, ignore_errors=True)
 
     def _switch_in_phase(self, restore_stage: Path, manifest: BackupManifest,
@@ -663,25 +676,30 @@ class LocalSnapshotBackup:
     def _make_protect_copy(self) -> Path:
         protect_dir = Path(self._paths.temp) / f"protect-{uuid.uuid4().hex}"
         protect_dir.mkdir(parents=True, exist_ok=True)
-        # 当前 DB 一致性快照进保护副本。
-        raw = self._db.engine.raw_connection()
         try:
-            src_conn = raw.connection
-            p_db = protect_dir / "ncm2.db"
-            dst_conn = sqlite3.connect(str(p_db))
+            # 当前 DB 一致性快照进保护副本。
+            raw = self._db.engine.raw_connection()
             try:
-                src_conn.backup(dst_conn)
-                dst_conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                src_conn = raw.connection
+                p_db = protect_dir / "ncm2.db"
+                dst_conn = sqlite3.connect(str(p_db))
+                try:
+                    src_conn.backup(dst_conn)
+                    dst_conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                finally:
+                    dst_conn.close()
             finally:
-                dst_conn.close()
-        finally:
-            raw.close()
-        # 当前 Library 复制进保护副本。
-        lib_root = Path(self._paths.library)
-        if lib_root.exists():
-            shutil.copytree(lib_root, protect_dir / "library", symlinks=False)
-        # 保护副本可读校验。
-        self._open_key_tables(p_db)
+                raw.close()
+            # 当前 Library 复制进保护副本。
+            lib_root = Path(self._paths.library)
+            if lib_root.exists():
+                shutil.copytree(lib_root, protect_dir / "library", symlinks=False)
+            # 保护副本可读校验。
+            self._open_key_tables(p_db)
+        except Exception:
+            # 保护副本创建中途失败：清理不完整的保护目录，不留半成品供误用。
+            shutil.rmtree(protect_dir, ignore_errors=True)
+            raise
         return protect_dir
 
     def _reopen_and_check(self, manifest: BackupManifest) -> Any:
@@ -706,9 +724,38 @@ class LocalSnapshotBackup:
             raise RestoreVerificationError("恢复后书籍身份摘要与备份不一致")
         return check_db
 
-    @staticmethod
-    def _summary_from_protect(protect_dir: Path) -> dict[str, Any]:
-        """从保护副本 DB 文件读取切换前身份摘要（独立 sqlite 连接，不依赖活动引擎）。"""
+    def _library_inventory(self, lib_root: Path) -> dict[str, dict[str, Any]]:
+        """扫描资料目录，返回 {相对路径: {size, sha256}} 逐文件清单（跳过符号链接）。"""
+        inventory: dict[str, dict[str, Any]] = {}
+        if not lib_root.exists():
+            return inventory
+        for abs_path in sorted(lib_root.rglob("*")):
+            if abs_path.is_symlink() or not abs_path.is_file():
+                continue
+            rel = abs_path.relative_to(lib_root).as_posix()
+            inventory[rel] = {
+                "size": abs_path.stat().st_size,
+                "sha256": self._hash.hash_file(abs_path),
+            }
+        return inventory
+
+    def _verify_library_inventory(self, target_lib: Path,
+                                  expected: dict[str, dict[str, Any]]) -> None:
+        """逐文件核对目标 Library：相对路径集合、大小、SHA-256 全量一致。"""
+        actual = self._library_inventory(target_lib)
+        missing = sorted(set(expected) - set(actual))
+        extra = sorted(set(actual) - set(expected))
+        if missing or extra:
+            raise RestoreVerificationError(
+                f"Library 文件清单不一致: 缺 {missing}, 多 {extra}")
+        for rel, meta in expected.items():
+            file_meta = actual[rel]
+            if (file_meta["size"] != meta["size"]
+                    or file_meta["sha256"] != meta["sha256"]):
+                raise RestoreVerificationError(f"Library 文件校验不符: {rel}")
+
+    def _summary_from_protect(self, protect_dir: Path) -> dict[str, Any]:
+        """从保护副本 DB 文件读取切换前身份摘要 + Library 逐文件清单。"""
         p_db = protect_dir / "ncm2.db"
         conn = sqlite3.connect(str(p_db))
         try:
@@ -719,20 +766,31 @@ class LocalSnapshotBackup:
             file_count = conn.execute("SELECT count(*) FROM book_files").fetchone()[0]
         finally:
             conn.close()
-        return {"books": books, "book_files": file_count}
+        return {"books": books, "book_files": file_count,
+                "library": self._library_inventory(protect_dir / "library")}
 
     def _rollback_from_protect(self, protect_dir: Path,
                                protect_summary: Optional[dict[str, Any]]) -> Any:
         """从保护副本完整回退 DB + Library；成功后重开 DB 核对关键表与切换前摘要。
 
-        回退过程 / 核对失败抛 ``SnapshotError``，调用方保留保护副本供人工处理，
-        不在 finally 中删除唯一可用副本。返回重开的数据库入口。
+        回退采用**复制**而非移动：保护副本内的 DB 与 Library 文件在回退过程中
+        始终保留在保护目录内；任一回退步骤失败，保护目录仍含完整 DB + Library
+        供人工处理。仅在 DB、Library 都恢复成功、重开库、关键身份与 Library
+        逐文件清单全部核验通过后，才由调用方清理保护副本。返回重开的数据库入口。
         """
         try:
             self._db.close()
             p_db = protect_dir / "ncm2.db"
+            target_db = Path(self._paths.db_path)
+            # DB：清掉当前已被替换的库文件（含 WAL/SHM），从保护副本复制回退；
+            # 不 os.replace 移动保护 DB，保护目录内 DB 保持完整。
+            for suffix in ("", "-wal", "-shm"):
+                sidecar = target_db.with_name(target_db.name + suffix)
+                if sidecar.exists():
+                    sidecar.unlink()
             if p_db.exists():
-                os.replace(p_db, Path(self._paths.db_path))
+                shutil.copy2(p_db, target_db)
+            # Library：清空目标后从保护副本复制（copytree 为复制，不消耗保护文件）。
             p_lib = protect_dir / "library"
             target_lib = Path(self._paths.library)
             if target_lib.exists():
@@ -742,7 +800,7 @@ class LocalSnapshotBackup:
         except OSError as exc:
             raise SnapshotError(f"保护副本回退失败，当前数据需人工核查: {exc}") from exc
 
-        # 回退后重新打开核对关键表与切换前身份摘要。
+        # 回退后重新打开核对关键表、身份摘要与 Library 逐文件清单。
         from ..db.database import Database
         check_db = Database(Path(self._paths.db_path))
         try:
@@ -759,6 +817,10 @@ class LocalSnapshotBackup:
             if protect_summary is not None and books != protect_summary["books"]:
                 raise RestoreVerificationError(
                     "回退后书籍身份摘要与保护副本不一致")
+            # Library 逐文件核对：相对路径 / 大小 / SHA-256 全量一致，且无多余文件。
+            if protect_summary is not None:
+                self._verify_library_inventory(
+                    Path(self._paths.library), protect_summary.get("library", {}))
         except (RestoreVerificationError, sqlite3.Error, OSError) as exc:
             check_db.close()
             raise SnapshotError(
@@ -810,6 +872,13 @@ class LocalSnapshotBackup:
             "summary": manifest.summary,
             "manifest_sha256": manifest.manifest_sha256,
         }
+
+    def _audit_ready(self, handle: Any) -> None:
+        """执行前审计未可靠持久化时 fail-closed，拒绝进入任何破坏性操作。"""
+        if self._audit is None or handle is None:
+            return
+        if not getattr(handle, "persisted", True):
+            raise SnapshotError("执行前审计未可靠持久化，拒绝进入破坏性操作")
 
     def _begin_audit(self, *, action: str, label: str, ref: str) -> Any:
         if self._audit is None:

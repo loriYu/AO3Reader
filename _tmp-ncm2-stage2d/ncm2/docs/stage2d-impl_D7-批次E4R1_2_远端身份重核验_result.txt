@@ -1,0 +1,76 @@
+# 批次: D7 批次 E4-R1.2（E4 原始裁决补齐：Mock 重传后远端身份关联快照重新核验）Linux offscreen 实测
+# 环境: Linux；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；cryptography 51.0.1；PySide6 6.12.1；QT_QPA_PLATFORM=offscreen
+# 修复基线: a0ae9159334d9027bc9a1f54e40bfde93e9f6913（E4-R1.1 台账笔；E1/E2/E3/D5/D6、E4 既有 80 例、R1 29 例、R1.1 7 例断言未删、未放宽、未改写）
+# 取证时间: 2026-12-23 17:11:54 +0800
+# 范围: 在完全隔离的 Mock 环境实现 A06 重传后远端身份关联快照重新核验；复用既有 RemoteLinkIdentity / IdentitySnapshot /
+#       RemoteIdentityLinkRow，不另造身份体系。不接真实云端，不扩大到真实云端生产接入。
+# 口径: 全部远端交互经注入内存 Mock Adapter，隔离库 / tmp_path / offscreen；隔离测试只用专门生成的假凭据；
+#       断言以数据库实际持久化的快照与状态为准，不只检查内存对象；不改写 E1/E2/E3/D5/D6 已验收机制；
+#       不为通过测试销 C1/C2/C3/C4 或 D5 历史挂账。
+# 边界: 隔离 Mock 与服务层通过不等于真实云端链路已验证；本轮不开放真实云端写入口；F 尚未开始；完成后停在待 ChatGPT 独立复核状态。
+
+# ============ 0. 编译 / 导入检查 ============
+# 命令: python -m py_compile（本轮改动源码）
+#             src/ncm2/db/database.py src/ncm2/library/orm.py src/ncm2/library/clean_service.py
+# py_compile: OK（PYCOMPILE_OK）
+# import: OK（IMPORT_OK；clean_service → orm / identity / redact_ext，无模块循环导入）
+
+# ============ 1. R1.2 定向测试（独立文件 12 例，直查 DB 持久化快照与状态）============
+# 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest
+#             tests/test_d7_e4r1_2_remote_link_reverify.py -v
+# 结果: 12 passed in 4.26s
+#   PASSED test_first_reverify_creates_matched_link            首次 Mock 重传成功生成 matched 远端快照；DB 字段齐全
+#   PASSED test_second_reverify_increments_snapshot_version     同一对象再次重传生成新 snapshot_version（1→2），旧行保留
+#   PASSED test_repeated_reverify_no_false_identity            重复执行不产生虚假 mismatch/missing/read_failed 当前身份
+#   PASSED test_history_snapshot_traceable_not_current          旧快照可追溯但不被当作当前事实；当前事实取最新版本行
+#   PASSED test_remote_fingerprint_change_rejected              重传后远端指纹变化，核验拒绝（mismatch）
+#   PASSED test_remote_size_missing_rejected                    远端 size 缺失，核验拒绝（mismatch）
+#   PASSED test_remote_size_mismatch_not_success                远端大小与本地当前版本不一致，不进入成功状态
+#   PASSED test_remote_missing_present_false                    远端对象不存在，present=False，不伪造远端身份
+#   PASSED test_remote_read_exception_fail_closed               远端读取异常 fail-closed（read_failed，present=False）
+#   PASSED test_stale_local_version_id_not_reused               本地版本变化后不沿用旧 local_version_id（mismatch）
+#   PASSED test_link_persist_failure_not_faked                  新快照写入失败不伪装成功；异常向上传播，库内无成功快照
+#   PASSED test_reverify_before_completed_blocked               未完成写回即核验 fail-closed，不产生远端关联结论
+
+# 隔离样本: 远端指纹/大小取自闭环清洗后产物；OTHER_SHA = SHA-256("other-remote-body")；无真实凭据、无真实云盘地址。
+
+# ============ 2. E4 既有 80 例 + R1 29 例 + R1.1 7 例回归（不删 / 不放宽 / 不改写断言）============
+# 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest
+#             tests/test_d7_e4r1_vault_unlock.py tests/test_d7_e4r1_review_gate.py
+#             tests/test_d7_e4r1_clean_identity.py tests/test_d7_e4r1_redact_wiring.py
+#             tests/test_d7_e4_clean_service.py tests/test_d7_e4_crypto_vault.py
+#             tests/test_d7_e4_vault_migration.py tests/test_d7_e4_redact_ext.py
+#             tests/test_d7_e4_identity.py tests/test_d7_e4_review_service.py
+#             tests/test_d7_e4r1_1_review_persist_redact.py -q
+# 结果: 116 passed in 19.57s
+
+# ============ 3. D5 / D6 / E4 关键回归分组 ============
+# 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest tests/ -k
+#             "audit or grant or confirm or policy or permit or entry or credential or clean or review or vault or redact or identity or schema or database" -q
+# 结果: 592 passed, 479 deselected in 115.07s（0 failed）
+
+# ============ 4. 全量回归 ============
+# 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest tests/ -q
+# 结果: 1071 passed, 1 warning in 227.74s（0 failed）
+# 既有观察项（非本轮引入）: tests/test_ingest_archive.py::test_duplicate_exact_name_rejected
+#       zipfile 重复名 UserWarning: Duplicate name '甲.txt'（观察项，沿用既有记录）。
+
+# ============ 5. 远端身份关联边界（如实标注，不声称已完成真实云端核验）============
+# 三态区分：
+#   (a) 本地清洗前后身份核验: 已实现（R1 收口，本轮未改）。
+#   (b) Mock 重传 / 写回后的远端身份关联快照: 本轮在隔离 Mock 内补齐——重传后从 Mock Adapter 实际返回重读远端
+#       对象身份生成新快照，与本地当前版本一致性核验；版本号递增、历史保留；失败不冒充旧快照。此为隔离 Mock 演练，
+#       不代表真实云端重传 / 对账链路已验证。
+#   (c) 真实云端适配: 尚未接入。本地清洗闭环不联网；未连接小蓝云盘 / 缤纷云 / 小蓝 S4；无真实凭据。
+
+# ============ 6. 既有挂账沿用（不为凑通过数字销账）============
+#   C1/C2: Windows 环境缺 PySide6 / cryptography，真实装配例在 Windows 按环境阻断（Linux 不阻断）。
+#   C3: audit journal 目录句柄 Errno 13 观察项，沿用既有记录。
+#   C4: 软链 WinError 1314 观察项，沿用既有记录。
+#   D5 历史挂账与全量并发负载下偶发 flaky（test_d5_three_paths_chain.py::test_meta_edit_object_set_drift_denied）
+#       单独重跑通过，非本轮引入，沿用既有记录。
+
+# ============ 7. 本轮未做 / 禁止事项核对 ============
+#   未连接真实云盘 / 缤纷云 / 小蓝 S4；未使用真实凭据；未碰正式资料；未执行真实重传 / 下载 / 删除 / 覆盖 / 移动 / 迁移。
+#   未重写 E1/E2/E3/D5/D6 已验收机制；未新增 D8 或其他开发阶段；未进入 F 集成发布。
+#   完成后停在待 ChatGPT 独立复核状态；未自行宣布 E4 通过。

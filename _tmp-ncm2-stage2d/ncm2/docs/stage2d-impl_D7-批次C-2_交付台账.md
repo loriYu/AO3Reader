@@ -1276,3 +1276,155 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 - 小蓝 S4 保持暂停，构造期拦截，不发任何请求；本轮不提供真实云端访问入口，不因只读绕过既有模式权限。
 - 跨进程 / 跨机器分布式并发定序、多端授权同步仍不在本轮，沿用历史挂账；Windows PySide6 未装（C1/C2）、audit journal 目录句柄（C3）、软链特权（C4）沿用，不在本轮销账。
 - 状态：ChatGPT 独立复核通过（2026-12-23，基线 `4b95adc`）；R1 源码 / 测试 / 日志 / 台账 / 提交链经独立复核。E1 / R1 完成不代表允许真实云端操作；本批通过仅表示受控装配 / 授权收口 / 零字节清单在隔离环境具备验收证据，真实云盘上传尚未验证。
+
+## 十九、D7 批次 E2：云端上传、核验与补缺（隔离编排）
+
+> 状态：待 ChatGPT 独立复核（2026-12-23）。开工基线 E1/R1 验收通过最终提交 `4b95adc`；归档修正笔 `8d91de6`。本批只在隔离库 + 内存 mock transport 内建立可测试、可恢复、可核验的上传 / 补缺工作流，不连真实云盘、不持真实凭据、不触碰正式资料。
+> 本批完成不代表允许真实云端操作，也不代表 E3 已经开始；"隔离 mock 上传通过"与"真实云端上传尚未验证"须明确区分。
+
+### 19.1 本轮目标、复用与新增边界
+
+在 E1 只读对账（`CloudReadService` / `ReconcileEngine` / 七档 `MatchStatus`）之上，建立上传任务模型与状态机、上传传输抽象、基于对账结果的补缺队列、失败恢复与幂等、上传前 / 后完整性核验，复用既有 CLOUD_UPLOAD 授权、审计与确认机制。
+
+- **复用既有（不重写已验收机制）**：`ModeRegistry` 可信快照、`PolicyGate.decide` 闸门矩阵、`GrantService` 授权草稿 / 预览 / 确认 / 核验 / 占用 / 撤销、`AuditService` 意图持久化 / 启动登记 / 闭环、`HashService` 哈希、E1 对账报告与远端对象模型、隔离库 / `tmp_path` / conftest 口径。
+- **本轮新增**：`src/ncm2/cloud/upload_model.py`（任务模型 / 状态机 / 候选分流 / 幂等键）、`src/ncm2/cloud/upload_transport.py`（上传传输抽象与分块 / 回执）、`src/ncm2/cloud/upload_service.py`（编排服务）；ORM 新增 `upload_tasks` 表与状态 / 核验结论常量；`context.py` 新增 `cloud_upload_service` 槽位与受控装配方法；`ui/app.py` 接入真实装配链（不开放入口）。
+- **本轮未接**：真实 HTTP 上传 / 删除 / 覆盖 / 移动 / 复制 / 迁移、真实凭据管理、UI / 任务中心云端写入口；`transports` 装配留空，命中未注册后端即阻断，不联网。
+- **确认的既有死路（沿用事实，不再尝试）**：`HIGH_RISK_ACTIONS` 仅含 `CLOUD_DELETE` / `LOCAL_DESTRUCTIVE`，`ConfirmService.issue` 对非高风险动作抛 `ConfirmMismatchError`；CLOUD_UPLOAD 不走 ConfirmService 高风险一次性凭证通道，上传二次确认复用 GrantService 自身 `submit_request → finalize_preview → confirm → verify → consume` 链路。
+
+### 19.2 源码事实（模块与口径）
+
+**`upload_model.py`（任务模型 / 状态机 / 分流，新增）**
+
+- `UploadStage`：`QUEUED / PREVIEWED / AUTHORIZED / UPLOADING / VERIFYING / COMPLETED / FAILED / ABORTED / UNKNOWN`，与 `upload_tasks.status` 留痕口径一致；`TERMINAL_STAGES = {COMPLETED, ABORTED}`（终态不得被静默改写），`RECOVERABLE_STAGES = {FAILED, UNKNOWN}`（可在重新核验 / 授权后受控重试）。
+- `VerifyState`：`UNVERIFIED / MATCHED / HASH_UNAVAILABLE / MISMATCH`。
+- `LocalSnapshot`：`book_id / file_id / normalized_path / title / author / sha256 / size / source_path / version_snapshot`；`identity_fingerprint` 拼接本地身份指纹；`identity_complete` 判定身份是否可判定。`size=None` 表示大小未知，`0` 是合法零字节，不压成未知。
+- `UploadCandidate`：`snapshot / backend / target_path / source_status / basis / needs_overwrite`；`idempotency_key` = sha256(后端 + 规范化目标路径 + 本地身份指纹[哈希|大小])，路径相同但身份不同不算同一任务。
+- `ExcludedCandidate`：被排除项的路径 / 对账状态 / 排除依据 / book_id / remote_key。
+- `UploadPlan`：`eligible / excluded / backend`，`local_count` 给出本地命中数。
+- `classify_for_upload(report, backend, *, target_prefix="")`：把 E1 对账报告分流。合格入队仅 `REMOTE_MISSING`（`needs_overwrite=False`）与 `IDENTITY_MISMATCH`（`needs_overwrite=True`，须授权 + 二次确认，不自动覆盖）；`MATCHED / LOCAL_MISSING / INCOMPLETE_METADATA / IDENTITY_CONFLICT / REMOTE_READ_FAILED` 全部排除并记录依据；`REMOTE_READ_FAILED` 不得误判为远端缺失。
+
+**`upload_transport.py`（上传传输抽象，新增）**
+
+- `UploadResult`：`ok / status / etag / remote_size` 等回执字段；`iter_chunks(data, chunk_size)` 分块流式迭代。
+- `UploadTransport` Protocol：仅 `put_object(...)` 与 `head_object(backend, key)`；不定义 Put 之外的写方法，不暴露 Delete / Copy / Multipart Upload 等操作。真实 HTTP 传输归后续批次，本轮由内存 mock 实现该协议。
+
+**`upload_service.py`（编排服务，新增）**
+
+- 构造 `UploadService(db, *, gate, registry, grant_service=None, audit=None, transports=None, reader=None, hash_service=None)`；`gate` / `registry` 任一为 `None` 构造期即抛 `CloudAccessDeniedError`（kind=`context_unavailable`），生产缺可信权限来源 fail-closed，不留可放行上传服务。
+- 编排入口：`build_plan(report, backend, target_prefix)` → `enqueue(candidate)` → `prepare(task_id)`（固化本地快照）→ `request_authorization(task_id, *, source, scope)` → `confirm_task(task_id)` → `execute(task_id)` → `recover_pending()`。
+- 闸门核验 `_gate_check`：固定 `action=CLOUD_UPLOAD`、`category=CLOUD`、`scope` 由入参解析，`PolicyDecision.allowed` 为假即拒绝；OFFICE / 上下文不可用 / 缺 gate / registry 一律 fail-closed；拒绝路径在触达传输前抛出，mock transport 调用次数为零。动作固定 CLOUD_UPLOAD，不接受把 CLOUD_READ 冒充上传，也不反向用 CLOUD_UPLOAD 当 CLOUD_READ；模式只取自注入注册表快照，不提供可伪造当前模式的参数入口。
+- 授权链路：`request_authorization` 先过闸门，再经 GrantService `submit_request` + `finalize_preview`，并 `_begin_intent` 持久化审计意图；意图无法持久化即撤销授权草稿并 `_abort`（audit_unavailable），不进入执行。`confirm_task` 经既有 grant 确认通道签发授权。`execute` 取 `GrantRecord` 真实 `param_digest / preview_digest` 回传 `verify`（只读核验绑定，不占用），启动资格经 `audit.mark_started` 可靠登记后才上传；`consume` 原子占用授权。
+- 执行前复读源文件 `_recheck_source`：与 prepare 快照比对，源变化 → `_abort`（source_changed），不沿用过期快照；阻断留痕后返回 `None`，不抛未捕获异常。
+- 上传后核验 `_verify_remote`：远端有 SHA-256 才比指纹 + 大小；远端无哈希（ETag / 空）→ `HASH_UNAVAILABLE`（ETag 不当 SHA-256）；大小矛盾 → `MISMATCH`，回填 `verify_state`、撤销授权、闭环 FAILED，不报完成；`MATCHED` 才闭环 `COMPLETED`。
+- 中断恢复 `recover_pending`：扫描 `UNKNOWN / UPLOADING / FAILED` 等不确定任务，先 `head_object` 核验远端现状再定——远端匹配 → COMPLETED；远端不存在 → FAILED 待重试；身份不确定 / 矛盾 → ABORTED，不盲目重放或覆盖远端对象。
+
+**`library/orm.py`（数据留痕，改动）**
+
+- 新增 `upload_tasks` 表 `UploadTaskRow`：`task_id`（主键）、`idempotency_key`（唯一约束 `uq_upload_idempotency`）、`backend / target_path / source_path / book_id / file_id / local_sha256 / local_size / version_snapshot / status / phase / checkpoint_bytes / remote_etag / remote_size / remote_fingerprint / fingerprint_algorithm / verify_state / grant_id / intent_id / fail_reason / error_kind / attempts / created_at`。
+- `local_size` / `remote_size` 可空：`None` = 大小未知，`0` = 合法零字节；上传状态常量 `QUEUED / PREVIEWED / AUTHORIZED / UPLOADING / VERIFYING / COMPLETED / FAILED / ABORTED / UNKNOWN`，核验结论常量 `UNVERIFIED / MATCHED / HASH_UNAVAILABLE / MISMATCH`。
+
+**`context.py` / `ui/app.py`（受控装配，改动）**
+
+- `_SLOTS` 白名单新增 `cloud_upload_service`；`attach_cloud_upload_service(database=None)`：先取 `mode_registry` / `policy_gate`，任一未挂载即在装配期抛 `RuntimeError` fail-closed；复用既有 `grant_service` / `audit_service` / `db_session`，`transports=None`、`reader=None`，挂槽返回。
+- 装配顺序：`attach_policy_gate()` → `attach_cloud_read_service()` → `attach_cloud_upload_service(db)` → `attach_protected_entry(...)`；上传服务挂到 `self.cloud_upload_service`，**未**传入 `MainWindow` 构造参数，任务中心 / UI 不持有云端写服务引用。装配不主动发起请求，不为装配默认启用云端访问，不接真实传输 / 凭据。
+
+### 19.3 测试清单（`tests/test_d7_e2_upload_service.py`，20 例）
+
+| # | 用例 | 断言对象 |
+|---|---|---|
+| 1 | `test_upload_success_matched` | 远端有 SHA-256，指纹 + 大小一致 → COMPLETED，核验 MATCHED，授权占用、审计闭环 SUCCESS |
+| 2 | `test_upload_remote_mismatch_not_completed` | 远端指纹 / 大小不一致 → 核验 MISMATCH，任务 FAILED、授权撤销、不报完成 |
+| 3 | `test_upload_etag_only_is_hash_unavailable` | 远端仅 ETag 无 SHA-256 → HASH_UNAVAILABLE，ETag 不被当作 SHA-256 比对 |
+| 4 | `test_upload_size_mismatch_without_hash` | 无哈希但大小矛盾 → MISMATCH，不误判通过 |
+| 5 | `test_recover_remote_present_matched` | 重启恢复：远端已存在且身份匹配 → 判 COMPLETED，不重复上传 |
+| 6 | `test_recover_remote_absent_keeps_failed` | 重启恢复：远端不存在 → FAILED 待重试，不盲目重放 |
+| 7 | `test_recover_remote_conflict_aborts_without_overwrite` | 重启恢复：身份冲突 / 不确定 → ABORTED，不自动覆盖远端 |
+| 8 | `test_enqueue_idempotent_same_identity` | 同身份重复入队命中幂等键，不新建任务 |
+| 9 | `test_enqueue_same_path_different_identity_is_new_task` | 同路径不同身份 → 新任务，不按路径去重 |
+| 10 | `test_source_changed_after_prepare_aborts` | prepare 后源文件变化 → ABORTED(source_changed)，不用过期快照上传 |
+| 11 | `test_office_upload_denied_zero_transport` | OFFICE 受控拒绝：触达传输前阻断，mock transport 调用次数为零 |
+| 12 | `test_context_unavailable_zero_transport` | 权威上下文不可用：按不可用拒绝，transport 调用次数为零 |
+| 13 | `test_missing_gate_or_registry_fails_closed` | 生产缺闸门 / 注册表：构造期 fail-closed，不留可放行上传服务 |
+| 14 | `test_execute_without_grant_blocked` | 无授权记录 / 授权记录已不存在：阻断上传，不触达传输 |
+| 15 | `test_audit_unavailable_aborts_zero_transport` | 审计意图不可靠持久化：撤销草稿并 ABORTED，transport 调用次数为零 |
+| 16 | `test_zero_byte_size_zero_preserved` | 零字节本地文件 `size == 0` 且 `is not None`，不误判元数据缺失 |
+| 17 | `test_size_unknown_is_none_not_zero` | 大小未知落 `None`，不被压成 0 |
+| 18 | `test_classify_split_by_reconcile_status` | 七档对账分流：仅 REMOTE_MISSING / IDENTITY_MISMATCH 入队，其余排除并记依据 |
+| 19 | `test_read_failure_not_misclassified_missing` | REMOTE_READ_FAILED 不入队，不被误判为远端缺失 |
+| 20 | `test_upload_service_assembled_in_real_application` | 经 `main.create_application` 真实启动；`app.cloud_upload_service` 为 `UploadService`，复用既有 gate / registry / grant / audit；UI / 任务中心不持写入口 |
+
+### 19.4 双端实测结果（实际运行，非旧日志替代）
+
+#### 19.4.1 Linux（vm，offscreen）
+
+- 环境：Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；`QT_QPA_PLATFORM=offscreen`。
+- E2 隔离编排测试：**20 passed**（3.91s，0 failed）。
+- E1 / R1 既有回归：**38 passed**（3.41s，0 failed；E1 27 + R1 11）。
+- D 批次已验收机制定向回归：**40 passed**（6.58s，0 failed，未重写 D5/D6）。
+- 全量：**891 passed, 1 warning**（110.22s，0 failed；既有 871 + E2 20）；警告为既有 `test_ingest_archive.py` zipfile 重复名 UserWarning，非本轮引入。
+
+#### 19.4.2 Windows（隔离副本 `%TEMP%\ncm2-win-check`，实际取证）
+
+- 环境：Windows AMD64；Python 3.13.16；pytest 9.2.0；SQLAlchemy 2.1.10；git 2.56.1.windows.1；**PySide6 未安装**。取证时间 2026-12-23 11:12:36 +08:00；基线 `origin/main=bdddde53`，checkout 后取证，副本内不提交。
+- E2 服务层可跑子集：**19 passed, 1 failed**（3.57s，0 断言失败；1 例失败为 PySide6 环境阻断，非断言失败）。E2 服务层为纯标准库 + SQLAlchemy + 既有安全服务，不经 `ui/app.py` 装配链，不依赖 PySide6。
+- **未覆盖**：E2 真实装配 1 例（#20）经 `main.create_application` 真实实例化 `Ncm2Application`，导入链触发 `app.py:16` 的 `from PySide6.QtWidgets import QApplication`，副本未装 PySide6，运行即被 `ModuleNotFoundError: No module named 'PySide6'` 阻断；该例以 Linux offscreen 实测为准，**不以 Linux 结果冒充 Windows 通过**。
+- E1 既有 27 例回归：**27 passed**（1.89s，0 failed）。R1 隔离可跑子集：**6 passed, 5 deselected**（0.97s，R1 真实装配 5 例沿用既有 PySide6 阻断记录）。D 非启动类定向子集：**74 passed**（4.31s，0 failed）。
+- 沿用既有平台限制（不在本轮销账）：C1/C2 PySide6 未装；C3 audit journal 目录句柄 Errno 13；C4 软链 WinError 1314（2 failed + 1 skip）。
+- 完整取证见 Windows 日志 `stage2d-impl_D7-批次E2_upload_service_windows_实测_result.txt`。
+
+### 19.5 提交链与 Raw 核验
+
+| 序 | 笔类型 | 完整 SHA | 父 SHA | numstat |
+|---|---|---|---|---|
+| 1 | 源码（upload_model / upload_transport / upload_service / orm / context / app / `__init__` 导出） | `231037cb63b134f98b9ffec7e33461c6122c8c27` | `8d91de6eb9467fc25f7cc2b767e59a9afcc3dfce` | 7 文件，+1027 / −4 |
+| 2 | 隔离测试（E2 新增 1 文件） | `767e5f59c6806b953b23f3f83170583e3916b88a` | `231037cb63b134f98b9ffec7e33461c6122c8c27` | 1 文件，+744 / −0 |
+| 3 | Linux 日志 | `bdddde53fbb1e878621fa3c31a739307c0cb9744` | `767e5f59c6806b953b23f3f83170583e3916b88a` | 1 文件，+135 / −0 |
+| 4 | Windows 日志 | `dd27d935a8bc815459724cb63df6ed7f1524e561` | `bdddde53fbb1e878621fa3c31a739307c0cb9744` | 1 文件，+86 / −0 |
+| 5 | 台账（十九章，本笔） | 见提交后 `git show --numstat` | `dd27d935a8bc815459724cb63df6ed7f1524e561` | 1 文件，见提交后 numstat |
+
+提交链连续：`8d91de6 → 231037c → 767e5f5 → bdddde5 → dd27d93 → 台账笔`；祖先链未改写，远端 `main` 指针与本地 HEAD 一致后推送。
+
+Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；中文文件名路径段 `urllib.parse.quote(seg, safe="")` 分段编码；下列各笔固定 SHA 核验均为 HTTP 200，下载字节 = 本地字节，下载 SHA-256 = 本地 SHA-256。
+
+#### 19.5.1 笔1 源码 Raw 核验（固定 `231037c`，相对 `ncm2/src/ncm2/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `cloud/__init__.py` | 3122 | `f10733416cbf8398c9a242f4edb4467cd53d1448a4012a21893b4ad5e4c677c1` |
+| `cloud/upload_model.py` | 8702 | `562736bf98fe8336b2906bd4199971801e4eac9e3fd02aebcfe562ce5481c60b` |
+| `cloud/upload_service.py` | 23956 | `32746fe79ac5994d6c75e85b7f589b5624ba5aca69a2c3be2ffb9761ddef1588` |
+| `cloud/upload_transport.py` | 2644 | `f1a29614c88faf38b702d7c803f4aa67f283bb02f20b56c353b45d74c1d4ece3` |
+| `context.py` | 14291 | `cee585aab99c71fc19598eeec05b090a9269665e28e51de9d7e408cbb3cd42b1` |
+| `library/orm.py` | 28108 | `0b31108b3309db4b01170ea9f574fba89a302b797178f19428330153cba7a032` |
+| `ui/app.py` | 7455 | `bd9bb810c94391dab5ebfd2ce733cb51b5fa24ae3b944d561734ce58c52d5fb9` |
+
+#### 19.5.2 笔2 测试 Raw 核验（固定 `767e5f5`，相对 `ncm2/tests/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `test_d7_e2_upload_service.py` | 29811 | `7973a541a50767b63130cc804c262a7100daba521a39ded514a2771b7738b302` |
+
+#### 19.5.3 笔3 Linux 日志 Raw 核验（固定 `bdddde5`，相对 `ncm2/docs/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `stage2d-impl_D7-批次E2_upload_service_result.txt` | 10814 | `05c829c50cd0774d54ea1e37f3715553300c3479b460d6c98ef3c238c09db6f7` |
+
+#### 19.5.4 笔4 Windows 日志 Raw 核验（固定 `dd27d93`，相对 `ncm2/docs/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `stage2d-impl_D7-批次E2_upload_service_windows_实测_result.txt` | 6963 | `a6a72bd56a42c0d325a4482e8b8ad698c843b131cc87163f2e49cbb883c4082f` |
+
+> 台账文件自身随台账笔更新；其 Raw 以最后一笔固定 SHA 为准，不在本表列历史快照哈希，避免台账内容与其自身哈希互相漂移。
+
+### 19.6 边界与挂账沿用
+
+- 仅使用隔离库、隔离目录与临时测试数据；未触碰约三万本正式资料；未连接真实小蓝云盘 / 缤纷云 / 小蓝 S4；无真实上传 / 下载 / 删除 / 覆盖 / 移动 / 复制 / 迁移；未使用真实云端凭据。
+- 未重写 `ModeStateStore` / `ModeRegistry` / `AppContext` / `Ncm2Application`；未改 D-2、D-3、D-4；未改 D5 / D6 已验收授权、审计、确认与执行机制；生产 fail-closed 未改为默认放行。
+- 上传服务只装配到应用上下文槽位，不传入 `MainWindow` / 任务中心；服务不装配真实传输 / 凭据，`transports` 留空，命中未注册后端即阻断；`isolated_test` 等测试标记不影响生产装配路径自动启用。
+- 授权动作固定 `CLOUD_UPLOAD`，闸门矩阵 OFFICE 拒绝 / HOME 放行；上传二次确认走 GrantService 自身通道，不复用 ConfirmService 高风险一次性凭证（该通道对 CLOUD_UPLOAD 抛 ConfirmMismatchError，属既有事实）。
+- Cloudreve v4 真实端点路径 / 字段名、S3 兼容真实签名头与 ETag 语义、真实分块 / 断点续传协议本轮按通用协议建模；真实联调归后续批次，不在本轮假定远端就绪。
+- 小蓝 S4 保持暂停，不发任何请求；本轮不提供真实云端访问入口，不因上传编排而绕过既有模式权限。
+- 跨进程 / 跨机器分布式并发定序、多端授权同步、真实断点续传与分片上传协调仍不在本轮，沿用历史挂账；Windows PySide6 未装（C1/C2）、audit journal 目录句柄（C3）、软链特权（C4）沿用，不在本轮销账。
+- 状态：待 ChatGPT 独立复核（2026-12-23）。E2 完成不代表允许真实云端操作；本批通过仅表示上传 / 补缺编排、状态机、核验、恢复幂等与权限审计复用在隔离环境具备验收证据，真实云盘上传尚未验证，E3 尚未开始。

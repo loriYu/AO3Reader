@@ -1,0 +1,44 @@
+# 批次: D7 批次 D · R2-补证（真实 Ncm2Application 启动集成测试）Windows 隔离副本实测 / 未覆盖记录
+# 目标环境: Windows AMD64（PowerShell 7.6.4 宿主）；Python 3.13.16 (MSC v.1944 64bit)；pytest 9.2.0；SQLAlchemy 2.1.10；git 2.56.1.windows.1
+# 既有依赖状态: PySide6 未安装（ModuleNotFoundError: No module named 'PySide6'）
+# 隔离副本: %TEMP%\ncm2-win-check；HEAD a50a7da0026130c6d24f56a3c4178a9737810a2a（detached，副本内不提交）
+# 取证时间: 2026-12-23 09:19:47 +08:00
+# 工作目录: _tmp-ncm2-stage2d\ncm2；env: PYTHONPATH=src
+
+# ============ 一、副本与远端状态（分别记录，不混为一谈）============
+# - 本地隔离副本 HEAD: a50a7da0026130c6d24f56a3c4178a9737810a2a（本批补证提交 df9c404 / da930d0 尚未到达副本）。
+# - 副本本地 origin/main 引用: e304cf9c7d318a68ec7ebb6f00b2fadf8fd927dd（上一轮 fetch 时点）。
+# - 取证时到 github.com:443 连接被重置（curl 56 Recv failure / Connection was reset），git fetch 两次重试均失败，
+#   未能拉取本批提交；新测试文件 tests/test_d7_batch_d_r2_application_boot.py 在副本内不存在。
+# - 副本工作区干净（git status --short 为空）；未 add / commit / reset / clean。
+
+# ============ 二、阻断最小复现（真实应用装配链导入点）============
+# 命令: Set-Location <ncm2>; $env:PYTHONPATH="src"; python -c "import ncm2.ui.app"
+# 输出:
+#   File "...\src\ncm2\ui\app.py", line 16, in <module>
+#       from PySide6.QtWidgets import QApplication
+#   ModuleNotFoundError: No module named 'PySide6'
+# 退出码: 1
+# 口径: 本批新测试经 main.create_application 实例化 Ncm2Application，其构造链第一步即导入 ncm2.ui.app；
+#       与现有 test_context / test_zzz_grant_startup_wiring / test_grant_startup_resilience 同一条 PySide6 导入链。
+#       Windows 未装 PySide6，该链在收集 / 运行期即 ModuleNotFoundError，8 例真实应用启动测试在 Windows 未覆盖运行。
+
+# ============ 三、未覆盖 / 受限分类 ============
+# W1. PySide6 未安装：本批 8 例真实 Ncm2Application 启动集成测试在 Windows 未覆盖。
+#     原因: 应用装配链 app.py:16 硬依赖 PySide6.QtWidgets.QApplication；与 R1 沿用的 UI 链未覆盖同源，
+#           非本轮测试代码缺陷。结果以 Linux (vm) offscreen 实测为准，Windows 标注未覆盖，不以 Linux 结果冒充 Windows 通过。
+# W2. 取证时网络受限：副本未能 fetch 本批提交（HEAD 停留 a50a7da）；不影响 Linux 已采集的真实启动测试结论，
+#     待网络恢复且 PySide6 安装后可在 Windows 补跑同一文件。
+# 沿用既有 R1 平台限制（不在本轮销账）:
+#     - audit journal 目录项持久化 7 例（目录句柄 Errno 13，C3）；
+#     - 软链逃逸夹具 2 failed + 1 skipped（WinError 1314，C4）；
+#     - 其余 PySide6 · UI 组收集期 9 文件 + 运行期 5 例（C1+C2）。
+
+# ============ 四、Linux 对照（已实际运行，仅作对照，不计入 Windows 覆盖）============
+# 新真实应用启动测试 8 passed；定向 206 passed；base 753 passed + 独立进程 79 passed；1 既有 zipfile 警告。
+# 详见 Linux 日志 stage2d-impl_D7-批次D_R2-补证_application_boot_result.txt。
+
+# ============ 五、边界 ============
+# 本轮未在 Windows 执行上传 / 下载 / 删除 / 覆盖 / 迁移；未连小蓝云盘 / S4 / 缤纷云；未触碰正式资料。
+# 未修改 D5/D6 已验收机制；未改生产 fail-closed 为默认放行；测试上下文未当作生产可信上下文。
+# 未进入 E1–E4 / F；未销既有挂账。

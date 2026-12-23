@@ -1,0 +1,125 @@
+# 批次: D7 批次 E1（云端适配与只读对账）Linux offscreen 实测
+# 环境: Linux；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；QT_QPA_PLATFORM=offscreen
+# 范围: 新增 src/ncm2/cloud/ 只读适配层（errors/base/cloudreve/s3/reconcile）与
+#       tests/test_d7_e1_cloud_reconcile.py；未改 ModeStateStore / ModeRegistry / AppContext /
+#       Ncm2Application，未改 D-2~D-4，未改 D5/D6 已验收机制。
+# 口径: 全部远端交互经注入内存 ScriptedTransport（mock transport），隔离库 / tmp_path / offscreen；
+#       不连真实小蓝云盘 / 缤纷云 / 小蓝 S4，不使用真实凭据，无上传/下载/删除/覆盖/移动/迁移；
+#       不改约三万本正式资料；不进入 E2–E4/F；不销既有 D5/D6 及历史挂账。
+
+# ============ 0. 编译 / 导入检查 ============
+# 命令: PYTHONPATH=src python -m py_compile src/ncm2/cloud/*.py tests/test_d7_e1_cloud_reconcile.py
+# py_compile: OK（cloud 包 6 文件 + 测试 1 文件）
+# import: OK（ncm2.cloud 包可导入；CloudBackend / 错误类型 / 适配器 / 对账引擎可见）
+
+# ============ A. Cloudreve v4 适配器：列表 / 分页 / 元数据（3 例）============
+# 命令: QT_QPA_PLATFORM=offscreen PYTHONPATH=src python -m pytest tests/test_d7_e1_cloud_reconcile.py -q
+# 结果: 27 passed in 2.04s（0 failed）
+#
+# 1 test_cloudreve_list_pagination_and_metadata
+#    两页目录响应: 页1 2 对象 + total=3/page=1 截断续接游标 "2"，页2 1 对象末页；
+#    对象 size / 时间戳（ISO 与 Unix 时间戳两种）解析正确；目录记录无 SHA-256，指纹留空，
+#    ETag 不顶替为哈希。
+# 2 test_cloudreve_head_object_metadata
+#    单对象元数据: name/size/etag 解析；无可比对 SHA-256。
+# 3 test_cloudreve_record_without_hash_is_not_sha256
+#    缺哈希记录: fingerprint=None，has_sha256()=False，etag 原样保留。
+
+# ============ B. S3 兼容适配器：列表 / 分页 / 元数据（3 例）============
+# 4 test_s3_list_pagination_and_metadata
+#    ListObjectsV2 两页: IsTruncated=true + NextContinuationToken=t2 续接，页2 末页；
+#    Key / ETag(去引号) / Size / LastModified 映射正确；ETag 算法标 etag，has_sha256()=False。
+# 5 test_s3_head_object_from_headers
+#    HEAD 响应头: Content-Length / Last-Modified(RFC 1123) / ETag 映射；has_sha256()=False。
+# 6 test_s3_etag_like_hex_is_not_treated_as_sha256
+#    ETag 即便形似 64 位 hex，算法仍标 etag，不得当作 SHA-256。
+
+# ============ C. 空目录 vs 请求失败（2 例）============
+# 7 test_empty_directory_is_not_an_error
+#    空目录: 200 + objects=[]/total=0 → 空 Page，非错误、非远端缺失。
+# 8 test_request_failure_is_not_masked_as_empty_directory
+#    畸形 data 段与非法 JSON 均抛 CloudRequestFailedError，不伪装成空目录。
+
+# ============ D. 无权 vs 不存在（2 例）============
+# 9 test_access_denied_distinct_from_not_found
+#    Cloudreve: 403 → CloudAccessDeniedError，404 → CloudNotFoundError；两者类型不同。
+# 10 test_s3_access_denied_and_not_found
+#    S3: 403 → AccessDenied，404 → NotFound。
+
+# ============ E. 元数据不全 / 身份不确定（1 例）============
+# 11 test_object_missing_name_is_metadata_incomplete
+#    记录缺名称字段 → CloudMetadataIncompleteError。
+
+# ============ G. 分页中断与恢复（2 例）============
+# 12 test_cloudreve_truncated_without_cursor_is_pagination_error
+#    has_more=true 但无 next_cursor → CloudPaginationError。
+# 13 test_s3_truncated_without_token_is_pagination_error
+#    IsTruncated=true 但无 NextContinuationToken → CloudPaginationError。
+# （分页恢复由例 1、例 4 的两页续接覆盖。）
+
+# ============ I. 超时 / 限流 / 畸形响应（3 例）============
+# 14 test_transport_timeout_classified_as_timeout
+#    传输层 TimeoutError → CloudTimeoutError（不归为远端缺失）。
+# 15 test_rate_limited_429_is_distinct_from_missing
+#    429 → CloudRateLimitedError，与 NotFound 严格区分。
+# 16 test_malformed_s3_xml_is_request_failed_not_empty
+#    非法 XML → CloudRequestFailedError，不返回空清单。
+
+# ============ H. 只读对账引擎：七类结果 + 读取失败（2 例）============
+# 17 test_reconcile_seven_statuses_with_basis
+#    隔离库 5 条本地项 + mock 远端 6 对象，覆盖: MATCHED 1 / REMOTE_MISSING 1 /
+#    IDENTITY_MISMATCH 1 / INCOMPLETE_METADATA 1 / IDENTITY_CONFLICT 1 / LOCAL_MISSING 1；
+#    每条结论带 basis 判定依据与 detail 字段明细；report.incomplete=False。
+# 18 test_remote_read_failure_is_not_remote_missing
+#    远端 500 → 全批 REMOTE_READ_FAILED，incomplete=True；不误判 REMOTE_MISSING；
+#    detail 记录 error_kind=request_failed。
+
+# ============ 权限核验（复用既有闸门 / 注册表，4 例）============
+# 19 test_gate_denies_cloud_read_and_skips_adapter
+#    OFFICE / 不可用闸门: CLOUD_READ 拒绝 → CloudAccessDeniedError；transport.calls=[]（未发起远端请求）。
+# 20 test_registry_unavailable_denies_and_skips_adapter
+#    注册表快照不可用 → 拒绝；transport.calls=[]。
+# 21 test_production_missing_trusted_source_denies
+#    生产形态无 gate / registry 且非隔离测试 → 拒绝 fail-closed；transport.calls=[]。
+# 22 test_home_context_allows_readonly_reconcile
+#    HOME / rw 可用上下文: 闸门 + 注册表注入后放行，对账跑通，backend=cloudreve，incomplete=False。
+
+# ============ K. 本地库无写入（1 例）============
+# 23 test_reconcile_does_not_write_local_db
+#    对账前后 books / book_files 行数与 (path, sha256, size) 快照完全一致。
+
+# ============ L. 远端写操作均未发生（3 例）============
+# 24 test_s4_paused_backend_rejected_at_construction
+#    S4_PAUSED 后端在构造适配器即被 require_not_paused 拒绝，不发请求。
+# 25 test_adapters_expose_no_write_methods
+#    两适配器公共方法不含 upload/delete/put/copy/move/multipart/download/overwrite/rename。
+# 26 test_transport_sees_only_read_methods
+#    对账全程 transport 调用方法仅 GET / HEAD，无任何写方法。
+
+# ============ J. 日志脱敏（1 例）============
+# 27 test_error_message_never_carries_credential
+#    传输层异常收口后的错误消息不含凭据引用明文 / Bearer 令牌；适配器不持有凭据明文。
+
+# ============ B2. D 批次定向回归（4 文件）============
+# 命令: QT_QPA_PLATFORM=offscreen PYTHONPATH=src python -m pytest
+#       tests/test_d7_batch_d_production_gate.py tests/test_d7_batch_d_r2_application_boot.py
+#       tests/test_d7_batch_d_r2_trusted_mode.py tests/test_policy_gate.py -q
+# 文件: production_gate / r2_application_boot(9 例真实启动) / r2_trusted_mode / policy_gate
+# 结果: 83 passed in 6.06s（0 failed，无新增失败）
+
+# ============ C2. 全量回归 ============
+# 命令: QT_QPA_PLATFORM=offscreen PYTHONPATH=src python -m pytest tests/ -q
+# 结果: 860 passed, 1 warning in 98.33s（0 failed）
+# 警告: test_ingest_archive.py::test_duplicate_exact_name_rejected 的 zipfile 重复名 UserWarning，
+#       为既有归档用例告警，非本轮引入。
+
+# ============ 只读约束如何由代码与测试保证 ============
+# - 适配器仅暴露 list_dir/list_objects/head_object；类内无上传/删除/覆盖/移动/复制/分片方法
+#   （例 25 静态核验公共方法名；例 26 运行时核验请求方法仅 GET/HEAD）。
+# - 传输抽象 CloudTransport 只描述只读 request；真实 HTTP 传输本轮未接入，全部经注入 mock。
+# - 对账引擎只读采集本地清单（select join，无 INSERT/UPDATE/DELETE，例 23 快照比对）；
+#   远端读取失败单独归类 REMOTE_READ_FAILED，不记为远端缺失（例 18）。
+# - 权限: 发起远端读取前经既有 PolicyGate 核验 CLOUD_READ、注册表快照取可信上下文；
+#   OFFICE/不可用/生产缺来源 fail-closed 且拒绝时不触碰适配器（例 19–21）。
+# - S4 暂停: require_not_paused 在构造期拦截，不发任何请求（例 24）。
+# - 凭据: 配置仅持 credential_ref 引用名；错误消息与远端快照不回显令牌（例 27）。

@@ -1,9 +1,10 @@
-# 批次: D7 批次 F · F5 备份 / 恢复 / 发布回滚 第三轮定向修复 Linux offscreen 实测
+# 批次: D7 批次 F · F5 备份 / 恢复 / 发布回滚 第四轮单点修复 Linux offscreen 实测
 # 环境: Linux；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；cryptography 51.0.1；PySide6 6.12.1；QT_QPA_PLATFORM=offscreen
-# 修复基线: 1ff597a5d1776d7f5d8309c362fab81088f7df25（第二轮定稿注记笔，clean HEAD）
-# 取证时间: 2026-12-23 20:34:18 +0800
-# 范围: 仅修第三轮复核打回四点——①保护副本 DB 不得被提前移动消耗；②Library 部分复制测试改为两个文件真部分复制；
-#       ③审计 STARTED 阶段接入（破坏性操作前可靠持久化，失败阻断）；④台账提交链补两笔。不重写 F5，不扩展新功能。
+# 修复基线: a631e7c75977832de175e86cbf9512b86a622e35（第三轮定稿收尾笔，clean HEAD）
+# 取证时间: 2026-12-23 20:48:35 +0800
+# 范围: 仅修第四轮复核唯一阻断——恢复切换关闭数据库后、DB 文件替换前发生异常时，活动连接未重开、
+#       保护副本被误清理。第三轮已通过源码复核的保护副本复制化、Library 逐文件核验、STARTED 门禁
+#       保持不动，不回退、不放宽。不重写 F5，不扩展新功能。
 # 口径: 断言以数据库持久化结果与文件系统最终状态为准，不只检查函数返回值；不改写 E1/E2/E3/E4/D5/D6 已验收机制；
 #       不连真实小蓝云盘 / 缤纷云 / 小蓝 S4，不持真实凭据，不操作正式资料，不做正式部署。
 # 边界: 隔离 Mock 与服务层通过不等于真实云端链路已验证；F1–F4 当前隔离范围通过不等于 F 批次整体通过；
@@ -16,12 +17,12 @@
 # py_compile: OK（COMPILE_OK）
 # import: OK（IMPORT_OK，无模块循环导入）
 
-# ============ 1. F5 定向组（1 文件 22 例，直查 DB 持久化 + 文件系统最终状态）============
+# ============ 1. F5 定向组（1 文件 24 例，直查 DB 持久化 + 文件系统最终状态）============
 # 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest
 #             tests/test_d7_f5_backup_restore_rollback.py -v
-# 结果: 22 passed in 4.58s（0 failed）
+# 结果: 24 passed in 5.03s（0 failed）
 #
-# 用例拆分（22 个 def）:
+# 用例拆分（24 个 def，前 22 例为第三轮保留，未删未放宽；后 2 例为本轮新增）:
 #   PASSED test_backup_creates_manifest_and_hashes                  正常备份：清单生成、条目大小 / SHA-256 回读、DB 快照可打开
 #   PASSED test_restore_reopens_db_and_data_consistent            正常恢复：恢复后库可打开，books 身份摘要与备份一致
 #   PASSED test_restore_rejects_corrupted_file                     备份资料文件损坏 → RestoreVerificationError，当前数据完好
@@ -31,34 +32,45 @@
 #   PASSED test_restore_rejects_symlink_escape                     清单条目对应文件为指向库外的符号链接 → RestoreVerificationError
 #   PASSED test_backup_interrupt_leaves_no_valid_backup            备份中途失败 / 中断：暂存清理，不留下被误认为有效的备份标记
 #   PASSED test_switch_failure_after_db_replaced_rolls_back         既有保留：DB 已替换、Library 复制阶段失败 → 从保护副本完整回退，DB+Library 恢复，副本清理
-#   PASSED test_switch_failure_mid_library_copy_rolls_back          ②部分复制：基线两个不同文件名 / 不同内容资料文件；先复制一个、中断第二个，
-#                                                                  断言故障时点目标 Library 不完整；回退后逐文件核对 rel/size/SHA-256，DB 回到切换前身份
-#   PASSED test_protect_rollback_lib_failure_retains_full_copy      ①回退 DB 已复制成功、Library 回退复制中途中断：保护目录仍含完整 DB + 全部 Library 文件，
-#                                                                  保护副本 DB 可独立打开、关键表可读，逐文件 rel/size/SHA-256 与基线一致；fail-closed 不删唯一副本
+#   PASSED test_switch_failure_mid_library_copy_rolls_back          既有保留：基线两个不同文件名 / 不同内容资料文件；先复制一个、中断第二个，
+#                                                                   断言故障时点目标 Library 不完整；回退后逐文件核对 rel/size/SHA-256，DB 回到切换前身份
+#   PASSED test_protect_rollback_lib_failure_retains_full_copy      既有保留：回退 DB 已复制成功、Library 回退复制中途中断：保护目录仍含完整 DB + 全部 Library 文件，
+#                                                                   保护副本 DB 可独立打开、关键表可读，逐文件 rel/size/SHA-256 与基线一致；fail-closed 不删唯一副本
 #   PASSED test_backup_restore_idempotent                           备份 / 恢复重复执行幂等：不产生重复正式记录
 #   PASSED test_release_failure_then_rollback_to_previous           真实 v1/v2 不同内容数据快照，v2 失败后真正回滚 v1，重开 DB 与 Library 核对回到 v1
 #   PASSED test_rollback_target_missing_or_corrupted_fail_closed    回滚目标缺失 / 清单损坏 / 哈希不符 → fail-closed，当前数据不破坏
 #   PASSED test_restore_rejects_incompatible_schema                结构版本不兼容 → IncompatibleVersionError，拒绝盲目恢复
 #   PASSED test_audit_records_backup_restore_failure_rollback      审计记录反映备份 / 恢复 / 失败 / 回滚结果：成功 EXEC_SUCCESS、失败 EXEC_FAILURE
-#   PASSED test_backup_intent_lifecycle_persisted_in_db             ③备份成功：直查 audit_intents，status=recorded / outcome=success / audit_state=recorded，
-#                                                                  落一条 EXEC_SUCCESS；成功路径无 EXEC_FAILURE
-#   PASSED test_started_not_persisted_blocks_backup                 ③STARTED 未可靠持久化：拒绝提交备份，无有效备份，当前数据不变；意图闭环 FAILED，无成功事件
-#   PASSED test_started_not_persisted_blocks_switch                ③STARTED 未可靠持久化：拒绝切换 DB/Library，受控位置不变，临时保护副本清理不留半成品；意图闭环 FAILED
-#   PASSED test_protect_copy_failure_leaves_no_skeleton            ④保护副本创建中途失败：不留下不完整保护目录，当前数据不受影响
-#   PASSED test_restore_rebinds_service_and_audit_to_reopened_db    ④恢复成功后服务与审计服务绑定到重开的同一数据库入口，入口可正常查询
-#   PASSED test_restore_success_event_position_after_switch        ④恢复成功：结果事件落在切换后重开库；旧 intent 随快照回滚（跨库快照口径），新库不含旧 restore intent
+#   PASSED test_backup_intent_lifecycle_persisted_in_db             既有保留：备份成功：直查 audit_intents，status=recorded / outcome=success / audit_state=recorded，
+#                                                                   落一条 EXEC_SUCCESS；成功路径无 EXEC_FAILURE
+#   PASSED test_started_not_persisted_blocks_backup                 既有保留：STARTED 未可靠持久化：拒绝提交备份，无有效备份，当前数据不变；意图闭环 FAILED，无成功事件
+#   PASSED test_started_not_persisted_blocks_switch                既有保留：STARTED 未可靠持久化：拒绝切换 DB/Library，受控位置不变，临时保护副本清理不留半成品；意图闭环 FAILED
+#   PASSED test_protect_copy_failure_leaves_no_skeleton            既有保留：保护副本创建中途失败：不留下不完整保护目录，当前数据不受影响
+#   PASSED test_restore_rebinds_service_and_audit_to_reopened_db    既有保留：恢复成功后服务与审计服务绑定到重开的同一数据库入口，入口可正常查询
+#   PASSED test_restore_success_event_position_after_switch        既有保留：恢复成功：结果事件落在切换后重开库；旧 intent 随快照回滚（跨库快照口径），新库不含旧 restore intent
+#   PASSED test_switch_failure_before_db_replace_reopens_service    【新增】close 后、DB 文件替换前失败（os.replace 未真正替换）：原 DB 文件身份未变、
+#                                                                   Library rel/size/SHA-256 未变；通过 svc._db 本身重新执行查询证明服务恢复可用（不另行新建 Database 代替验证）；
+#                                                                   svc._audit._db is svc._db 审计服务已正确重绑；保护副本在上述恢复核验成功后才清理
+#   PASSED test_reopen_failure_before_db_replace_retains_protect    【新增】DB 替换前失败后再注入数据库重开失败：操作明确失败、不伪装成功；保护副本完整保留，
+#                                                                   DB 可独立打开、关键表可读，Library 逐文件 rel/size/SHA-256 完整；唯一可用保护副本不被清理
 
 # ============ 2. 本轮故障注入细节 / DB 与 Library 最终状态 / 保护副本保留或清理 ============
-# - 切换阶段失败（DB 已替换、Library 未完成）：受控 Library 进入中间态后进入回退分支；回退从保护副本**复制**（copy2 / copytree）
-#   恢复 DB + Library，保护目录内文件不被移动消耗；回退成功并重开库、身份摘要与 Library 逐文件清单核验通过后，保护副本才清理。
-# - 回退阶段 Library 复制中断：DB 已复制回退，Library 回退复制中途抛错；保护目录保留完整 DB 与全部 Library 文件；
-#   保护副本 DB 经独立 sqlite 连接打开，books/book_files/book_versions/auth_grants/security_audit_events/audit_intents 关键表均可计数；
-#   受控位置留待人工核查，回退失败不包装成成功，保护副本不在 finally 中无条件删除。
-# - 保护副本创建失败：DB 快照后 Library 复制中断，已建保护目录整体清理，不留半成品。
-# - STARTED 持久化失败：在替换 DB / Library 与正式提交备份之前拒绝执行；受控位置未变更，临时保护副本安全清理。
-# - Library 核对口径：不只比对书籍数量，回退 / 恢复后按相对路径集合、大小、SHA-256 全量逐文件比对，缺文件 / 多文件 / 哈希不符均拒绝。
+# - 修复前窗口：_switch_in_phase() 先 self._db.close()，随后 mkdir / os.replace 任一步失败时 state 仍为 none；
+#   外层据此跳过保护副本回退，finally 按 state=none 清理保护副本，但原数据库服务入口已关闭、未重开。
+# - 修复后分阶段口径：none（未变更）→ db_replaced（DB 已替换）→ lib_replaced（Library 已替换）。
+#   * state != none：DB/Library 已有变更，从保护副本完整回退 DB + Library（第三轮复制化逻辑不变）。
+#   * state == none：DB 尚未替换、受控位置文件未变更，但活动连接可能已关闭；尝试用原 db_path 重开当前库，
+#     核对关键表、切换前书籍身份摘要（按 book_id 排序比对）与 Library 逐文件清单；核验成功才把服务与审计服务
+#     重绑到重开入口；核验失败关闭新建入口并抛 SnapshotError，保留保护副本 fail-closed。
+# - DB 替换前失败（os.replace 未真正替换）：受控 DB 与 Library 未发生文件变更；重开核验成功后保护副本清理；
+#   重开核验失败：保护目录保留完整 DB 与全部 Library 文件，留待人工处理，不在 finally 中无条件删除。
+# - 保护副本完整性（第三轮保留）：回退 / 重开核对均不移动消耗保护目录内 DB；回退采用 copy2 / copytree 复制，
+#   保护目录内 DB 与 Library 文件始终完整；Library 核对按相对路径集合、大小、SHA-256 全量逐文件比对，缺文件 /
+#   多文件 / 哈希不符均拒绝。
+# - 服务 / 审计重绑：重开成功后 self._db 与 AuditService._db 指向同一重开入口；测试经 svc._db 本身会话查询，
+#   不通过手动新建 Database 的测试辅助函数掩盖服务自身关闭状态。
 
-# ============ 3. 审计 intent 生命周期与失败路径结果 ============
+# ============ 3. 审计 intent 生命周期与失败路径结果（第三轮口径，本轮未改动）============
 # - 备份路径：begin_intent（stated）→ 正式提交前 mark_started（started）→ complete_intent(SUCCESS, recorded)，内部落 EXEC_SUCCESS。
 # - 恢复 / 回滚路径：begin_intent（stated）→ 保护副本建成后、破坏性切换前 mark_started（started）；STARTED 未持久化则拒绝切换；
 #   切换成功后在重开库补记 EXEC_SUCCESS（action 显式透传）；失败路径 complete_intent(FAILED) 落 EXEC_FAILURE，不同时产生成功事件。
@@ -70,7 +82,7 @@
 # 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest
 #             tests/test_d7_f1_local_ingest_chain.py tests/test_d7_f2_permission_task_chain.py
 #             tests/test_d7_f3_cloud_isolation_chain.py tests/test_d7_f4_concurrency_idempotency.py -q
-# 结果: 26 passed in 4.84s（0 failed）；F1/F3/F4 未返工，F2 成功路径断言保留未删未放宽。
+# 结果: 26 passed in 4.96s（0 failed）；F1/F3/F4 未返工，F2 成功路径断言保留未删未放宽。
 
 # ============ 5. D5 / D6 受影响回归组 ============
 # 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest
@@ -81,10 +93,13 @@
 #             tests/test_d6_d_privacy_platform_search.py tests/test_d6_d_ui_presentation.py
 #             tests/test_d6_entry_audit_gate.py tests/test_d6_mode_switch.py tests/test_d6_mode_version.py
 #             tests/test_d6_permission_denied_audit.py -q
-# 结果: 199 passed in 32.13s（0 failed）；本轮分组未复现既有并发 flaky 单例。
-# 说明: F5 改动集中在独立编排类 core/snapshot_backup.py，未改动 D5 授权 / 任务链路与 D6 审计既有机制；本轮未重复无关全量 1102。
+# 分组结果: 198 passed in 36.03s，1 failed——既有并发 flaky 单例
+#             tests/test_d5_three_paths_chain.py::test_meta_edit_object_set_drift_denied。
+# 单例复核: 该单例单独重跑 1 passed in 2.66s；沿用历史并发 flaky 口径，本轮分组未将其记为新增回归。
+# 说明: F5 改动集中在独立编排类 core/snapshot_backup.py，未改动 D5 授权 / 任务链路与 D6 审计既有机制；本轮未重复无关全量 1102，
+#       也未重跑未改动的 E1–E4。原始分组失败不以单例重跑成功覆盖。
 
-# ============ 6. 配置边界核对（沿用第二轮结论，复核通过）============
+# ============ 6. 配置边界核对（沿用第二轮结论，复核通过，本轮未变）============
 # 源码证据:
 #   - src/ncm2/config.py：无 json / ini / yaml / yml / toml / env / cfg / conf 读写；隔离根目录仅由环境变量 NCM2_DATA_DIR 覆盖，
 #     否则取固定默认常量；路径全部由 frozen dataclass Ncm2Paths 派生，无独立配置文件。
@@ -96,10 +111,9 @@
 
 # ============ 7. 保留观察项（非本轮引入，不销账）============
 # - SADeprecationWarning: SQLAlchemy 2.1 建议 driver_connection 替代 _ConnectionFairy.connection，非阻断，待后续统一清理。
-# - 既有 zipfile 重复名 UserWarning；既有并发 flaky 单例历史口径保留，本轮分组未复现。
+# - 既有 zipfile 重复名 UserWarning；既有并发 flaky 单例历史口径保留（见 §5 分组 / 单例记录）。
 # - UV-7 跨进程 / 跨机器线性化仍未验证；本轮不实现分布式锁。
-# - UV-5 未销账：本轮补充保护副本 DB 不被提前消耗、Library 真部分复制回退、STARTED 失败阻断、保护副本创建失败清理、
-#   回退后双绑、恢复成功事件位置等隔离证据；是否销账由 ChatGPT 再独立决定，本轮不自行销账。
+# - UV-5 未销账：本轮补充 DB 替换前失败窗口服务重开 / 双绑、重开失败保留完整保护副本的隔离证据；是否销账由 ChatGPT 再独立决定，本轮不自行销账。
 
 # ============ 8. 架构边界（如实记录，不伪成功）============
 # - 本应用为纯桌面 Python 库管理工具，无安装包 / 分发包 / 程序产物目录；程序文件版本由 Git 管理，应用内不存在可切换

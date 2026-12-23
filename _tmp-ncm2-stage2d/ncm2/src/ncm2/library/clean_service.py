@@ -19,12 +19,13 @@ from __future__ import annotations
 import json
 import uuid
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any, Optional
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from ..core.hash_service import HashService
-from ..library.identity import IdentitySnapshot, verify_consistency
+from ..library.identity import IdentitySnapshot, RemoteLinkIdentity, is_sha256_hex, verify_consistency
 from ..library.ingest.clean import clean_body, clean_summary
 from ..library.ingest.encoding import EncodingError, decode_bytes
 from ..security.redact_ext import redact_extended
@@ -41,7 +42,14 @@ from ..library.orm import (
     CLEAN_VERIFY_MATCHED,
     CLEAN_VERIFY_MISMATCH,
     CLEAN_VERIFY_UNVERIFIED,
+    REMOTE_LINK_FAILED,
+    REMOTE_LINK_MATCHED,
+    REMOTE_LINK_MISMATCH,
+    REMOTE_LINK_MISSING,
+    REMOTE_LINK_READ_FAILED,
+    REMOTE_LINK_UNVERIFIED,
     CleanTaskRow,
+    RemoteIdentityLinkRow,
 )
 
 #: 清洗规则集版本（规则清单变化必须递增，不得沿用旧预览直接执行）。
@@ -91,6 +99,7 @@ class CleanTaskView:
     fail_reason: str
     error_kind: str
     attempts: int
+    remote_link_state: str = REMOTE_LINK_UNVERIFIED
 
 
 class CleanAdapter:
@@ -104,6 +113,16 @@ class CleanAdapter:
 
         写回后必须以实际写入结果回读核对 SHA-256 / 大小，不得以内存中的
         ``cleaned_text`` 与预览一致替代实际写入核验。
+        """
+        ...
+
+    def read_remote_object(self, source_path: str) -> Optional[dict[str, Any]]:
+        """重传后从隔离 Adapter 实际返回读取远端对象身份；不存在返回 ``None``。
+
+        返回 dict 字段对齐 ``RemoteLinkIdentity``：``backend`` / ``key`` /
+        ``fingerprint`` / ``fingerprint_algorithm`` / ``size`` / ``etag`` /
+        ``identity_confidence`` / ``local_version_id``。读取异常由调用方
+        fail-closed 处理；本方法不复制旧快照，身份必须来自 Adapter 实际返回。
         """
         ...
 
@@ -311,6 +330,97 @@ class CleanService:
         self._save(row)
         return _view(row)
 
+    # ------------------------------------------------------------ 远端身份重核验（隔离 Mock）
+
+    def reverify_remote_link(
+        self, task_id: str, *, adapter: Optional[CleanAdapter] = None,
+    ) -> CleanTaskView:
+        """A06 重传后远端身份关联快照重新核验（隔离 Mock，不接真实云端）。
+
+        - 仅对已完成写回的任务核验；未完成 fail-closed，不产生远端关联结论；
+        - 远端身份来自 Adapter 实际返回，不复制 / 沿用旧快照；
+        - 新快照 ``snapshot_version`` 在同 book/file/version 历史上递增，旧快照保留；
+        - 远端读取失败 / 对象缺失 / 指纹不符 / 大小不符 / 版本不一致均 fail-closed，
+          不标记核验成功；失败结论不落“成功”快照，旧快照不被冒充为当前事实。
+        """
+        row = self._require(task_id)
+        if row.status != CLEAN_TASK_COMPLETED:
+            return self._abort(row, "任务尚未完成写回，不进行远端身份核验", "remote_link_not_ready")
+        if adapter is None:
+            return self._abort(row, "隔离远端 Adapter 未装配，fail-closed", "adapter_unavailable")
+
+        local = self._local_version(row)
+        local_version_id = local["version_id"]
+
+        try:
+            remote_obj = adapter.read_remote_object(row.source_path)
+        except Exception as exc:  # noqa: BLE001 - 远端读取异常 fail-closed
+            self._record_link(
+                row, present=False, state=REMOTE_LINK_READ_FAILED,
+                local_version_id=local_version_id, remote=None,
+                reason=redact_extended(f"远端读取异常: {exc}"),
+            )
+            return _view(row, link_state=REMOTE_LINK_READ_FAILED)
+
+        if remote_obj is None:
+            self._record_link(
+                row, present=False, state=REMOTE_LINK_MISSING,
+                local_version_id=local_version_id, remote=None,
+                reason="远端对象不存在，未伪造远端身份",
+            )
+            return _view(row, link_state=REMOTE_LINK_MISSING)
+
+        backend = str(remote_obj.get("backend", "") or "")
+        key = str(remote_obj.get("key", "") or "")
+        fingerprint = str(remote_obj.get("fingerprint", "") or "")
+        algo = str(remote_obj.get("fingerprint_algorithm", "") or "")
+        size = remote_obj.get("size", None)
+        etag = str(remote_obj.get("etag", "") or "")
+        confidence = str(remote_obj.get("identity_confidence", "partial") or "partial")
+        remote_version_id = str(remote_obj.get("local_version_id", local_version_id) or local_version_id)
+
+        reasons: list[str] = []
+        if not backend or not key:
+            reasons.append("远端身份缺少后端或对象键")
+        if size is None:
+            reasons.append("远端大小缺失")
+        if algo == "sha256" and fingerprint and not is_sha256_hex(fingerprint):
+            reasons.append("远端指纹标记为 SHA-256 但格式非法")
+        if fingerprint and fingerprint != row.cleaned_sha256:
+            reasons.append("远端指纹与本地当前版本不一致")
+        if size is not None and row.cleaned_size is not None and size != row.cleaned_size:
+            reasons.append("远端大小与本地当前版本不一致")
+        if remote_version_id != local_version_id:
+            reasons.append("远端快照沿用了旧 local_version_id")
+
+        if reasons:
+            self._record_link(
+                row, present=True, state=REMOTE_LINK_MISMATCH,
+                local_version_id=local_version_id, remote=remote_obj,
+                reason=redact_extended("; ".join(reasons)),
+            )
+            return _view(row, link_state=REMOTE_LINK_MISMATCH)
+
+        self._record_link(
+            row, present=True, state=REMOTE_LINK_MATCHED,
+            local_version_id=local_version_id, remote=remote_obj,
+            reason="远端身份与本地当前版本一致",
+        )
+        return _view(row, link_state=REMOTE_LINK_MATCHED)
+
+    def list_remote_links(self, task_id: str) -> list[RemoteIdentityLinkRow]:
+        """读取该任务在库内留存的全部远端关联快照（历史保留，按版本递增）。"""
+        row = self._require(task_id)
+        with self._db.session() as s:
+            return list(s.scalars(
+                select(RemoteIdentityLinkRow)
+                .where(
+                    RemoteIdentityLinkRow.book_id == row.book_id,
+                    RemoteIdentityLinkRow.file_id == row.file_id,
+                )
+                .order_by(RemoteIdentityLinkRow.snapshot_version.asc())
+            ).all())
+
     # ------------------------------------------------------------ 恢复
 
     def recover_pending(self) -> list[CleanTaskView]:
@@ -362,6 +472,64 @@ class CleanService:
             raise KeyError(f"清洗任务不存在: {task_id}")
         return row
 
+    def _local_version(self, row: CleanTaskRow) -> dict[str, Any]:
+        """从入队快照解析本地当前版本身份（version_id / 指纹 / 大小）。"""
+        try:
+            snap = json.loads(row.before_snapshot_json or "{}")
+            version = snap.get("version", {}) or {}
+            return {
+                "version_id": str(version.get("version_id", "") or ""),
+                "sha256": str(version.get("sha256", "") or ""),
+                "size": version.get("size", None),
+            }
+        except json.JSONDecodeError:
+            return {"version_id": "", "sha256": "", "size": None}
+
+    def _record_link(
+        self, row: CleanTaskRow, *, present: bool, state: str,
+        local_version_id: str, remote: Optional[dict[str, Any]], reason: str,
+    ) -> None:
+        """落库一条远端关联快照；版本号在同 book/file/version 历史上递增，旧快照保留。
+
+        复用 ``RemoteLinkIdentity`` 建模远端身份；不复制旧快照字段冒充当前事实。
+        """
+        remote = remote or {}
+        remote_id = RemoteLinkIdentity(
+            present=present,
+            backend=str(remote.get("backend", "") or ""),
+            key=str(remote.get("key", "") or ""),
+            fingerprint=str(remote.get("fingerprint", "") or ""),
+            fingerprint_algorithm=str(remote.get("fingerprint_algorithm", "") or ""),
+            size=remote.get("size", None),
+            etag=str(remote.get("etag", "") or ""),
+            identity_confidence=str(remote.get("identity_confidence", "partial") or "partial"),
+            local_version_id=local_version_id,
+            captured_at="",
+            snapshot_version=1,
+        )
+        data = remote_id.as_dict()
+        with self._db.session() as s:
+            max_ver = s.scalar(
+                select(func.max(RemoteIdentityLinkRow.snapshot_version)).where(
+                    RemoteIdentityLinkRow.book_id == row.book_id,
+                    RemoteIdentityLinkRow.file_id == row.file_id,
+                    RemoteIdentityLinkRow.version_id == local_version_id,
+                )
+            )
+            new_version = int(max_ver or 0) + 1
+            link = RemoteIdentityLinkRow(
+                link_id=uuid.uuid4().hex, book_id=row.book_id, file_id=row.file_id,
+                version_id=local_version_id,
+                backend=data["backend"], object_key=data["key"],
+                fingerprint=data["fingerprint"], fingerprint_algorithm=data["fingerprint_algorithm"],
+                size=data["size"], etag=data["etag"],
+                identity_confidence=data["identity_confidence"],
+                present=data["present"], link_state=state,
+                snapshot_version=new_version,
+                captured_at=datetime.now(timezone.utc), note=reason,
+            )
+            s.add(link)
+
     def _abort(self, row: CleanTaskRow, reason: str, kind: str) -> CleanTaskView:
         row.status = CLEAN_TASK_ABORTED
         row.phase = "aborted"
@@ -376,7 +544,7 @@ class CleanService:
             s.merge(row)
 
 
-def _view(row: CleanTaskRow) -> CleanTaskView:
+def _view(row: CleanTaskRow, *, link_state: str = REMOTE_LINK_UNVERIFIED) -> CleanTaskView:
     return CleanTaskView(
         task_id=row.task_id,
         idempotency_key=row.idempotency_key,
@@ -396,4 +564,5 @@ def _view(row: CleanTaskRow) -> CleanTaskView:
         fail_reason=redact_extended(row.fail_reason),
         error_kind=row.error_kind,
         attempts=row.attempts,
+        remote_link_state=link_state,
     )

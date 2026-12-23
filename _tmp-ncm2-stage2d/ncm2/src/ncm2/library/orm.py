@@ -737,12 +737,24 @@ class CredentialMigrationRunRow(Base):
 # ---- E4 · 远端对象身份可选关联快照（本地清洗不联网；不伪造远端身份）----
 
 
+# ---- E4-R1.2 · 本地版本 ↔ 远端对象关联快照核验状态（隔离库）----
+REMOTE_LINK_UNVERIFIED = "unverified"
+REMOTE_LINK_MATCHED = "matched"
+REMOTE_LINK_MISMATCH = "mismatch"
+REMOTE_LINK_MISSING = "missing"
+REMOTE_LINK_READ_FAILED = "read_failed"
+REMOTE_LINK_FAILED = "failed"
+
+
 class RemoteIdentityLinkRow(Base):
     """``remote_identity_links`` 本地版本 ↔ 远端对象身份关联快照（E4，隔离库）。
 
     可选关联：记录某本地版本身份在某时刻对齐的远端对象身份。``present=False``
     对应无远端身份关联的条目；本地清洗闭环不主动联网读取，历史快照不得当作
     当前事实——重传 / 重新核验远端后必须生成新快照并递增 ``snapshot_version``。
+    ``link_state`` 记录本快照的核验结论：``matched`` 为远端身份与本地当前版本
+    一致；``mismatch`` / ``missing`` / ``read_failed`` / ``failed`` 为 fail-closed
+    结论，旧快照不得被冒充为当前事实。
     """
 
     __tablename__ = "remote_identity_links"
@@ -759,6 +771,7 @@ class RemoteIdentityLinkRow(Base):
     etag: Mapped[str] = mapped_column(String(200), default="")
     identity_confidence: Mapped[str] = mapped_column(String(16), default="")
     present: Mapped[bool] = mapped_column(Boolean, default=False)
+    link_state: Mapped[str] = mapped_column(String(20), default=REMOTE_LINK_UNVERIFIED)
     snapshot_version: Mapped[int] = mapped_column(Integer, default=1)
     captured_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     note: Mapped[str] = mapped_column(Text, default="")

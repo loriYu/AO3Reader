@@ -29,6 +29,7 @@ _SLOTS: tuple[str, ...] = (
     "audit_service",     # D6：执行前意图持久化与事件落库服务
     "confirm_service",   # D6-C：HOME 高风险动作一次性确认凭证服务
     "policy_gate",       # D 批次 D-2：准入策略闸门（Provider=注册表）
+    "cloud_read_service",  # E1 R1：受控云端只读服务门面（装配不开放入口）
 )
 
 
@@ -190,6 +191,30 @@ class AppContext:
         gate = PolicyGate(provider=registry)
         self.attach("policy_gate", gate)
         return gate
+
+    def attach_cloud_read_service(self):
+        """E1 R1：受控装配云端只读服务门面（复用既有注册表 / 闸门，不开放入口）。
+
+        生产形态要求可信注册表与策略闸门已先挂载；缺失即在装配期 fail-closed，
+        不留下可放行的宽松云端只读服务。本轮不装配真实 HTTP 传输、不使用真实
+        凭据；服务只持有闸门 / 注册表与隔离配置，首次只读调用才经授权端口核验
+        ``CLOUD_READ``。不在 UI / 任务中心暴露云端入口。
+        """
+        from .cloud.read_service import CloudReadService
+
+        registry = self.get("mode_registry")
+        gate = self.get("policy_gate")
+        if registry is None:
+            raise RuntimeError(
+                "生产装配：可信模式注册表未先挂载，拒绝装配云端只读服务"
+            )
+        if gate is None:
+            raise RuntimeError(
+                "生产装配：策略闸门未先挂载，拒绝装配云端只读服务"
+            )
+        service = CloudReadService(gate, registry)
+        self.attach("cloud_read_service", service)
+        return service
 
     def attach(self, name: str, service: Any) -> None:
         """注册一个已装配的基础层服务到挂载点。"""

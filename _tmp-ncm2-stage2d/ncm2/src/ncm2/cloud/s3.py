@@ -22,6 +22,7 @@ from datetime import datetime
 from typing import Any, Optional
 
 from . import base, errors
+from .authorizer import CloudReadAuthorizer
 from .base import CloudConfig, Page, RemoteObject, TransportResponse, parse_timestamp
 
 
@@ -38,14 +39,24 @@ def _child_text(element: ET.Element, name: str) -> Optional[str]:
 
 
 class S3CompatAdapter:
-    """S3 兼容只读远端适配器（传输层经注入，不直接发真实请求）。"""
+    """S3 兼容只读远端适配器（传输层经注入，不直接发真实请求）。
+
+    远端读取前必经过注入的 :class:`CloudReadAuthorizer` 核验 ``CLOUD_READ``；绕过
+    对账引擎直调本适配器同样先过授权端口，拒绝时不触达底层传输。
+    """
 
     backend = base.CloudBackend.S3_COMPAT.value
 
-    def __init__(self, config: CloudConfig, transport: base.CloudTransport) -> None:
+    def __init__(
+        self,
+        config: CloudConfig,
+        transport: base.CloudTransport,
+        authorizer: CloudReadAuthorizer,
+    ) -> None:
         base.require_not_paused(config)
         self._config = config
         self._transport = transport
+        self._authorizer = authorizer
 
     # ---- 列表（ListObjectsV2 分页）----
 
@@ -177,7 +188,11 @@ class S3CompatAdapter:
         query: Optional[dict[str, Any]] = None,
         headers: Optional[dict[str, str]] = None,
     ) -> TransportResponse:
-        """经注入传输层发起只读请求；网络异常收口为 CloudError（不归为缺失）。"""
+        """经授权端口核验后，由注入传输层发起只读请求；网络异常收口为 CloudError。
+
+        授权拒绝在触达传输前抛出，底层 transport 不被调用（拒绝路径调用次数为零）。
+        """
+        self._authorizer.check_read()
         try:
             return self._transport.request(
                 method, path, query=query, headers=headers,

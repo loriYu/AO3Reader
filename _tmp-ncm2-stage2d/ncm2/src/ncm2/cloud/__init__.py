@@ -26,6 +26,11 @@ from .base import (
     object_name,
     require_not_paused,
 )
+from .authorizer import (
+    CloudReadAuthorizer,
+    IsolatedTestAuthorizer,
+    PolicyCloudReadAuthorizer,
+)
 from .errors import (
     CloudAccessDeniedError,
     CloudError,
@@ -40,6 +45,7 @@ from .errors import (
     classify_http_status,
     classify_transport_error,
 )
+from .read_service import CloudReadService
 
 __all__ = [
     "Capabilities",
@@ -66,4 +72,8 @@ __all__ = [
     "CloudTimeoutError",
     "classify_http_status",
     "classify_transport_error",
+    "CloudReadAuthorizer",
+    "IsolatedTestAuthorizer",
+    "PolicyCloudReadAuthorizer",
+    "CloudReadService",
 ]

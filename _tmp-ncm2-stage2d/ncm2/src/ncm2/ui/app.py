@@ -57,6 +57,9 @@ class Ncm2Application:
         self._audit = self.context.attach_audit_service(db)
         self.context.attach_confirm_service(db)
         self.context.attach_policy_gate()
+        # E1 R1：受控云端只读服务门面（复用上方注册表 / 闸门）；只装配服务，
+        # 不向 MainWindow / 任务中心暴露云端入口，本轮不接真实传输 / 凭据。
+        self.cloud_read_service = self.context.attach_cloud_read_service()
         self.context.attach_protected_entry(db)
         entry = self.context.get("entry")
 

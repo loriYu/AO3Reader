@@ -10,10 +10,11 @@
   不完整；**不得**把"本次读不到"记成"远端缺失"。
 
 权限口径（复用 D5/D6 已验收机制，不重写）：
-- 发起远端只读前先经既有闸门核验 ``CLOUD_READ``；可信模式上下文取自注册表快照，
-  调用方无法经参数伪造模式；OFFICE / 上下文不可用 / 生产形态缺可信来源一律 fail-closed。
-- 本引擎不装配云端写适配器，也不暴露云端写入口；审计 / 确认机制面向受保护副作用，
-  本轮只读对账不触发其写路径。
+- ``CLOUD_READ`` 闸门核验收口在适配器内置的授权端口（:mod:`ncm2.cloud.authorizer`），
+  发起任一远端读取前先过闸门；可信模式上下文取自注册表快照，调用方无法经参数
+  伪造模式；OFFICE / 上下文不可用 / 生产形态缺可信来源一律 fail-closed。
+- 本引擎只编排本地清单与已授权适配器的比对；不装配云端写适配器，也不暴露云端
+  写入口；审计 / 确认机制面向受保护副作用，本轮只读对账不触发其写路径。
 """
 
 from __future__ import annotations
@@ -26,8 +27,6 @@ from typing import Any, Optional, Sequence
 from sqlalchemy import select
 
 from ..library.orm import BookFileRow, BookRow
-from ..security.context_provider import normalize_mode
-from ..security.policy import Action, Category, Scope
 from . import base, errors
 
 
@@ -105,7 +104,9 @@ def collect_local_inventory(db: Any) -> list[LocalItem]:
             title=book_row.title,
             author=book_row.author,
             sha256=(file_row.sha256 or None) or None,
-            size=file_row.size or None,
+            # 仅 ``None`` 表示大小未知；合法零字节文件大小 0 作为有效值保留，
+            # 不得用 ``or None`` 把 0 误判为元数据缺失。
+            size=file_row.size if file_row.size is not None else None,
             source_path=file_row.source_path,
         ))
     return items
@@ -114,56 +115,25 @@ def collect_local_inventory(db: Any) -> list[LocalItem]:
 class ReconcileEngine:
     """本地 ↔ 远端只读对账编排器。
 
+    授权核验由适配器内置的授权端口承担（见 :mod:`ncm2.cloud.authorizer`）；本引擎
+    不重复持有闸门 / 注册表，绕过引擎直调适配器也同样受授权端口保护。
+
     Parameters
     ----------
     adapter:
-        只读远端适配器（Cloudreve / S3 兼容）。
-    gate:
-        既有策略闸门（可选）；注入后发起远端读取前核验 ``CLOUD_READ``。
-    registry:
-        可信模式注册表（可选）；注入后从其快照取可信模式上下文。
+        只读远端适配器（Cloudreve / S3 兼容），已绑定受控授权端口。
     isolated_test:
-        隔离测试显式豁免标记；生产形态未注入闸门 / 注册表时 fail-closed。
+        隔离测试显式标记；生产装配不使用该豁免形态，也不据此自动启用。
     """
 
     def __init__(
         self,
         adapter: Any,
         *,
-        gate: Any = None,
-        registry: Any = None,
         isolated_test: bool = False,
     ) -> None:
         self._adapter = adapter
-        self._gate = gate
-        self._registry = registry
         self._isolated_test = isolated_test
-
-    # ---- 权限核验（复用既有闸门 / 注册表）----
-
-    def _authorize(self, object_count: int) -> None:
-        if self._registry is not None:
-            snap = self._registry.snapshot()
-            if not snap.is_available or normalize_mode(snap.mode) is None:
-                raise errors.CloudAccessDeniedError(
-                    "缺少可信模式上下文，拒绝发起云端只读对账"
-                )
-        if self._gate is not None:
-            decision = self._gate.decide(
-                action=Action.CLOUD_READ,
-                category=Category.CLOUD,
-                scope=Scope.ALL,
-                object_count=object_count,
-            )
-            if not decision.allowed:
-                raise errors.CloudAccessDeniedError(
-                    f"云端只读未被准入: {decision.reason}",
-                    status=None,
-                )
-        if self._gate is None and self._registry is None and not self._isolated_test:
-            raise errors.CloudAccessDeniedError(
-                "生产形态缺少可信模式来源，拒绝发起云端只读对账"
-            )
 
     # ---- 远端清单拉取（分页全量）----
 
@@ -188,10 +158,12 @@ class ReconcileEngine:
     ) -> ReconcileReport:
         """生成只读对账报告；不写本地库、不调远端写接口。"""
         local_list = list(local_items)
-        self._authorize(len(local_list))
 
         try:
             remote_items = self._fetch_remote(remote_prefix)
+        except errors.CloudAccessDeniedError:
+            # 授权拒绝不属于"远端读取失败"，向上抛出，不归入对账不完整档。
+            raise
         except errors.CloudError as exc:
             # 远端读取失败：整批标记结果不完整，不把失败记成远端缺失。
             failed_items = [

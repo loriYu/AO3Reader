@@ -29,11 +29,14 @@ from ncm2.library.identity import (  # noqa: E402
     IdentitySnapshot,
     VersionIdentity,
 )
+from sqlalchemy import select  # noqa: E402
 from ncm2.library.orm import (  # noqa: E402
+    REL_CHANGED,
     REL_INITIAL,
     REMOTE_LINK_MATCHED,
     REMOTE_LINK_MISMATCH,
     VERSION_STATUS_CURRENT,
+    VERSION_STATUS_HISTORICAL,
     BookRow,
     BookVersionRow,
 )
@@ -140,9 +143,25 @@ def _latest(svc: CleanService, task_id: str) -> Any:
 
 def test_local_version_changed_after_enqueue_rejected(tmp_path: Path) -> None:
     db, svc, adapter = _make_db(tmp_path)
-    task_id, applied, _source_sha, source_size = _closed_loop(svc, adapter)
-    # 入队后当前版本已被推进为另一内容；旧任务绑定的版本必须失效，不得沿用旧 ID。
-    _seed_current(db, version_id="v2", sha=OTHER_SHA, size=source_size + 7)
+    task_id, applied, source_sha, source_size = _closed_loop(svc, adapter)
+    # 先播种原始版本 v1（current），与任务入队原始身份一致。
+    _seed_current(db, version_id="v1", sha=source_sha, size=source_size)
+
+    # 版本推进：v1 转非 current（historical），v2 成为唯一一条 current；
+    # v2 内容指纹 / 大小均不同于原任务原始身份。库内不得留下 v1、v2 同时 current。
+    with db.session() as s:
+        v1 = s.scalars(
+            select(BookVersionRow).where(BookVersionRow.version_id == "v1")
+        ).first()
+        v1.status = VERSION_STATUS_HISTORICAL
+        s.add(BookVersionRow(
+            version_id="v2", book_id="b1", source_path=PATH,
+            sha256=OTHER_SHA, size=source_size + 7, status=VERSION_STATUS_CURRENT,
+            relation=REL_CHANGED, basis="R1.3.1 版本推进夹具",
+            parent_version_id="v1", original_name="",
+        ))
+
+    # 远端声明当前版本为 v2（避免仅因远端版本 ID 不匹配被拒）；指纹仍指向旧任务清洗产物。
     adapter.remote = _remote(applied.cleaned_sha256, applied.cleaned_size)
     adapter.remote["local_version_id"] = "v2"
 
@@ -151,6 +170,12 @@ def test_local_version_changed_after_enqueue_rejected(tmp_path: Path) -> None:
     latest = _latest(svc, task_id)
     assert latest.link_state == REMOTE_LINK_MISMATCH
     assert latest.present is True
+    # 库内只有一条 current（v2），v1 已转 historical；不得产生 matched 快照。
+    with db.session() as s:
+        currents = s.scalars(
+            select(BookVersionRow).where(BookVersionRow.status == VERSION_STATUS_CURRENT)
+        ).all()
+        assert len(currents) == 1 and currents[0].version_id == "v2"
     db.close()
 
 

@@ -882,3 +882,98 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 - 跨进程 / 跨机器分布式并发定序、多端授权同步仍不在本轮，沿用历史挂账；入库新对象授权快照模型未定型，import handler 继续 fail-closed。
 - Windows 未覆盖：本批 8 例真实应用启动测试（PySide6 未装，W1）；取证时网络受限副本未拉取本批提交（W2）；C1/C2/C3/C4 既有平台限制沿用。待 PySide6 安装且网络恢复后可在 Windows 补跑同一文件。
 - 状态：待 ChatGPT 独立读取源码 / 测试 / 日志 / 台账 / 提交链复核；未经独立验收不宣布批次 D 通过，不进入 E1。
+
+## 十六、D7 批次 D · R3 定向：真实启动权威状态读取异常 fail-closed 集成测试
+
+> 状态：隔离库测试完成，待 ChatGPT 独立复核；未经独立验收不视为批次 D 通过，不进入 E1。
+> 本轮只补真实应用启动时的权威状态读取异常测试，不重写 D-1 实现，不重做 D-2~D-4，不进入 E1–E4/F。
+
+### 16.1 复核缺口与本轮目标
+
+- R2-补证十五章已覆盖空库首启不可用、切换落盘重启恢复、四类损坏记录失败关闭、四组件共享注册表、缺来源登记 fail-closed。复核指出唯一补证缺口：**真实应用启动入口下，权威模式状态存储读取异常时的失败关闭行为尚未得到集成测试证明**。
+- 本轮在现有 `tests/test_d7_batch_d_r2_application_boot.py` 新增 1 例真实应用启动集成测试：经 `main.create_application([])` 进入真实 `Ncm2Application` 装配链，对 `ModeStateStore.load()` 注入受控读取异常，验证 fail-closed。
+- 未改 `ModeStateStore` / `ModeRegistry` / `AppContext` / `Ncm2Application`；未改 D5/D6 已验收机制；未发现需要扩大修复的源码缺陷。
+
+### 16.2 真实装配链与读取异常注入点（源码事实）
+
+真实入口：`main.py` `create_application` → `Ncm2Application.__init__`（`ui/app.py`）。权威状态读取发生在可信模式注册表步：
+
+- `app.py:56`：`self._registry = self.context.attach_mode_registry(database=db)`；
+- `context.py:159`：`store = ModeStateStore(database)`；`context.py:160`：`registry = ModeRegistry.from_store(store)`；
+- `mode_registry.py:92`：`state = store.load()`；
+- `mode_state_store.py` `load()`：读取 session 异常在 `except Exception` 中收敛为 `SecurityContextUnavailableError`；缺失返回 `None`（保守不可用态），损坏 / 不可读抛不可用错误。
+
+装配顺序（`app.py`）：注册表步 56 先于审计 57、确认 58、准入闸门 59、执行入口 60；编排服务 `grant_tasks` 装配于 79；主窗口 112。注册表步抛错即中断，后续闸门 / 执行入口 / 编排服务均未装配，不产生可放行宽松注册表。
+
+注入口径：monkeypatch `ModeStateStore.load` 类方法（装配链上所有实例继承），注入受控 `SecurityContextUnavailableError`（等效安全异常，语义＝不可读）；调用由 `create_application([])` 真实装配过程触发，测试不直接实例化 store、不直接调 `load()` 后断言。
+
+### 16.3 测试清单（`tests/test_d7_batch_d_r2_application_boot.py`，9 例；本轮新增第 9 例）
+
+| # | 用例 | 断言对象 |
+|---|---|---|
+| 1 | `test_boot_empty_db_registry_unavailable_and_writes_denied` | 空库首启：`available=False / mode="" / authorization=ro / version=0`；闸门 `CONTEXT_UNAVAILABLE` 拒绝；不回落 office/home |
+| 2 | `test_boot_switch_persists_then_restart_recovers` | 首启 `mode_switch.switch_to(home,rw)` 落盘；close；二次启动同库恢复 home/rw/version=1；两实例注册表不同但同源；`ModeStateStore.load()` 一致 |
+| 3–6 | `test_corrupted_authority_fails_boot_closed`（参数化 4 例） | 非法模式 `local` / 非法授权 `admin` / 负代际 `-1` / 代际非整数 `"x"`：`create_application` 抛 `SecurityContextUnavailableError`，失败关闭 |
+| 7 | `test_real_boot_components_share_one_registry` | entry / gate / grant_tasks / context 四组件绑定 `app._registry` 同一实例，读取同源快照 |
+| 8 | `test_missing_authority_source_blocks_register_request` | 空库首启缺可信来源：`register_request` 抛 `GrantTaskError`；`repo.list()` 为空（零落盘副作用） |
+| 9 | `test_boot_authority_state_store_read_error_fails_closed`（本轮新增） | 注入 `ModeStateStore.load` 受控读取异常：`create_application` 抛 `SecurityContextUnavailableError`；读取异常计数 ==1（确由真实装配链在注册表步触发，非测试直接调用）；消息含“不可读”；后续执行入口装配未到达（`attach_protected_entry` 观测标记 False），未产生可放行宽松注册表或可执行任务入口，不回落 office/home |
+
+### 16.4 双端实测结果（实际运行，非旧日志替代）
+
+#### 16.4.1 Linux（vm，offscreen）
+
+- 环境：Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；`QT_QPA_PLATFORM=offscreen`。
+- 编译 / 导入：py_compile 1 文件 OK；`main.create_application` 导入 OK。
+- 新真实应用启动测试：**9 passed**（2.77s）。
+- 定向回归（真实应用组 + R2 + D 闸门 + 模式切换 / 版本 / 授权，10 文件）：**207 passed**（23.46s，0 failed）；基线 R2-补证 206 passed，净增 1（本轮新增用例），无新增 failed。
+- base 全量（排除 7 个独立进程文件）：**754 passed, 1 warning**（79.75s，0 failed）；对比基线 753 passed，净增 1，无新增 failed。
+- 独立进程分组（7 文件单独）：**79 passed**（14.76s，0 failed，与基线一致）。
+- 警告：`test_ingest_archive.py` 重复条目名 zipfile UserWarning（既有夹具），非本轮回归。
+
+#### 16.4.2 Windows（隔离副本 `%TEMP%\ncm2-win-check`，实际取证）
+
+- 环境：Windows AMD64；Python 3.13.16；pytest 9.2.0；SQLAlchemy 2.1.10；git 2.56.1；**PySide6 未安装**。取证时间 2026-12-23 09:46:57 +08:00。
+- 副本 detached HEAD `a50a7da`；`fetch origin main` 后 `origin/main=8e379d1`；工作区未 checkout 本批，副本内不提交。git 协议可达；`raw.githubusercontent.com` 443 发送失败。
+- 阻断最小复现：`python -c "import ncm2.ui.app"` 在 `app.py:16` 抛 `ModuleNotFoundError: No module named 'PySide6'`（退出码 1）。本批 9 例真实应用启动测试经同一装配链导入，**在 Windows 未覆盖运行**；以 Linux offscreen 实测为准，不以 Linux 结果冒充 Windows 通过。
+- 沿用既有平台限制（不在本轮销账）：C1/C2 PySide6 未装（UI 组收集 9 文件 + 运行期 5 例，本轮真实应用测试同被阻断）；C3 audit journal 目录句柄 Errno 13（7 例）；C4 软链 WinError 1314（2 failed + 1 skip）。
+- 完整取证见 Windows 日志 `stage2d-impl_D7-批次D_R3_读取异常_application_boot_windows_实测_result.txt`。
+
+### 16.5 提交链与 Raw 核验
+
+| 序 | 笔类型 | 完整 SHA | 父 SHA | numstat |
+|---|---|---|---|---|
+| 1 | 新增测试 | `b850a1ff70bc5c71e152bb613271d94abb01cf92` | `8e379d116a9ce002e1921544040d4a1d71030115` | 1 文件，+52 / −1 |
+| 2 | Linux 日志 | `d8ff6dbc7e0b5636647cf978928f1460013150ba` | `b850a1ff70bc5c71e152bb613271d94abb01cf92` | 1 文件，+63 / −0 |
+| 3 | Windows 日志 | `7b610a2c2dd839d622ca4ef0c615802c16facfa7` | `d8ff6dbc7e0b5636647cf978928f1460013150ba` | 1 文件，+51 / −0 |
+| 4 | 台账（十六章，本笔） | 见提交后 `git show --numstat` | `7b610a2c2dd839d622ca4ef0c615802c16facfa7` | 1 文件，见提交后 numstat |
+
+Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；中文文件名路径段 `urllib.parse.quote(seg, safe="")` 分段编码；下列各笔固定 SHA 核验均为 HTTP 200，Content-Length = 下载字节 = 本地字节，下载 SHA-256 = 本地 SHA-256。
+
+#### 16.5.1 笔1 测试 Raw 核验（固定 `b850a1f`，相对 `ncm2/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `tests/test_d7_batch_d_r2_application_boot.py` | 9906 | `7ce146b47bdc36918754b9a713f95cc1c691543e9949394cdb9b256508b363a7` |
+
+#### 16.5.2 笔2 Linux 日志 Raw 核验（固定 `d8ff6db`，相对 `ncm2/docs/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `stage2d-impl_D7-批次D_R3_读取异常_application_boot_result.txt` | 5369 | `1927b47735ec46988739e60fa408992618c57df1bedb9c229be10909747a58da` |
+
+#### 16.5.3 笔3 Windows 日志 Raw 核验（固定 `7b610a2`，相对 `ncm2/docs/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `stage2d-impl_D7-批次D_R3_读取异常_application_boot_windows_实测_result.txt` | 3383 | `e14c8d95bbc5d5c0921f4610bd3d5f3efdba98776466e789cb17217b585e905d` |
+
+> 台账文件自身随台账笔更新；其 Raw 以最后一笔固定 SHA 为准，不在本表列历史快照哈希，避免台账内容与其自身哈希互相漂移。
+
+### 16.6 边界与挂账沿用
+
+- 仅使用隔离库、隔离目录与临时测试数据；未触碰约三万本正式资料；未连接小蓝云盘 / S4 / 缤纷云；无真实上传 / 下载 / 删除 / 覆盖 / 迁移。
+- 未绕过 `GrantedTaskService`；未修改 D5 / D6 已验收授权、审计、确认和执行机制；生产 fail-closed 未改为默认放行；测试专用上下文未当作生产可信上下文。
+- 未重写 `ModeStateStore` / `ModeRegistry` / `AppContext` / `Ncm2Application`；未改 D-2、D-3、D-4；未改变缺失 / 损坏状态 fail-closed 语义。
+- 跨进程 / 跨机器分布式并发定序、多端授权同步仍不在本轮，沿用历史挂账；入库新对象授权快照模型未定型，import handler 继续 fail-closed。
+- Windows 未覆盖：本批 9 例真实应用启动测试（PySide6 未装，阻断于 `app.py:16`）；C1/C2/C3/C4 既有平台限制沿用。待 PySide6 安装且网络恢复后可在隔离副本 checkout 本批提交、offscreen 补跑同一文件。
+- 状态：待 ChatGPT 独立读取源码 / 测试 / 日志 / 台账 / 提交链复核；未经独立验收不宣布批次 D 通过，不进入 E1。

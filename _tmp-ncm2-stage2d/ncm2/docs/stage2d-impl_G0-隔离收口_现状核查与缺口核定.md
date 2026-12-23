@@ -221,9 +221,10 @@
 |---|---|---|---|---|---|
 | 1 | G0 现状核查台账（仅文档） | `1fa86867b7daf0dd81adf8e58f87eb39af05af75` | `85042b70f81326a5c82c6da990e2e6bf3291c47b` | 1 文件，+220 / −0 | 见笔 1 Raw（初版 24603 字节） |
 | 2 | 台账校准 + UV-6 取证（仅文档） | `ae4e921c2ab6b34f01276dbd560c6866a9692ee3` | `1fa86867b7daf0dd81adf8e58f87eb39af05af75` | 1 文件，+21 / −18 | 远端 Raw 26708 字节，sha256 与本地 `c73fe10e2f37974560d9d74747e0e9d0020533f093c6d09e3c92a5fdd23cbbc2` 双匹配 |
+| 3 | 台账回填提交链与 Raw 核验（仅文档） | `c184bf7dd99d4c3fa48086ac15653b26f8ed3329` | `ae4e921c2ab6b34f01276dbd560c6866a9692ee3` | 1 文件，+12 / −1 | 远端 Raw 27800 字节，sha256 与本地 `e8b004b4671d9861f64d8d1996e6865eb91e031d8a083f45cda93becb242ca4a` 双匹配 |
 
-- 当前版本 Raw（笔 2，ae4e921）：
-  `https://raw.githubusercontent.com/loriYu/AO3Reader/ae4e921c2ab6b34f01276dbd560c6866a9692ee3/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_G0-隔离收口_现状核查与缺口核定.md`
+- 当前 HEAD Raw（笔 3，c184bf7）：
+  `https://raw.githubusercontent.com/loriYu/AO3Reader/c184bf7dd99d4c3fa48086ac15653b26f8ed3329/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_G0-隔离收口_现状核查与缺口核定.md`
 - 本两笔相对基线 `85042b7`：`src/ncm2/` 无改动、`tests/` 无改动；仅上述台账文档变更。
 - **下一笔候选（待本笔复核后推进，隔离内；受 2.1 可信链前置约束）**：
   1. D5-2：待入口补生产形态只读查询的内部许可签发 / 凭证核验路径后，归档取源纳入统一入口；配套生产形态 fail-closed 负向用例（取源零读取 + PERMISSION_DENIED 审计失败落库）。

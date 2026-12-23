@@ -1,0 +1,197 @@
+# 批次: D7 批次 E4（凭据 Vault / 完整五级身份 / A06·A07 清洗闭环 / 冲突停止与恢复核验）Linux offscreen 实测
+# 环境: Linux；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；cryptography 51.0.1；QT_QPA_PLATFORM=offscreen
+# 开工基线: 远端 main 504d994bce775d462fc78fb7259c6703f8796c39（E3-R2 台账笔；E1/E2/E3/D5/D6 已验收机制未重写、未回退）
+# 取证时间: 2026-12-23 15:10:21 +0800
+# 范围: 凭据 Vault（PBKDF2-HMAC-SHA256 + Fernet）、独立脱敏扩展层、五级身份贯通与远端关联快照、A06 清洗闭环编排、
+#       A07 人工复核服务层、plain→encrypted 迁移演练；隔离实现，不接真实云盘，不操作正式资料；不进入 F 集成发布。
+# 五项裁决:
+#   1 Vault 加密选型 PBKDF2-HMAC-SHA256 + Fernet：初始轮次基线 600,000，随机 salt，Fernet 兼容 32 字节派生密钥；
+#     密文包带版本号 / 算法标识 / 轮次 / salt / 加密数据；不硬编码主密钥、不持久化派生密钥；解锁后持钥仅在内存，
+#     lock 释放引用并尽力清理可变缓冲区（不承诺 Python 内所有内存副本物理清零）；解密失败 / 口令错误 / 密钥不可用 /
+#     数据损坏全部 fail-closed，不降级明文；旧版 core/crypto.py 源码不在仓内，不声称旧版密文兼容（兼容性证据边界已记录）。
+#   2 脱敏扩展层归属: 未改 D6 已验收 redact；E4 新增独立 redact_ext 层，先调 D6 既有 redact，再补 Authorization Header、
+#     URL query 敏感参数、Token/Secret/Password/API Key/Signature 等常见字段；覆盖日志 / 异常 / 任务详情 / 审计 / 预览摘要；
+#     不改 D6 事件结构、授权判断或审计机制。
+#   3 远端对象身份关联: 本地清洗不联网、不触发远端读取；仅建可选远端身份关联快照（后端标识 / 对象键 / 远端身份字段 /
+#     对应本地版本身份 / 关联时间与快照版本）；无远端身份时 present=False 明确不存在，不伪造；A06 重传后必须重新核验远端，
+#     不把历史远端快照当当前事实。
+#   4 A07 人工复核: 服务层持久化流程（候选 → 待复核 → 逐项勾选 → 复核结论 → 隔离写回 → 旧本清单），不接 UI；结论落库，
+#     记录操作者 / 时间 / 对象身份 / 前后快照；逐项勾选可单独追溯；不自动替用户下人工结论；不默认自动删旧本；写回只经
+#     隔离 Mock Adapter；不接正式资料，不开放真实写回入口。
+#   5 plain→encrypted 迁移演练: 迁移前备份 → 逐条迁移 → 逐条解密回读校验 → 检查点 → 模拟中断 → 从检查点恢复 →
+#     已迁移 / 未迁移状态核验 → 模拟失败 → 回滚 → 备份与恢复结果一致性；使用隔离数据库与临时文件真实操作，非纯 mock 返回值；
+#     成功 / 失败 / 中断 / 恢复 / 回滚均留可追溯记录。
+# 口径: 全部远端 / 写回交互经注入内存 reader / Mock Adapter，隔离库 / tmp_path / offscreen；隔离测试只使用专门生成的假凭据；
+#       不连真实小蓝云盘 / 缤纷云 / 小蓝 S4，不使用真实云端凭据，无真实上传 / 下载 / 删除 / 覆盖 / 移动 / 复制 / 迁移；
+#       不碰正式资料；不重写 E1/E2/E3/D5/D6 已验收机制；不借用 CLOUD_READ 写入；不把 OFFICE 默认本地处理扩大为云端权限；
+#       缺失可信上下文 / 授权 / 审计 / 凭据时 fail-closed；不为通过测试销 C1/C2/C3/C4 或 D5 历史挂账。
+# 边界: 隔离 mock 与服务层通过不等于真实云端链路已验证；本轮不开放真实云端写入口 / UI 删除入口；E4 完成不代表允许真实
+#       云端操作，F 尚未开始；完成后停在待 ChatGPT 独立复核状态。
+
+# ============ 0. 编译 / 导入检查 ============
+# 命令: PYTHONPATH=src python -m py_compile
+#             src/ncm2/core/crypto.py src/ncm2/security/vault.py src/ncm2/security/vault_migration.py
+#             src/ncm2/security/redact_ext.py src/ncm2/library/identity.py
+#             src/ncm2/library/clean_service.py src/ncm2/library/review_service.py
+#             src/ncm2/library/orm.py src/ncm2/db/database.py src/ncm2/context.py
+# py_compile: OK（PYCOMPILE_OK）
+# import: OK（ncm2.security 包入口仅导出 redact_extended/redact_structure；vault / migration 由测试子模块直接导入，
+#         不触发包级 eager 导入环；context 懒加载三新服务槽位，无循环导入）
+
+# ============ A. E4 新增隔离测试（80 例，走服务层 / 编排真实路径）============
+# 命令: QT_QPA_PLATFORM=offscreen PYTHONPATH=src python -m pytest tests/test_d7_e4_*.py -q
+# 结果: 80 passed in 11.82s（0 failed）
+#
+# ---- A1. crypto_vault（21 例；test_d7_e4_crypto_vault.py）----
+#  1  test_crypto_roundtrip                            加解密往返，版本化密文包可读回
+#  2  test_crypto_wrong_password_fail_closed          口令错误 fail-closed
+#  3  test_crypto_corrupt_pack_fail_closed            密文损坏 fail-closed
+#  4  test_crypto_empty_password_rejected              空口令拒绝
+#  5  test_crypto_versioned_pack_contains_algorithm_fields  密文包含版本 / 算法 / 轮次 / salt 字段
+#  6  test_crypto_pack_does_not_leak_plaintext        密文包不含明文
+#  7  test_crypto_empty_string_plaintext_roundtrip     空串明文往返
+#  8  test_vault_locked_read_and_write_fail_closed     锁定态读写 fail-closed
+#  9  test_vault_create_read_roundtrip                 凭据创建 / 读取往返
+# 10  test_vault_storage_has_no_plaintext             落库不含明文
+# 11  test_vault_same_scope_conflict_no_overwrite     同范围冲突不覆盖
+# 12  test_vault_scope_isolation_backend_account_purpose 后端 / 账户 / 用途三维隔离
+# 13  test_vault_revoked_secret_cannot_be_read       吊销凭据不可读
+# 14  test_vault_expired_secret_cannot_be_read        过期凭据不可读
+# 15  test_vault_rotate_chain_and_old_secret_dead     轮换链：旧凭据随即失效
+# 16  test_vault_update_secret_returns_new_value_old_dead  更新：新值可用、旧值失效
+# 17  test_vault_terminal_entry_cannot_be_revived_by_update  终态不可经更新复活
+# 18  test_vault_corrupt_payload_decrypt_fail_closed   损坏载荷解密 fail-closed
+# 19  test_vault_missing_entry_not_found               缺失条目 not found
+# 20  test_vault_view_and_errors_do_not_echo_secret   视图 / 异常不回显密钥
+# 21  test_vault_lock_releases_session                lock 释放会话密钥引用
+#
+# ---- A2. vault_migration（5 例；test_d7_e4_vault_migration.py，真实隔离库 + 临时文件操作）----
+# 22  test_migration_success_encrypts_and_roundtrip_verifies 成功迁移：逐条加密 + 回读校验一致
+# 23  test_migration_interrupted_then_recovered_from_checkpoint 中断后从检查点恢复，已 / 未迁移状态正确
+# 24  test_migration_rollback_restores_backup_and_consistent 回滚：备份恢复且一致
+# 25  test_migration_locked_vault_fail_closed         未解锁 fail-closed
+# 26  test_migration_run_is_traceable                 迁移运行留可追溯记录
+#
+# ---- A3. redact_ext（11 例；test_d7_e4_redact_ext.py；未改 D6 redact）----
+# 27  test_authorization_bearer_header_redacted       Bearer 头脱敏
+# 28  test_authorization_basic_header_redacted        Basic 头脱敏
+# 29  test_url_query_sensitive_params_redacted        URL query 敏感参数脱敏
+# 30  test_url_api_key_param_redacted                 URL api_key 参数脱敏
+# 31  test_extra_sensitive_pair_values_redacted        补充字段（Token/Secret/Password/Signature 等）脱敏
+# 32  test_exception_message_does_not_leak_credential 异常消息不泄露凭据
+# 33  test_plaintext_secret_in_free_text_redacted_via_d6 自由文本敏感值经 D6 既有能力脱敏
+# 34  test_structure_dict_recursive_redaction         dict/list 递归脱敏
+# 35  test_structure_json_string_parsed_and_redacted   JSON 串解析后脱敏
+# 36  test_structure_preserves_non_sensitive_scalar_types 非敏感标量保留类型
+# 37  test_d6_redact_behavior_preserved              D6 既有 redact 行为保留不回归
+#
+# ---- A4. identity（18 例；test_d7_e4_identity.py）----
+# 38  test_full_five_level_snapshot_consistent       五级身份完整贯通一致
+# 39  test_local_only_snapshot_without_remote_is_consistent 无远端身份合法（present=False）
+# 40  test_missing_book_id_rejected                  资料身份缺 id 拒绝
+# 41  test_missing_file_id_rejected                    文件身份缺 id 拒绝
+# 42  test_missing_source_path_rejected              文件身份缺来源路径拒绝
+# 43  test_missing_version_id_rejected               版本身份缺 id 拒绝
+# 44  test_file_version_fingerprint_mismatch_rejected 版本指纹不一致拒绝
+# 45  test_file_version_size_mismatch_rejected        版本大小不一致拒绝
+# 46  test_etag_cannot_masquerade_as_content_hash     ETag 不得冒充内容哈希
+# 47  test_copy_missing_entry_id_rejected             副本身份缺条目 id 拒绝
+# 48  test_copy_archive_fingerprint_invalid_rejected 副本归档指纹非法拒绝
+# 49  test_remote_present_missing_backend_or_key_rejected 远端在场但缺后端 / 键拒绝
+# 50  test_remote_fingerprint_marked_sha256_but_invalid_rejected 远端指纹标记 SHA-256 但非法拒绝
+# 51  test_conflict_same_content_not_conflict         同内容不判冲突
+# 52  test_conflict_content_change_should_new_version 内容变化生成新版本 / 冲突，不覆盖历史身份
+# 53  test_conflict_uncertain_candidate_stops         多候选不确定停止
+# 54  test_no_current_version_first_registration      首次登记无当前版本
+# 55  test_snapshot_roundtrip_to_dict_reverifies      快照往返后重新核验
+#
+# ---- A5. clean_service（14 例；A06 清洗闭环；test_d7_e4_clean_service.py）----
+# 56  test_clean_closed_loop_completed_and_written_once 正常闭环，写回仅一次
+# 57  test_clean_before_after_fingerprint_and_size_differ 清洗前后指纹 / 大小留痕
+# 58  test_clean_apply_idempotent_no_second_write      幂等：重复执行不二次写
+# 59  test_clean_repeat_enqueue_returns_existing_task 重复入队返回既有任务
+# 60  test_clean_incomplete_identity_aborted_before_preview 身份不完整预览前中止
+# 61  test_clean_identity_changed_aborted              身份变化中止
+# 62  test_clean_source_read_failure_aborted          来源读取失败中止
+# 63  test_clean_postwrite_verify_mismatch_stops_no_write 写回前核验不匹配停止，零写入
+# 64  test_clean_no_adapter_fail_closed               缺 Adapter fail-closed
+# 65  test_clean_original_object_untouched             原始对象保持不变
+# 66  test_clean_recover_reverifies_consistent        恢复重读原始身份核验一致才继续
+# 67  test_clean_recover_conflict_when_original_changed 恢复时原始已变 → 冲突停止
+# 68  test_clean_audit_persist_failure_blocks_write   审计未持久化 / 抛异常 → 中止，零写入
+# 69  test_clean_local_path_has_no_cloud_transport     本地清洗路径无云端传输
+#
+# ---- A6. review_service（11 例；A07 人工复核；test_d7_e4_review_service.py）----
+# 70  test_review_closed_loop_writeback_and_old_copy_list 闭环写回 + 旧本清单
+# 71  test_review_items_individually_traceable         逐项勾选可单独追溯
+# 72  test_review_cannot_submit_conclusion_without_check 未勾选不得提交结论
+# 73  test_review_does_not_auto_infer_conclusion_from_approved 不把 approved 自动推断为 confirmed
+# 74  test_review_rejected_cannot_write_back          非 confirmed 拒绝写回
+# 75  test_review_no_adapter_fail_closed             缺 Adapter fail-closed
+# 76  test_review_missing_actor_rejected              缺操作者拒绝
+# 77  test_review_invalid_decision_rejected            无效决策拒绝
+# 78  test_review_invalid_conclusion_rejected         无效结论拒绝
+# 79  test_review_conclusion_persisted_with_actor_and_timestamps 结论落库含操作者 / 时间戳 / 身份 / 快照
+# 80  test_review_old_copies_listed_but_not_deleted   旧本只记清单，不自动删除
+
+# ============ B. E3 云端删除既有回归（E3-R2 机制未回退）============
+# 命令: pytest tests/test_d7_e3_delete_service.py -q
+# 结果: 46 passed in 14.35s（0 failed）
+
+# ============ C. E1 / E2 云端既有回归（只读适配层 / 对账引擎 / 上传编排未改）============
+# 命令: pytest tests/test_d7_e1_cloud_reconcile.py tests/test_d7_e1_r1_cloud_read_assembly.py
+#             tests/test_d7_e2_upload_service.py -q
+# 结果: 64 passed in 12.45s（0 failed）
+
+# ============ D. D 批次已验收机制定向回归（未重写 D5/D6）============
+# 命令: pytest tests/test_d7_batch_d_production_gate.py tests/test_d7_batch_d_r2_application_boot.py
+#             tests/test_d7_batch_d_r2_trusted_mode.py -q
+# 结果: 40 passed in 13.70s（0 failed）
+
+# ============ E. D4/D5/D6 授权 / 安全链路回归（23 文件）============
+# 命令: pytest tests/test_d4_grant_entry.py tests/test_d5_*.py tests/test_d6_*.py
+#             tests/test_grant_service.py tests/test_grant_startup_resilience.py
+#             tests/test_permit.py tests/test_policy_gate.py tests/test_zzz_grant_startup_wiring.py -q
+# 结果: 370 passed in 96.77s（0 failed）
+
+# ============ F. 数据库 / schema 迁移回归 ============
+# 命令: pytest tests/test_database.py tests/test_schema_migration.py -q
+# 结果: 15 passed in 4.65s（0 failed；SCHEMA_VERSION 10 → 11，测试按常量比较，未硬编码旧版本号）
+
+# ============ G. 全量回归 ============
+# 命令: QT_QPA_PLATFORM=offscreen PYTHONPATH=src python -m pytest tests/ -q
+# 结果: 1022 passed, 1 failed, 1 warning in 221.87s
+# 唯一 failed: tests/test_d5_three_paths_chain.py::test_meta_edit_object_set_drift_denied
+#   全量并发负载下既有时序偶发（任务状态未在窗口内进入 failed）；单独重跑该文件 19 passed（13.53s），
+#   判定为既有 flaky 时序，与 E4 改动无关；非本轮引入，未删 / 未放宽该断言。
+# 警告: 既有 zipfile 重复名 UserWarning（test_ingest_archive.py::test_duplicate_exact_name_rejected），
+#       非本轮引入，沿用既有观察项。
+# 基线对照: E3-R2 基线全量 943 passed；本轮新增 E4 80 例，全量通过 1022 例（943 + 80 - 1 例全量负载下偶发未过）。
+
+# ============ E4 要求如何由代码与测试保证 ============
+# 1. Vault: 凭据不明文持久化；PBKDF2 600,000 轮 + Fernet 版本化密文；创建 / 读取 / 更新 / 吊销 / 轮换 / 状态查询齐备；
+#    后端 / 账户 / 用途三维隔离不互相覆盖；适配器仅经受控接口取短生命周期凭据；凭据不进普通日志 / 异常 / 任务详情 /
+#    审计 detail / 预览摘要 / UI；缺失 / 解密失败 / 权限不足 / 密钥不可用 / 损坏 fail-closed；不降级明文 / 默认凭据；
+#    吊销凭据不得经异常重试复活（用例 17）。
+# 2. 五级身份: 每级字段来源 / 生成规则 / 可信度 / 唯一性 / 缺失行为明确；身份计算可重复，不依赖不稳定显示名 / 临时路径；
+#    上下游传递同一身份快照；必需字段缺失 / 身份冲突 / 多候选不确定即停止；ETag / 文件名 / 目录路径不冒充内容哈希；
+#    身份不确定不自动合并 / 覆盖 / 清洗；身份变更生成新版本或冲突，不覆盖历史身份记录（用例 38–55）。
+# 3. A06 清洗闭环: 候选发现与来源记录、原始对象身份与清洗前快照、规则版本与摘要、前后内容指纹与大小、结果 / 失败原因 /
+#    冲突状态、清洗后与原始身份关联、幂等识别、前后差异核验、失败恢复与人工复核入口、审计可追溯历史齐备；不直接覆盖
+#    唯一原始对象；清洗失败不删原始对象；结果身份不一致停止；大小 / SHA-256 / 必要字段不一致停止；规则版本变化不沿用
+#    旧预览；多候选冲突不自动选择；恢复重新核验身份不盲目重放；失败 / 冲突保留诊断记录（用例 56–69）。
+# 4. A07 人工复核: 候选 → 待复核 → 逐项勾选 → 结论 → 隔离写回 → 旧本清单服务层持久化；结论落库含操作者 / 时间 /
+#    对象身份 / 前后快照；逐项可追溯；不自动替用户下结论；不默认删旧本；写回只经隔离 Mock Adapter（用例 70–80）。
+# 5. 权限 / 审计: 本地清洗默认本地事务，不自动触发云端上传 / 删除 / 覆盖；云端写操作须单独经 CLOUD_* 权限 / 对象范围
+#    授权 / 确认 / 审计；不复用 CLOUD_READ 写入；OFFICE 默认本地处理不扩大为云端权限；缺可信上下文 / 授权 / 审计 /
+#    凭据 fail-closed；复用 D5/D6 安全机制，无新增绕过路径；隔离测试断言拒绝路径无实际写入副作用。
+# 6. 迁移演练: 备份 / 逐条加密 / 回读校验 / 检查点 / 中断恢复 / 回滚一致性均在隔离数据库与临时文件上真实执行（用例 22–26）。
+
+# ============ 未覆盖 / 挂账沿用 ============
+# - 真实 HTTP 云端链路（Cloudreve v4 / S3 上传 / 删除 / 备份盘写入）未接入，归后续批次；本轮全部内存 reader / Mock Adapter。
+# - 真实云端凭据 Vault、真实凭据轮换尚未在真实小蓝云盘 / 缤纷云 / 小蓝 S4 验证；隔离 mock 通过不代表真实链路可用。
+# - 既有平台限制挂账沿用不销: C1/C2 PySide6（Windows 未装，真实启动装配例阻断）、C3 audit journal 目录句柄 Errno 13、
+#   C4 软链 WinError 1314；D5 历史挂账不销。Linux 本批无新增阻断。
+# - 旧版 core/crypto.py 源码不在仓内，本轮不声称与旧版密文格式兼容；PBKDF2 解锁耗时在 Linux 实测环境由 measure_unlock_seconds
+#   提供测量口径，目标生产环境耗时待部署前实测复核。
+# - 本批不提供真实云端写入口 / UI 删除 / 批量清洗正式资料入口；E4 完成不代表允许真实云端操作，F 集成发布尚未开始。

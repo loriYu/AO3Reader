@@ -1,6 +1,6 @@
-# 批次: D7 批次 F · F5 备份 / 恢复 / 发布回滚 第五轮单点修复 Windows 实测 / 未覆盖记录
-# 取证时间: 2026-12-23 22:09:11 +0800
-# 修复基线: f000299c470ba39e3addc10d3190e4d0ce88d011
+# 批次: D7 批次 F · F5 备份 / 恢复 / 发布回滚 第六轮单点修复 Windows 实测 / 未覆盖记录
+# 取证时间: 2026-12-23 22:28:56 +0800
+# 修复基线: 514f496e675e387d26f45f0d086df7cedfad89f4
 # 取证环境: 本轮取证时段仅 Linux 云主机（Python 3.12.11 / cryptography 51.0.1 / PySide6 6.12.1）在线；
 #           Windows 客户端环境未接入（无 Windows 解释器、无隔离副本目录、无桌面通道）。
 # 口径: 不擅自 pip 安装缺依赖；不以 Linux 结果冒充 Windows 通过；未在 Windows 实跑的用例一律记为
@@ -10,16 +10,16 @@
 # ============ 1. 本轮 Windows 可达性取证 ============
 # 环境枚举: 仅 env_id=vm（云主机 / Linux）在线，无 Windows 环境条目。
 # 桌面通道: 当前云主机无桌面 GUI 通道，无法在 Windows 侧拉起 PowerShell 隔离副本（%TEMP%\ncm2-win-check）。
-# 结论: 本轮 F5 备份 / 恢复 / 回滚 26 例未在 Windows 执行；未生成 Windows 实测通过记录。
+# 结论: 本轮 F5 备份 / 恢复 / 回滚 27 例未在 Windows 执行；未生成 Windows 实测通过记录。
 
 # ============ 2. 本轮改动文件 · Windows 侧预判（待环境接入后补跑，非实测通过）============
 # 修改源码（1 个）:
-#   - src/ncm2/core/snapshot_backup.py（_reopen_untouched_current 异常范围收口：关键表预检 / Database 构造 /
-#     会话查询 / 摘要比对 / Library 核验纳入同一 try；快照类错误直接重抛，其余普通异常包成 SnapshotError 并保留
-#     cause，已建入口关闭；重开验证失败保留保护副本 fail-closed）
+#   - src/ncm2/core/snapshot_backup.py（state==none 重开失败分支补兜底审计闭环：新建临时独立入口打开原库，
+#     复用 D6 complete_intent 完成 FAILED + EXEC_FAILURE；临时库不可用则 fail-closed 不伪造成功，intent 留
+#     STARTED / REPAIR_PENDING；用完关闭临时入口，审计入口恢复进入前对象，服务入口不重绑、不错绑）
 # 修改测试（1 个）:
-#   - tests/test_d7_f5_backup_restore_rollback.py（26 例；隔离库 / 临时目录 / 虚构资料 / 临时发布目录；
-#     新增关键表预检连接失败、SQLAlchemy 查询失败两例故障注入）
+#   - tests/test_d7_f5_backup_restore_rollback.py（27 例；隔离库 / 临时目录 / 虚构资料 / 临时发布目录；
+#     改造关键表预检连接失败、SQLAlchemy 查询失败两例补失败审计落库直查断言；新增审计持久化本身失败反例）
 # 导入链核对: 标准库（os / shutil / sqlite3 / json / uuid / hashlib 等）+ SQLAlchemy + 既有服务层；
 #             无 cryptography 直接调用、无 PySide6 UI 直接导入。
 # 依赖预判: 纯服务层 + SQLAlchemy + 标准库；既有同链路 d5/d6 服务层在历史 Windows 记录中理论可运行。
@@ -29,7 +29,8 @@
 #   中断不留有效备份、切换中途失败保护副本完整回退、回退失败副本保留、Library 真部分复制回退逐文件核对、
 #   保护副本 DB 不被移动消耗、幂等、真实 v1/v2 快照回滚、回滚目标 fail-closed、版本不兼容拒绝、
 #   STARTED 失败阻断、审计成功 / 失败事件与 intent 状态留痕、回退后服务与审计双绑、
-#   DB 替换前失败服务重开 / 双绑、重开失败保留完整保护副本、预检连接失败 / 查询失败异常统一转换并关闭入口。
+#   DB 替换前失败服务重开 / 双绑、重开失败保留完整保护副本、预检连接失败 / 查询失败异常统一转换并关闭入口、
+#   重开失败兜底失败审计闭环（FAILED + EXEC_FAILURE 落库）、审计持久化本身失败 fail-closed 不伪造成功。
 
 # ============ 3. 既有 F1–F4 / D5 / D6 用例 · Windows 侧口径（本轮未重跑）============
 # 本轮改动: 仅上述 1 个源码 + 1 个测试 + docs 台账 / 日志；未删 / 未放宽 / 未改写既有断言。

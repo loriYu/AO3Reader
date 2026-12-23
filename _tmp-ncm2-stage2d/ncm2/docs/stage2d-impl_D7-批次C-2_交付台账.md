@@ -1827,3 +1827,103 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 - 真实 HTTP 删除传输（Cloudreve v4 / S3 删除接口）未接入，归后续批次；本轮全部 mock transport。真实云端删除尚未在真实小蓝云盘 / 缤纷云 / 小蓝 S4 验证，隔离 mock 通过不代表真实链路可用。
 - 既有平台限制挂账沿用不销：C1/C2 PySide6（Windows 未装，真实启动装配例阻断）、C3 audit journal 目录句柄 Errno 13、C4 软链 WinError 1314；跨进程 / 跨机器并发定序、多对象批量删除拆分编排、真实删除回执一致性与远端复核协调沿用历史挂账。
 - 状态：待 ChatGPT 独立复核（2026-12-23）。本轮不宣布 E3 通过，不进入 E4/F；E3-R1 完成不代表允许真实云端操作，真实云盘删除尚未验证，未开放任何真实云端删除入口。
+
+## 二十三、D7 批次 E3-R2：执行前未知大小身份复核收口（定向修复）
+
+> 状态：待 ChatGPT 独立复核（2026-12-23）。修复基线 E3-R1 台账笔 `6339e0a03e5809e221845a479af8f44de79b08b6`；R1 四项修复保持不动、未回退。本轮只修复执行前远端身份复核不得让未知大小通过这一项漏洞，不重做 E3，不追加新功能，不进入 E4/F。
+> 边界沿用：隔离库 / 临时数据 / 内存 Mock Transport；不连真实小蓝云盘 / 缤纷云 / 小蓝 S4，不用真实凭据，不碰正式资料；不改 E1、E2、D5、D6 已验收机制，不改 ORM 既有表结构，不重写授权 / 确认 / 审计机制，不扩大为新身份体系，不引入未经审计的远端指纹推断。
+
+### 23.1 复核缺口与本轮目标
+
+1. **执行前未知大小被误判匹配**：R1 已在授权前用 `remote_size=None → size_unknown` fail-closed，但执行前复核 `_compare_remote()` 的大小比较原为双向可选——`if snapshot.size is not None and remote.size is not None and snapshot.size != remote.size`。当预览快照大小已知、执行前重读远端 `remote.size is None`、且双方均无可比对 SHA-256 时，比较被跳过并返回匹配，身份不充分对象可能继续走向删除传输。
+2. **本轮口径**：执行前复核与 R1 既定授权前 `None` fail-closed 同一身份口径。快照大小已知时，远端大小缺失即身份证据不足、拒绝匹配；`None` 全程不折算为 `0`；合法零字节 `0↔0` 正常匹配；对象键、ETag、`identity_confidence=high` 均不作为大小 / 哈希证据；只有执行前重读身份满足既有核验契约才继续；读取异常仍走 `remote_read_failed` fail-closed，不误判对象不存在。
+
+### 23.2 源码事实（改动仅限 `cloud/delete_service.py`，不改 ORM 表结构）
+
+- **大小段口径收紧**：`_compare_remote()` 在快照大小已知（`snapshot.size is not None`）时，先判远端 `remote.size is None` → 拒绝「远端大小缺失，身份证据不足」；再比对双方大小是否一致；快照大小未知（`snapshot.size is None`）时维持既有不比较大小的语义，不擅自扩大收紧范围。
+- **哈希分支不变**：双方均有可比对 SHA-256 才比指纹；快照有哈希而远端无哈希 → 拒绝「远端缺少可比对 SHA-256」；ETag 不计为 SHA-256。
+- **未改动**：R1 竞态收口（`_safe_head` 独立 `(remote, ok)`）、SELECTED 单对象校验、执行审计强制、授权前 None/0 区分；删除任务模型 / 状态机 / 预览摘要 / 删除传输抽象 / 幂等键 / 恢复档位 / 授权绑定 / 凭证一次性消费 / 审计意图与结果记录均未改动；未新增第二条绕开既有授权、确认、审计的执行通道。
+
+### 23.3 测试清单（`tests/test_d7_e3_delete_service.py`，既有 40 + R2 新增 6 = 46 例）
+
+既有 40 例保留未删、未放宽断言（见 22.3）；R2 新增 6 例均走 `execute()` 真实编排路径（非直接单测 `_compare_remote`）：
+
+| # | 用例 | 断言对象 |
+|---|---|---|
+| 41 | `test_r2_preview_size_known_remote_size_none_no_sha_blocked` | 快照已知大小、执行前远端大小变 `None`、无 SHA：`ABORTED(identity_changed)`，delete 零调用 |
+| 42 | `test_r2_same_etag_high_confidence_size_none_still_blocked` | ETag 相同、`identity_confidence=high`、键相同，远端大小仍缺失：仍 `identity_changed`，零删除 |
+| 43 | `test_r2_sha_and_size_match_normal_execution` | 执行前远端大小与 SHA 均满足既有身份核验：正常闭环（completed / gone / delete 1） |
+| 44 | `test_r2_zero_byte_snapshot_zero_byte_remote_match` | 合法零字节：快照 `0`、远端 `0` 正常匹配并删除，删除记录 `size=0` |
+| 45 | `test_r2_zero_byte_snapshot_remote_size_none_blocked` | 快照 `0`、执行前远端大小变 `None`：`identity_changed`，零删除 |
+| 46 | `test_r2_execute_head_read_failure_still_fail_closed` | 执行前读取异常仍 fail-closed：判 `remote_read_failed`，不误判对象不存在，零删除 |
+
+### 23.4 双端实测结果（实际运行，非旧日志替代）
+
+#### 23.4.1 Linux（vm，offscreen）
+
+- 环境：Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；`QT_QPA_PLATFORM=offscreen`；取证时间 2026-12-23 14:08:57 +0800。
+- E3 删除服务层全量：**46 passed**（11.39s，0 failed；既有 40 + R2 新增 6）。
+- E1 / E2 云端既有回归：**64 passed**（8.16s，0 failed；E1 27 + E1-R1 11 + E2 26）。
+- D 批次已验收机制定向回归：**40 passed**（9.28s，0 failed）。
+- D4/D5/D6 授权 / 安全链路回归：**357 passed**（70.21s，0 failed）。
+- 全量：**943 passed, 1 warning**（157.89s，0 真实失败）。警告为既有 `test_ingest_archive.py` zipfile 重复名 UserWarning，非本轮引入。
+- 编译 / 导入：`py_compile` OK；`ncm2.cloud` 包导入 OK，懒加载无循环导入。
+
+#### 23.4.2 Windows（隔离副本 `%TEMP%\ncm2-win-check`，实际取证）
+
+- 环境：Windows AMD64；Python 3.13.16；pytest 9.2.0；SQLAlchemy 2.1.10；git 2.56.1.windows.1；**PySide6 未安装**。取证时间 2026-12-23 14:12:04 +08:00；基线 `origin/main=255aa36`，checkout 后取证，副本内不提交。
+- E3 隔离可跑子集：**45 passed, 1 failed**（9.89s，0 断言失败；1 例失败为 PySide6 环境阻断，非断言失败）；排除真实装配例复核 **45 passed, 1 deselected**（9.74s）。既有 R1 服务层 39 + R2 新增 6 纯服务层在 Windows 实际通过。
+- E1 / E2 排除真实装配链：**58 passed, 6 deselected**（5.98s，0 断言失败；6 例 deselected 为 PySide6 装配阻断）。
+- D 三文件排除装配 / 启动链：**31 passed, 9 deselected**（4.65s，0 断言失败）。
+- 授权纯服务层（grant / d6_audit / d6_confirm / d4_entry）：**159 passed, 7 failed**（24.72s；7 例失败为既有 C3 audit journal 目录句柄阻断，非本轮引入）。
+- **未覆盖**：真实装配类用例经 `main.create_application` 实例化 `Ncm2Application`，导入链触发 `app.py:16` 的 `from PySide6.QtWidgets import QApplication`，副本未装 PySide6，运行即被 `ModuleNotFoundError: No module named 'PySide6'` 阻断；以 Linux offscreen 实测为准，**不以 Linux 结果冒充 Windows 通过**。
+- 沿用既有平台限制（不在本轮销账）：C1/C2 PySide6 未装；C3 audit journal 目录句柄 Errno 13；C4 软链 WinError 1314。
+- 完整取证见 Windows 日志 `stage2d-impl_D7-批次E3-R2_delete_service_windows_实测_result.txt`。
+
+### 23.5 提交链与 Raw 核验
+
+| 序 | 笔类型 | 完整 SHA | 父 SHA | numstat |
+|---|---|---|---|---|
+| 1 | 源码（`cloud/delete_service.py`） | `577c77608bda05a1a5a5ab8875f7ae93bf1d4078` | `6339e0a03e5809e221845a479af8f44de79b08b6` | 1 文件，+10 / −3 |
+| 2 | 隔离测试（`tests/test_d7_e3_delete_service.py`） | `7d9ab3e4b6226bf5534be69db67a4c6fd5c03d7c` | `577c77608bda05a1a5a5ab8875f7ae93bf1d4078` | 1 文件，+148 / −0 |
+| 3 | Linux 日志 | `255aa36c27a978c3a03c1d7f53441828f5cdddd2` | `7d9ab3e4b6226bf5534be69db67a4c6fd5c03d7c` | 1 文件，+127 / −0 |
+| 4 | Windows 日志 | `b53e080ca6e54095208d93f6d4378145d9be6ad8` | `255aa36c27a978c3a03c1d7f53441828f5cdddd2` | 1 文件，+132 / −0 |
+| 5 | 台账（二十三章，本笔） | 见提交后 `git show --numstat` | `b53e080ca6e54095208d93f6d4378145d9be6ad8` | 1 文件，见提交后 numstat |
+
+提交链连续：`6339e0a → 577c776 → 7d9ab3e → 255aa36 → b53e080 → 台账笔`；祖先链未改写，远端 `main` 指针与本地 HEAD 一致后推送。
+
+Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；中文文件名路径段 `urllib.parse.quote(seg, safe="")` 分段编码；下列各笔固定 SHA 核验均为 HTTP 200，下载字节 = 本地字节，下载 SHA-256 = 本地 SHA-256。
+
+#### 23.5.1 笔1 源码 Raw 核验（固定 `577c776`，相对 `ncm2/src/ncm2/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `cloud/delete_service.py` | 31005 | `2924c641e38d24acfc15453e72245517e5a3a03658593d0379d8ebe9531274f4` |
+
+#### 23.5.2 笔2 测试 Raw 核验（固定 `7d9ab3e`，相对 `ncm2/tests/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `test_d7_e3_delete_service.py` | 57686 | `859fcc18dbb1a54e2d7ba8349e7610582cc410bb224b9ff09de2fa844ccb79f6` |
+
+#### 23.5.3 笔3 Linux 日志 Raw 核验（固定 `255aa36`，相对 `ncm2/docs/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `stage2d-impl_D7-批次E3-R2_delete_service_result.txt` | 10954 | `6db13266b8b1e1e43cc93fe044bcfea7bd61d2379bee9444ee3805bd5e8b72b6` |
+
+#### 23.5.4 笔4 Windows 日志 Raw 核验（固定 `b53e080`，相对 `ncm2/docs/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `stage2d-impl_D7-批次E3-R2_delete_service_windows_实测_result.txt` | 9947 | `92e2211043211efef1de3e7732939af8c8c36cc06ce699f8336c4f89bea920d8` |
+
+> 台账文件自身随台账笔更新；其 Raw 以最后一笔固定 SHA 为准，不在本表列历史快照哈希，避免台账内容与其自身哈希互相漂移。
+
+### 23.6 边界与挂账沿用
+
+- 仅使用隔离库、隔离目录与临时测试数据；未触碰约三万本正式资料；未连接真实小蓝云盘 / 缤纷云 / 小蓝 S4；无真实上传 / 下载 / 删除 / 覆盖 / 移动 / 复制 / 迁移；未使用真实云端凭据。
+- 未改 E1 只读适配层 / 对账采集层、E2 上传编排；未改 ORM 既有表结构；未重写 D5/D6 授权 / 确认 / 审计已验收机制；生产 fail-closed 未改为默认放行；未开放 UI / 任务中心真实删除入口。
+- 真实 HTTP 删除传输（Cloudreve v4 / S3 删除接口）未接入，归后续批次；本轮全部 mock transport。真实云端删除尚未在真实小蓝云盘 / 缤纷云 / 小蓝 S4 验证，隔离 mock 通过不代表真实链路可用。
+- 既有平台限制挂账沿用不销：C1/C2 PySide6（Windows 未装，真实启动装配例阻断）、C3 audit journal 目录句柄 Errno 13、C4 软链 WinError 1314；跨进程 / 跨机器并发定序、多对象批量删除拆分编排、真实删除回执一致性与远端复核协调沿用历史挂账。
+- 状态：待 ChatGPT 独立复核（2026-12-23）。本轮不宣布 E3 通过，不进入 E4/F；E3-R2 完成不代表允许真实云端操作，真实云盘删除尚未验证，未开放任何真实云端删除入口。

@@ -26,6 +26,7 @@ import shutil
 import sqlite3
 import uuid
 from pathlib import Path
+from typing import Any
 
 import pytest
 from sqlalchemy import select
@@ -44,7 +45,7 @@ from ncm2.core.snapshot_backup import (
     _canonical_json,
 )
 from ncm2.db.database import Database
-from ncm2.library.orm import BookFileRow, BookRow
+from ncm2.library.orm import AuditIntentRow, BookFileRow, BookRow
 from ncm2.security.audit_service import AuditService
 
 BODY = ("正文段落内容，铺陈情节与人物对话。" * 20).encode("utf-8")
@@ -99,6 +100,43 @@ def _reopen(paths: Ncm2Paths) -> Database:
     db = Database(paths.db_path)
     db.create_all()
     return db
+
+
+def _seed_second(db: Database, hs: HashService, paths: Ncm2Paths, *,
+                 title: str = "第二本", author: str = "x",
+                 name: str = "第二本.txt", suffix: str = "") -> tuple[str, Path]:
+    """追加第二本资料：不同文件名、不同内容，便于真部分复制故障核对。"""
+    lib = paths.library / name
+    lib.write_bytes(BODY + suffix.encode("utf-8"))
+    bid = uuid.uuid4().hex
+    fid = uuid.uuid4().hex
+    with db.session() as s:
+        s.add(BookRow(book_id=bid, title=title, author=author))
+        s.add(BookFileRow(
+            file_id=fid, book_id=bid, source_path=str(lib),
+            sha256=hs.hash_file(lib), size=lib.stat().st_size,
+            original_name=lib.name,
+        ))
+    return bid, lib
+
+
+def _lib_inventory(paths: Ncm2Paths) -> dict[str, dict[str, Any]]:
+    root = paths.library
+    digest = HashService()
+    out: dict[str, dict[str, Any]] = {}
+    for p in sorted(root.rglob("*")):
+        if p.is_file():
+            out[p.relative_to(root).as_posix()] = {
+                "size": p.stat().st_size, "sha256": digest.hash_file(p)}
+    return out
+
+
+def _intents(db: Database, action: str) -> list[dict[str, Any]]:
+    with db.session() as s:
+        rows = s.scalars(
+            select(AuditIntentRow).where(AuditIntentRow.action == action)).all()
+    return [{"intent_id": r.intent_id, "status": r.status,
+             "outcome": r.outcome, "audit_state": r.audit_state} for r in rows]
 
 
 # --------------------------------------------------------------------------- #
@@ -332,22 +370,38 @@ def test_switch_failure_after_db_replaced_rolls_back(env, monkeypatch):
 
 
 def test_switch_failure_mid_library_copy_rolls_back(env, monkeypatch):
-    """Library 已删除、复制只完成一部分时失败 → 回退完整恢复 DB + Library。"""
+    """Library 已删除、复制只完成一部分时失败 → 回退完整恢复 DB + Library。
+
+    基线含两个不同文件名 / 不同内容的资料文件；故障注入先复制其中一个、
+    中断第二个，断言故障时点目标 Library 确实不完整，回退后逐文件核对
+    相对路径 / 大小 / SHA-256，DB 也回到切换前身份。
+    """
     paths, db, guard, hs, audit, svc, bid, lib = env
+    _, lib2 = _seed_second(db, hs, paths, name="第二本.txt",
+                           suffix="，第二本独有段落。")
     rec = svc.backup(label="基线")
 
+    # 切换前再加一本（仅 DB 行，无新资料文件），回退必须回到这个两本状态。
     with db.session() as s:
         s.add(BookRow(book_id=uuid.uuid4().hex, title="当前保留", author="x"))
 
+    # 基线资料文件清单（相对路径 / 大小 / 哈希）。
+    baseline = {e["rel"].removeprefix("library/"): e for e in rec["entries"]
+                if e["kind"] == "library"}
+    assert len(baseline) == 2
+
     real_copytree = shutil.copytree
+    fault_seen: dict[str, Any] = {}
 
     def partial_copytree(src, dst, *a, **k):
         if Path(src).parent.name.startswith("restore-stage"):
             real_copytree(src, dst, *a, **k)
-            # 模拟复制只完成一部分：删掉目标内除第一个外的资料文件。
-            files = [f for f in Path(dst).rglob("*") if f.is_file()]
-            for f in files[1:]:
-                f.unlink()
+            # 模拟复制只完成一部分：复制后删掉第二个资料文件，再中断。
+            files = sorted(f for f in Path(dst).rglob("*") if f.is_file())
+            assert len(files) == 2, "故障注入前基线应含两个资料文件"
+            files[1].unlink()
+            fault_seen["partial_files"] = [
+                f.relative_to(dst).as_posix() for f in Path(dst).rglob("*") if f.is_file()]
             raise OSError("Library 复制中途模拟中断")
         return real_copytree(src, dst, *a, **k)
 
@@ -355,6 +409,10 @@ def test_switch_failure_mid_library_copy_rolls_back(env, monkeypatch):
     with pytest.raises(OSError):
         svc.restore(rec["backup_id"])
 
+    # 故障时点目标 Library 确实处于不完整状态（缺第二个文件）。
+    assert len(fault_seen["partial_files"]) == 1
+
+    # 回退后数据库可重新打开，仍是切换前两本状态。
     reopened = _reopen(paths)
     try:
         titles = [b["title"] for b in _books(reopened)]
@@ -363,38 +421,76 @@ def test_switch_failure_mid_library_copy_rolls_back(env, monkeypatch):
     finally:
         reopened.close()
 
-    assert lib.exists()
+    # Library 两文件完整恢复，逐文件核对相对路径 / 大小 / SHA-256。
+    inventory = _lib_inventory(paths)
+    assert set(inventory) == set(baseline)
+    for rel, entry in baseline.items():
+        assert inventory[rel]["size"] == entry["size"]
+        assert inventory[rel]["sha256"] == entry["sha256"]
     assert lib.read_bytes() == BODY
+    assert lib2.read_bytes() == BODY + "，第二本独有段落。".encode("utf-8")
+
+    # 回退成功且校验通过后，保护副本已清理。
     assert _protect_dirs(paths) == []
 
 
-def test_protect_rollback_failure_retains_copy_fail_closed(env, monkeypatch):
-    """保护副本回退本身失败：副本保留，系统 fail-closed，不删唯一可用副本。"""
+def test_protect_rollback_lib_failure_retains_full_copy(env, monkeypatch):
+    """回退时 DB 已复制回退、Library 复制中途中断：保护目录仍含完整 DB + 全部
+    Library 文件，保护副本 DB 可打开关键表可读，系统 fail-closed 不删唯一副本。
+    """
     paths, db, guard, hs, audit, svc, bid, lib = env
+    _, lib2 = _seed_second(db, hs, paths, name="第二本.txt",
+                          suffix="，第二本独有段落。")
     rec = svc.backup(label="基线")
+    baseline = {e["rel"].removeprefix("library/"): e for e in rec["entries"]
+                if e["kind"] == "library"}
 
-    # 先让切换阶段在 DB 已替换后失败，进入回退分支。
     real_copytree = shutil.copytree
 
-    def flaky_copytree(src, dst, *a, **k):
-        if Path(src).parent.name.startswith("restore-stage"):
+    def staged_or_rollback_copytree(src, dst, *a, **k):
+        parent = Path(src).parent.name
+        if parent.startswith("restore-stage"):
+            # 切换阶段：DB 已替换，Library 复制阶段模拟失败，进入回退分支。
             raise RuntimeError("切换阶段模拟失败")
+        if parent.startswith("protect-"):
+            # 回退阶段 Library：先复制第一个文件，中断第二个。
+            real_copytree(src, dst, *a, **k)
+            files = sorted(f for f in Path(dst).rglob("*") if f.is_file())
+            files[1].unlink()
+            raise OSError("Library 回退复制中途模拟中断")
         return real_copytree(src, dst, *a, **k)
 
-    monkeypatch.setattr(shutil, "copytree", flaky_copytree)
-
-    # 模拟保护副本回退本身失败。
-    def _rollback_fail(_self, _protect_dir, _summary):
-        raise SnapshotError("模拟保护副本回退失败")
-
-    monkeypatch.setattr(LocalSnapshotBackup, "_rollback_from_protect", _rollback_fail)
+    monkeypatch.setattr(shutil, "copytree", staged_or_rollback_copytree)
     with pytest.raises(SnapshotError):
         svc.restore(rec["backup_id"])
 
-    # 回退失败时保护副本必须保留，供人工处理。
+    # 回退失败时保护副本必须保留，且目录内 DB 与全部 Library 文件完整。
     retained = _protect_dirs(paths)
     assert len(retained) == 1
-    assert (retained[0] / "ncm2.db").exists()
+    protect = retained[0]
+    p_db = protect / "ncm2.db"
+    assert p_db.exists()
+
+    # 保护副本内 DB 未被移动消耗：可独立打开，关键表可读。
+    conn = sqlite3.connect(str(p_db))
+    try:
+        for table in ("books", "book_files", "book_versions", "auth_grants",
+                      "security_audit_events", "audit_intents"):
+            conn.execute(f"SELECT count(*) FROM {table}")
+        protect_books = conn.execute("SELECT count(*) FROM books").fetchone()[0]
+    finally:
+        conn.close()
+    # 保护副本是切换前当前库：基线两本（河上月色 + 第二本）。
+    assert protect_books == 2
+
+    # 保护副本 Library 逐文件齐全，相对路径 / 大小 / SHA-256 与基线一致。
+    protect_lib = protect / "library"
+    digest = HashService()
+    for rel, entry in baseline.items():
+        pf = protect_lib / rel
+        assert pf.exists(), f"保护副本缺文件: {rel}"
+        assert pf.stat().st_size == entry["size"]
+        assert digest.hash_file(pf) == entry["sha256"]
 
 
 # --------------------------------------------------------------------------- #
@@ -580,3 +676,140 @@ def test_audit_records_backup_restore_failure_rollback(env):
     closed = [i for i in audit.list_unfinished_intents()]
     assert isinstance(intents, list)
     assert isinstance(closed, list)
+
+
+# --------------------------------------------------------------------------- #
+# 13. 审计 STARTED 生命周期：直查库内 intent 状态 / 事件，不只看返回值
+# --------------------------------------------------------------------------- #
+
+def test_backup_intent_lifecycle_persisted_in_db(env):
+    """备份成功：intent 走完 stated → started → recorded，outcome=success，
+    并落一条 EXEC_SUCCESS 结果事件（直查 audit_intents / 事件表）。
+    """
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    svc.backup(label="生命周期基线")
+
+    backup_intents = _intents(db, "backup")
+    assert len(backup_intents) == 1
+    intent = backup_intents[0]
+    assert intent["status"] == "recorded"
+    assert intent["outcome"] == "success"
+    assert intent["audit_state"] == "recorded"
+
+    success_events = [e for e in audit.list_events(event_type="EXEC_SUCCESS")
+                      if e["action"] == "backup"]
+    assert len(success_events) == 1
+    # 失败结果事件不得出现在成功路径。
+    assert not [e for e in audit.list_events(event_type="EXEC_FAILURE")
+                if e["action"] == "backup"]
+
+
+def test_started_not_persisted_blocks_backup(env, monkeypatch):
+    """STARTED 未可靠持久化：拒绝提交备份，不产生有效备份，当前数据不变。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+
+    def _not_persisted(_intent_id, **_kw):
+        return False
+
+    monkeypatch.setattr(audit, "mark_started", _not_persisted)
+    with pytest.raises(SnapshotError):
+        svc.backup(label="STARTED 未持久化")
+
+    assert svc.list_backups() == []
+    reopened = _reopen(paths)
+    try:
+        assert [b["title"] for b in _books(reopened)] == ["河上月色"]
+    finally:
+        reopened.close()
+
+    # 失败路径闭环为 FAILED，且无备份成功事件。
+    failed = [i for i in _intents(db, "backup") if i["outcome"] == "failed"]
+    assert len(failed) == 1
+    assert not [e for e in audit.list_events(event_type="EXEC_SUCCESS")
+                if e["action"] == "backup"]
+
+
+def test_started_not_persisted_blocks_switch(env, monkeypatch):
+    """STARTED 未可靠持久化：拒绝切换 DB/Library，受控位置不变，不留半成品。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    rec = svc.backup(label="基线")
+
+    def _not_persisted(_intent_id, **_kw):
+        return False
+
+    monkeypatch.setattr(audit, "mark_started", _not_persisted)
+    with pytest.raises(SnapshotError):
+        svc.restore(rec["backup_id"])
+
+    # DB 与 Library 未被替换；保护副本（临时复制）已安全清理。
+    reopened = _reopen(paths)
+    try:
+        assert [b["title"] for b in _books(reopened)] == ["河上月色"]
+    finally:
+        reopened.close()
+    assert lib.exists()
+    assert _protect_dirs(paths) == []
+
+    failed = [i for i in _intents(db, "restore") if i["outcome"] == "failed"]
+    assert len(failed) == 1
+    assert not [e for e in audit.list_events(event_type="EXEC_SUCCESS")
+                if e["action"] == "restore"]
+
+
+def test_protect_copy_failure_leaves_no_skeleton(env, monkeypatch):
+    """保护副本创建中途失败：不留下不完整的保护目录，当前数据不受影响。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    rec = svc.backup(label="基线")
+
+    real_copytree = shutil.copytree
+
+    def _boom(src, dst, *a, **k):
+        if Path(dst).parent.name.startswith("protect-"):
+            raise OSError("保护副本 Library 复制模拟中断")
+        return real_copytree(src, dst, *a, **k)
+
+    monkeypatch.setattr(shutil, "copytree", _boom)
+    with pytest.raises(OSError):
+        svc.restore(rec["backup_id"])
+
+    assert _protect_dirs(paths) == []
+    reopened = _reopen(paths)
+    try:
+        assert [b["title"] for b in _books(reopened)] == ["河上月色"]
+    finally:
+        reopened.close()
+
+
+def test_restore_rebinds_service_and_audit_to_reopened_db(env):
+    """恢复成功后，服务与审计服务都绑定到重新打开的同一数据库入口。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    rec = svc.backup(label="基线")
+
+    with db.session() as s:
+        s.add(BookRow(book_id=uuid.uuid4().hex, title="改动后新增", author="测试"))
+
+    svc.restore(rec["backup_id"])
+
+    assert svc._db is not None
+    assert svc._audit._db is svc._db
+
+    # 重绑后的入口可正常查询。
+    assert [b["title"] for b in _books(svc._db)] == ["河上月色"]
+
+
+def test_restore_success_event_position_after_switch(env):
+    """恢复成功：结果事件落在切换后的重开库；旧 intent 随快照回滚（跨库口径）。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    rec = svc.backup(label="基线")
+
+    with db.session() as s:
+        s.add(BookRow(book_id=uuid.uuid4().hex, title="改动后新增", author="测试"))
+
+    svc.restore(rec["backup_id"])
+
+    # 切换后的库上存在恢复成功结果事件。
+    success_events = [e for e in audit.list_events(event_type="EXEC_SUCCESS")
+                      if e["action"] == "restore"]
+    assert len(success_events) == 1
+    # 切换后库为快照内容，不含切换前登记的旧 restore intent（跨库快照口径）。
+    assert _intents(svc._db, "restore") == []

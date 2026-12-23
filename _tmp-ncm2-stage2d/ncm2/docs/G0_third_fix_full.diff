@@ -1,0 +1,606 @@
+diff --git a/_tmp-ncm2-stage2d/ncm2/src/ncm2/cloud/delete_model.py b/_tmp-ncm2-stage2d/ncm2/src/ncm2/cloud/delete_model.py
+index 3dadce4..38ee5ff 100644
+--- a/_tmp-ncm2-stage2d/ncm2/src/ncm2/cloud/delete_model.py
++++ b/_tmp-ncm2-stage2d/ncm2/src/ncm2/cloud/delete_model.py
+@@ -130,12 +130,16 @@ class RemoteTargetSnapshot:
+         - 远端键非空；
+         - 置信度不是 ``uncertain``（同名多对象 / 路径冲突不自动删除）；
+         - 至少具备可比对大小或可用 SHA-256 之一；
+-        - 存在指纹时必须是可用 SHA-256，不得以 ETag 充当哈希身份。
++        - 存在指纹时必须是可用 SHA-256，不得以 ETag 充当哈希身份；
++        - 必须具备权威版本快照（三元组：SHA-256 | size | version_snapshot）。
++          空版本快照不得当作合法空身份；版本身份缺失时预览不进入可执行状态。
+         """
+         if not self.key or self.identity_confidence == "uncertain":
+             return False
+         if self.fingerprint and not self.has_sha256():
+             return False
++        if not self.version_snapshot:
++            return False
+         return self.size is not None or self.has_sha256()
+ 
+ 
+diff --git a/_tmp-ncm2-stage2d/ncm2/src/ncm2/cloud/delete_service.py b/_tmp-ncm2-stage2d/ncm2/src/ncm2/cloud/delete_service.py
+index ed09c88..90c6fe9 100644
+--- a/_tmp-ncm2-stage2d/ncm2/src/ncm2/cloud/delete_service.py
++++ b/_tmp-ncm2-stage2d/ncm2/src/ncm2/cloud/delete_service.py
+@@ -191,6 +191,14 @@ class DeleteService:
+         if remote.identity_confidence == "uncertain":
+             return self._abort(row, "同名多对象 / 身份冲突，无法唯一对齐，停止", "identity_uncertain")
+ 
++        # 权威版本身份缺失：预览不得进入可执行状态。空版本快照不是合法空身份，
++        # 不得用入队旧值 / ETag / 路径补造版本身份；协议暂不提供版本身份时受控阻断。
++        remote_version = getattr(remote, "version_snapshot", "") or ""
++        if not remote_version:
++            return self._abort(
++                row, "远端对象缺少权威版本身份，预览不可执行", "identity_incomplete",
++            )
++
+         # 远端现状与入队快照逐项比对；矛盾即中止，不用过期快照进入授权。
+         match, reason = _compare_remote(_snapshot_from_row(row), remote)
+         if not match:
+@@ -200,11 +208,7 @@ class DeleteService:
+         row.fingerprint_algorithm = remote.fingerprint_algorithm or ""
+         row.remote_size = remote.size
+         row.etag = remote.etag or ""
+-        # 远端当前能提供版本身份则采用；无法提供时保留入队快照，但执行前复核
+-        # 会因“无法重新取得权威版本身份”阻断，不得用旧值冒充当前版本。
+-        remote_version = getattr(remote, "version_snapshot", "") or ""
+-        if remote_version:
+-            row.version_snapshot = remote_version
++        row.version_snapshot = remote_version
+         row.preview_digest = compute_preview_digest(
+             _normalize_backend(row.backend), row.target_key, _snapshot_from_row(row),
+         )
+@@ -662,7 +666,8 @@ def _snapshot_from_row(row: DeleteTaskRow) -> RemoteTargetSnapshot:
+ 
+ 
+ def _current_snapshot_from_remote(row: DeleteTaskRow, remote: base.RemoteObject) -> RemoteTargetSnapshot:
+-    """用本次重读的远端对象重建当前身份快照；版本身份优先取远端，缺失回退固化值。"""
++    """用本次重读的远端对象重建当前身份快照；版本身份只取本次重读远端值，
++    缺失即空，不回退入队旧版本（旧版本不得冒充当前版本身份）。"""
+     remote_version = getattr(remote, "version_snapshot", "") or ""
+     return RemoteTargetSnapshot(
+         backend=_normalize_backend(row.backend),
+@@ -674,7 +679,7 @@ def _current_snapshot_from_remote(row: DeleteTaskRow, remote: base.RemoteObject)
+         size=remote.size,
+         etag=remote.etag or "",
+         identity_confidence=remote.identity_confidence or "partial",
+-        version_snapshot=remote_version or row.version_snapshot,
++        version_snapshot=remote_version,
+     )
+ 
+ 
+@@ -686,8 +691,8 @@ def _compare_remote(
+ 
+     快照大小已知时，远端大小缺失（None）视为身份证据不足、拒绝匹配；
+     None 不折算为 0，合法零字节 0↔0 仍可正常匹配。
+-    快照绑定了版本身份时，执行前重读必须重新取得一致的远端版本身份；远端版本
+-    为空 / 缺失即证据不足拒绝，不得用入队旧版本快照冒充当前版本。
++    三元组要求权威版本身份：快照缺少版本身份、或执行前重读远端版本为空 /
++    与快照不一致，均证据不足拒绝；不得用入队旧版本、ETag 或路径冒充当前版本。
+     """
+     if snapshot.has_sha256() and remote.has_sha256():
+         if snapshot.fingerprint.lower() != (remote.fingerprint or "").lower():
+@@ -700,11 +705,12 @@ def _compare_remote(
+         if snapshot.size != remote.size:
+             return False, "大小不一致"
+     remote_version = getattr(remote, "version_snapshot", "") or ""
+-    if snapshot.version_snapshot:
+-        if not remote_version:
+-            return False, "执行前无法重新取得远端权威版本身份"
+-        if snapshot.version_snapshot != remote_version:
+-            return False, "版本身份不一致"
++    if not snapshot.version_snapshot:
++        return False, "快照缺少权威版本身份"
++    if not remote_version:
++        return False, "执行前无法重新取得远端权威版本身份"
++    if snapshot.version_snapshot != remote_version:
++        return False, "版本身份不一致"
+     return True, ""
+ 
+ 
+diff --git a/_tmp-ncm2-stage2d/ncm2/src/ncm2/library/writer.py b/_tmp-ncm2-stage2d/ncm2/src/ncm2/library/writer.py
+index bbc1764..88048c3 100644
+--- a/_tmp-ncm2-stage2d/ncm2/src/ncm2/library/writer.py
++++ b/_tmp-ncm2-stage2d/ncm2/src/ncm2/library/writer.py
+@@ -188,9 +188,12 @@ class LibraryWriter:
+             # 形态（entry.legacy_chain_allowed=True）保留旧无绑定兼容行为。
+             if not self._legacy_allowed():
+                 if binding is None:
++                    reason = "生产形态缺少持久化授权绑定：空变更须先完成授权只读核验"
++                    self._entry._record_permission_denied(
++                        OperationKind.METADATA_WRITE, book_id, None, None, reason,
++                    )
+                     return ExecutionResult.denied(
+-                        OperationKind.METADATA_WRITE.value, book_id,
+-                        "生产形态缺少持久化授权绑定：空变更须先完成授权只读核验",
++                        OperationKind.METADATA_WRITE.value, book_id, reason,
+                     )
+                 denied = self._entry.verify_grant_only(
+                     OperationKind.METADATA_WRITE, binding
+@@ -319,12 +322,17 @@ class LibraryWriter:
+                 continue
+ 
+             if binding_missing:
+-                # 生产形态无持久化授权绑定：整批拒绝，空变更 / 写回均不放行。
++                # 生产形态无持久化授权绑定：整批拒绝，空变更 / 写回均不放行；
++                # 早退前经入口留拒绝审计（不伪造授权、不占 ONCE、不写目标数据）。
++                reason = "生产形态缺少持久化授权绑定：批量写回须经持久化授权核验"
++                self._entry._record_permission_denied(
++                    OperationKind.METADATA_WRITE, book_id, None, None, reason,
++                )
+                 results.append({
+                     "book_id": book_id,
+                     "ok": False,
+                     "outcome": "denied",
+-                    "reason": "生产形态缺少持久化授权绑定：批量写回须经持久化授权核验",
++                    "reason": reason,
+                     "changed": False,
+                 })
+                 if on_progress is not None:
+diff --git a/_tmp-ncm2-stage2d/ncm2/tests/test_d7_e3_delete_service.py b/_tmp-ncm2-stage2d/ncm2/tests/test_d7_e3_delete_service.py
+index 472a1cf..2a66aea 100644
+--- a/_tmp-ncm2-stage2d/ncm2/tests/test_d7_e3_delete_service.py
++++ b/_tmp-ncm2-stage2d/ncm2/tests/test_d7_e3_delete_service.py
+@@ -154,19 +154,20 @@ def _make(
+ def _remote(
+     key: str, *, size: int, fingerprint: str = "",
+     algorithm: str = "", etag: str = "", confidence: str = "high",
++    version_snapshot: str = "v-1",
+ ) -> RemoteObject:
+     return RemoteObject(
+         backend="cloudreve", key=key, normalized_path=key, name=key.rsplit("/", 1)[-1],
+         size=size, last_modified=datetime.now(timezone.utc),
+         fingerprint=fingerprint, fingerprint_algorithm=algorithm, etag=etag,
+-        identity_confidence=confidence,
++        identity_confidence=confidence, version_snapshot=version_snapshot,
+     )
+ 
+ 
+ def _snapshot(
+     key: str, *, book_id: str = "b1", file_id: str = "f1",
+     fingerprint: str = "", algorithm: str = "sha256", size: int = 10,
+-    etag: str = "", confidence: str = "high", version_snapshot: str = "",
++    etag: str = "", confidence: str = "high", version_snapshot: str = "v-1",
+ ) -> RemoteTargetSnapshot:
+     return RemoteTargetSnapshot(
+         backend=CloudBackend.CLOUDREVE, key=key, book_id=book_id, file_id=file_id,
+@@ -184,10 +185,11 @@ def _candidate(
+ 
+ def _seed_remote(
+     transport: MemoryDeleteTransport, key: str, *, sha: str, size: int,
+-    etag: str = "etag-1",
++    etag: str = "etag-1", version_snapshot: str = "v-1",
+ ) -> None:
+     transport.objects[key] = _remote(
+-        key, size=size, fingerprint=sha, algorithm="sha256", etag=etag, confidence="high",
++        key, size=size, fingerprint=sha, algorithm="sha256", etag=etag,
++        confidence="high", version_snapshot=version_snapshot,
+     )
+ 
+ 
+diff --git a/_tmp-ncm2-stage2d/ncm2/tests/test_d7_f3_cloud_isolation_chain.py b/_tmp-ncm2-stage2d/ncm2/tests/test_d7_f3_cloud_isolation_chain.py
+index 3034138..e3249f3 100644
+--- a/_tmp-ncm2-stage2d/ncm2/tests/test_d7_f3_cloud_isolation_chain.py
++++ b/_tmp-ncm2-stage2d/ncm2/tests/test_d7_f3_cloud_isolation_chain.py
+@@ -85,6 +85,7 @@ class MemoryCloudTransport:
+             normalized_path=key, name=key.rsplit("/", 1)[-1], size=len(data),
+             last_modified=datetime.now(timezone.utc), fingerprint=sha256,
+             fingerprint_algorithm="sha256", etag=etag, identity_confidence="high",
++            version_snapshot="v1",
+         )
+         return UploadResult(ok=True, status=200, remote_size=len(data), etag=etag,
+                             fingerprint=sha256, fingerprint_algorithm="sha256")
+@@ -205,7 +206,7 @@ def test_f3_upload_then_delete_closed_loop(tmp_path: Path) -> None:
+     snapshot = RemoteTargetSnapshot(
+         backend=CloudBackend.CLOUDREVE, key="src/a.txt", book_id="b1", file_id="f1",
+         fingerprint=sha, fingerprint_algorithm="sha256", size=size, etag=view.remote_etag,
+-        identity_confidence="high", version_snapshot="",
++        identity_confidence="high", version_snapshot="v1",
+     )
+     cand = DeleteCandidate(snapshot=snapshot, scope=Scope.SINGLE, object_count=1,
+                            basis="用户明确选定该对象")
+diff --git a/_tmp-ncm2-stage2d/ncm2/tests/test_g0_d5_10_write_bypass_four_check.py b/_tmp-ncm2-stage2d/ncm2/tests/test_g0_d5_10_write_bypass_four_check.py
+index de61e98..2386b24 100644
+--- a/_tmp-ncm2-stage2d/ncm2/tests/test_g0_d5_10_write_bypass_four_check.py
++++ b/_tmp-ncm2-stage2d/ncm2/tests/test_g0_d5_10_write_bypass_four_check.py
+@@ -165,8 +165,16 @@ def test_path1_single_write_missing_binding_four_check(chain):
+     assert _records(writer, BID1) == []
+     # 四查 · 授权状态：未新增授权记录。
+     assert _grant_count(chain["grant_service"]) == before_grants
+-    # 四查 · 审计事件：不得产生成功事件；早退路径不经受保护入口，不落拒绝事件。
++    # 四查 · 审计事件：不得产生成功事件；缺绑定早退经入口补拒绝审计（grant_id 留空，
++    # 保留 operation / target / reason 可追溯信息，不为补审计伪造授权）。
+     assert audit.list_events(event_type=EVENT_EXEC_SUCCESS) == []
++    denied = audit.list_events(event_type=EVENT_PERMISSION_DENIED)
++    assert len(denied) == 1
++    event = denied[0]
++    assert event["action"] == Action.METADATA_WRITE.value
++    assert event["target"] == BID1
++    assert event["grant_id"] is None
++    assert "缺少持久化授权绑定" in (event["reason"] or "")
+ 
+ 
+ # ------------------------------------------------- 路径 2：批量元数据写回 · 缺绑定整批拒绝
+@@ -196,8 +204,15 @@ def test_path2_batch_write_missing_binding_four_check(chain):
+     assert _records(writer, BID2) == []
+     # 四查 · 授权状态：未新增授权记录。
+     assert _grant_count(chain["grant_service"]) == before_grants
+-    # 四查 · 审计事件：无成功事件。
++    # 四查 · 审计事件：无成功事件；整批缺绑定早退逐目标补拒绝审计。
+     assert audit.list_events(event_type=EVENT_EXEC_SUCCESS) == []
++    denied = audit.list_events(event_type=EVENT_PERMISSION_DENIED)
++    assert len(denied) == 1
++    event = denied[0]
++    assert event["action"] == Action.METADATA_WRITE.value
++    assert event["target"] == BID2
++    assert event["grant_id"] is None
++    assert "缺少持久化授权绑定" in (event["reason"] or "")
+ 
+ 
+ # ------------------------------------------------- 路径 5：适配器未装配直调 · 锚点闸门拦截
+@@ -222,6 +237,34 @@ def test_path5_gateway_not_assembled_bypassed_denied(chain):
+     assert audit.list_events(event_type=EVENT_EXEC_SUCCESS) == []
+ 
+ 
++def test_path5_not_assembled_is_pre_assembly_diagnostic_boundary(chain):
++    """B 类 · 未装配适配器构造绕过：锚点闸门 fail-closed 拦截。
++
++    边界标注（不算完整审计闭环）：该路径在适配器层抛 ``AdapterNotAssembledError``，
++    适配器构造时不持有 ``AuditService`` / 入口句柄，无法在此持久化拒绝事件；此时审计
++    表为空属于“装配前安全诊断边界”，不得误判为漏记，也不得为补审计而自动创建不受控
++    数据库或默认安全上下文、绕过装配限制。
++    """
++    db, writer, audit = chain["db"], chain["writer"], chain["audit"]
++    payload = {
++        "action": "update", "book_id": BID1,
++        "changes": {"title": "绕过直改"}, "op_id": "op-bypass-boundary",
++    }
++
++    gateway = MetadataGateway(db)
++    with pytest.raises(AdapterNotAssembledError):
++        gateway.update_book(None, payload)
++
++    # 四查 · 数据库 / 目标数据：资料与操作记录均未被改写。
++    assert _title(db, BID1) == TITLE_BID1
++    assert _records(writer, BID1) == []
++    # 边界：适配器未装配，拒绝事件无法持久化；审计表既无成功事件，也不经适配器落拒绝事件。
++    assert audit.list_events(event_type=EVENT_EXEC_SUCCESS) == []
++    assert audit.list_events(event_type=EVENT_PERMISSION_DENIED) == []
++    # 未新增授权记录；未触发任何默认放行 / 自动建库写库。
++    assert _grant_count(chain["grant_service"]) == 0
++
++
+ # ------------------------------------------------- 路径 1b：伪造绑定直提交 · 拒绝并留拒绝审计
+ 
+ 
+diff --git a/_tmp-ncm2-stage2d/ncm2/tests/test_g0_d5_6_delete_identity_recheck.py b/_tmp-ncm2-stage2d/ncm2/tests/test_g0_d5_6_delete_identity_recheck.py
+index 3c48b8e..e513107 100644
+--- a/_tmp-ncm2-stage2d/ncm2/tests/test_g0_d5_6_delete_identity_recheck.py
++++ b/_tmp-ncm2-stage2d/ncm2/tests/test_g0_d5_6_delete_identity_recheck.py
+@@ -39,7 +39,7 @@ from ncm2.cloud import (  # noqa: E402
+ from ncm2.cloud.base import RemoteObject  # noqa: E402
+ from ncm2.db.database import Database  # noqa: E402
+ from ncm2.core.hash_service import HashService  # noqa: E402
+-from ncm2.library.orm import ConfirmCredentialRow, DeleteTaskRow  # noqa: E402
++from ncm2.library.orm import AuthGrantRow, ConfirmCredentialRow, DeleteTaskRow  # noqa: E402
+ from ncm2.security import (  # noqa: E402
+     Action,
+     AuditService,
+@@ -115,7 +115,7 @@ def _make(
+ 
+ def _remote(
+     key: str, *, size: int, fingerprint: str = "", algorithm: str = "",
+-    etag: str = "", version_snapshot: str = "", confidence: str = "high",
++    etag: str = "", version_snapshot: str = "v1", confidence: str = "high",
+ ) -> RemoteObject:
+     return RemoteObject(
+         backend="cloudreve", key=key, normalized_path=key,
+@@ -127,7 +127,7 @@ def _remote(
+ 
+ 
+ def _snapshot(
+-    key: str, *, fingerprint: str, size: int, version_snapshot: str = "",
++    key: str, *, fingerprint: str, size: int, version_snapshot: str = "v1",
+ ) -> RemoteTargetSnapshot:
+     return RemoteTargetSnapshot(
+         backend=CloudBackend.CLOUDREVE, key=key, book_id="b1", file_id="f1",
+@@ -301,3 +301,87 @@ def test_stale_preview_digest_not_silently_accepted(tmp_path: Path) -> None:
+     _credential_still_issued(db, view.credential_id)
+     assert audit.list_events(task_id=task_id, event_type="EXEC_SUCCESS") == []
+     db.close()
++
++
++# ------------------------------------------------- 8. 预览缺版本身份不可执行
++
++
++def test_preview_missing_version_identity_not_executable(tmp_path: Path) -> None:
++    """三元组必要字段缺失（版本身份为空）：不生成可执行删除预览，落不可执行中止态；
++    空版本快照不是合法空身份，不进入授权 / 确认，删除传输调用为零。"""
++    sha = HashService.hash_bytes(b"no-version")
++    transport = MemoryDeleteTransport()
++    transport.objects["novel/a.txt"] = _remote(
++        "novel/a.txt", size=10, fingerprint=sha, algorithm="sha256",
++        etag="e1", version_snapshot="",
++    )
++    db, svc, grant, confirm, audit = _make(tmp_path, transport)
++
++    cand = DeleteCandidate(
++        snapshot=_snapshot("novel/a.txt", fingerprint=sha, size=10, version_snapshot=""),
++        scope=Scope.SINGLE, object_count=1, basis="用户在远端清单中明确选定该对象",
++    )
++    view = svc.enqueue(cand)
++    # 入队身份完整性即判不完整；再次预览仍保持中止，不进入可执行态。
++    assert view.stage == "aborted"
++    assert view.error_kind == "identity_incomplete"
++    view = svc.preview(view.task_id)
++    assert view.stage == "aborted"
++    assert transport.deletes == []
++
++    # 未产生授权记录 / 确认凭证 / 成功审计。
++    with db.session() as s:
++        assert s.query(AuthGrantRow).count() == 0
++    assert audit.list_events(event_type="EXEC_SUCCESS") == []
++    db.close()
++
++
++def test_preview_remote_version_gone_not_executable(tmp_path: Path) -> None:
++    """入队快照带版本 v1；预览重读远端时版本身份已消失（空串）→ 预览不可执行，
++    不进入授权 / 确认，删除传输调用为零。"""
++    sha = HashService.hash_bytes(b"preview-version-gone")
++    transport = MemoryDeleteTransport()
++    transport.objects["novel/a.txt"] = _remote(
++        "novel/a.txt", size=10, fingerprint=sha, algorithm="sha256",
++        etag="e1", version_snapshot="",
++    )
++    db, svc, grant, confirm, audit = _make(tmp_path, transport)
++
++    cand = DeleteCandidate(
++        snapshot=_snapshot("novel/a.txt", fingerprint=sha, size=10, version_snapshot="v1"),
++        scope=Scope.SINGLE, object_count=1, basis="用户在远端清单中明确选定该对象",
++    )
++    view = svc.enqueue(cand)
++    view = svc.preview(view.task_id)
++    assert view.stage == "aborted"
++    assert view.error_kind == "identity_incomplete"
++    assert transport.deletes == []
++    with db.session() as s:
++        assert s.query(AuthGrantRow).count() == 0
++    assert audit.list_events(event_type="EXEC_SUCCESS") == []
++    db.close()
++
++
++# ------------------------------------------------- 9. 身份完全一致受控闭环
++
++
++def test_full_identity_match_closed_loop(tmp_path: Path) -> None:
++    """SHA-256 / size / 版本身份完全一致，ETag 不变 → 正常走既有受控执行闭环。"""
++    sha = HashService.hash_bytes(b"full-match")
++    transport = MemoryDeleteTransport()
++    transport.objects["novel/a.txt"] = _remote(
++        "novel/a.txt", size=10, fingerprint=sha, algorithm="sha256",
++        etag="e1", version_snapshot="v1",
++    )
++    db, svc, grant, confirm, _audit = _make(tmp_path, transport)
++
++    task_id, view, credential = _open_authorize_confirm(
++        svc, grant, confirm, "novel/a.txt",
++        _snapshot("novel/a.txt", fingerprint=sha, size=10, version_snapshot="v1"),
++    )
++
++    view = svc.execute(task_id, credential)
++    assert view.stage == "completed"
++    assert view.verify_state == "gone"
++    assert len(transport.deletes) == 1
++    db.close()
+diff --git a/_tmp-ncm2-stage2d/ncm2/tests/test_g0_d5_9_grant_only_deny_audit.py b/_tmp-ncm2-stage2d/ncm2/tests/test_g0_d5_9_grant_only_deny_audit.py
+new file mode 100644
+index 0000000..ced7fbe
+--- /dev/null
++++ b/_tmp-ncm2-stage2d/ncm2/tests/test_g0_d5_9_grant_only_deny_audit.py
+@@ -0,0 +1,204 @@
++"""G0 · D5-9 verify_grant_only 三类拒绝分支逐条审计证据（隔离环境）。
++
++任务书要求：分别构造真实 ``ProtectedOperationEntry.verify_grant_only()`` 调用，
++直查 ``AuditService`` 实际事件存储，覆盖三个拒绝分支：
++
++1. 安全上下文不可用（``SecurityContextUnavailableError``）；
++2. 当前运行模式无法识别；
++3. ``_authorize_grant()`` 返回拒绝（绑定存在但授权句柄为空 / 伪造绑定）。
++
++每条断言：返回拒绝；出现对应 ``PERMISSION_DENIED``；事件 action / operation /
++原因与实际拒绝原因一致；不出现 ``EXEC_SUCCESS``；不消耗 ONCE 授权；不产生业务写入。
++
++口径：真实 ``GrantService`` + 真实 ``ProtectedOperationEntry``（``isolated_test=False``）
+++ 真实 ``AuditService`` 入库；``tmp_path`` 隔离库，不写正式库、不接真实云盘。
++本文件只补分支直调证据；既有有效空变更 / 撤销 / 过期测试与断言保留不改。
++"""
++
++from __future__ import annotations
++
++from pathlib import Path
++
++import pytest
++
++from ncm2.config import Ncm2Paths
++from ncm2.core.hash_service import HashService
++from ncm2.core.path_guard import PathGuard
++from ncm2.db.database import Database
++from ncm2.library.orm import AuthGrantRow, BookRow
++from ncm2.library.seed import seed_sample
++from ncm2.security import (
++    Action,
++    AuditService,
++    GrantObject,
++    GrantService,
++    Mode,
++    Scope,
++    SecurityContext,
++)
++from ncm2.security.audit_service import EVENT_EXEC_SUCCESS, EVENT_PERMISSION_DENIED
++from ncm2.security.entry_point import ProtectedOperationEntry
++from ncm2.security.grant_binding import AuthorizationBinding
++from ncm2.security.issuer import PermitIssuer
++from ncm2.security.mode_registry import ModeRegistry
++from ncm2.security.permit import OperationKind
++
++BID1 = "a10000000000000000000000000001"
++TITLE_BID1 = "河上月色"
++FINISHED = "已完结"
++OP = OperationKind.METADATA_WRITE
++
++
++def _paths(tmp_path: Path) -> Ncm2Paths:
++    return Ncm2Paths(
++        root=tmp_path, library=tmp_path / "Library", archive=tmp_path / "Archive",
++        temp=tmp_path / "Temp", db_dir=tmp_path / "Database",
++        db_path=tmp_path / "Database" / "ncm2.db", logs=tmp_path / "logs",
++    )
++
++
++def _assemble(
++    tmp_path: Path,
++    *,
++    registry: ModeRegistry | None = None,
++    context: SecurityContext | None = None,
++) -> dict:
++    paths = _paths(tmp_path)
++    paths.ensure_dirs()
++    db = Database(paths.db_path)
++    db.create_all()
++    seed_sample(db)
++
++    grant_service = GrantService(db)
++    guard = PathGuard([paths.library, paths.archive, paths.temp])
++    hs = HashService()
++    sec_ctx = context or SecurityContext(mode="local", authorization="rw")
++    issuer = PermitIssuer(sec_ctx)
++    audit = AuditService(db)
++    entry = ProtectedOperationEntry(
++        guard, hs, issuer, sec_ctx, paths.temp,
++        database=db, grant_service=grant_service, audit_service=audit,
++        mode_registry=registry,
++    )
++    return {"db": db, "entry": entry, "audit": audit, "grant_service": grant_service}
++
++
++def _title(db: Database, book_id: str) -> str:
++    with db.session() as s:
++        return s.get(BookRow, book_id).title
++
++
++def _grant_count(db: Database) -> int:
++    with db.session() as s:
++        return s.query(AuthGrantRow).count()
++
++
++def _denied_events(audit: AuditService) -> list[dict]:
++    return audit.list_events(event_type=EVENT_PERMISSION_DENIED)
++
++
++# ------------------------------------------------- 分支 1：安全上下文不可用
++
++
++def test_grant_only_context_unavailable_denied_and_audited(tmp_path: Path) -> None:
++    """上下文标记不可用：只读核验在上下文读取处 fail-closed，落拒绝审计，
++    不占授权、不写业务。"""
++    chain = _assemble(
++        tmp_path,
++        context=SecurityContext(mode="local", authorization="rw", available=False),
++    )
++    db, entry, audit = chain["db"], chain["entry"], chain["audit"]
++
++    result = entry.verify_grant_only(OP, binding=None)
++
++    assert result is not None
++    assert not result.ok
++    assert result.operation == OP.value
++    assert "安全上下文不可用" in (result.reason or "")
++
++    denied = _denied_events(audit)
++    assert len(denied) == 1
++    event = denied[0]
++    assert event["event_type"] == EVENT_PERMISSION_DENIED
++    assert event["action"] == OP.value
++    assert event["result"] == "denied"
++    assert "安全上下文不可用" in (event["reason"] or "")
++    # 不产生伪成功事件。
++    assert audit.list_events(event_type=EVENT_EXEC_SUCCESS) == []
++    # 不占用 / 签发任何 ONCE 授权；业务行未变。
++    assert _grant_count(db) == 0
++    assert _title(db, BID1) == TITLE_BID1
++    db.close()
++
++
++# ------------------------------------------------- 分支 2：模式无法识别
++
++
++def test_grant_only_unrecognized_mode_denied_and_audited(tmp_path: Path) -> None:
++    """注册表快照为非 HOME / OFFICE 的不可识别模式：模式核验 fail-closed，
++    落拒绝审计，不占授权、不写业务。"""
++    # "local" 不属于规范 HOME / OFFICE，快照归一化为空串，闸门判不可识别。
++    registry = ModeRegistry("local", "rw", available=True)
++    chain = _assemble(tmp_path, registry=registry)
++    db, entry, audit = chain["db"], chain["entry"], chain["audit"]
++
++    result = entry.verify_grant_only(OP, binding=None)
++
++    assert result is not None
++    assert not result.ok
++    assert result.operation == OP.value
++    assert "模式无法识别" in (result.reason or "")
++
++    denied = _denied_events(audit)
++    assert len(denied) == 1
++    event = denied[0]
++    assert event["event_type"] == EVENT_PERMISSION_DENIED
++    assert event["action"] == OP.value
++    assert event["result"] == "denied"
++    assert "模式无法识别" in (event["reason"] or "")
++    assert audit.list_events(event_type=EVENT_EXEC_SUCCESS) == []
++    assert _grant_count(db) == 0
++    assert _title(db, BID1) == TITLE_BID1
++    db.close()
++
++
++# ------------------------------------------------- 分支 3：授权句柄为空（伪造绑定）
++
++
++def test_grant_only_fabricated_binding_empty_grant_id_denied_and_audited(
++    tmp_path: Path,
++) -> None:
++    """绑定存在但授权句柄为空（伪造 / 缺失授权）：``_authorize_grant`` 拒绝，
++    落拒绝审计；不占 ONCE、不写业务。"""
++    chain = _assemble(tmp_path)
++    db, entry, audit = chain["db"], chain["entry"], chain["audit"]
++
++    binding = AuthorizationBinding.from_objects(
++        grant_id="",
++        action=Action.METADATA_WRITE,
++        scope=Scope.SINGLE,
++        task_id=None,
++        objects=[GrantObject(book_id=BID1)],
++    )
++
++    result = entry.verify_grant_only(OP, binding=binding)
++
++    assert result is not None
++    assert not result.ok
++    assert result.operation == OP.value
++    assert "授权记录句柄为空" in (result.reason or "")
++
++    denied = _denied_events(audit)
++    assert len(denied) == 1
++    event = denied[0]
++    assert event["event_type"] == EVENT_PERMISSION_DENIED
++    assert event["action"] == OP.value
++    assert event["result"] == "denied"
++    assert "授权记录句柄为空" in (event["reason"] or "")
++    # 绑定主对象标识可追溯落审计（subject 脱敏视图）。
++    assert event["subject"] == BID1
++    assert audit.list_events(event_type=EVENT_EXEC_SUCCESS) == []
++    # 无持久化授权记录，不存在 ONCE 被消耗的可能；业务行未变。
++    assert _grant_count(db) == 0
++    assert _title(db, BID1) == TITLE_BID1
++    db.close()

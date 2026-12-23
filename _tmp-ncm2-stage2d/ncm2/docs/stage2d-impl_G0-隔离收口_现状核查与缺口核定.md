@@ -86,6 +86,17 @@
 - **仍保留的外部依赖（不销账）**：真实协议版本身份字段当前 head 接口不可得；隔离 mock 注入 `version_snapshot` 仅验证核验路径。真实远端版本身份接入随 2.7-B 云端沙箱；快照绑定空版本身份时不强制远端版本，该降级在台账标注为外部依赖。多对象 / 重建对象集合摘要一致性仍归 D5-3 批量模型（C 类）。
 - **隔离内状态**：✅ 身份摘要核验路径隔离收口；**生产阻断项未解**：真实远端复核并入 2.7-B，真实可信来源仍归 UV-10。
 
+#### 1.3.2 第三轮复核整改结论（空版本身份 fail-closed）
+
+- **复核发现的缺口**：`_compare_remote` 仅在快照 `version_snapshot` 非空时才要求执行前重取版本身份；旧用例在预览 / 执行均无版本身份时仍允许删除成功。空版本快照被当成合法空身份。
+- **本轮源码改动**（源码笔 `ef95094`）：
+  - `cloud/delete_model.py::RemoteTargetSnapshot.identity_complete()`：把 `version_snapshot` 非空纳入身份完整性必要条件（三元组 SHA-256 | size | version_snapshot）；空版本快照不得当合法空身份。
+  - `cloud/delete_service.py`：preview 阶段远端版本身份为空即中止 `identity_incomplete`，不进入可执行状态；`row.version_snapshot` 只取本次重读远端值，缺失即空，不回退入队旧版本；`_compare_remote` 三元组逐项比对——快照缺版本 / 远端版本为空 / 两边不一致均证据不足拒绝；版本身份只取本次重读远端，不得用入队旧值 / ETag / 路径补造。
+  - 上传链核对（未重复实现）：`_resolve_version_id`（book_id+sha256+size 唯一匹配，None / 多条 / 空版本 / 异常 → None fail-closed）既有阻断在位；当前 head 协议接口能否提供同等权威版本身份仍属外部依赖，不宣称上传链三元组完整。
+- **新增 / 调整测试**（测试笔 `ba0b91a`，走 `DeleteService.execute()` 真实编排）：预览时版本身份为空拒绝进入可执行态（enqueue / preview 均中止、零删除调用、无授权记录、无成功审计）；预览有版本而执行前版本消失拒绝；三元组 SHA / size / 版本完全一致受控闭环；ETag 单独变化不判身份漂移；SHA / size / 版本任一漂移零删除调用且授权与确认凭证不消费；旧 / 篡改摘要 `identity_drift` 拒绝零调用。既有 e3 闭环夹具与 f3 闭环夹具按三元组口径补默认版本身份，既有闭环 / 反例断言未改。
+- **仍保留的外部依赖（不销账）**：真实协议版本身份字段当前 head 接口不可得，隔离 mock 注入 `version_snapshot` 仅验证核验路径；真实远端版本身份接入随 2.7-B 云端沙箱。多对象 / 重建对象集合摘要一致性仍归 D5-3 批量模型（C 类）。
+- **隔离内状态**：✅ 空版本身份 fail-closed 路径隔离收口；**生产阻断项未解**：真实远端版本身份接入随 2.7-B，真实可信来源仍归 UV-10。
+
 ### 1.4 D5-9 writer 空变更授权 / 审计语义 — 既有口径已收口，本轮复核 + 审计事件断言核对
 
 - **原始挂账编号 / 来源**：台账 §30.5.2 #9；主清单 §2.4 D5-9。
@@ -110,6 +121,16 @@
 - **本轮源码改动**（提交笔 5，`45260d3`）：`security/entry_point.py::verify_grant_only` 三处拒绝分支补 `_record_permission_denied` 留痕（落 grant_id / task_id）。**未改 Outcome 枚举、未增加伪造成功事件、未改 ONCE 语义**；隔离测试形态（`_isolated_test=True`）`_record_permission_denied` 内部直接 return 不落库，兼容既有。
 - **新增测试**（提交笔 6，`6fb7d10`，5 例，直查 `AuditService.list_events` 实际事件存储）：有效绑定空变更无 `EXEC_SUCCESS`、授权保持 ISSUED / `uses_remaining=1`、操作记录空；缺绑定拒绝零写入无成功事件；撤销绑定拒绝落 `PERMISSION_DENIED`≥1 且无成功事件；过期绑定拒绝落 `PERMISSION_DENIED`≥1 且无成功事件；审计存储不可用（`AuditService(None)`）查询返回空列表的边界标注（空列表表示无法读取，不得据此断言无事件）。
 - **隔离内状态**：✅ 空变更授权 / 审计语义隔离收口；**生产阻断项未解**：真实可信来源仍归 UV-10。
+
+#### 1.4.2 第三轮复核整改结论（verify_grant_only 三拒绝分支逐条审计）
+
+- **复核缺口**：第二笔已在 `verify_grant_only` 三拒绝分支补 `_record_permission_denied`，但缺逐条真实调用 + 事件表直查证据。
+- **新增测试**（测试笔 `ba0b91a`，新文件 `tests/test_g0_d5_9_grant_only_deny_audit.py`，3 例，真实 `ProtectedOperationEntry.verify_grant_only()` 调用 + 直查 `AuditService.list_events` 实际事件存储）：
+  1. 安全上下文不可用（`SecurityContextUnavailableError`）：返回拒绝；落 `PERMISSION_DENIED`，action=`metadata_write`、reason 含“安全上下文不可用”；无 `EXEC_SUCCESS`；无授权记录；业务行未变。
+  2. 当前运行模式无法识别（注册表快照非 HOME / OFFICE）：返回拒绝；落 `PERMISSION_DENIED`，reason 含“模式无法识别”；无成功事件；不占授权；业务行未变。
+  3. 授权句柄为空（伪造 / 缺失授权绑定）：`_authorize_grant` 拒绝；落 `PERMISSION_DENIED`，subject 落绑定主对象标识以便追溯；无成功事件；无持久化授权记录，不存在 ONCE 被消耗的可能；业务行未变。
+- **口径保留**：未改 Outcome 枚举、未增加伪造成功事件、未改 ONCE 语义；既有有效空变更 / 撤销 / 过期测试及其断言保留不改。
+- **隔离内状态**：✅ 三拒绝分支审计证据隔离收口；**生产阻断项未解**：真实可信来源仍归 UV-10。
 
 ### 1.5 D5-10 / UV-9 关键旁路：全部写路径统一入口 — A（旁路枚举成文 + 生产形态负向补测）
 
@@ -157,6 +178,15 @@
 - **分层边界**：清洗（7 `clean_service`）/ 人工复核（8 `review_service`）属服务内状态机路径，闸门在服务内 / 编排层，不在文件 / 元数据写旁路混测；UV-9 非阻断静态检查（import 扫描 / 绕过路径自动化巡检）为 C 类，后续迭代。
 - **夹具边界声明**：本文件测试专用上下文夹具仅用于路径行为验证；不据此宣称 UV-10 真实可信来源已经通过。
 - **隔离内状态**：✅ 元数据写回 / 适配器旁路隔离四查收口；云端上传 / 删除旁路既有编排证据在位；**生产阻断项未解**：归档取源待 D5-2，真实可信来源归 UV-10，真实云端复核并入 2.7-B。
+
+#### 1.5.2 第三轮复核整改结论（早退拒绝路径审计 + 装配前诊断边界）
+
+- **A 类 · 已装配服务的缺绑定 / 伪造绑定**（源码笔 `ef95094`，`library/writer.py`）：生产形态缺绑定早退（单条空变更、整批批量）在不执行任何目标写入前，经入口 `_record_permission_denied` 补 `PERMISSION_DENIED` 留痕；无有效 grant_id 时授权句柄留空，仍保留 operation / target / reason 可追溯信息，不为补审计伪造有效授权、不占 ONCE、不写目标数据。伪造绑定经既有 `verify_grant_only` 拒绝留痕路径不变。
+- **B 类 · 未装配 MetadataGateway 构造绕过**：保留 `AdapterNotAssembledError` fail-closed；适配器构造时不持有 `AuditService` / 入口句柄，该路径无法在适配器层持久化拒绝事件——明确标注为**装配前安全诊断边界**，不算完整审计闭环；不得为补审计自动创建不受控数据库或默认安全上下文绕过装配限制。
+- **新增 / 调整测试**（测试笔 `ba0b91a`，`tests/test_g0_d5_10_write_bypass_four_check.py`）：路径 1 单条缺绑定补拒绝审计断言（action / target / grant_id 空 / reason 一致）；路径 2 批量缺绑定逐目标拒绝审计断言；路径 5 新增未装配适配器诊断边界用例（`AdapterNotAssembledError`；资料与记录不变；审计表既无成功事件也不经适配器落拒绝事件；未新增授权、未触发默认放行）。
+- **路径四查复核**：路径 1 / 2 / 5 逐条核对数据库状态、授权状态、目标数据、审计事件；路径 3 云端上传、路径 4 云端删除继续引用既有真实编排用例（`test_d7_e2_upload_service.py::test_execute_without_grant_blocked`、`test_d7_e3_delete_service.py` 缺授权 / 身份漂移用例），本轮已在当前 HEAD 复跑通过（79 passed），不只引用历史台账文字。
+- **分层边界**：清洗（7）/ 人工复核（8）属服务内状态机路径，不在文件 / 元数据写旁路混测；测试专用上下文夹具仅用于路径行为验证，不据此宣称 UV-10 真实可信来源已通过。
+- **隔离内状态**：✅ 早退拒绝留痕与装配前诊断边界隔离收口；**生产阻断项未解**：归档取源待 D5-2，真实可信来源归 UV-10，真实云端复核并入 2.7-B。
 
 ### 1.6 UV-6 已实现入口 #1–4 安全边界回归 — C（本轮回归，不引入自动重试 / 续跑）
 
@@ -261,6 +291,14 @@
 - **回归结果**：定向三文件 13 passed（1.76s）；相关链定向 110 passed（11.69s）；全量 **1154 passed / 0 failed**（96.79s，EXIT=0），57 warnings 与基线一致。基线 1141 + 本轮新增 13 = 1154。
 - **边界确认**：未连接小蓝云盘 / 缤纷云 / 小蓝 S4；未使用真实凭据；未接触正式书库；未上传 / 删除 / 覆盖 / 迁移正式资料；未开放生产云端写路径；未解除 fail-closed；未销账 UV-10 / UV-7 / C1–C4 / D5 其他历史挂账；未启动 Windows G1 / 云端 G3 / 正式书库 G2 实测；未新增 D8；未部署。
 
+### 6.0c 第三轮（基线 aaa9873，隔离内整改 D5-6 / D5-9 / D5-10 复核缺口）
+
+- **本轮源码改动**：3 个 `src/ncm2/` 文件（D5-6 空版本身份 fail-closed；D5-10 缺绑定早退拒绝留痕），详见 §1.3.2 / §1.5.2。
+- **本轮测试改动**：2 个既有测试文件夹具按三元组口径补版本身份，2 个既有测试文件补拒绝审计 / 边界断言，1 个新增测试文件（D5-9 三拒绝分支，3 例）；未放宽既有测试断言，详见 §1.3.2 / §1.4.2 / §1.5.2。
+- **本轮证据文件**：`docs/G0_third_fix_full.diff`（源码 + 测试完整 diff）、`docs/G0_third_pytest_result.txt`（定向 / 相关链 / 全量回归结果）。
+- **回归结果**：定向 32 passed（4.12s）；宽相关链 168 passed（10.64s）；全量 **1161 passed / 0 failed**（93.82s，EXIT=0），57 warnings 与基线一致。基线 1154 + 本轮新增 7 = 1161。
+- **边界确认**：未连接小蓝云盘 / 缤纷云 / 小蓝 S4；未使用真实凭据；未接触正式书库；未上传 / 删除 / 覆盖 / 迁移正式资料；未开放生产云端写路径；未解除 fail-closed；未销账 UV-10 / D5-2 / UV-7 / C1–C4 / D5 其他历史挂账；未启动 Windows G1 / 云端 G3 / 正式书库 G2 实测；未新增 D8；未部署。隔离 Mock 不代替真实云端或生产可信来源验收。
+
 ### 6.1 提交链与 Raw 核验（连续父子，未改写历史）
 
 | 笔 | 类型 | 完整 SHA | 父 SHA | numstat | Raw 核验 |
@@ -273,6 +311,9 @@
 | 7 | 第二笔台账 + 证据文件（仅文档） | `34f6a590fbd4305fd09409acef4499c8d3c05fad` | `6fb7d102ff1e04ce80113209d4b67aeab4b547b9` | 3 文件，+299 / −12（diff 176/0；result 38/0；台账 85/12） | 远端 Raw 38728 字节，sha256 `4c12624a434535339e40bfa9fe13716b65d993d8a18019a683cc65e8501b166b` 双匹配（笔 7 版本） |
 | 8 | 台账回填笔（仅文档） | `f7c3e79fa1a8ed8c5ecdd8d9a03fd013df11fca2` | `34f6a590fbd4305fd09409acef4499c8d3c05fad` | 1 文件，+7 / −5 | 回填笔 7 SHA / numstat / Raw；台账自身哈希不回填 |
 | 9 | 台账 §5 补充（仅文档） | `3f7c33bd75060a45a8520daa85d1087284c25445` | `f7c3e79fa1a8ed8c5ecdd8d9a03fd013df11fca2` | 1 文件，+3 / −0 | 补 D5-2 阻断行与生产写路径 fail-closed 总声明 |
+| 10 | 第三轮源码（D5-6 空版本身份 fail-closed + D5-10 早退留痕） | `ef9509447220dc59e8f47bbce81409164699f53e` | `aaa98737784ed6f0df8673d47faa2d61d087acca` | 3 文件，+37 / −19（delete_model.py 5/1；delete_service.py 20/14；writer.py 12/4） | Raw 见 §6.2 第三轮源码链接 |
+| 11 | 第三轮测试（D5-6 反例 + D5-9 三分支 + D5-10 四查） | `ba0b91a96fb3021249d198db699ed1f5fd6bc9be` | `ef9509447220dc59e8f47bbce81409164699f53e` | 5 文件，+344 / −10（d7_e3 6/4；d7_f3 2/1；d5_10 45/2；d5_6 87/3；d5_9_grant_only 204/0） | Raw 见 §6.2 第三轮测试链接 |
+| 12 | 第三轮台账 + 证据文件（仅文档） | 待回填 | `ba0b91a96fb3021249d198db699ed1f5fd6bc9be` | 3 文件，待回填 | 回填笔 12 SHA / numstat / Raw 双匹配值 |
 
 - 第二笔相对基线 `c2b796c`：源码仅上述 4 文件、测试仅上述 3 个新增文件；无既有测试断言改动；证据文件 2 个随台账笔入库。
 - **下一笔候选（待本笔复核后推进，隔离内；受 2.1 可信链前置约束）**：
@@ -312,4 +353,34 @@
 | 本台账（笔 7 版本） | 38728 | `4c12624a434535339e40bfa9fe13716b65d993d8a18019a683cc65e8501b166b` | `…/34f6a590fbd4305fd09409acef4499c8d3c05fad/docs/stage2d-impl_G0-%E9%9A%94%E7%A6%BB%E6%94%B6%E5%8F%A3_%E7%8E%B0%E7%8A%B6%E6%A0%B8%E6%9F%A5%E4%B8%8E%E7%BC%BA%E5%8F%A3%E6%A0%B8%E5%AE%9A.md` |
 
 > 注：笔 8 为回填笔（仅文档），台账自身字节 / sha256 以笔 7 版本为准；笔 8 不再回填自身哈希。
+
+### 6.3 第三轮 Raw 链接与本地双匹配值（推送后远端核验）
+
+基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/`
+
+**笔 10 源码（`ef95094`）**
+
+| 文件 | 本地字节 | 本地 sha256 | Raw |
+|---|---|---|---|
+| `src/ncm2/cloud/delete_model.py` | 6674 | `b159add644685311cb82f6fd6b73b6cd8d9993cce9abd24568567df74dbd35e6` | `…/ef9509447220dc59e8f47bbce81409164699f53e/src/ncm2/cloud/delete_model.py` |
+| `src/ncm2/cloud/delete_service.py` | 33808 | `b2220c9e70d1cc7016023003242384bf848481968a6298d2f3af3a20d17f178b` | `…/ef9509447220dc59e8f47bbce81409164699f53e/src/ncm2/cloud/delete_service.py` |
+| `src/ncm2/library/writer.py` | 20221 | `0610a5f7b6099c2d7c1e6988a696c6221eff229f25eea6832172049b873899b9` | `…/ef9509447220dc59e8f47bbce81409164699f53e/src/ncm2/library/writer.py` |
+
+**笔 11 测试（`ba0b91a`）**
+
+| 文件 | 本地字节 | 本地 sha256 | Raw |
+|---|---|---|---|
+| `tests/test_d7_e3_delete_service.py` | 57833 | `440e0e179c4a8d7acef0266a3cd2423617f2110f7a3233f550d19e9a7301dd5b` | `…/ba0b91a96fb3021249d198db699ed1f5fd6bc9be/tests/test_d7_e3_delete_service.py` |
+| `tests/test_d7_f3_cloud_isolation_chain.py` | 15159 | `81c6faba7afd3042b474ef6f3562c38bd0caa6bc163816032063108e7c2da5dd` | `…/ba0b91a96fb3021249d198db699ed1f5fd6bc9be/tests/test_d7_f3_cloud_isolation_chain.py` |
+| `tests/test_g0_d5_10_write_bypass_four_check.py` | 12740 | `e36a81620e6af06ebd7075de77e619193020b952efe6656dd01cdaaa9269c452` | `…/ba0b91a96fb3021249d198db699ed1f5fd6bc9be/tests/test_g0_d5_10_write_bypass_four_check.py` |
+| `tests/test_g0_d5_6_delete_identity_recheck.py` | 15529 | `83f7a3ca1f59869fc18716d956cc183a3d91413f281f9a2368402567abac4990` | `…/ba0b91a96fb3021249d198db699ed1f5fd6bc9be/tests/test_g0_d5_6_delete_identity_recheck.py` |
+| `tests/test_g0_d5_9_grant_only_deny_audit.py` | 7439 | `3709564f3f60fe397d34c956bf8dcea1dfaa7992caeaa956565b326d55bb83a9` | `…/ba0b91a96fb3021249d198db699ed1f5fd6bc9be/tests/test_g0_d5_9_grant_only_deny_audit.py` |
+
+**笔 12 台账 + 证据（待回填 SHA / 双匹配值）**
+
+| 文件 | 本地字节 | 本地 sha256 | Raw |
+|---|---|---|---|
+| `docs/G0_third_fix_full.diff` | 28802 | `31b4bd22e0be291293bc8b7f83243226c6191551bc47839c5522ad895c2f3ad9` | 待回填 |
+| `docs/G0_third_pytest_result.txt` | 2155 | `0804025468b09a170b91b7ca51be93253fd9ee0aca1dea2ec937a50ae8913cfb` | 待回填 |
+| 本台账（笔 12 版本） | 待回填 | 待回填 | 待回填 |
 

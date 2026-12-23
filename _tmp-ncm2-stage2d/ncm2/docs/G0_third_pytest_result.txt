@@ -1,0 +1,40 @@
+G0 第三轮隔离收口 · Linux 定向 / 相关链 / 全量回归结果（隔离环境，未连真实云盘）
+
+基线：aaa98737784ed6f0df8673d47faa2d61d087acca
+环境：/opt/python3.12/bin/python3 3.12.11，pytest 9.2.0，Linux 隔离库 tmp_path
+
+============================================================
+1. 本轮定向测试（新增/改动测试文件）
+命令：
+  pytest -q tests/test_g0_d5_6_delete_identity_recheck.py \
+    tests/test_g0_d5_9_empty_change_audit_events.py \
+    tests/test_g0_d5_9_grant_only_deny_audit.py \
+    tests/test_g0_d5_10_write_bypass_four_check.py \
+    tests/test_d5_r3_empty_change_production.py \
+    tests/test_d7_f3_cloud_isolation_chain.py
+结果：32 passed in 4.12s（0 failed）
+
+============================================================
+2. 宽相关链回归（入口 / 授权 / 上传 / 删除 / 许可 / 空变更）
+命令：
+  pytest -q tests/test_entry_point.py tests/test_d4_grant_entry.py \
+    tests/test_d7_e2_upload_service.py tests/test_d7_e3_delete_service.py \
+    tests/test_permit.py tests/test_d5_r3_empty_change_production.py
+结果：168 passed in 10.64s（0 failed）
+
+============================================================
+3. 全量回归
+命令：pytest -q tests/
+结果：1161 passed, 57 warnings in 93.82s（0 failed，EXIT=0）
+基线 1154 + 本轮新增 7 例（D5-6 三、D5-9 三、D5-10 一）= 1161。
+
+============================================================
+观察项（既有，非本轮引入）：
+- test_d5_three_paths_chain.py::test_meta_edit_object_set_drift_denied 全量并发偶发；
+- test_ingest_archive.py::test_duplicate_exact_name_rejected zipfile 重复名 UserWarning；
+- snapshot_backup.py 两处 SADeprecationWarning。
+
+禁令遵守：未连接小蓝云盘 / 缤纷云 / 小蓝 S4；未使用真实凭据；未接触正式书库；
+未上传 / 删除 / 覆盖 / 迁移正式资料；未开放生产云端写路径；未解除 fail-closed；
+未销账 UV-10 / D5-2 / UV-7 / C1–C4 / D5 其他历史挂账；未启动 G1 / G3 / G2 实测；
+未新增 D8；未部署。隔离 Mock 结果不代替真实云端或生产可信来源验收。

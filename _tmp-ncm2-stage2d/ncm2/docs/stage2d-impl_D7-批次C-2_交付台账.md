@@ -3128,6 +3128,8 @@ F1–F5 共用同一 `Database`（隔离 SQLite）与同一 ORM 表集合；服�
 | 14 | 台账链表对齐笔 | `a6f216b007636a906c1099487fb9824734a731b5` | `b9e09c831962b604d9e436b1f438aa8d0e5ebd26` | 1 文件，+6 / −4（台账） |
 | 15 | 台账收尾补录笔 | `7349153f9bebf984fbf8969f072cbc2f15326e4a` | `a6f216b007636a906c1099487fb9824734a731b5` | 1 文件，+2 / −1（台账） |
 | 16 | 台账收尾对齐笔 | `c407ba1c14ed997be8dcdebd6f63be2690180c4b` | `7349153f9bebf984fbf8969f072cbc2f15326e4a` | 1 文件，+2 / −1（台账） |
+| 17 | 台账链表补齐笔 | `0046ff7e0cee47cb3d7060b12c34f5e32201dc0d` | `c407ba1c14ed997be8dcdebd6f63be2690180c4b` | 1 文件，+2 / −1（台账） |
+| 18 | 台账链尾口径注记笔 | `7f72ca2ac43d8636078f9d2769528c95bc64957f` | `0046ff7e0cee47cb3d7060b12c34f5e32201dc0d` | 1 文件，+1 / −1（台账） |
 
-> 上表笔 1–16 父子链与 numstat 已逐笔按 `git show --numstat` 核实，与真实父子链一致；笔 4 自身 SHA 经回填笔落定；历史提交不改写。链尾另有一笔纯台账对齐补录笔（父 SHA 即上表笔 16 `c407ba1c14ed997be8dcdebd6f63be2690180c4b`），用于将本表笔 16 落定，自身 SHA 以 `git rev-parse HEAD` 为准，不重复入表。Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；中文文件名路径段 `urllib.parse.quote(seg, safe="")` 分段编码；固定 SHA 核验以 `curl -sL` 下载字节与 SHA-256 比对为准。
+> 基线提交链（`baa9e2c104fb5d039fd23a4c768eab1ff1dc1cdf..7f72ca2ac43d8636078f9d2769528c95bc64957f`）共 **18 笔**，上表笔 1–18 父子链与 numstat 已逐笔按 `git show --numstat` 核实，与真实父子链一致；笔 4 自身 SHA 经回填笔落定；历史提交不改写。基线链尾 HEAD 为笔 18 `7f72ca2ac43d8636078f9d2769528c95bc64957f`，父链依次衔接笔 17 `0046ff7e0cee47cb3d7060b12c34f5e32201dc0d` → 笔 16 `c407ba1c14ed997be8dcdebd6f63be2690180c4b`。本次归档补齐提交（表对齐笔）位于基线链之后，父 SHA 即笔 18 `7f72ca2ac43d8636078f9d2769528c95bc64957f`，其完整 SHA 与 numstat 以提交后 `git rev-parse HEAD` / `git show --numstat` 为准（与既有回填笔同口径）。Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；中文文件名路径段 `urllib.parse.quote(seg, safe="")` 分段编码；固定 SHA 核验以 `curl -sL` 下载字节与 SHA-256 比对为准。
 

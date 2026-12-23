@@ -339,7 +339,12 @@ class UploadService:
         row.attempts += 1
         self._save(row)
 
-        result = self._put(transport, row, data)
+        try:
+            result = self._put(transport, row, data)
+        except (errors.CloudError, OSError, TimeoutError) as exc:
+            self._transport_exception_failed(row, exc, "上传")
+            raise
+
         if not result.ok:
             return self._fail(row, f"远端回执未成功: status={result.status}", "upload_rejected")
 
@@ -347,7 +352,12 @@ class UploadService:
         row.phase = "verifying"
         self._save(row)
 
-        remote = transport.head_object(_normalize_backend(row.backend), row.target_path)
+        try:
+            remote = transport.head_object(_normalize_backend(row.backend), row.target_path)
+        except (errors.CloudError, OSError, TimeoutError) as exc:
+            self._transport_exception_failed(row, exc, "远端核验")
+            raise
+
         verify = self._verify_remote(row, remote)
 
         if verify is VerifyState.MISMATCH:
@@ -401,8 +411,19 @@ class UploadService:
 
         for row in rows:
             transport = self._transport_for(row.backend)
-            remote = transport.head_object(_normalize_backend(row.backend), row.target_path)
-            verify = self._verify_remote(row, remote)
+            try:
+                remote = transport.head_object(_normalize_backend(row.backend), row.target_path)
+                verify = self._verify_remote(row, remote)
+            except (errors.CloudError, OSError, TimeoutError) as exc:
+                # 恢复阶段读取异常：不中断整轮恢复、不盲目重放上传；落可恢复失败态待下次核验。
+                row.status = UPLOAD_TASK_FAILED
+                row.phase = "recover_read_error"
+                row.error_kind = "retry_pending"
+                row.verify_state = UPLOAD_VERIFY_UNVERIFIED
+                row.fail_reason = f"恢复读取远端异常: {type(exc).__name__}: {exc}"
+                self._save(row)
+                views.append(_view(row))
+                continue
             if remote is not None and verify is VerifyState.MATCHED:
                 row.status = UPLOAD_TASK_COMPLETED
                 row.phase = "recovered_verified"
@@ -575,6 +596,25 @@ class UploadService:
         row.error_kind = kind
         self._save(row)
         return _view(row)
+
+    def _transport_exception_failed(self, row: UploadTaskRow, exc: Exception, stage: str) -> None:
+        """传输层异常收敛：任务落明确失败 / 可恢复态，不遗留执行中（UPLOADING）非终态。
+
+        纪律：不吞掉异常、不伪造成功——落库 FAILED 后由调用方重新抛出原异常；
+        不 consume 授权，授权草稿回收；审计意图按失败闭环；无远端证据时核验态保持
+        unverified，不标 matched / mismatch。恢复由 ``recover_pending`` 先远端核验
+        现状再定，不盲目重放或覆盖。
+        """
+        reason = f"远端{stage}异常: {type(exc).__name__}: {exc}"
+        row.verify_state = UPLOAD_VERIFY_UNVERIFIED
+        if row.grant_id:
+            try:
+                self._grant.revoke(row.grant_id, f"远端{stage}异常，回收授权草稿")
+            except Exception:
+                # 回收本身失败不掩盖原传输异常；任务已落 FAILED，授权悬挂由恢复流程处理。
+                pass
+        self._complete_audit(row, Outcome.FAILED, reason=reason)
+        self._fail(row, reason, "transport_error")
 
     def _save(self, row: UploadTaskRow) -> None:
         with self._db.session() as s:

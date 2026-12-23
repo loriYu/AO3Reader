@@ -43,6 +43,23 @@ ARCHIVE_STATUS_MISMATCH = "mismatch"
 ARCHIVE_STATUS_MISSING = "missing"
 ARCHIVE_STATUS_REJECTED = "rejected"
 
+# ---- E2 云端上传任务阶段（隔离库留痕；状态机见 cloud.upload_model）----
+UPLOAD_TASK_QUEUED = "queued"                  # 候选入队，待授权 / 前置核验
+UPLOAD_TASK_PREVIEWED = "previewed"            # 本地快照已固化，待二次确认
+UPLOAD_TASK_AUTHORIZED = "authorized"          # 授权已签发并核验通过
+UPLOAD_TASK_UPLOADING = "uploading"            # 分块 / 流式上传中（带检查点）
+UPLOAD_TASK_VERIFYING = "verifying"            # 远端元数据 / 指纹核验中
+UPLOAD_TASK_COMPLETED = "completed"             # 上传 + 完整性核验通过
+UPLOAD_TASK_FAILED = "failed"                  # 可恢复失败（可重试 / 待核验）
+UPLOAD_TASK_ABORTED = "aborted"                # 拒绝 / 取消 / 冲突 / 不确定，停止待核验
+UPLOAD_TASK_UNKNOWN = "unknown"                # 崩溃后不确定，重启先远端核验再定
+
+# 完整性核验结论。
+UPLOAD_VERIFY_UNVERIFIED = "unverified"
+UPLOAD_VERIFY_MATCHED = "matched"              # 远端指纹与本地 SHA-256 一致
+UPLOAD_VERIFY_HASH_UNAVAILABLE = "hash_unavailable"  # 远端无可用哈希，无法内容级验证
+UPLOAD_VERIFY_MISMATCH = "mismatch"             # 指纹 / 大小矛盾
+
 
 class BookRow(Base):
     """books 主表只读映射（批次 A 子集）。"""
@@ -482,4 +499,54 @@ class ModeStateRow(Base):
     authorization: Mapped[str] = mapped_column(String(8), default="")
     mode_version: Mapped[int] = mapped_column(Integer, default=0)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now())
+
+
+class UploadTaskRow(Base):
+    """``upload_tasks`` 云端上传 / 补缺任务留痕（D7 批次 E2，隔离库）。
+
+    一行对应一个本地对象向某一后端目标路径的一次上传尝试。身份不由路径单独
+    判定：幂等键 = 后端 + 规范化目标路径 + 本地 SHA-256 + 本地大小；路径相同但
+    身份不同不视为同一任务。
+
+    边界：本表只承载任务阶段、检查点与核验结论；本轮全部经隔离 mock 传输，
+    不连真实云盘、不持真实凭据。崩溃 / 中断后不确定任务停留 ``unknown``，
+    重启先远端核验现状再决定，不盲目重放或覆盖远端对象。
+    """
+
+    __tablename__ = "upload_tasks"
+    __table_args__ = (
+        # 幂等键唯一：重复提交同身份对象不新建任务。
+        UniqueConstraint("idempotency_key", name="uq_upload_idempotency"),
+    )
+
+    task_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    idempotency_key: Mapped[str] = mapped_column(String(64), index=True)
+    backend: Mapped[str] = mapped_column(String(20), index=True)
+    target_path: Mapped[str] = mapped_column(Text)
+    source_path: Mapped[str] = mapped_column(Text, default="")
+    book_id: Mapped[str] = mapped_column(String(32), index=True, default="")
+    file_id: Mapped[str] = mapped_column(String(32), default="")
+    local_sha256: Mapped[str] = mapped_column(String(64), index=True, default="")
+    # None 表示大小未知（与远端元数据口径一致）；0 是合法零字节大小，不得压成未知。
+    local_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    version_snapshot: Mapped[str] = mapped_column(String(64), default="")
+    status: Mapped[str] = mapped_column(String(20), index=True, default=UPLOAD_TASK_QUEUED)
+    phase: Mapped[str] = mapped_column(String(20), default="")
+    checkpoint_bytes: Mapped[int] = mapped_column(Integer, default=0)
+    remote_etag: Mapped[str] = mapped_column(String(200), default="")
+    remote_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    remote_fingerprint: Mapped[str] = mapped_column(String(64), default="")
+    fingerprint_algorithm: Mapped[str] = mapped_column(String(20), default="")
+    verify_state: Mapped[str] = mapped_column(
+        String(20), default=UPLOAD_VERIFY_UNVERIFIED,
+    )
+    grant_id: Mapped[str] = mapped_column(String(64), default="")
+    intent_id: Mapped[str] = mapped_column(String(64), default="")
+    fail_reason: Mapped[str] = mapped_column(Text, default="")
+    error_kind: Mapped[str] = mapped_column(String(32), default="")
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=lambda: datetime.now(), onupdate=lambda: datetime.now(),
+    )
 

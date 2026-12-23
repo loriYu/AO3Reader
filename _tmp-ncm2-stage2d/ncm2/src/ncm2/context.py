@@ -30,6 +30,7 @@ _SLOTS: tuple[str, ...] = (
     "confirm_service",   # D6-C：HOME 高风险动作一次性确认凭证服务
     "policy_gate",       # D 批次 D-2：准入策略闸门（Provider=注册表）
     "cloud_read_service",  # E1 R1：受控云端只读服务门面（装配不开放入口）
+    "cloud_upload_service",  # E2：受控云端上传编排服务（装配不开放入口；隔离传输）
 )
 
 
@@ -214,6 +215,38 @@ class AppContext:
             )
         service = CloudReadService(gate, registry)
         self.attach("cloud_read_service", service)
+        return service
+    def attach_cloud_upload_service(self, database=None):
+        """E2：受控装配云端上传 / 补缺编排服务（复用既有闸门 / 注册表 / 授权 / 审计）。
+
+        生产形态要求可信注册表、策略闸门、授权服务、审计服务已先挂载；任一缺失
+        即在装配期 fail-closed，不留可放行的上传编排。本轮不装配真实 HTTP 上传
+        传输、不持真实凭据；``transports`` 留空，首次执行若命中未注册后端即阻断，
+        不在 UI / 任务中心暴露云端写入口。
+        """
+        from .cloud.upload_service import UploadService
+        from .core.hash_service import HashService
+
+        registry = self.get("mode_registry")
+        gate = self.get("policy_gate")
+        if registry is None or gate is None:
+            raise RuntimeError(
+                "生产装配：可信注册表 / 策略闸门未先挂载，拒绝装配云端上传服务"
+            )
+        grant_service = self.get("grant_service")
+        audit = self.get("audit_service")
+        db = database if database is not None else self.get("db_session")
+        service = UploadService(
+            db,
+            gate=gate,
+            registry=registry,
+            grant_service=grant_service,
+            audit=audit,
+            transports=None,
+            reader=None,
+            hash_service=HashService(),
+        )
+        self.attach("cloud_upload_service", service)
         return service
 
     def attach(self, name: str, service: Any) -> None:

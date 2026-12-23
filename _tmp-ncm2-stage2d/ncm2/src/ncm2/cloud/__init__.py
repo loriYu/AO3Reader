@@ -1,4 +1,4 @@
-"""E1 云端只读适配层与对账引擎。
+"""云端适配层：E1 只读适配 / 对账，E2 隔离上传编排。
 
 子模块：
 - :mod:`ncm2.cloud.errors`：远端错误分类（不存在 / 无权 / 失败 / 超时 / 限流 / 分页 /
@@ -6,10 +6,13 @@
 - :mod:`ncm2.cloud.base`：统一配置、远端对象模型、分页结果、传输抽象与路径规范化；
 - :mod:`ncm2.cloud.cloudreve`：Cloudreve v4 只读适配器；
 - :mod:`ncm2.cloud.s3`：S3 兼容只读适配器；
-- :mod:`ncm2.cloud.reconcile`：本地清单与远端对象的只读对账引擎。
+- :mod:`ncm2.cloud.reconcile`：本地清单与远端对象的只读对账引擎；
+- :mod:`ncm2.cloud.upload_model`：E2 上传任务模型 / 状态机 / 补缺候选分类；
+- :mod:`ncm2.cloud.upload_transport`：E2 上传传输抽象（隔离 mock；真实 HTTP 归后续）；
+- :mod:`ncm2.cloud.upload_service`：E2 上传 / 补缺编排（复用既有授权 / 审计机制）。
 
-边界：本层只做远端只读描述与对账结果生成；不连真实云盘、不提供写入口、不持有
-凭据明文；上传 / 删除 / 覆盖 / 移动 / 复制等写动作不在本层实现。
+边界：E2 上传编排全部经注入内存 mock 传输，不连真实云盘、不持凭据明文、不开放
+真实云端写入口；删除 / 覆盖 / 移动 / 复制 / 迁移等动作不在本层实现。
 """
 
 from .base import (
@@ -46,6 +49,16 @@ from .errors import (
     classify_transport_error,
 )
 from .read_service import CloudReadService
+from .upload_model import (
+    LocalSnapshot,
+    UploadCandidate,
+    UploadPlan,
+    UploadStage,
+    VerifyState,
+    classify_for_upload,
+)
+from .upload_transport import UploadResult, UploadTransport, iter_chunks
+from .upload_service import LocalSourceReader, UploadService, UploadTaskView
 
 __all__ = [
     "Capabilities",
@@ -76,4 +89,16 @@ __all__ = [
     "IsolatedTestAuthorizer",
     "PolicyCloudReadAuthorizer",
     "CloudReadService",
+    "LocalSnapshot",
+    "UploadCandidate",
+    "UploadPlan",
+    "UploadStage",
+    "VerifyState",
+    "classify_for_upload",
+    "UploadResult",
+    "UploadTransport",
+    "iter_chunks",
+    "LocalSourceReader",
+    "UploadService",
+    "UploadTaskView",
 ]

@@ -1,0 +1,53 @@
+# 批次: D7 批次 E4-R1.3.1（版本替换测试修正）Windows 隔离副本实测 / 未覆盖记录
+# 取证时间: 2026-12-23 17:44:48 +0800
+# 修复基线: ccdd5c0fb5adef940c618a364e6f72346a786874
+# 取证环境: 本轮取证时段仅 Linux 云主机（Python 3.12.11 / cryptography 51.0.1 / PySide6 6.12.1）在线；
+#           Windows 客户端环境未接入（无 Windows 解释器、无隔离副本目录、无桌面通道）。
+# 口径: 不擅自 pip 安装缺依赖；不以 Linux 结果冒充 Windows 通过；未在 Windows 实跑的用例一律记为
+#       “环境未接入 · 未运行”，不计入 Windows 通过数。R1.3.1 测试修正的实测结果以 Linux offscreen
+#       日志（stage2d-impl_D7-批次E4R1_3_1_版本替换测试修正_result.txt）为准。
+
+# ============ 1. 本轮 Windows 可达性取证 ============
+# 环境枚举: 仅 env_id=vm（云主机 / Linux）在线，无 Windows 环境条目。
+# 桌面通道: 当前云主机无桌面 GUI 通道（cu 平面 method not supported），无法在 Windows 侧拉起
+#           PowerShell 隔离副本（%TEMP%\ncm2-win-check）。
+# 结论: 本轮 R1.3.1 测试未在 Windows 执行；未生成 Windows 实测通过记录。既有 E4 / R1 / R1.1 / R1.2 / R1.3
+#       Windows 记录属于历史提交记录，不沿用作本轮 R1.3.1 的 Windows 通过证据。
+
+# ============ 2. R1.3.1 修正测试 · Windows 侧预判（待环境接入后补跑，非实测通过）============
+# ---- 2.1 test_d7_e4r1_3_remote_version_authority.py（11 例）· 纯服务层，理论可运行，本轮未运行 ----
+# 导入链: test → ncm2.db.database → ncm2.library.orm → ncm2.library.clean_service
+#         → ncm2.library.identity → ncm2.security.redact_ext；
+#         顶层无 cryptography、无 PySide6 导入（已逐文件核对 import 段）。
+# 依赖: 仅 Python 标准库 + hashlib + SQLAlchemy；既有 E4 Windows 服务层在同链路上可运行。
+# 状态: 环境未接入，未在 Windows 实跑；待 Windows 在线后按既有隔离副本口径补跑。
+# 覆盖要点（Linux 已验，Windows 待复跑）:
+#   - 唯一 current 版本被 v2 替换（v1 转 historical），重核验拒绝旧版本，库内仅一条 current；
+#   - 无 current 行 / 多条 current 无法唯一判定，fail-closed；
+#   - 远端 fingerprint 缺键 / 空值 / 格式非法，拒绝 matched；
+#   - 远端 algorithm 缺键 / 不支持（md5），拒绝 matched；
+#   - 远端 local_version_id 缺键 / 空值，拒绝 matched，不复制本地版本 ID；
+#   - 完整、合法且与当前本地版本一致的远端身份 matched，DB 字段齐全。
+
+# ============ 3. E4 既有 80 + R1 29 + R1.1 7 + R1.2 12 + R1.3 11 例 · Windows 侧口径（本轮未重跑）============
+# 本轮 R1.3.1 改动: 仅 tests/test_d7_e4r1_3_remote_version_authority.py（版本替换夹具改为唯一 current 推进；
+#       补 select / VERSION_STATUS_HISTORICAL / REL_CHANGED 导入）；未改动源码，未删 / 未放宽 / 未改写既有断言。
+# 既有 E4 Windows 记录（ce93e39）: 服务层 54 通过；crypto_vault 21 + vault_migration 5 = 26 例
+#       cryptography 阻断未运行。
+# R1 四组 29 例 / R1.1 7 例 / R1.2 12 例 / R1.3 11 例 Windows 口径沿用各自 Windows 日志：cryptography 链阻断项未运行，
+#       纯服务层理论可运行但环境未接入未实跑。
+# 上述用例在 Windows 侧待在线后按同口径复跑确认；本轮不沿用作通过证据。
+
+# ============ 4. 环境阻断 / 既有挂账沿用（不以 Linux 冒充，不销账）============
+# C1/C2 · PySide6 / cryptography 未装: 真实启动装配类用例在 Windows 整体未覆盖；本轮未引入新的
+#         PySide6 依赖。cryptography 仅阻断 crypto/vault/迁移演练链；脱敏 / 身份 / 清洗 / 复核 / 远端快照服务层不受影响。
+# C3 · audit journal 目录句柄 Errno 13: 既有挂账，沿用不销。
+# C4 · 软链 WinError 1314: 既有挂账，沿用不销。
+# D5 历史挂账: 沿用不销。
+# 既有 flaky: test_d5_three_paths_chain.py::test_meta_edit_object_set_drift_denied 单独重跑通过，
+#         非本轮引入，沿用既有记录。
+
+# ============ 5. 边界 ============
+# 本轮未连接真实小蓝云盘 / 缤纷云 / 小蓝 S4；未使用真实凭据；未碰正式资料；未执行真实重传 / 下载 /
+# 删除 / 覆盖 / 移动 / 迁移 / 批量清洗。隔离 Mock 演练不接真实云盘；未进入 F 集成发布；完成后停在待
+# ChatGPT 独立复核状态，不自行宣布 E4 通过。

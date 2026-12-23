@@ -1128,3 +1128,151 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 - 小蓝 S4 保持暂停，构造期拦截，不发任何请求；E1 不提供真实云端访问入口，不因只读绕过既有模式权限。
 - 跨进程 / 跨机器分布式并发定序、多端授权同步仍不在本轮，沿用历史挂账；Windows PySide6 未装（C1/C2）、audit journal 目录句柄（C3）、软链特权（C4）沿用，不在本轮销账。
 - 状态：待 ChatGPT 独立读取源码 / 测试 / 日志 / 台账 / 提交链复核；未经独立验收不宣布 E1 通过，不进入 E2（上传核验补缺）。E1 完成不代表允许真实云端操作。
+
+## 十八、D7 批次 E1 R1：受控装配 + 授权收口 + 零字节清单
+
+> 状态：定向修复完成，待 ChatGPT 独立复核；未经独立验收不视为 E1 通过，不进入 E2（上传核验补缺）。
+> 本轮只做 R1 三缺口定向修复：装配接线不开放入口、授权收口到适配器必经端口、零字节清单保留；不连真实云盘、不读正式云端资料，不扩为上传 / 删除 / 凭据管理 / 正式迁移。
+
+### 18.1 复核缺口与本轮目标
+
+E1 首版五笔提交链已推送但未通过独立复核，复核指出三个明确缺口，R1 逐项定向修复：
+
+1. **未接入真实应用装配链**：E1 云端只读服务停在孤立层，与已确定的"装配接线，但不开放入口"方案不符。
+2. **适配器可绕过权限闸门**：`CloudreveAdapter` / `S3CompatAdapter` 可绕过 `ReconcileEngine` 直接调用传输层，远端读取不一定经过 `CLOUD_READ` 检查。
+3. **零字节文件被误判大小缺失**：`collect_local_inventory` 用 `file_row.size or None`，把合法零字节（size=0）误判为大小元数据未知。
+
+- **复用既有（不重写）**：`ModeRegistry` 可信快照、`PolicyGate.decide`、`LocalModeProvider`、D5/D6 已验收的授权 / 审计 / 确认机制、隔离库 / `tmp_path` / conftest 口径；既有 E1 的错误分类、远端模型、规范化、Cloudreve / S3 适配器解析与对账七档结论保留。
+- **本轮新增**：`src/ncm2/cloud/authorizer.py`（受控授权端口）、`src/ncm2/cloud/read_service.py`（只读服务门面）；`context.py` 新增槽位与装配方法，`ui/app.py` 接入真实装配链。
+- **本轮未接**：真实 HTTP 传输层、真实凭据管理、UI / 任务中心云端入口；全部远端交互经注入内存 mock transport，内置隔离配置只指向 `example.test` 保留域。
+
+### 18.2 源码事实（模块与口径）
+
+**`authorizer.py`（受控授权端口，新增）**
+
+- `CloudReadAuthorizer` Protocol：`check_read(*, object_count=None)`。
+- `PolicyCloudReadAuthorizer(gate, registry)`：生产授权器。`gate` / `registry` 任一为 `None` 构造期即抛 `CloudAccessDeniedError`（kind=`context_unavailable`），不留可放行的只读端口；`check_read` 固定 `action=CLOUD_READ`、`category=CLOUD`、`scope=Scope.ALL`，`decision.allowed` 为假抛 `CloudAccessDeniedError`。
+- 动作固定 `CLOUD_READ`：不接受调用方把 `CLOUD_UPLOAD` / DOWNLOAD / SYNC 等写动作冒充只读；模式 / 授权只取自注入的注册表 Provider 快照，不提供可伪造当前模式的参数入口。
+- `IsolatedTestAuthorizer`：空 `check_read`，仅隔离测试显式构造使用；文档与类名明确不作为生产回退路径，`isolated_test` 等测试标记不影响生产装配路径自动启用。
+
+**`read_service.py`（只读服务门面，新增）**
+
+- `CloudReadService(gate, registry, *, transports=None, configs=None)`：内部用 `PolicyCloudReadAuthorizer` 绑定既有闸门 / 注册表；`_normalized_backend` 归一枚举或值字符串；`register_transport(backend, transport)` 登记隔离传输。
+- 只读入口：`list_remote(backend, prefix, cursor)`、`head_object(backend, key)`、`reconcile(*, backend, db, local_items, remote_prefix)`；未注册传输抛 `CloudRequestFailedError`（kind=`transport_unavailable`），不联网。
+- 内置隔离配置：S3 兼容 `https://s3.example.test`、Cloudreve `https://cloudreve.example.test`，`credential_ref=""`，不持有凭据明文；无上传 / 下载 / 删除 / 覆盖 / 移动 / 复制 / 迁移方法。
+
+**适配器收口（`cloudreve.py` / `s3.py`，改动）**
+
+- 构造签名由 `(config, transport)` 改为 `(config, transport, authorizer)`；`_request` 首行 `self._authorizer.check_read()`，通过后才调底层 `transport.request`。
+- 授权拒绝在触达传输前抛出，拒绝路径 mock transport 调用次数为零；绕过 `ReconcileEngine` 直调 `list_dir` / `head_object` 同样先过授权端口。
+- 解析纯函数、分页口径、路径规范化、ETag 不当 SHA-256、S4 构造期拦截等 E1 既有行为保留；未新增任何写方法。
+
+**`context.py`（依赖容器，改动）**
+
+- `_SLOTS` 白名单新增 `"cloud_read_service"`；`attach_cloud_read_service()`：先取 `mode_registry` / `policy_gate`，任一未挂载即在装配期抛 `RuntimeError` fail-closed；构造 `CloudReadService(gate, registry)` 挂槽返回。
+
+**`ui/app.py`（真实装配链，改动）**
+
+- 装配顺序：`attach_policy_gate()` → `attach_cloud_read_service()` → `attach_protected_entry(...)`；服务挂到 `self.cloud_read_service`，**未**传入 `MainWindow` 构造参数，任务中心 / UI 不持有云端服务引用。
+- 装配不主动发起请求：首次只读调用才经授权端口核验 `CLOUD_READ`；不为装配默认启用云端访问，不接真实传输 / 凭据。
+
+**`reconcile.py`（对账引擎，改动）**
+
+- 构造由 `(adapter, *, gate=None, registry=None, isolated_test=False)` 改为 `(adapter, *, isolated_test=False)`；引擎不再重复持有闸门 / 注册表，授权由适配器内置授权端口兜底。
+- `reconcile` 远端异常分类：`CloudAccessDeniedError` 向上抛出（授权拒绝不归入 `REMOTE_READ_FAILED`）；其余 `CloudError` 仍整批标 `REMOTE_READ_FAILED`、`incomplete=True`，不误判远端缺失。
+- 零字节修复：`size=file_row.size if file_row.size is not None else None`；仅 `None` 表示大小未知，合法 `0` 作为有效值保留。
+
+### 18.3 测试清单（`tests/test_d7_e1_r1_cloud_read_assembly.py`，11 例）
+
+| # | 用例 | 断言对象 |
+|---|---|---|
+| 1 | `test_cloud_read_service_assembled_in_real_application` | 经 `main.create_application` 真实启动；`app.cloud_read_service` 为 `CloudReadService`，与上下文槽同一实例；授权器复用既有 `policy_gate` 与 `app._registry` 同一实例 |
+| 2 | `test_no_cloud_entry_exposed_to_ui` | `MainWindow` 构造参数不含 `cloud_read_service`；公开方法名不含云端入口（`list_remote` / `head_object` / `reconcile` / `upload` / `cloudreve` / `s3` 等）；窗口实例不持云端服务引用 |
+| 3 | `test_home_allows_read_transport_receives_request` | HOME / rw 放行：授权端口通过，mock transport 收到只读请求；全部请求方法为 GET / HEAD |
+| 4 | `test_office_denies_read_transport_zero` | OFFICE 受控拒绝：授权端口在触达传输前抛 `CloudAccessDeniedError`，`transport.calls == []` |
+| 5 | `test_unavailable_context_denies_transport_zero` | 空库首启权威上下文 `available=False`：授权端口按不可用拒绝，`transport.calls == []` |
+| 6 | `test_production_missing_source_authorizer_fails_closed` | 生产缺闸门 / 注册表：`PolicyCloudReadAuthorizer(None, None)` 构造期抛 `CloudAccessDeniedError` |
+| 7 | `test_direct_adapter_call_cannot_bypass_gate_office` | 绕过引擎直调 Cloudreve / S3 适配器 `list_dir` / `head_object`：OFFICE 拒绝，两个适配器各自 `transport.calls == []` |
+| 8 | `test_engine_call_also_protected_office` | 经 `ReconcileEngine` 调用：适配器内置授权端口兜底，抛 `CloudAccessDeniedError`，`transport.calls == []` |
+| 9 | `test_zero_byte_file_size_preserved` | `BookFileRow.size=0`：`collect_local_inventory` 输出 `LocalItem.size == 0` 且 `is not None`，不误判大小缺失 |
+| 10 | `test_service_has_no_real_transport_assembled` | `CloudReadService(gate, registry)` 无 transports 注入：`list_remote` 抛 `CloudRequestFailedError`（transport_unavailable），不联网 |
+| 11 | `test_isolated_test_authorizer_is_explicit_only` | `IsolatedTestAuthorizer` 可显式构造、空核验；该豁免形态不在生产装配路径自动启用 |
+
+### 18.4 双端实测结果（实际运行，非旧日志替代）
+
+#### 18.4.1 Linux（vm，offscreen）
+
+- 环境：Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；`QT_QPA_PLATFORM=offscreen`。
+- 编译 / 导入：py_compile cloud 包 + `context.py` / `ui/app.py` + 两测试文件 OK；`ncm2.cloud` 导入 OK，无循环导入。
+- R1 受控装配 / 授权收口 / 零字节隔离测试：**11 passed**（2.69s，0 failed）。
+- E1 既有 27 例回归（夹具随授权端口签名更新）：**27 passed**；合并 E1 + R1 **38 passed**。
+- D 批次已验收机制定向回归（production_gate / r2_application_boot / r2_trusted_mode / policy_gate）：**40 passed**（0 failed，未重写 D5/D6）。
+- 全量：**871 passed, 1 warning**（97.15s，0 failed）；警告为既有 `test_ingest_archive.py` zipfile 重复名 UserWarning，非本轮引入。
+
+#### 18.4.2 Windows（隔离副本 `%TEMP%\ncm2-win-check`，实际取证）
+
+- 环境：Windows AMD64；Python 3.13.16；pytest 9.2.0；SQLAlchemy 2.1.10；git 2.56.1.windows.1；**PySide6 未安装**。取证时间 2026-12-23 10:39:33 +08:00；基线 `origin/main=88437f9`，checkout 后取证，工作区干净，副本内不提交。
+- E1 既有 27 例回归：**27 passed**（2.96s，0 failed，0 skipped）。云端层纯标准库 + SQLAlchemy 只读采集，不经 `ui/app.py` 装配链，不依赖 PySide6。
+- R1 隔离可跑子集（不经真实装配链的 6 例）：**6 passed, 5 deselected**（1.06s，0 failed）。
+- **未覆盖**：R1 真实装配 5 例（#1/#2/#3/#4/#5）经 `main.create_application` 真实实例化 `Ncm2Application`，导入链触发 `app.py:16` 的 `from PySide6.QtWidgets import QApplication`，副本未装 PySide6，运行即被 `ModuleNotFoundError: No module named 'PySide6'` 阻断；全文件结果 6 passed / 5 failed（5 例失败均为环境阻断，非断言失败）。该 5 例以 Linux offscreen 实测为准，**不以 Linux 结果冒充 Windows 通过**。
+- D 非启动类定向子集（production_gate / r2_trusted_mode / policy_gate）：**74 passed**（4.20s，0 failed）。
+- 沿用既有平台限制（不在本轮销账）：C1/C2 PySide6 未装；C3 audit journal 目录句柄 Errno 13（7 例）；C4 软链 WinError 1314（2 failed + 1 skip）。
+- 完整取证见 Windows 日志 `stage2d-impl_D7-批次E1-R1_cloud_read_assembly_windows_实测_result.txt`。
+
+### 18.5 提交链与 Raw 核验
+
+| 序 | 笔类型 | 完整 SHA | 父 SHA | numstat |
+|---|---|---|---|---|
+| 1 | 源码（authorizer / read_service / 适配器收口 / context / app / reconcile） | `3b9d2045344dddaa7c0b33559742fe8d6d4dd5f9` | `d750afc8bdab08865db45fbbdef97d07bbd6dd8f` | 8 文件，+316 / −50 |
+| 2 | 隔离测试（R1 新增 1 文件 + E1 夹具更新 1 文件） | `e2332892cba21b91809cb5968ba70293c90ddb7a` | `3b9d2045344dddaa7c0b33559742fe8d6d4dd5f9` | 2 文件，+369 / −37 |
+| 3 | Linux 日志 | `88437f9c799907931d62a0d6390b7c61ad4deb05` | `e2332892cba21b91809cb5968ba70293c90ddb7a` | 1 文件，+98 / −0 |
+| 4 | Windows 日志 | `54b3e78469153a14b258acbdaaccb7fa1b52634b` | `88437f9c799907931d62a0d6390b7c61ad4deb05` | 1 文件，+87 / −0 |
+| 5 | 台账（十八章，本笔） | 见提交后 `git show --numstat` | `54b3e78469153a14b258acbdaaccb7fa1b52634b` | 1 文件，见提交后 numstat |
+
+提交链连续：`d750afc → 3b9d204 → e233289 → 88437f9 → 54b3e78 → 台账笔`；祖先链未改写，远端 `main` 指针与本地 HEAD 一致后推送。
+
+Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；中文文件名路径段 `urllib.parse.quote(seg, safe="")` 分段编码；下列各笔固定 SHA 核验均为 HTTP 200，下载字节 = 本地字节，下载 SHA-256 = 本地 SHA-256。
+
+#### 18.5.1 笔1 源码 Raw 核验（固定 `3b9d204`，相对 `ncm2/src/ncm2/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `cloud/__init__.py` | 2238 | `7742b47552cfd5d052359b596d8f9446c80594d8932ac7b13fcc838c7285b822` |
+| `cloud/authorizer.py` | 3300 | `bb20a7bb555581e8cabb2a8b2a58023c5f76d8897156fc0c4a65916e1e6c201c` |
+| `cloud/cloudreve.py` | 8844 | `e5babe57f926f7f63168982075ac2ebef0c3ff25c30e5908247b10fa85cdd7e2` |
+| `cloud/read_service.py` | 6365 | `8c8d8cb05b9be10ba5dae6479a4d4069a17fe161404d52235b373d87808e1ed1` |
+| `cloud/reconcile.py` | 11578 | `436a56e21fa0bda223fad5371040b10fa3940f69e4daa1775bab33409b4f0764` |
+| `cloud/s3.py` | 8482 | `bf89b9de4ba4ab9bb4ff17dae306f69f556ddd9129701fb6c04399741a4f4984` |
+| `context.py` | 12665 | `9171a553b0124ae1841aed775eeec4b9b8024e3d76ab4efd26b23cb8036d254d` |
+| `ui/app.py` | 7147 | `83640c37a258b5e36a18a018b2613e1c71c08c3b7e939253c6550710cbc03295` |
+
+#### 18.5.2 笔2 测试 Raw 核验（固定 `e233289`，相对 `ncm2/tests/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `test_d7_e1_cloud_reconcile.py` | 24591 | `b10a82076d0ad56cc320200581401e9ba14241a1b48ac098e3c26c4a2f7a0e38` |
+| `test_d7_e1_r1_cloud_read_assembly.py` | 11870 | `dec15608eec7996a02ac9c7f0807e13843464b9200e180dbc790f7e2cd7a3790` |
+
+#### 18.5.3 笔3 Linux 日志 Raw 核验（固定 `88437f9`，相对 `ncm2/docs/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `stage2d-impl_D7-批次E1-R1_cloud_read_assembly_result.txt` | 7440 | `bd8d04599936a9d27155ce812744a8f49010f0ba1ebada1a1c6a492116262f05` |
+
+#### 18.5.4 笔4 Windows 日志 Raw 核验（固定 `54b3e78`，相对 `ncm2/docs/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `stage2d-impl_D7-批次E1-R1_cloud_read_assembly_windows_实测_result.txt` | 6285 | `47708392fb62699174df770249dc83561b66d61130761347fd4ebf834bf79589` |
+
+> 台账文件自身随台账笔更新；其 Raw 以最后一笔固定 SHA 为准，不在本表列历史快照哈希，避免台账内容与其自身哈希互相漂移。
+
+### 18.6 边界与挂账沿用
+
+- 仅使用隔离库、隔离目录与临时测试数据；未触碰约三万本正式资料；未连接真实小蓝云盘 / 缤纷云 / 小蓝 S4；无真实上传 / 下载 / 删除 / 覆盖 / 移动 / 复制 / 迁移；未使用真实云端凭据。
+- 未重写 `ModeStateStore` / `ModeRegistry` / `AppContext` / `Ncm2Application`；未改 D-2、D-3、D-4；未改 D5 / D6 已验收授权、审计、确认与执行机制；生产 fail-closed 未改为默认放行。
+- 云端服务只装配到应用上下文槽位，不传入 `MainWindow` / 任务中心；服务不装配真实传输 / 凭据，内置隔离配置仅指向 `example.test` 保留域；`isolated_test` 标记与 `IsolatedTestAuthorizer` 不进生产回退路径。
+- Cloudreve v4 真实端点路径 / 字段名、S3 兼容真实签名头与 ETag 语义本轮按通用协议建模；真实联调归后续批次，不在本轮假定远端就绪。
+- 小蓝 S4 保持暂停，构造期拦截，不发任何请求；本轮不提供真实云端访问入口，不因只读绕过既有模式权限。
+- 跨进程 / 跨机器分布式并发定序、多端授权同步仍不在本轮，沿用历史挂账；Windows PySide6 未装（C1/C2）、audit journal 目录句柄（C3）、软链特权（C4）沿用，不在本轮销账。
+- 状态：待 ChatGPT 独立读取源码 / 测试 / 日志 / 台账 / 提交链复核；未经独立验收不宣布 E1 通过，不进入 E2（上传核验补缺）。E1 / R1 完成不代表允许真实云端操作。

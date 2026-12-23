@@ -1,10 +1,12 @@
-# 批次: D7 批次 F · F5 备份 / 恢复 / 发布回滚 第四轮单点修复 Linux offscreen 实测
+# 批次: D7 批次 F · F5 备份 / 恢复 / 发布回滚 第五轮单点修复 Linux offscreen 实测
 # 环境: Linux；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；cryptography 51.0.1；PySide6 6.12.1；QT_QPA_PLATFORM=offscreen
-# 修复基线: a631e7c75977832de175e86cbf9512b86a622e35（第三轮定稿收尾笔，clean HEAD）
-# 取证时间: 2026-12-23 20:48:35 +0800
-# 范围: 仅修第四轮复核唯一阻断——恢复切换关闭数据库后、DB 文件替换前发生异常时，活动连接未重开、
-#       保护副本被误清理。第三轮已通过源码复核的保护副本复制化、Library 逐文件核验、STARTED 门禁
-#       保持不动，不回退、不放宽。不重写 F5，不扩展新功能。
+# 修复基线: f000299c470ba39e3addc10d3190e4d0ce88d011（第四轮定稿收尾笔，clean HEAD）
+# 取证时间: 2026-12-23 22:09:11 +0800
+# 范围: 仅收口第四轮复核后唯一未闭合边界——_reopen_untouched_current() 异常处理范围不全：
+#       关键表预检 _open_key_tables 在 try 之外，except 未含 SQLAlchemyError / 兜底，裸
+#       sqlite3.Error / SQLAlchemyError / OSError 可绕过外层 except SnapshotError。第三、四轮
+#       已通过源码复核的保护副本复制化、Library 逐文件核验、STARTED 门禁、恢复回退逻辑保持不动，
+#       不回退、不放宽。不重写 F5，不扩展新功能。
 # 口径: 断言以数据库持久化结果与文件系统最终状态为准，不只检查函数返回值；不改写 E1/E2/E3/E4/D5/D6 已验收机制；
 #       不连真实小蓝云盘 / 缤纷云 / 小蓝 S4，不持真实凭据，不操作正式资料，不做正式部署。
 # 边界: 隔离 Mock 与服务层通过不等于真实云端链路已验证；F1–F4 当前隔离范围通过不等于 F 批次整体通过；
@@ -17,12 +19,12 @@
 # py_compile: OK（COMPILE_OK）
 # import: OK（IMPORT_OK，无模块循环导入）
 
-# ============ 1. F5 定向组（1 文件 24 例，直查 DB 持久化 + 文件系统最终状态）============
+# ============ 1. F5 定向组（1 文件 26 例，直查 DB 持久化 + 文件系统最终状态）============
 # 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest
 #             tests/test_d7_f5_backup_restore_rollback.py -v
-# 结果: 24 passed in 5.03s（0 failed）
+# 结果: 26 passed in 6.88s（0 failed）
 #
-# 用例拆分（24 个 def，前 22 例为第三轮保留，未删未放宽；后 2 例为本轮新增）:
+# 用例拆分（26 个 def，前 24 例为第三、四轮保留，未删未放宽；后 2 例为本轮新增）:
 #   PASSED test_backup_creates_manifest_and_hashes                  正常备份：清单生成、条目大小 / SHA-256 回读、DB 快照可打开
 #   PASSED test_restore_reopens_db_and_data_consistent            正常恢复：恢复后库可打开，books 身份摘要与备份一致
 #   PASSED test_restore_rejects_corrupted_file                     备份资料文件损坏 → RestoreVerificationError，当前数据完好
@@ -48,21 +50,38 @@
 #   PASSED test_protect_copy_failure_leaves_no_skeleton            既有保留：保护副本创建中途失败：不留下不完整保护目录，当前数据不受影响
 #   PASSED test_restore_rebinds_service_and_audit_to_reopened_db    既有保留：恢复成功后服务与审计服务绑定到重开的同一数据库入口，入口可正常查询
 #   PASSED test_restore_success_event_position_after_switch        既有保留：恢复成功：结果事件落在切换后重开库；旧 intent 随快照回滚（跨库快照口径），新库不含旧 restore intent
-#   PASSED test_switch_failure_before_db_replace_reopens_service    【新增】close 后、DB 文件替换前失败（os.replace 未真正替换）：原 DB 文件身份未变、
+#   PASSED test_switch_failure_before_db_replace_reopens_service    既有保留：close 后、DB 文件替换前失败（os.replace 未真正替换）：书籍身份摘要（book_id/title/author）未变、
 #                                                                   Library rel/size/SHA-256 未变；通过 svc._db 本身重新执行查询证明服务恢复可用（不另行新建 Database 代替验证）；
 #                                                                   svc._audit._db is svc._db 审计服务已正确重绑；保护副本在上述恢复核验成功后才清理
-#   PASSED test_reopen_failure_before_db_replace_retains_protect    【新增】DB 替换前失败后再注入数据库重开失败：操作明确失败、不伪装成功；保护副本完整保留，
+#                                                                   口径说明：该例为逻辑身份摘要比对，不是 DB 文件字节级 / SHA 指纹核验
+#   PASSED test_reopen_failure_before_db_replace_retains_protect    既有保留：DB 替换前失败后再注入数据库重开失败：操作明确失败、不伪装成功；保护副本完整保留，
 #                                                                   DB 可独立打开、关键表可读，Library 逐文件 rel/size/SHA-256 完整；唯一可用保护副本不被清理
+#   PASSED test_reopen_key_table_preconnect_failure_wraps_snapshot_error  【本轮新增 A】_switch_in_phase 已关闭活动数据库；os.replace 替换前抛 OSError（DB 未真正替换）；
+#                                                                   在 _open_key_tables() 对当前 DB 预检时注入 sqlite3.connect 失败（sqlite3.Error）。
+#                                                                   断言最终向调用方抛出明确 SnapshotError（含子类），不是裸 sqlite 异常；保护副本完整保留
+#                                                                   （DB 可独立打开、关键表可读、books 计数=2、Library 逐文件 rel/size/SHA-256 齐全）；
+#                                                                   服务与审计入口都保持进入前旧对象，未被错绑到不可用连接
+#   PASSED test_reopen_sqlalchemy_query_failure_wraps_and_closes_entry    【本轮新增 B】关键表预检成功；新 Database 会话查询阶段注入 SQLAlchemyError
+#                                                                   （子类化 RealDatabase，session() 抛 SQLAlchemyError，close() 置类标志 closed=True）。
+#                                                                   断言异常被统一转换为 SnapshotError；部分创建的新入口已被关闭（closed=True）；
+#                                                                   保护副本完整保留、不清理唯一副本；服务与审计入口都保持进入前旧对象，未错绑
 
 # ============ 2. 本轮故障注入细节 / DB 与 Library 最终状态 / 保护副本保留或清理 ============
-# - 修复前窗口：_switch_in_phase() 先 self._db.close()，随后 mkdir / os.replace 任一步失败时 state 仍为 none；
-#   外层据此跳过保护副本回退，finally 按 state=none 清理保护副本，但原数据库服务入口已关闭、未重开。
-# - 修复后分阶段口径：none（未变更）→ db_replaced（DB 已替换）→ lib_replaced（Library 已替换）。
-#   * state != none：DB/Library 已有变更，从保护副本完整回退 DB + Library（第三轮复制化逻辑不变）。
-#   * state == none：DB 尚未替换、受控位置文件未变更，但活动连接可能已关闭；尝试用原 db_path 重开当前库，
-#     核对关键表、切换前书籍身份摘要（按 book_id 排序比对）与 Library 逐文件清单；核验成功才把服务与审计服务
-#     重绑到重开入口；核验失败关闭新建入口并抛 SnapshotError，保留保护副本 fail-closed。
-# - DB 替换前失败（os.replace 未真正替换）：受控 DB 与 Library 未发生文件变更；重开核验成功后保护副本清理；
+# - 本轮收口点：_reopen_untouched_current() 将 _open_key_tables 关键表预检、Database 构造、
+#   SQLAlchemy 会话查询、书籍身份摘要比较、Library 逐文件核验全部纳入同一个 try。
+#   分两个 except 分支：
+#     * except (RestoreVerificationError, SnapshotError)：已是明确快照类错误，关闭已建入口后直接重抛，不重复包装；
+#     * except Exception：sqlite3.Error / SQLAlchemyError / OSError / 其他普通运行异常一律包成 SnapshotError，
+#       并以 `raise ... from exc` 保留原始异常作为 cause；已建入口必须关闭（_close_entry 静态辅助，
+#       close 自身异常吞掉、不掩盖原始失败原因）。
+# - 重开验证通过口径：关键表可读、书籍身份摘要一致（按 book_id 排序比对 book_id/title/author，逻辑摘要，
+#   非 DB 文件字节指纹）、Library 相对路径 / size / SHA-256 完全一致后，才返回新入口并重绑 self._db 与
+#   AuditService._db；任一环节失败即抛 SnapshotError，外层置 protect_retained=True，禁止 finally 清理唯一保护副本。
+# - 新增 A（关键表预检连接失败）：DB 未真正替换；受控 DB 与 Library 无文件变更；服务 / 审计入口未错绑；
+#   保护目录保留完整 DB 与全部 Library 文件，DB 可独立打开、六张关键表可读。
+# - 新增 B（SQLAlchemy 查询失败）：预检通过、部分创建新入口；会话查询抛 SQLAlchemyError；新入口在异常处理中被关闭；
+#   保护副本完整保留；服务 / 审计入口未错绑。
+# - DB 替换前失败、重开核验成功（第四轮保留例）：受控 DB 与 Library 未发生文件变更；重开核验成功后保护副本清理；
 #   重开核验失败：保护目录保留完整 DB 与全部 Library 文件，留待人工处理，不在 finally 中无条件删除。
 # - 保护副本完整性（第三轮保留）：回退 / 重开核对均不移动消耗保护目录内 DB；回退采用 copy2 / copytree 复制，
 #   保护目录内 DB 与 Library 文件始终完整；Library 核对按相对路径集合、大小、SHA-256 全量逐文件比对，缺文件 /
@@ -82,7 +101,7 @@
 # 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest
 #             tests/test_d7_f1_local_ingest_chain.py tests/test_d7_f2_permission_task_chain.py
 #             tests/test_d7_f3_cloud_isolation_chain.py tests/test_d7_f4_concurrency_idempotency.py -q
-# 结果: 26 passed in 4.96s（0 failed）；F1/F3/F4 未返工，F2 成功路径断言保留未删未放宽。
+# 结果: 26 passed in 6.36s（0 failed）；F1/F3/F4 未返工，F2 成功路径断言保留未删未放宽。
 
 # ============ 5. D5 / D6 受影响回归组 ============
 # 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest
@@ -93,11 +112,11 @@
 #             tests/test_d6_d_privacy_platform_search.py tests/test_d6_d_ui_presentation.py
 #             tests/test_d6_entry_audit_gate.py tests/test_d6_mode_switch.py tests/test_d6_mode_version.py
 #             tests/test_d6_permission_denied_audit.py -q
-# 分组结果: 198 passed in 36.03s，1 failed——既有并发 flaky 单例
-#             tests/test_d5_three_paths_chain.py::test_meta_edit_object_set_drift_denied。
-# 单例复核: 该单例单独重跑 1 passed in 2.66s；沿用历史并发 flaky 口径，本轮分组未将其记为新增回归。
+# 分组结果: 199 passed in 49.26s（0 failed）。
+# 历史观察项: tests/test_d5_three_paths_chain.py::test_meta_edit_object_set_drift_denied 为既有并发 flaky 单例
+#             （分组偶发失败、单独重跑通过）；本轮分组未复现该失败，历史口径继续保留，原始分组失败不以单例重跑成功覆盖。
 # 说明: F5 改动集中在独立编排类 core/snapshot_backup.py，未改动 D5 授权 / 任务链路与 D6 审计既有机制；本轮未重复无关全量 1102，
-#       也未重跑未改动的 E1–E4。原始分组失败不以单例重跑成功覆盖。
+#       也未重跑未改动的 E1–E4。
 
 # ============ 6. 配置边界核对（沿用第二轮结论，复核通过，本轮未变）============
 # 源码证据:
@@ -111,9 +130,9 @@
 
 # ============ 7. 保留观察项（非本轮引入，不销账）============
 # - SADeprecationWarning: SQLAlchemy 2.1 建议 driver_connection 替代 _ConnectionFairy.connection，非阻断，待后续统一清理。
-# - 既有 zipfile 重复名 UserWarning；既有并发 flaky 单例历史口径保留（见 §5 分组 / 单例记录）。
+# - 既有 zipfile 重复名 UserWarning；既有并发 flaky 单例历史口径保留（见 §5 分组 / 观察项记录）。
 # - UV-7 跨进程 / 跨机器线性化仍未验证；本轮不实现分布式锁。
-# - UV-5 未销账：本轮补充 DB 替换前失败窗口服务重开 / 双绑、重开失败保留完整保护副本的隔离证据；是否销账由 ChatGPT 再独立决定，本轮不自行销账。
+# - UV-5 未销账：本轮收口重开验证异常范围并补预检连接失败 / SQLAlchemy 查询失败两例隔离证据；是否销账由 ChatGPT 再独立决定，本轮不自行销账。
 
 # ============ 8. 架构边界（如实记录，不伪成功）============
 # - 本应用为纯桌面 Python 库管理工具，无安装包 / 分发包 / 程序产物目录；程序文件版本由 Git 管理，应用内不存在可切换

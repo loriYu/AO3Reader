@@ -48,6 +48,7 @@ class MockCleanAdapter(CleanAdapter):
 
     def __init__(self) -> None:
         self.writes: list[dict[str, Any]] = []
+        self.stored: dict[str, bytes] = {}
 
     def write_cleaned(self, *, source_path: str, cleaned_text: str,
                       sha256: str, size: int) -> str:
@@ -55,7 +56,11 @@ class MockCleanAdapter(CleanAdapter):
             "path": source_path, "sha": sha256, "size": size,
             "text": cleaned_text,
         })
+        self.stored[source_path] = cleaned_text.encode("utf-8")
         return f"mock://{source_path}"
+
+    def read_back(self, source_path: str) -> Optional[bytes]:
+        return self.stored.get(source_path)
 
 
 def _snap(sha: str, size: int, *, book_id: str = "b1", file_id: str = "f1",

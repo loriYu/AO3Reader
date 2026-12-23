@@ -63,7 +63,7 @@ def test_migration_success_encrypts_and_roundtrip_verifies(tmp_path: Path) -> No
     db = Database(tmp_path / "ncm2.db")
     db.create_all()
     vault = VaultService(db, iterations=_TEST_ITERATIONS)
-    vault.unlock("pw")
+    vault.initialize("pw")
     secrets_map = {"c1": _plain("1"), "c2": _plain("2"), "c3": _plain("3")}
     _seed_plain(db, [
         {"credential_id": cid, "backend": "cloudreve", "account": f"u{cid}",
@@ -92,7 +92,7 @@ def test_migration_interrupted_then_recovered_from_checkpoint(tmp_path: Path) ->
     db = Database(tmp_path / "ncm2.db")
     db.create_all()
     vault = VaultService(db, iterations=_TEST_ITERATIONS)
-    vault.unlock("pw")
+    vault.initialize("pw")
     secrets_map = {"c1": _plain("1"), "c2": _plain("2"), "c3": _plain("3")}
     _seed_plain(db, [
         {"credential_id": cid, "backend": "cloudreve", "account": f"u{cid}",
@@ -123,7 +123,7 @@ def test_migration_rollback_restores_backup_and_consistent(tmp_path: Path) -> No
     db = Database(tmp_path / "ncm2.db")
     db.create_all()
     vault = VaultService(db, iterations=_TEST_ITERATIONS)
-    vault.unlock("pw")
+    vault.initialize("pw")
     secrets_map = {"c1": _plain("1"), "c2": _plain("2")}
     _seed_plain(db, [
         {"credential_id": cid, "backend": "cloudreve", "account": f"u{cid}",
@@ -169,7 +169,7 @@ def test_migration_run_is_traceable(tmp_path: Path) -> None:
     db = Database(tmp_path / "ncm2.db")
     db.create_all()
     vault = VaultService(db, iterations=_TEST_ITERATIONS)
-    vault.unlock("pw")
+    vault.initialize("pw")
     _seed_plain(db, [{"credential_id": "c1", "backend": "cloudreve", "account": "u1",
                       "purpose": "read", "plain_payload": _plain("t")}])
     mig = VaultMigrationService(db, vault, tmp_path / "backup")

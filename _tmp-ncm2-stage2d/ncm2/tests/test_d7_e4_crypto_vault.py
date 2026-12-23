@@ -118,7 +118,7 @@ def test_vault_locked_read_and_write_fail_closed(tmp_path: Path) -> None:
 def test_vault_create_read_roundtrip(tmp_path: Path) -> None:
     db = _make_db(tmp_path)
     vault = VaultService(db, iterations=_TEST_ITERATIONS)
-    vault.unlock("pw")
+    vault.initialize("pw")
     secret = _fake_secret("read")
     view = vault.add_credential(backend="cloudreve", account="u1", purpose="read",
                                 secret=secret, username_hint="u1-hint")
@@ -130,7 +130,7 @@ def test_vault_create_read_roundtrip(tmp_path: Path) -> None:
 def test_vault_storage_has_no_plaintext(tmp_path: Path) -> None:
     db = _make_db(tmp_path)
     vault = VaultService(db, iterations=_TEST_ITERATIONS)
-    vault.unlock("pw")
+    vault.initialize("pw")
     secret = _fake_secret("plain")
     view = vault.add_credential(backend="cloudreve", account="u1", purpose="read", secret=secret)
     with db.session() as s:
@@ -144,7 +144,7 @@ def test_vault_storage_has_no_plaintext(tmp_path: Path) -> None:
 def test_vault_same_scope_conflict_no_overwrite(tmp_path: Path) -> None:
     db = _make_db(tmp_path)
     vault = VaultService(db, iterations=_TEST_ITERATIONS)
-    vault.unlock("pw")
+    vault.initialize("pw")
     vault.add_credential(backend="cloudreve", account="u1", purpose="read", secret=_fake_secret("1"))
     with pytest.raises(VaultConflictError):
         vault.add_credential(backend="cloudreve", account="u1", purpose="read", secret=_fake_secret("2"))
@@ -154,7 +154,7 @@ def test_vault_same_scope_conflict_no_overwrite(tmp_path: Path) -> None:
 def test_vault_scope_isolation_backend_account_purpose(tmp_path: Path) -> None:
     db = _make_db(tmp_path)
     vault = VaultService(db, iterations=_TEST_ITERATIONS)
-    vault.unlock("pw")
+    vault.initialize("pw")
     s1 = _fake_secret("a")
     s2 = _fake_secret("b")
     s3 = _fake_secret("c")
@@ -174,7 +174,7 @@ def test_vault_scope_isolation_backend_account_purpose(tmp_path: Path) -> None:
 def test_vault_revoked_secret_cannot_be_read(tmp_path: Path) -> None:
     db = _make_db(tmp_path)
     vault = VaultService(db, iterations=_TEST_ITERATIONS)
-    vault.unlock("pw")
+    vault.initialize("pw")
     view = vault.add_credential(backend="cloudreve", account="u1", purpose="read", secret=_fake_secret("r"))
     vault.revoke(view.credential_id, reason="leak")
     with pytest.raises(VaultTerminalError):
@@ -188,7 +188,7 @@ def test_vault_revoked_secret_cannot_be_read(tmp_path: Path) -> None:
 def test_vault_expired_secret_cannot_be_read(tmp_path: Path) -> None:
     db = _make_db(tmp_path)
     vault = VaultService(db, iterations=_TEST_ITERATIONS)
-    vault.unlock("pw")
+    vault.initialize("pw")
     view = vault.add_credential(backend="cloudreve", account="u1", purpose="read", secret=_fake_secret("e"))
     vault.expire(view.credential_id)
     with pytest.raises(VaultTerminalError):
@@ -200,7 +200,7 @@ def test_vault_expired_secret_cannot_be_read(tmp_path: Path) -> None:
 def test_vault_rotate_chain_and_old_secret_dead(tmp_path: Path) -> None:
     db = _make_db(tmp_path)
     vault = VaultService(db, iterations=_TEST_ITERATIONS)
-    vault.unlock("pw")
+    vault.initialize("pw")
     old = _fake_secret("old")
     view = vault.add_credential(backend="cloudreve", account="u1", purpose="read", secret=old)
     new = _fake_secret("new")
@@ -221,7 +221,7 @@ def test_vault_rotate_chain_and_old_secret_dead(tmp_path: Path) -> None:
 def test_vault_update_secret_returns_new_value_old_dead(tmp_path: Path) -> None:
     db = _make_db(tmp_path)
     vault = VaultService(db, iterations=_TEST_ITERATIONS)
-    vault.unlock("pw")
+    vault.initialize("pw")
     view = vault.add_credential(backend="cloudreve", account="u1", purpose="read", secret=_fake_secret("x"))
     new_secret = _fake_secret("y")
     vault.update_credential(view.credential_id, secret=new_secret, username_hint="renamed")
@@ -232,7 +232,7 @@ def test_vault_update_secret_returns_new_value_old_dead(tmp_path: Path) -> None:
 def test_vault_terminal_entry_cannot_be_revived_by_update(tmp_path: Path) -> None:
     db = _make_db(tmp_path)
     vault = VaultService(db, iterations=_TEST_ITERATIONS)
-    vault.unlock("pw")
+    vault.initialize("pw")
     view = vault.add_credential(backend="cloudreve", account="u1", purpose="read", secret=_fake_secret("t"))
     vault.revoke(view.credential_id)
     with pytest.raises(VaultTerminalError):
@@ -243,7 +243,7 @@ def test_vault_terminal_entry_cannot_be_revived_by_update(tmp_path: Path) -> Non
 def test_vault_corrupt_payload_decrypt_fail_closed(tmp_path: Path) -> None:
     db = _make_db(tmp_path)
     vault = VaultService(db, iterations=_TEST_ITERATIONS)
-    vault.unlock("pw")
+    vault.initialize("pw")
     view = vault.add_credential(backend="cloudreve", account="u1", purpose="read", secret=_fake_secret("z"))
     with db.session() as s:
         row = s.get(CredentialEntryRow, view.credential_id)
@@ -256,7 +256,7 @@ def test_vault_corrupt_payload_decrypt_fail_closed(tmp_path: Path) -> None:
 def test_vault_missing_entry_not_found(tmp_path: Path) -> None:
     db = _make_db(tmp_path)
     vault = VaultService(db, iterations=_TEST_ITERATIONS)
-    vault.unlock("pw")
+    vault.initialize("pw")
     with pytest.raises(VaultNotFoundError):
         vault.get_credential("does-not-exist")
     db.close()
@@ -265,7 +265,7 @@ def test_vault_missing_entry_not_found(tmp_path: Path) -> None:
 def test_vault_view_and_errors_do_not_echo_secret(tmp_path: Path) -> None:
     db = _make_db(tmp_path)
     vault = VaultService(db, iterations=_TEST_ITERATIONS)
-    vault.unlock("pw")
+    vault.initialize("pw")
     secret = _fake_secret("echo")
     view = vault.add_credential(backend="cloudreve", account="u1", purpose="read", secret=secret)
     dumped: Any = view.__dict__
@@ -281,7 +281,7 @@ def test_vault_view_and_errors_do_not_echo_secret(tmp_path: Path) -> None:
 def test_vault_lock_releases_session(tmp_path: Path) -> None:
     db = _make_db(tmp_path)
     vault = VaultService(db, iterations=_TEST_ITERATIONS)
-    vault.unlock("pw")
+    vault.initialize("pw")
     assert vault.unlocked is True
     vault.lock()
     assert vault.unlocked is False

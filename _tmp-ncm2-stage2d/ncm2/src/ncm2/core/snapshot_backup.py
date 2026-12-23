@@ -266,72 +266,134 @@ class LocalSnapshotBackup:
         """校验备份后受控切换到当前受控位置；失败不破坏当前有效数据。
 
         流程：读清单并校验 → 版本兼容 → 展开隔离暂存并逐项校验 → 建当前数据
-        保护副本 → 切换 → 重新打开核对关键表 / 身份摘要；任一失败从保护副本回退。
+        保护副本 → 分阶段受控切换 → 重新打开核对关键表 / 身份摘要；任一阶段发生
+        变更后失败，从已验证的保护副本完整回退 DB + Library。
         """
         source_dir = self._backup_root / backup_id
         if not source_dir.exists():
             raise BackupNotFoundError(f"备份不存在: {backup_id}")
 
-        # 先解析清单（不验自哈希），以便先做版本兼容判断；再做完整性校验。
         manifest = self._parse_manifest_raw(source_dir)
         if manifest is None:
             raise RestoreVerificationError(f"备份清单无效或缺失: {backup_id}")
 
-        # 版本兼容：结构版本不一致拒绝盲目恢复（先于清单自哈希校验）。
         if manifest.schema_version != self._current_schema_version():
             raise IncompatibleVersionError(
                 f"备份结构版本 {manifest.schema_version} 与当前 "
                 f"{self._current_schema_version()} 不兼容"
             )
 
-        audit_handle = self._begin_audit(action="restore", label=manifest.label,
-                                         ref=backup_id)
-        restore_stage = Path(self._paths.temp) / f"restore-stage-{uuid.uuid4().hex}"
+        return self._restore_snapshot(
+            source_dir, manifest, audit_action="restore", ref=backup_id,
+        )
+
+    # ------------------------------------------------------------------ #
+    # 内部：受控恢复核心链路（restore / 发布回滚复用）
+    # ------------------------------------------------------------------ #
+
+    def _restore_snapshot(self, unit_dir: Path, manifest: BackupManifest,
+                          *, audit_action: str, ref: str) -> dict[str, Any]:
+        """把一个已校验快照单元受控恢复到受控位置。
+
+        分阶段记录切换进度；任一阶段已发生文件变更后，后续异常都尝试从保护
+        副本完整回退；回退成功后重开 DB 核对关键表与切换前身份摘要；回退失败
+        保留保护副本并 fail-closed，不在 finally 中无条件删除唯一可用副本。
+        """
+        audit_handle = self._begin_audit(action=audit_action, label=manifest.label,
+                                         ref=ref)
+        stage_dir = Path(self._paths.temp) / f"restore-stage-{uuid.uuid4().hex}"
         protect_dir: Optional[Path] = None
-        switched = False
+        protect_summary: Optional[dict[str, Any]] = None
+        # 切换阶段：none（未变更）→ db_replaced（DB 已替换）→ lib_replaced（Library 已替换）。
+        state: dict[str, str] = {"phase": "none"}
+        success = False
+        rollback_ok = False
+        protect_retained = False
         try:
-            # 1. 清单自哈希 + 条目完整性复核（在展开前完成）。
-            self._verify_manifest(source_dir, manifest)
+            # 1. 清单自哈希 + 条目完整性复核（展开前完成）。
+            self._verify_manifest(unit_dir, manifest)
             # 2. 展开到隔离暂存并逐项校验（大小 / 哈希 / 路径安全 / 可打开）。
-            restore_stage.mkdir(parents=True, exist_ok=True)
-            self._expand_and_verify(source_dir, restore_stage, manifest)
+            stage_dir.mkdir(parents=True, exist_ok=True)
+            self._expand_and_verify(unit_dir, stage_dir, manifest)
 
-            # 2. 切换前为当前有效数据建保护副本并校验可读。
+            # 3. 切换前为当前有效数据建保护副本并校验可读，记录切换前身份摘要。
             protect_dir = self._make_protect_copy()
+            protect_summary = self._summary_from_protect(protect_dir)
 
-            # 3. 受控切换：关闭活动引擎 → 替换 DB 与 Library → 重新打开核对。
-            self._switch_in(restore_stage, manifest)
-            switched = True
+            # 4. 分阶段受控切换；阶段随真实文件变更实时写回 state。
+            self._switch_in_phase(stage_dir, manifest, state)
 
-            # 4. 重新打开核对关键表与身份摘要。
+            # 5. 重新打开核对关键表与身份摘要。
             check_db = self._reopen_and_check(manifest)
 
-            # 切换后持久化连接已关闭；把服务与审计服务重绑到重开的库，
-            # 保证恢复结果审计意图能在新库上闭环落库。
+            # 切换后持久化连接已关闭；把服务与审计服务重绑到重开的库。
             self._db = check_db
             if self._audit is not None:
                 self._audit._db = check_db
 
-            shutil.rmtree(restore_stage, ignore_errors=True)
+            shutil.rmtree(stage_dir, ignore_errors=True)
             record = self._record_from_manifest(manifest)
             record["restored_at"] = _now().isoformat()
-            # 切换后意图记录已随快照回滚；在重开的库上显式补记恢复结果事件
-            # （action 显式透传，不依赖被回滚的意图行）。
-            self._audit_event(action="restore", ref=backup_id, success=True,
-                              detail={"backup_id": backup_id})
+            # 切换后意图记录已随快照回滚；在重开的库上显式补记结果事件。
+            self._audit_event(action=audit_action, ref=ref, success=True,
+                              detail={"ref": ref})
+            success = True
             return record
         except Exception as exc:
-            if switched and protect_dir is not None:
-                # 切换后核对失败：从保护副本回退当前有效数据。
-                self._rollback_from_protect(protect_dir)
-            self._cleanup_stage(restore_stage)
+            # 只要 DB 或 Library 任一部分已发生变更，就必须尝试完整回退。
+            if state["phase"] != "none" and protect_dir is not None:
+                try:
+                    rollback_db = self._rollback_from_protect(
+                        protect_dir, protect_summary)
+                    rollback_ok = True
+                    # 回退后把服务与审计服务重绑到回退核对通过的库。
+                    self._db = rollback_db
+                    if self._audit is not None:
+                        self._audit._db = rollback_db
+                except SnapshotError:
+                    # 回退本身失败：保护副本保留供人工处理，不再删除。
+                    protect_retained = True
+                    raise
             self._complete_audit(audit_handle, success=False,
-                                 action="restore", ref=backup_id,
+                                 action=audit_action, ref=ref,
                                  reason=f"{type(exc).__name__}: {exc}")
             raise
         finally:
-            if protect_dir is not None:
-                shutil.rmtree(protect_dir, ignore_errors=True)
+            # 隔离暂存目录无论成功 / 失败都清理；保护副本仅在成功或回退成功后清理。
+            shutil.rmtree(stage_dir, ignore_errors=True)
+            if protect_dir is not None and not protect_retained:
+                # 仅在成功恢复或回退成功且校验通过后清理保护副本；回退失败保留。
+                if success or rollback_ok:
+                    shutil.rmtree(protect_dir, ignore_errors=True)
+
+    def _switch_in_phase(self, restore_stage: Path, manifest: BackupManifest,
+                         state: dict[str, str]) -> None:
+        """分阶段替换受控位置；阶段推进实时写回 ``state``，不依赖方法是否返回。
+
+        阶段推进：关闭活动引擎 → 替换 DB 快照（``db_replaced``）→ 替换 Library
+        （``lib_replaced``）。任一步失败，调用方据 ``state`` 判断已完成阶段并回退。
+        """
+        # 关闭当前活动连接，避免替换文件时句柄占用。
+        self._db.close()
+
+        # 阶段一：替换 DB 快照。
+        target_db = Path(self._paths.db_path)
+        target_db.parent.mkdir(parents=True, exist_ok=True)
+        staged_db = restore_stage / DB_REL
+        if staged_db.exists():
+            os.replace(staged_db, target_db)
+        state["phase"] = "db_replaced"
+
+        # 阶段二：替换 Library 资料目录。
+        target_lib = Path(self._paths.library)
+        staged_lib = restore_stage / LIB_PREFIX.rstrip("/")
+        if staged_lib.exists():
+            if target_lib.exists():
+                shutil.rmtree(target_lib)
+            shutil.copytree(staged_lib, target_lib, symlinks=False)
+        elif target_lib.exists():
+            shutil.rmtree(target_lib)
+        state["phase"] = "lib_replaced"
 
     def list_backups(self) -> list[dict[str, Any]]:
         """只读列出校验通过的有效备份。"""
@@ -350,36 +412,40 @@ class LocalSnapshotBackup:
     # 发布快照单元登记与回滚（隔离演练）
     # ------------------------------------------------------------------ #
 
-    def register_release(self, version_id: str, entries: list[dict[str, Any]],
-                         *, app_version: str = "",
-                         schema_version: str = "") -> dict[str, Any]:
-        """登记一个发布快照单元：版本标识、文件清单与校验值。
+    def register_release(self, version_id: str,
+                         source_backup_id: str) -> dict[str, Any]:
+        """从一个真实数据快照建立发布单元（数据快照，非程序文件）。
 
-        程序版本与数据版本分别记录；本单元只覆盖数据快照，不切换程序文件。
+        复制备份快照的实体文件（DB + Library）到 Releases/<version>，清单
+        版本标识改为 version_id 并重签自哈希；程序文件版本不在此单元范围。
         """
         version_id = self._safe_rel_name(version_id)
-        release_dir = self._release_root / version_id
-        if release_dir.exists():
+        src_dir = self._backup_root / source_backup_id
+        if not src_dir.exists():
+            raise BackupNotFoundError(f"源备份快照不存在: {source_backup_id}")
+        dst_dir = self._release_root / version_id
+        if dst_dir.exists():
             raise BackupConflictError(f"发布单元已存在: {version_id}")
-        normalized = [
-            BackupEntry(rel=self._safe_rel_name(e["rel"]), size=int(e["size"]),
-                        sha256=str(e["sha256"]), kind=str(e.get("kind", "release")))
-            for e in entries
-        ]
-        manifest = BackupManifest(
+
+        src_manifest = self._load_manifest(src_dir, require_files=True)
+        if src_manifest is None:
+            raise RestoreVerificationError(f"源备份快照清单无效: {source_backup_id}")
+
+        # 复制实体文件（DB 快照 + Library 资料），稍后覆盖清单。
+        shutil.copytree(src_dir, dst_dir)
+        new_manifest = BackupManifest(
             backup_id=version_id,
             label="release",
             created_at=_now().isoformat(),
-            app_version=app_version or __version__,
-            schema_version=schema_version or self._current_schema_version(),
-            entries=normalized,
-            summary={"release": True},
+            app_version=src_manifest.app_version,
+            schema_version=src_manifest.schema_version,
+            entries=src_manifest.entries,
+            summary=src_manifest.summary,
         )
-        manifest.sign(self._hash)
-        release_dir.mkdir(parents=True, exist_ok=True)
-        self._write_manifest(release_dir, manifest)
-        self._verify_manifest(release_dir, manifest, require_files=False)
-        return self._record_from_manifest(manifest)
+        new_manifest.sign(self._hash)
+        self._write_manifest(dst_dir, new_manifest)
+        self._verify_manifest(dst_dir, new_manifest, require_files=True)
+        return self._record_from_manifest(new_manifest)
 
     def mark_release_failed(self, version_id: str) -> dict[str, Any]:
         """标记发布单元失败（留痕，不做回滚动作）。"""
@@ -392,34 +458,32 @@ class LocalSnapshotBackup:
         return self._record_from_manifest(manifest)
 
     def rollback_release(self, previous_version_id: str) -> dict[str, Any]:
-        """发布失败后回滚到上一有效数据快照单元。
+        """发布失败后把受控数据真正回滚到上一有效数据快照单元。
 
-        目标缺失 / 清单损坏 / 哈希不符 fail-closed，不假装回滚成功；
-        程序文件版本不在此回滚范围。
+        复用受控恢复链路：实体校验（DB + Library + 哈希）→ 保护副本 → 分阶段
+        切换 → 重开核对。目标缺失 / 清单损坏 / 哈希不符 fail-closed，当前数据不
+        被破坏；程序文件版本不在此回滚范围，不宣称已实现程序文件回滚。
         """
         target_dir = self._release_root / previous_version_id
         if not target_dir.exists():
-            raise BackupNotFoundError(f"回滚目标发布单元不存在: {previous_version_id}")
-        manifest = self._load_manifest(target_dir, require_files=False)
+            raise BackupNotFoundError(
+                f"回滚目标发布单元不存在: {previous_version_id}")
+        manifest = self._load_manifest(target_dir, require_files=True)
         if manifest is None:
             raise RestoreVerificationError(
-                f"回滚目标清单损坏 / 缺失: {previous_version_id}"
+                f"回滚目标清单损坏 / 缺失 / 哈希不符: {previous_version_id}"
             )
-        audit_handle = self._begin_audit(action="release_rollback",
-                                         label=previous_version_id,
-                                         ref=previous_version_id)
-        try:
-            record = self._record_from_manifest(manifest)
-            record["rolled_back_at"] = _now().isoformat()
-            self._complete_audit(audit_handle, success=True,
-                                 action="release_rollback", ref=previous_version_id,
-                                 detail={"previous_version": previous_version_id})
-            return record
-        except Exception as exc:
-            self._complete_audit(audit_handle, success=False,
-                                 action="release_rollback", ref=previous_version_id,
-                                 reason=f"{type(exc).__name__}: {exc}")
-            raise
+        if manifest.schema_version != self._current_schema_version():
+            raise IncompatibleVersionError(
+                f"回滚目标结构版本 {manifest.schema_version} 与当前 "
+                f"{self._current_schema_version()} 不兼容"
+            )
+
+        record = self._restore_snapshot(
+            target_dir, manifest, audit_action="release_rollback",
+            ref=previous_version_id)
+        record["rolled_back_at"] = _now().isoformat()
+        return record
 
     # ------------------------------------------------------------------ #
     # 内部：DB 快照 / 摘要 / 清单
@@ -620,28 +684,6 @@ class LocalSnapshotBackup:
         self._open_key_tables(p_db)
         return protect_dir
 
-    def _switch_in(self, restore_stage: Path, manifest: BackupManifest) -> None:
-        """关闭活动引擎，把暂存快照替换到受控位置。"""
-        # 关闭当前活动连接，避免替换文件时句柄占用。
-        self._db.close()
-
-        # 替换 DB 快照。
-        target_db = Path(self._paths.db_path)
-        target_db.parent.mkdir(parents=True, exist_ok=True)
-        staged_db = restore_stage / DB_REL
-        if staged_db.exists():
-            os.replace(staged_db, target_db)
-
-        # 替换 Library 资料目录。
-        target_lib = Path(self._paths.library)
-        staged_lib = restore_stage / LIB_PREFIX.rstrip("/")
-        if staged_lib.exists():
-            if target_lib.exists():
-                shutil.rmtree(target_lib)
-            shutil.copytree(staged_lib, target_lib, symlinks=False)
-        elif target_lib.exists():
-            shutil.rmtree(target_lib)
-
     def _reopen_and_check(self, manifest: BackupManifest) -> Any:
         """重新打开恢复后的库，核对关键表可查、身份摘要与清单一致。
 
@@ -664,8 +706,28 @@ class LocalSnapshotBackup:
             raise RestoreVerificationError("恢复后书籍身份摘要与备份不一致")
         return check_db
 
-    def _rollback_from_protect(self, protect_dir: Path) -> None:
-        """切换失败后从保护副本回退当前有效数据；回退失败不再静默覆盖。"""
+    @staticmethod
+    def _summary_from_protect(protect_dir: Path) -> dict[str, Any]:
+        """从保护副本 DB 文件读取切换前身份摘要（独立 sqlite 连接，不依赖活动引擎）。"""
+        p_db = protect_dir / "ncm2.db"
+        conn = sqlite3.connect(str(p_db))
+        try:
+            rows = conn.execute(
+                "SELECT book_id, title, author FROM books ORDER BY book_id"
+            ).fetchall()
+            books = [{"book_id": r[0], "title": r[1], "author": r[2]} for r in rows]
+            file_count = conn.execute("SELECT count(*) FROM book_files").fetchone()[0]
+        finally:
+            conn.close()
+        return {"books": books, "book_files": file_count}
+
+    def _rollback_from_protect(self, protect_dir: Path,
+                               protect_summary: Optional[dict[str, Any]]) -> Any:
+        """从保护副本完整回退 DB + Library；成功后重开 DB 核对关键表与切换前摘要。
+
+        回退过程 / 核对失败抛 ``SnapshotError``，调用方保留保护副本供人工处理，
+        不在 finally 中删除唯一可用副本。返回重开的数据库入口。
+        """
         try:
             self._db.close()
             p_db = protect_dir / "ncm2.db"
@@ -679,6 +741,29 @@ class LocalSnapshotBackup:
                 shutil.copytree(p_lib, target_lib, symlinks=False)
         except OSError as exc:
             raise SnapshotError(f"保护副本回退失败，当前数据需人工核查: {exc}") from exc
+
+        # 回退后重新打开核对关键表与切换前身份摘要。
+        from ..db.database import Database
+        check_db = Database(Path(self._paths.db_path))
+        try:
+            self._open_key_tables(Path(self._paths.db_path))
+            from sqlalchemy import select
+            from ..library.orm import BookRow
+            with check_db.session() as s:
+                rows = s.scalars(
+                    select(BookRow).order_by(BookRow.book_id)).all()
+                books = [
+                    {"book_id": b.book_id, "title": b.title, "author": b.author}
+                    for b in rows
+                ]
+            if protect_summary is not None and books != protect_summary["books"]:
+                raise RestoreVerificationError(
+                    "回退后书籍身份摘要与保护副本不一致")
+        except (RestoreVerificationError, sqlite3.Error, OSError) as exc:
+            check_db.close()
+            raise SnapshotError(
+                f"保护副本回退后核对失败，当前数据需人工核查: {exc}") from exc
+        return check_db
 
     @staticmethod
     def _open_key_tables(db_path: Path) -> None:

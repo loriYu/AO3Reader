@@ -1,0 +1,87 @@
+# 批次: D7 批次 E1 R1（云端只读服务受控装配 + 授权收口 + 零字节清单）Windows 隔离副本实测 / 未覆盖记录
+# 取证时间: 2026-12-23 10:39:33 +08:00
+# 环境: Windows AMD64；Python 3.13.16；pytest 9.2.0；SQLAlchemy 2.1.10；git 2.56.1.windows.1；PySide6 未安装
+# 副本: %TEMP%\ncm2-win-check（隔离副本，副本内不提交、不改动历史）
+# 基线: 远端 main 88437f9c799907931d62a0d6390b7c61ad4deb05（R1 源码 + 测试 + Linux 日志三笔已推送）
+
+# ============ 1. 副本状态取证 ============
+# 命令: git -C <副本> fetch origin main
+# 输出: From https://github.com/loriYu/AO3Reader
+#        * branch  main  -> FETCH_HEAD
+#          8395d98..88437f9  main  -> origin/main
+# 命令: git -C <副本> rev-parse origin/main
+# 输出: 88437f9c799907931d62a0d6390b7c61ad4deb05（远端 main）
+# 命令: git -C <副本> checkout 88437f9c799907931d62a0d6390b7c61ad4deb05
+# 说明: checkout 88437f9 后工作区干净（除 __pycache__/dev 临时物）；副本内不产生提交。
+#       R1 源码 src/ncm2/cloud/authorizer.py、read_service.py，测试 tests/test_d7_e1_r1_cloud_read_assembly.py
+#       均就位。
+
+# ============ 2. E1 既有 27 例回归（Windows 实测）============
+# 前置: $env:PYTHONPATH=<ncm2>\src；$env:QT_QPA_PLATFORM=offscreen；工作目录 <ncm2>
+# 命令: python -m pytest tests/test_d7_e1_cloud_reconcile.py -q
+# 结果: 27 passed in 2.96s（0 failed，0 skipped）
+# 说明: E1 云端适配层为纯 Python 标准库 + SQLAlchemy 只读清单采集，不经 ui/app.py 装配链，不依赖
+#       PySide6；在未装 PySide6 的 Windows 副本可实际运行。27 例与 Linux 同一文件、同一隔离口径，
+#       R1 夹具随授权端口签名更新后在 Windows 回归通过。
+
+# ============ 3. R1 隔离可跑子集（Windows 实测）============
+# 命令: python -m pytest tests/test_d7_e1_r1_cloud_read_assembly.py -q
+#       -k "not real_application and not exposed_to_ui and not home_allows and not office_denies and not unavailable_context"
+# 结果: 6 passed, 5 deselected in 1.06s（0 failed）
+# Windows 实际运行通过的 6 例（不经真实应用启动装配链）:
+#   1 test_production_missing_source_authorizer_fails_closed
+#     生产缺闸门 / 注册表：PolicyCloudReadAuthorizer(None, None) 构造期即抛 CloudAccessDeniedError，
+#     不留可放行的只读端口（fail-closed）。
+#   2 test_direct_adapter_call_cannot_bypass_gate_office
+#     绕过对账引擎直调 CloudreveAdapter / S3CompatAdapter 的 list_dir / head_object：OFFICE 拒绝，
+#     两个适配器各自 transport.calls == []。
+#   3 test_engine_call_also_protected_office
+#     经 ReconcileEngine 调用：适配器内置授权端口兜底，抛 CloudAccessDeniedError，transport.calls == []。
+#   4 test_zero_byte_file_size_preserved
+#     BookFileRow.size=0：collect_local_inventory 输出 LocalItem.size == 0 且 is not None；
+#     合法零字节不被误判为大小元数据缺失。
+#   5 test_service_has_no_real_transport_assembled
+#     受控装配不接真实 HTTP 传输；CloudReadService(gate, registry) 无 transports 注入时，
+#     list_remote 抛 CloudRequestFailedError（transport_unavailable），不联网。
+#   6 test_isolated_test_authorizer_is_explicit_only
+#     IsolatedTestAuthorizer 仅隔离测试显式构造使用；该豁免形态不在生产装配路径自动启用。
+
+# ============ 4. R1 真实装配子集（Windows 未覆盖，不以 Linux 结果冒充）============
+# 全文件命令: python -m pytest tests/test_d7_e1_r1_cloud_read_assembly.py -q
+# 结果: 6 passed, 5 failed in 1.35s（5 例失败均为 PySide6 阻断，非断言失败）
+# 阻断最小复现:
+#   命令: python -c "import ncm2.ui.app"
+#   输出（尾部）:
+#     File "...\src\ncm2\ui\app.py", line 16, in <module>
+#       from PySide6.QtWidgets import QApplication
+#     ModuleNotFoundError: No module named 'PySide6'
+# 5 例经 main.create_application 真实实例化 Ncm2Application，导入链触发 app.py:16 的 PySide6，
+#   Windows 副本未装 PySide6，运行即被阻断，**在 Windows 未覆盖运行**:
+#   F1 test_cloud_read_service_assembled_in_real_application
+#   F2 test_no_cloud_entry_exposed_to_ui
+#   F3 test_home_allows_read_transport_receives_request
+#   F4 test_office_denies_read_transport_zero
+#   F5 test_unavailable_context_denies_transport_zero
+# 上述 5 例以 Linux offscreen 实测为准（Linux 11 passed，含真实装配 / HOME 放行 / OFFICE 拒绝 /
+#   上下文不可用拒绝 / 入口不暴露）；Windows 仅覆盖不经装配链的 6 例隔离子集。
+
+# ============ 5. D 批次非启动类定向子集（Windows 实测）============
+# 命令: python -m pytest tests/test_d7_batch_d_production_gate.py
+#                          tests/test_d7_batch_d_r2_trusted_mode.py tests/test_policy_gate.py -q
+# 结果: 74 passed in 4.20s（0 failed）
+# 说明: 仅运行不经真实应用启动装配链的闸门 / 可信模式 / 策略测试；未纳入 UI 与真实启动文件。
+
+# ============ 6. 沿用既有平台限制挂账（不在本轮销账）============
+#   C1/C2 · PySide6 未装: UI 组收集期 9 文件 + 运行期既有 5 例；本轮 R1 真实装配 5 例同被阻断。
+#   C3 · audit journal 目录项持久化: Windows os.open(目录, O_RDONLY) 抛 PermissionError [Errno 13]，7 例；
+#        fail-closed 语义被遵守，落盘成功路径未在 Windows 验证。
+#   C4 · 软链特权限制 WinError 1314: test_ingest_pipeline 软链 file/dir 2 failed；test_path_guard.py
+#        主动 skip 1 例。
+#
+# Windows 补跑前提: 安装 PySide6 且 git 协议 / raw HTTPS 网络恢复后，在隔离副本 checkout 本批提交，
+# 用 QT_QPA_PLATFORM=offscreen 运行 R1 真实装配 5 例与 D 批次真实启动测试文件。
+
+# ============ 7. 边界 ============
+# 未连接真实小蓝云盘 / 缤纷云 / 小蓝 S4，未使用真实凭据；无真实上传 / 下载 / 删除 / 覆盖 / 移动 / 复制 / 迁移；
+# 未改约三万本正式资料；未改 D5/D6 已验收机制；未销历史挂账；未进入 E2–E4/F。
+# 本批不提供真实云端访问入口；E1 完成不代表允许真实云端操作，E2 上传核验补缺未开始。

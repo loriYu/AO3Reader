@@ -82,6 +82,9 @@ class RemoteObject:
     fingerprint_algorithm: Optional[str] = None  # "sha256" / "etag" / None
     etag: Optional[str] = None
     identity_confidence: str = "partial"
+    # 远端当前版本身份快照；真实协议未提供时为空串。空串表示“当前接口无法
+    # 取得权威版本身份”，不得由入队旧值或路径 / ETag 回填冒充。
+    version_snapshot: str = ""
     raw: Mapping[str, Any] = field(default_factory=dict)
 
     def has_sha256(self) -> bool:

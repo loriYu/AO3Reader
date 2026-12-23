@@ -200,6 +200,11 @@ class DeleteService:
         row.fingerprint_algorithm = remote.fingerprint_algorithm or ""
         row.remote_size = remote.size
         row.etag = remote.etag or ""
+        # 远端当前能提供版本身份则采用；无法提供时保留入队快照，但执行前复核
+        # 会因“无法重新取得权威版本身份”阻断，不得用旧值冒充当前版本。
+        remote_version = getattr(remote, "version_snapshot", "") or ""
+        if remote_version:
+            row.version_snapshot = remote_version
         row.preview_digest = compute_preview_digest(
             _normalize_backend(row.backend), row.target_key, _snapshot_from_row(row),
         )
@@ -510,7 +515,12 @@ class DeleteService:
             return None, False
 
     def _recheck_remote(self, row: DeleteTaskRow, transport: DeleteTransport) -> Optional[DeleteTaskView]:
-        """执行前重读远端现状并与预览快照比对；阻断时返回中止视图，否则返回 ``None``。"""
+        """执行前重读远端现状并与预览快照比对；阻断时返回中止视图，否则返回 ``None``。
+
+        身份以本次重读的远端对象重建：指纹 / 大小 / 版本快照逐项比对；再用本次
+        重建身份重算摘要，与授权 / 确认凭证绑定的 ``preview_digest`` 核验。身份
+        缺失、无法重建、前后不一致均 fail-closed，不沿用预览时固化的旧身份摘要。
+        """
         remote, ok = self._safe_head(transport, row)
         if not ok:
             return self._abort(row, "执行前远端读取失败，阻断删除", "remote_read_failed")
@@ -521,6 +531,17 @@ class DeleteService:
         match, reason = _compare_remote(_snapshot_from_row(row), remote)
         if not match:
             return self._abort(row, f"执行前远端身份与预览快照不一致: {reason}", "identity_changed")
+
+        current_snapshot = _current_snapshot_from_remote(row, remote)
+        current_digest = compute_preview_digest(
+            _normalize_backend(row.backend), row.target_key, current_snapshot,
+        )
+        if current_digest != (row.preview_digest or ""):
+            return self._abort(
+                row,
+                "执行前身份摘要与授权 / 确认绑定摘要不一致，需重新预览、授权与确认",
+                "identity_drift",
+            )
         return None
 
     def _delete(self, transport: DeleteTransport, row: DeleteTaskRow) -> DeleteResult:
@@ -640,13 +661,33 @@ def _snapshot_from_row(row: DeleteTaskRow) -> RemoteTargetSnapshot:
     )
 
 
+def _current_snapshot_from_remote(row: DeleteTaskRow, remote: base.RemoteObject) -> RemoteTargetSnapshot:
+    """用本次重读的远端对象重建当前身份快照；版本身份优先取远端，缺失回退固化值。"""
+    remote_version = getattr(remote, "version_snapshot", "") or ""
+    return RemoteTargetSnapshot(
+        backend=_normalize_backend(row.backend),
+        key=row.target_key,
+        book_id=row.book_id,
+        file_id=row.file_id,
+        fingerprint=remote.fingerprint or "",
+        fingerprint_algorithm=remote.fingerprint_algorithm or "",
+        size=remote.size,
+        etag=remote.etag or "",
+        identity_confidence=remote.identity_confidence or "partial",
+        version_snapshot=remote_version or row.version_snapshot,
+    )
+
+
 def _compare_remote(
     snapshot: RemoteTargetSnapshot, remote: base.RemoteObject,
 ) -> tuple[bool, str]:
-    """预览 / 复核身份比对：哈希（仅可用 SHA-256）与大小逐项一致；ETag 不冒充哈希。
+    """预览 / 复核身份比对：哈希（仅可用 SHA-256）、大小、版本快照逐项一致；
+    ETag 不冒充哈希、不参与身份判定。
 
     快照大小已知时，远端大小缺失（None）视为身份证据不足、拒绝匹配；
     None 不折算为 0，合法零字节 0↔0 仍可正常匹配。
+    快照绑定了版本身份时，执行前重读必须重新取得一致的远端版本身份；远端版本
+    为空 / 缺失即证据不足拒绝，不得用入队旧版本快照冒充当前版本。
     """
     if snapshot.has_sha256() and remote.has_sha256():
         if snapshot.fingerprint.lower() != (remote.fingerprint or "").lower():
@@ -658,6 +699,12 @@ def _compare_remote(
             return False, "远端大小缺失，身份证据不足"
         if snapshot.size != remote.size:
             return False, "大小不一致"
+    remote_version = getattr(remote, "version_snapshot", "") or ""
+    if snapshot.version_snapshot:
+        if not remote_version:
+            return False, "执行前无法重新取得远端权威版本身份"
+        if snapshot.version_snapshot != remote_version:
+            return False, "版本身份不一致"
     return True, ""
 
 

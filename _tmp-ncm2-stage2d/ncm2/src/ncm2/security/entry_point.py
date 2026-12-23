@@ -717,17 +717,27 @@ class ProtectedOperationEntry:
         try:
             snap = self._resolve_mode_snapshot()
         except SecurityContextUnavailableError as exc:
-            return ExecutionResult.denied(
+            denied = ExecutionResult.denied(
                 operation.value, "", f"安全上下文不可用，拒绝只读核验: {exc}",
                 permit_id=None,
             )
+            self._record_permission_denied(operation, "", binding, None, str(exc))
+            return denied
         if not self._mode_recognized(snap):
-            return ExecutionResult.denied(
+            denied = ExecutionResult.denied(
                 operation.value, "",
                 "当前运行模式无法识别，拒绝只读核验；模式核验不得跳过",
                 permit_id=None,
             )
-        return self._authorize_grant(operation, binding, snap.mode, snap.mode_version)
+            self._record_permission_denied(
+                operation, "", binding, None,
+                "当前运行模式无法识别，拒绝只读核验",
+            )
+            return denied
+        denied = self._authorize_grant(operation, binding, snap.mode, snap.mode_version)
+        if denied is not None:
+            self._record_permission_denied(operation, "", binding, None, denied.reason)
+        return denied
 
     # ---- 内部：模式快照与版本栅栏（D6-B · B-1）----
 

@@ -112,7 +112,7 @@ class RemoteTargetSnapshot:
             size=remote.size,
             etag=remote.etag or "",
             identity_confidence=remote.identity_confidence or "partial",
-            version_snapshot=version_snapshot or "",
+            version_snapshot=version_snapshot or getattr(remote, "version_snapshot", "") or "",
         )
 
     def has_sha256(self) -> bool:
@@ -170,11 +170,15 @@ def compute_preview_digest(
     key: str,
     snapshot: RemoteTargetSnapshot,
 ) -> str:
-    """固化本次预览影响范围摘要（授权对象 / 确认凭证绑定同一摘要，预览漂移即失效）。"""
+    """固化本次预览影响范围摘要（授权对象 / 确认凭证绑定同一摘要，预览漂移即失效）。
+
+    摘要只绑定安全身份三元组（SHA-256 指纹 | 大小 | 版本快照）与后端 / 键；
+    ETag 仅作辅助描述，不进身份指纹、不进摘要：不得因 ETag 单独刷新而判定对象
+    身份变化，也不得用 ETag 冒充 SHA-256。
+    """
     raw = "\u001f".join((
         backend.value,
         key,
         snapshot.identity_fingerprint(),
-        snapshot.etag,
     ))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()

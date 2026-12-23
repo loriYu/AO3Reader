@@ -3116,7 +3116,7 @@ F1–F5 共用同一 `Database`（隔离 SQLite）与同一 ORM 表集合；服�
 | 2 | Linux 实测日志 | `525324764331c3a5aebdeca4e3c885f55afba352` | `ec0e234d149dc2f8665686295974c90b20c17e01` | 1 文件，+98 / −0 |
 | 3 | Windows 未运行记录 | `9511e6ac67f86f9b1e2373b67b732f07d70f2afb` | `525324764331c3a5aebdeca4e3c885f55afba352` | 1 文件，+36 / −0 |
 | 4 | 台账主体（本章） | `c3f0e6448184ac6efeb77b3da00081adb67c5873` | `9511e6ac67f86f9b1e2373b67b732f07d70f2afb` | 1 文件，+74 / −0（台账；自身 SHA 经回填笔落定） |
-| 5 | 台账回填笔 | 待回填笔落定 | `c3f0e6448184ac6efeb77b3da00081adb67c5873` | 1 文件，+1 / −1（台账） |
+| 5 | 台账回填笔 | `4af9a146875d103a3193483a04a98179c5ba5ac7` | `c3f0e6448184ac6efeb77b3da00081adb67c5873` | 1 文件，+2 / −2（台账） |
 
 > 上表笔 1–5 父子链与 numstat 已逐笔按 `git show --numstat` 核实，与真实父子链一致；笔 4 自身 SHA 经回填笔落定；历史提交不改写。Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；中文文件名路径段 `urllib.parse.quote(seg, safe="")` 分段编码；固定 SHA 核验以 `curl -sL` 下载字节与 SHA-256 比对为准。
 

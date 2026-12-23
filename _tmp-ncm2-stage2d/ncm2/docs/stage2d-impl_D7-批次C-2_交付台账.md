@@ -977,3 +977,154 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 - 跨进程 / 跨机器分布式并发定序、多端授权同步仍不在本轮，沿用历史挂账；入库新对象授权快照模型未定型，import handler 继续 fail-closed。
 - Windows 未覆盖：本批 9 例真实应用启动测试（PySide6 未装，阻断于 `app.py:16`）；C1/C2/C3/C4 既有平台限制沿用。待 PySide6 安装且网络恢复后可在隔离副本 checkout 本批提交、offscreen 补跑同一文件。
 - 状态：待 ChatGPT 独立读取源码 / 测试 / 日志 / 台账 / 提交链复核；未经独立验收不宣布批次 D 通过，不进入 E1。
+
+## 十七、D7 批次 E1：云端适配与只读对账
+
+> 状态：隔离测试完成，待 ChatGPT 独立复核；未经独立验收不视为 E1 通过，不进入 E2（上传核验补缺）。
+> 本轮只建只读适配层与对账引擎 + 隔离测试；不连真实云盘、不读正式云端资料，不扩为上传 / 删除 / 凭据管理 / 正式迁移。
+
+### 17.1 复核缺口与本轮目标
+
+- D7 批次 D 已经独立复核通过。E1 为原定业务批次 E 第一个子批：云端适配器与统一远端对象抽象、后端能力显式声明、只读连接检查、只读对账（对应实施顺序第 89–91、119 行）。
+- 本轮目标：定义可测试、可替换、只读的统一云端适配接口；落地 Cloudreve v4（小蓝主用）与 S3 兼容（缤纷云备份）两个只读适配器；实现本地清单与远端对象清单的只读对账；小蓝 S4 暂停，不发任何请求。
+- 复用与新增边界（开工前只读核查结论）：
+  - **复用既有（不重写）**：安全层动作枚举 `Action.CLOUD_READ/CLOUD_UPLOAD/...` 与模式矩阵；`PolicyGate.decide`；`ModeRegistry` 可信快照；`LocalModeProvider`；本地清单来源 `BookRow`/`BookFileRow`；`Database` 会话；隔离库 / `tmp_path` / conftest `sys.path` 口径。
+  - **本轮新增**：`src/ncm2/cloud/` 包（`errors` / `base` / `cloudreve` / `s3` / `reconcile` / `__init__`）。
+  - **未接**：真实 HTTP 传输层、真实凭据管理、云端入口装配、UI 云端操作入口；本轮全部经注入内存 mock 传输。
+- 接入边界判断（待复核方确认）：对账引擎构造时可注入既有 `PolicyGate` / `ModeRegistry`，发起远端只读前核验 `CLOUD_READ`；**未**在 `app.py` 装配云端客户端，**未**在 UI 暴露云端入口，**未**构造真实凭据。审计 / 确认机制面向受保护副作用，本轮只读对账不触发其写路径。
+
+### 17.2 源码事实（模块与口径）
+
+**`errors.py`（错误分类层级）**
+
+- 基类 `CloudError(RuntimeError)`，带 `kind` / `status` / 安全消息；子类：`CloudNotFoundError`(not_found) / `CloudAccessDeniedError`(access_denied) / `CloudRequestFailedError`(request_failed) / `CloudTimeoutError`(timeout) / `CloudRateLimitedError`(rate_limited) / `CloudPaginationError`(pagination) / `CloudMetadataIncompleteError`(metadata_incomplete) / `CloudHashUnavailableError`(hash_unavailable) / `CloudIdentityUncertainError`(identity_uncertain)。
+- `classify_http_status(status)`：404→NotFound；401/403→AccessDenied；429→RateLimited；5xx 及其余非 2xx→RequestFailed。`classify_transport_error(exc)`：传输层 `TimeoutError` / 超时类名→Timeout；其余网络异常→RequestFailed；已是 CloudError 原样返回。
+- 纪律：NotFound 只在明确 404 / 明确空键时抛；网络失败、超时、权限失败、限流、畸形响应、元数据不全**不得**归为"远端不存在"；错误消息不含令牌 / 签名 / Cookie。
+
+**`base.py`（统一接口与数据模型）**
+
+- `CloudBackend`：CLOUDREVE / S3_COMPAT / S4_PAUSED；`Capabilities`：list_objects / head_object / metadata_hash / prefix；`CloudConfig`：backend / endpoint / bucket / object_prefix / timeout_seconds / page_size / credential_ref / capabilities，`is_paused()` 判 S4。
+- `RemoteObject`：backend / key / normalized_path / name / size / last_modified / fingerprint / fingerprint_algorithm / etag / identity_confidence / raw；`has_sha256()` 仅当算法 `sha256` 且 64 位 hex；`metadata_complete()` 判 size + last_modified 非空。`Page`：items / next_cursor / truncated / backend；`TransportResponse`：status / headers / body / `ok` / `text()`；`CloudTransport` Protocol 仅描述只读 `request`。
+- 规范化：`normalize_object_key`（反斜杠转斜杠、去前导 / 折叠重复斜杠 / 去尾斜杠，保留大小写）；`object_name`；`is_sha256_hex`；`join_prefix`；`require_not_paused`；`parse_timestamp`（Unix 时间戳 / ISO 8601 / HTTP RFC 1123）。
+
+**`cloudreve.py`（Cloudreve v4 只读适配器）**
+
+- `list_dir(prefix, cursor)`：GET `/api/v3/directory`；`head_object(key)`：GET `/api/v3/file/<key>`；解析纯函数 `_parse_directory` / `_parse_object` 独立于传输层。
+- 分页：按 `data.total` / `data.page` 与 `page_size` 偏移口径算截断与下一游标；截断却无游标抛 `CloudPaginationError`；空目录返回空 `Page`；JSON 解析失败抛 RequestFailed，不伪装空目录。
+- 名称自带目录分隔符时视为完整相对键保留路径；否则按父前缀拼接。目录记录一般无可比对 SHA-256，指纹留空，不拿 ETag 顶替。类内无任何写方法；构造期 `require_not_paused` 拦截 S4。
+
+**`s3.py`（S3 兼容只读适配器）**
+
+- `list_dir` / `list_objects(prefix, cursor)`：ListObjectsV2，GET `/<bucket>`，query `list-type=2` / `prefix` / `max-keys` / `continuation-token`；`head_object(key)`：HEAD `/<bucket>/<key>`。
+- XML 解析兼容 `Contents` 包裹与平铺两形态，忽略命名空间；`IsTruncated` / `NextContinuationToken` 透传；截断却无 token 抛 PaginationError。
+- ETag 去引号记入 `etag`，`fingerprint_algorithm="etag"`，`has_sha256()` 恒 False；缺 Size / LastModified 标 partial / uncertain。S3 Key 为相对 Bucket 完整键，prefix 已含在 Key 中，不重复拼接。无 Put / Delete / Copy / Multipart / 分片方法。
+
+**`reconcile.py`（只读对账引擎）**
+
+- `collect_local_inventory(db)`：只读 `select(BookFileRow, BookRow).join(...)` 采集，路径同口径规范化，哈希 / 大小取记录，不回扫文件系统重算。
+- `MatchStatus` 七档：MATCHED / REMOTE_MISSING / LOCAL_MISSING / IDENTITY_MISMATCH / INCOMPLETE_METADATA / IDENTITY_CONFLICT / REMOTE_READ_FAILED。`LocalItem` / `ReconcileItem`（status / basis / local / remote / detail）/ `ReconcileReport`（items / summary / incomplete / backend / generated_at / local_count / remote_count）。
+- `ReconcileEngine(adapter, *, gate=None, registry=None, isolated_test=False)`：`_authorize` 先查注册表快照可用（`available` 且模式可归一），再过闸门 `decide(CLOUD_READ, CLOUD, ALL, object_count)`；两者均未注入且非隔离测试抛 AccessDenied。`_fetch_remote` 分页全量迭代；`reconcile` 远端异常整批标 REMOTE_READ_FAILED 且 `incomplete=True`，不误判缺失。`_compare` 按 normalized_path 对齐：多命中→IDENTITY_CONFLICT；单命中走 `_match_one`（本地缺哈希或远端无 sha256→INCOMPLETE_METADATA；指纹不一致 / 大小矛盾→IDENTITY_MISMATCH；一致→MATCHED）；远端未被命中→LOCAL_MISSING。
+
+### 17.3 测试清单（`tests/test_d7_e1_cloud_reconcile.py`，27 例）
+
+| # | 用例 | 断言对象 |
+|---|---|---|
+| 1 | `test_cloudreve_list_pagination_and_metadata` | 两页续接；size / 时间戳（ISO + Unix）解析；无 SHA-256，ETag 不顶替 |
+| 2 | `test_cloudreve_head_object_metadata` | 单对象 name / size / etag 解析；无可比对哈希 |
+| 3 | `test_s3_list_pagination_and_metadata` | ListObjectsV2 两页 token 续接；Key / ETag(去引号) / Size / LastModified 映射；算法 etag，`has_sha256()`=False |
+| 4 | `test_s3_head_object_from_headers` | HEAD 头 Content-Length / RFC 1123 时间 / ETag 映射 |
+| 5 | `test_empty_directory_is_not_an_error` | 200 空目录→空 Page，非错误、非缺失 |
+| 6 | `test_request_failure_is_not_masked_as_empty_directory` | 畸形 data / 非法 JSON→RequestFailed，不伪装空目录 |
+| 7 | `test_access_denied_distinct_from_not_found` | Cloudreve 403→AccessDenied，404→NotFound，类型不同 |
+| 8 | `test_s3_access_denied_and_not_found` | S3 403→AccessDenied，404→NotFound |
+| 9 | `test_cloudreve_record_without_hash_is_not_sha256` | 无哈希记录 fingerprint=None，`has_sha256()`=False |
+| 10 | `test_s3_etag_like_hex_is_not_treated_as_sha256` | 形似 64 位 hex 的 ETag 仍标 etag，不当 SHA-256 |
+| 11 | `test_object_missing_name_is_metadata_incomplete` | 缺名称→MetadataIncomplete |
+| 12 | `test_cloudreve_truncated_without_cursor_is_pagination_error` | has_more=true 无游标→PaginationError |
+| 13 | `test_s3_truncated_without_token_is_pagination_error` | IsTruncated=true 无 token→PaginationError |
+| 14 | `test_transport_timeout_classified_as_timeout` | 传输层 TimeoutError→Timeout，不归缺失 |
+| 15 | `test_rate_limited_429_is_distinct_from_missing` | 429→RateLimited，与 NotFound 区分 |
+| 16 | `test_malformed_s3_xml_is_request_failed_not_empty` | 非法 XML→RequestFailed，不返回空清单 |
+| 17 | `test_reconcile_seven_statuses_with_basis` | 七类结果各 1（MATCHED / REMOTE_MISSING / IDENTITY_MISMATCH / INCOMPLETE_METADATA / IDENTITY_CONFLICT / LOCAL_MISSING）；每条带 basis 与 detail；incomplete=False |
+| 18 | `test_remote_read_failure_is_not_remote_missing` | 500→全批 REMOTE_READ_FAILED，incomplete=True；不误判 REMOTE_MISSING；detail 记 request_failed |
+| 19 | `test_gate_denies_cloud_read_and_skips_adapter` | OFFICE / 不可用闸门拒绝；`transport.calls=[]` |
+| 20 | `test_registry_unavailable_denies_and_skips_adapter` | 注册表快照不可用拒绝；`transport.calls=[]` |
+| 21 | `test_production_missing_trusted_source_denies` | 生产无 gate / registry 非隔离→fail-closed；`transport.calls=[]` |
+| 22 | `test_home_context_allows_readonly_reconcile` | HOME / rw 可用上下文放行；跑通对账，backend=cloudreve |
+| 23 | `test_reconcile_does_not_write_local_db` | 对账前后 books / book_files 行数与 (path, sha, size) 快照一致 |
+| 24 | `test_s4_paused_backend_rejected_at_construction` | S4_PAUSED 构造期被拦截，不发请求 |
+| 25 | `test_adapters_expose_no_write_methods` | 公共方法不含 upload/delete/put/copy/move/multipart/download/overwrite/rename |
+| 26 | `test_transport_sees_only_read_methods` | 全程请求方法仅 GET / HEAD |
+| 27 | `test_error_message_never_carries_credential` | 错误消息不含凭据引用明文 / Bearer；适配器不持凭据明文 |
+
+### 17.4 双端实测结果（实际运行，非旧日志替代）
+
+#### 17.4.1 Linux（vm，offscreen）
+
+- 环境：Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；`QT_QPA_PLATFORM=offscreen`。
+- 编译 / 导入：py_compile cloud 包 6 文件 + 测试 1 文件 OK；`ncm2.cloud` 导入 OK。
+- E1 隔离测试：**27 passed**（2.04s，0 failed）。
+- D 批次定向回归（4 文件：production_gate / r2_application_boot / r2_trusted_mode / policy_gate）：**83 passed**（6.06s，0 failed，无新增失败）。
+- 全量：**860 passed, 1 warning**（98.33s，0 failed）；警告为既有 `test_ingest_archive.py` zipfile 重复名 UserWarning，非本轮引入。
+
+#### 17.4.2 Windows（隔离副本 `%TEMP%\ncm2-win-check`，实际取证）
+
+- 环境：Windows AMD64；Python 3.13.16；pytest 9.2.0；SQLAlchemy 2.1.10；git 2.56.1.windows.1；**PySide6 未安装**。取证时间 2026-12-23 10:21:14 +08:00。
+- 副本 fetch 后 `origin/main=8bfe64a`，checkout 8395d98 取证；工作区干净，副本内不提交。
+- E1 云端适配 / 对账隔离测试：**27 passed**（2.16s，0 failed，0 skipped）。云端层纯标准库 + SQLAlchemy 只读采集，不经 `ui/app.py` 装配链，不依赖 PySide6，故在未装 PySide6 的副本可实际运行。
+- D 非启动类定向子集（production_gate / r2_trusted_mode / policy_gate）：**74 passed**（4.88s，0 failed）。
+- **未覆盖**：D 批次 9 例真实 `Ncm2Application` 启动集成测试经 `app.py:16` 导入 PySide6，副本未装 PySide6，收集 / 运行即被 `ModuleNotFoundError: No module named 'PySide6'` 阻断，Windows 未覆盖运行；以 Linux offscreen 实测为准，不以 Linux 结果冒充 Windows 通过。E1 本轮未新增经真实应用启动装配链的用例。
+- 沿用既有平台限制（不在本轮销账）：C1/C2 PySide6 未装；C3 audit journal 目录句柄 Errno 13（7 例）；C4 软链 WinError 1314（2 failed + 1 skip）。
+- 完整取证见 Windows 日志 `stage2d-impl_D7-批次E1_cloud_reconcile_windows_实测_result.txt`。
+
+### 17.5 提交链与 Raw 核验
+
+| 序 | 笔类型 | 完整 SHA | 父 SHA | numstat |
+|---|---|---|---|---|
+| 1 | 源码（cloud 包 6 文件） | `1bbaf8103bafdb1424428b264c72d804abbee3f1` | `d47a061e16124bcf501e5518d84627c41e02d3c2` | 6 文件，+1148 / −0 |
+| 2 | 隔离测试 | `048d33f220b13573de8dc4c5c861a47240ad0ade` | `1bbaf8103bafdb1424428b264c72d804abbee3f1` | 1 文件，+627 / −0 |
+| 3 | Linux 日志 | `8395d98c037bffb2212e5244a6b7ae3c6c2137b1` | `048d33f220b13573de8dc4c5c861a47240ad0ade` | 1 文件，+125 / −0 |
+| 4 | Windows 日志 | `8bfe64abe52d4e8b7e258bb1c1e1fa82f336b47a` | `8395d98c037bffb2212e5244a6b7ae3c6c2137b1` | 1 文件，+57 / −0 |
+| 5 | 台账（十七章，本笔） | 见提交后 `git show --numstat` | `8bfe64abe52d4e8b7e258bb1c1e1fa82f336b47a` | 1 文件，见提交后 numstat |
+
+Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；中文文件名路径段 `urllib.parse.quote(seg, safe="")` 分段编码；下列各笔固定 SHA 核验均为 HTTP 200，下载字节 = 本地字节，下载 SHA-256 = 本地 SHA-256。
+
+#### 17.5.1 笔1 源码 Raw 核验（固定 `1bbaf81`，相对 `ncm2/src/ncm2/cloud/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `__init__.py` | 1969 | `a205bfc4cfe6442a7bc356aca400bd87f0ef0979584b58c6788687d8316f1718` |
+| `base.py` | 7044 | `a943254a02f17defd8866b8d4a5e4331b979dbd6a46388478e8fb4b65ceffdbe` |
+| `cloudreve.py` | 8321 | `3bbed4bb24479d788647bc78e0716ac7542cd9a6f374324e82f0533864b31d03` |
+| `errors.py` | 4928 | `b1ff71fd1480c699b90b883a11eb754986eebce373fefa53e9661a85dd167a89` |
+| `reconcile.py` | 12433 | `2449976bb894e0f1d5676a0eee73740287932e3b817f8bb097fbb5d2c7aadb53` |
+| `s3.py` | 7959 | `14d52577e21c16e1fc6cb908f9ba70c504d5f0ea8ea2170cf59ad76dd0f1ebd6` |
+
+#### 17.5.2 笔2 测试 Raw 核验（固定 `048d33f`，相对 `ncm2/tests/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `test_d7_e1_cloud_reconcile.py` | 23424 | `ce095067e6ec3cd1005f629228339e8d72d501db8577ed151975d48a3716a4ce` |
+
+#### 17.5.3 笔3 Linux 日志 Raw 核验（固定 `8395d98`，相对 `ncm2/docs/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `stage2d-impl_D7-批次E1_cloud_reconcile_result.txt` | 8253 | `216a15b96458cd4668e5562261e158d03e7406168e4dd968611bbfe7d32f932d` |
+
+#### 17.5.4 笔4 Windows 日志 Raw 核验（固定 `8bfe64a`，相对 `ncm2/docs/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `stage2d-impl_D7-批次E1_cloud_reconcile_windows_实测_result.txt` | 3981 | `015f2dfe9688c5baf4e31808553f25e6634f5d9474195866feec6954b1fadb58` |
+
+> 台账文件自身随台账笔更新；其 Raw 以最后一笔固定 SHA 为准，不在本表列历史快照哈希，避免台账内容与其自身哈希互相漂移。
+
+### 17.6 边界与挂账沿用
+
+- 仅使用隔离库、隔离目录与临时测试数据；未触碰约三万本正式资料；未连接真实小蓝云盘 / 缤纷云 / 小蓝 S4；无真实上传 / 下载 / 删除 / 覆盖 / 移动 / 迁移；未使用真实云端凭据。
+- 未重写 `ModeStateStore` / `ModeRegistry` / `AppContext` / `Ncm2Application`；未改 D-2、D-3、D-4；未改 D5 / D6 已验收授权、审计、确认与执行机制；生产 fail-closed 未改为默认放行。
+- Cloudreve v4 真实端点路径 / 字段名、S3 兼容真实签名头与 ETag 语义本轮按通用协议建模；真实联调归后续批次，不在本轮假定远端就绪。
+- 小蓝 S4 保持暂停，构造期拦截，不发任何请求；E1 不提供真实云端访问入口，不因只读绕过既有模式权限。
+- 跨进程 / 跨机器分布式并发定序、多端授权同步仍不在本轮，沿用历史挂账；Windows PySide6 未装（C1/C2）、audit journal 目录句柄（C3）、软链特权（C4）沿用，不在本轮销账。
+- 状态：待 ChatGPT 独立读取源码 / 测试 / 日志 / 台账 / 提交链复核；未经独立验收不宣布 E1 通过，不进入 E2（上传核验补缺）。E1 完成不代表允许真实云端操作。

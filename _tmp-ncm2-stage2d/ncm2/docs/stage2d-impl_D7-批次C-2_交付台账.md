@@ -2909,7 +2909,7 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 | 2 | Linux 补证日志 | `420892ae4ceafc4f32851cb79d3112aee9bafb19` | `41b1e4b7d804ee0d0b034960f80a214dc8f8c69d` | 1 文件，+52 / −0 |
 | 3 | Windows 补证记录 | `be5ee36c65b69a8fcd92df991393a40661d684bb` | `420892ae4ceafc4f32851cb79d3112aee9bafb19` | 1 文件，+39 / −0 |
 | 4 | 台账主体（本章） | `1a3b417fd3576803260dd12999fe158da5ff3071` | `be5ee36c65b69a8fcd92df991393a40661d684bb` | 1 文件，+44 / −1（台账；自身 SHA 经回填笔落定） |
-| 5 | 台账回填笔 | 见回填后 `git show --numstat` | `1a3b417fd3576803260dd12999fe158da5ff3071` | 1 文件，见回填后 numstat |
+| 5 | 台账回填笔 | `6d2e0879415bd82e41113f0ee806ba03a8bdf4da` | `1a3b417fd3576803260dd12999fe158da5ff3071` | 1 文件，+2 / −2 |
 
 **保留阻断项（不销账）**
 

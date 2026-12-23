@@ -213,7 +213,18 @@
 ## 6. 本笔变更确认与下一笔计划
 
 - **本笔变更**：仅新增 / 修订本台账文档；`src/ncm2/` 无改动。D5-6 服务层曾试做执行前摘要强比对（etag 非身份、会误判漂移）已回退；D5-2 归档只读取源曾试做形态收口，发现生产形态缺少入口内部只读许可签发的架构卡点（与 UV-10 相邻），已回退，`git diff` 源码为空；`tests/` 既有断言无改动；未连接任何真实云盘 / 正式书库；未使用真实凭据；未解除 fail-closed。
-- **基线回归**：1141 passed / 0 failed（`dev/logs/g0_baseline_full.log`）；归档 / writer / 授权链定向复跑绿（`test_archive_full_chain_success` 回退后恢复）。
+- **基线回归**：1141 passed / 0 failed（`dev/logs/g0_baseline_full.log`，首跑 182.79s；回退后复跑 176.63s，同为 1141 passed / 0 failed）；归档 / writer / 授权链定向复跑绿（`test_archive_full_chain_success` 回退后恢复）；UV-6 #1–4 定向 29 passed。
+
+### 6.1 提交链与 Raw 核验（连续父子，未改写历史）
+
+| 笔 | 类型 | 完整 SHA | 父 SHA | numstat | Raw 核验 |
+|---|---|---|---|---|---|
+| 1 | G0 现状核查台账（仅文档） | `1fa86867b7daf0dd81adf8e58f87eb39af05af75` | `85042b70f81326a5c82c6da990e2e6bf3291c47b` | 1 文件，+220 / −0 | 见笔 1 Raw（初版 24603 字节） |
+| 2 | 台账校准 + UV-6 取证（仅文档） | `ae4e921c2ab6b34f01276dbd560c6866a9692ee3` | `1fa86867b7daf0dd81adf8e58f87eb39af05af75` | 1 文件，+21 / −18 | 远端 Raw 26708 字节，sha256 与本地 `c73fe10e2f37974560d9d74747e0e9d0020533f093c6d09e3c92a5fdd23cbbc2` 双匹配 |
+
+- 当前版本 Raw（笔 2，ae4e921）：
+  `https://raw.githubusercontent.com/loriYu/AO3Reader/ae4e921c2ab6b34f01276dbd560c6866a9692ee3/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_G0-隔离收口_现状核查与缺口核定.md`
+- 本两笔相对基线 `85042b7`：`src/ncm2/` 无改动、`tests/` 无改动；仅上述台账文档变更。
 - **下一笔候选（待本笔复核后推进，隔离内；受 2.1 可信链前置约束）**：
   1. D5-2：待入口补生产形态只读查询的内部许可签发 / 凭证核验路径后，归档取源纳入统一入口；配套生产形态 fail-closed 负向用例（取源零读取 + PERMISSION_DENIED 审计失败落库）。
   2. D5-9：空变更不落审计事件断言核对（不改 Outcome、不补占授权）。

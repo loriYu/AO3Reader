@@ -3034,8 +3034,9 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 | 45 | 第六轮 · Linux 实测日志 | `827351594efe3163d49883575374018a90e82f74` | `4764e3e220aa994979672c0e4b9513cb624475f8` | 1 文件，+47 / −31 |
 | 46 | 第六轮 · Windows 未运行记录 | `b69f4148991f70b602af74e3ea5f25016691327c` | `827351594efe3163d49883575374018a90e82f74` | 1 文件，+11 / −10 |
 | 47 | 第六轮 · 台账主体（本章） | `21e1e05d7fdd68b2c0ed68079811fb04fe672d08` | `b69f4148991f70b602af74e3ea5f25016691327c` | 1 文件，+23 / −15（台账；自身 SHA 经回填笔落定） |
+| 48 | 第六轮 · 台账回填笔 | `6d82d444d88391beb5f9805208bd7117b2d91289` | `21e1e05d7fdd68b2c0ed68079811fb04fe672d08` | 1 文件，+1 / −1（台账） |
 
-> 上表笔 1–47 父子链与 numstat 已逐笔按 `git show --numstat` 核实，与真实父子链一致；笔 22、笔 32、笔 38、笔 47 自身 SHA 经回填笔落定；历史提交不改写。Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；中文文件名路径段 `urllib.parse.quote(seg, safe="")` 分段编码；固定 SHA 核验以 `curl -sL` 下载字节与 SHA-256 比对为准。
+> 上表笔 1–48 父子链与 numstat 已逐笔按 `git show --numstat` 核实，与真实父子链一致；笔 22、笔 32、笔 38、笔 47 自身 SHA 经回填笔落定；历史提交不改写。Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；中文文件名路径段 `urllib.parse.quote(seg, safe="")` 分段编码；固定 SHA 核验以 `curl -sL` 下载字节与 SHA-256 比对为准。
 
 #### 30.10.8 保留阻断项（不销账）
 

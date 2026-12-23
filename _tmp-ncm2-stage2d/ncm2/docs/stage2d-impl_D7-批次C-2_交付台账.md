@@ -2994,7 +2994,7 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 | 10 | 第二轮 · F5 测试（16 例） | `832740f3c4030af5ae0d2a71df8dcfbcdc5d64ad` | `e852efa4209e9351e4a31b10350bd4049185bea4` | 1 文件，+161 / −26（`tests/test_d7_f5_backup_restore_rollback.py`） |
 | 11 | 第二轮 · Linux 实测日志 | `c931026bf7d1dc032919e345ab669e216475f1e8` | `832740f3c4030af5ae0d2a71df8dcfbcdc5d64ad` | 1 文件，+63 / −31 |
 | 12 | 第二轮 · Windows 未运行记录 | `73ffd04397c68470d2e3ab2760106035f6cc9a1a` | `c931026bf7d1dc032919e345ab669e216475f1e8` | 1 文件，+11 / −11 |
-| 13 | 第二轮 · 台账主体（本章） | 〔待回填〕 | `73ffd04397c68470d2e3ab2760106035f6cc9a1a` | 1 文件（台账；自身 SHA 经回填笔落定） |
+| 13 | 第二轮 · 台账主体（本章） | `f95597834aee6e7577a6749cee8d8f888f728b10` | `73ffd04397c68470d2e3ab2760106035f6cc9a1a` | 1 文件，+32 / −25（台账；自身 SHA 经回填笔落定） |
 
 > 上表笔 1–12 父子链与 numstat 已逐笔按 `git show --numstat` 核实，与真实父子链一致；历史提交不改写。Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；中文文件名路径段 `urllib.parse.quote(seg, safe="")` 分段编码；固定 SHA 核验以 `curl -sL` 下载字节与 SHA-256 比对为准。
 

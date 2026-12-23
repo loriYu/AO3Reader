@@ -1,0 +1,104 @@
+# 批次: D7 批次 E4-R1（ChatGPT 独立复核未通过后定向修复）Linux offscreen 实测
+# 环境: Linux；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；cryptography 51.0.1；PySide6 6.12.1；QT_QPA_PLATFORM=offscreen
+# 修复基线: 0dfcb15056d192eb7ce9a1b632da1b241c098a15（E4 台账笔；E1/E2/E3/D5/D6 已验收机制未重写、未回退）
+# 取证时间: 2026-12-23 16:16:56 +0800
+# 范围: 仅修复独立复核确认的五项缺口——①脱敏扩展层实际接线五个出口；②Vault 解锁口令验证与初始化流程；
+#       ③A07 全明细完成才允许提交整体结论；④A06 写回前后原始身份核验与写回结果回读；⑤远端身份关联边界如实标注。
+#       不进入 F，不扩大到其他批次；不连接小蓝云盘 / 缤纷云 / 小蓝 S4；不使用真实凭据；不碰正式资料；
+#       不开放真实上传 / 下载 / 删除 / 覆盖 / 移动 / 迁移 / 批量清洗入口。
+# 口径: 全部远端 / 写回交互经注入内存 reader / Mock Adapter，隔离库 / tmp_path / offscreen；隔离测试只使用专门生成的假凭据；
+#       不改写 E1/E2/E3/D5/D6 已验收机制；不删 / 不放宽 / 不改写 E4 原有 80 例断言；不为通过测试销 C1/C2/C3/C4 或 D5 历史挂账。
+# 边界: 隔离 mock 与服务层通过不等于真实云端链路已验证；本轮不开放真实云端写入口；F 尚未开始；完成后停在待 ChatGPT 独立复核状态。
+
+# ============ 0. 编译 / 导入检查 ============
+# 命令: python -m py_compile（本轮改动源码）
+#             src/ncm2/core/crypto.py src/ncm2/library/orm.py src/ncm2/db/database.py
+#             src/ncm2/security/vault.py src/ncm2/library/review_service.py
+#             src/ncm2/library/clean_service.py src/ncm2/security/audit_service.py src/ncm2/context.py
+# py_compile: OK（PYCOMPILE_OK）
+# import: OK（IMPORT_OK；audit_service 与 redact_ext 之间为方法内延迟导入，无模块循环导入）
+
+# ============ 1. R1 定向测试（四组 29 例，含反例）============
+# 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest
+#             tests/test_d7_e4r1_vault_unlock.py tests/test_d7_e4r1_review_gate.py
+#             tests/test_d7_e4r1_clean_identity.py tests/test_d7_e4r1_redact_wiring.py -v
+# 结果: 29 passed in 8.77s
+
+# 1.1 Vault 口令验证与初始化（test_d7_e4r1_vault_unlock.py，13 例）
+#   PASSED test_verifier_roundtrip_and_wrong_password_rejected        验证材料单向派生；正确口令匹配，错误口令不匹配
+#   PASSED test_verifier_corrupt_material_returns_false              验证材料损坏 / 缺失返回 False（fail-closed）
+#   PASSED test_initialize_marks_initialized_and_unlocked            首次初始化：is_initialized=True，进入解锁会话
+#   PASSED test_unlock_before_initialize_rejected                    未初始化即解锁拒绝（VaultNotInitializedError）
+#   PASSED test_duplicate_initialize_rejected                        已初始化重复初始化拒绝（VaultConflictError）
+#   PASSED test_reopen_unlock_correct_password                      同库重开，正确口令解锁并可回读凭据
+#   PASSED test_reopen_wrong_password_rejected_and_not_unlocked      错误口令拒绝，unlocked=False，不登记会话口令
+#   PASSED test_wrong_password_cannot_add_credential                错误口令后不能新增凭据，库内无新条目
+#   PASSED test_corrupt_verifier_material_fail_closed                落库验证材料损坏 fail-closed
+#   PASSED test_missing_verifier_material_fail_closed                验证材料字段缺失 fail-closed
+#   PASSED test_lock_read_rejected_then_reopen                       lock 后读取拒绝；重新正确口令解锁可再读
+#   PASSED test_empty_password_rejected                              空口令初始化 / 解锁拒绝
+#   PASSED test_stored_verifier_does_not_leak_password               落库 salt / verifier 不含口令明文
+
+# 1.2 A07 全明细闸门（test_d7_e4r1_review_gate.py，6 例）
+#   PASSED test_two_items_one_checked_submit_confirmed_rejected       两项只勾一项，提交 confirmed 失败
+#   PASSED test_all_items_checked_allows_submit                      多项全部勾选后才允许提交
+#   PASSED test_zero_items_submit_rejected                           零明细任务提交失败
+#   PASSED test_pending_among_approved_blocks_submit                 存在 pending 即使其余全 approved 也不能提交
+#   PASSED test_all_processed_still_requires_explicit_conclusion     全部处理后仍需人工显式提交整体结论
+#   PASSED test_not_confirmed_cannot_write_back                      未 confirmed 不得写回
+
+# 1.3 A06 写回前后身份核验（test_d7_e4r1_clean_identity.py，6 例）
+#   PASSED test_closed_loop_passes_postwrite_readback                正常闭环：写回后回读核对 SHA / 大小通过
+#   PASSED test_normalized_whitespace_change_blocks_writeback_identity_changed
+#         反例：预览后只改空白 / 换行（清洗归一化后结果相同），原始 SHA 已变，写回被拒（identity_changed，未写回）
+#   PASSED test_raw_size_change_blocks_writeback                     原始大小变化拒绝写回
+#   PASSED test_readback_failure_not_marked_completed                写回结果回读失败不标完成（writeback_readback_failed）
+#   PASSED test_readback_fingerprint_mismatch_not_marked_completed   回读指纹 / 大小不符不标完成（writeback_mismatch）
+#   PASSED test_original_object_untouched_after_blocked_writeback     被拒后原始对象未被覆盖 / 删除，未写入隔离 Mock
+
+# 1.4 脱敏扩展层真实出口接线（test_d7_e4r1_redact_wiring.py，4 例）
+#   PASSED test_record_event_fields_and_detail_redacted              审计事件标量字段 + 结构化 detail 递归脱敏；非敏感保留
+#   PASSED test_begin_intent_summary_and_detail_redacted             意图 object_summary（预览摘要）/ detail / source 脱敏
+#   PASSED test_review_view_note_redacted                            复核任务 / 明细备注出口脱敏；非敏感保留
+#   PASSED test_redacted_output_is_not_blanked_out                   非敏感正文 / 结构标量保留，未整体清空文本
+
+# ============ 2. E4 既有 80 例回归（不删 / 不放宽 / 不改写断言）============
+# 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest
+#             tests/test_d7_e4_crypto_vault.py tests/test_d7_e4_vault_migration.py
+#             tests/test_d7_e4_redact_ext.py tests/test_d7_e4_identity.py
+#             tests/test_d7_e4_clean_service.py tests/test_d7_e4_review_service.py -q
+# 结果: 80 passed in 10.64s
+# 说明: 新契约下首次建立会话由 unlock 调整为 initialize；隔离 Mock Adapter 补 read_back 回读接口；
+#       原有断言（闭环 / 幂等 / 身份停止 / 终态不可复活 / 旧本只记清单不删等）全部保留并通过。
+
+# ============ 3. D5 / D6 / E4 关键回归分组 ============
+# 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest tests/ -k
+#             "audit or grant or confirm or policy or permit or entry or credential or clean or review or vault or redact or identity or schema or database" -q
+# 结果: 584 passed, 468 deselected in 110.90s
+
+# ============ 4. 全量回归 ============
+# 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest tests/ -q
+# 结果: 1052 passed, 1 warning in 212.48s
+# 既有观察项（非本轮引入）: tests/test_ingest_archive.py::test_duplicate_exact_name_rejected
+#       zipfile 重复名 UserWarning: Duplicate name '甲.txt'（观察项，沿用既有记录）。
+
+# ============ 5. 远端身份关联边界（如实标注，不声称已完成）============
+# 三态区分：
+#   (a) 本地清洗前后身份核验: 已实现。CleanService.apply 写回前重读原始对象，重算原始 SHA-256 / 大小并与
+#       入队 / 预览快照比对；写回后经 Adapter 回读实际写入结果核对 SHA-256 / 大小；回读失败 / 不符不标完成。
+#   (b) Mock 重传 / 写回后的远端身份关联快照: 本轮未实现。仓内 RemoteIdentityLinkRow 仅有 ORM 建模与
+#       RemoteLinkIdentity 快照结构，无服务层写入快照、无重传后重新核验并递增 snapshot_version 的环节；
+#       历史快照不沿用为当前事实的重传后核验流程待后续受控接入。本批不声称已完成重传后远端重新核验。
+#   (c) 真实云端适配: 尚未接入。本地清洗闭环不联网；未连接小蓝云盘 / 缤纷云 / 小蓝 S4；无真实凭据。
+
+# ============ 6. 既有挂账沿用（不为凑通过数字销账）============
+#   C1/C2: Windows 环境缺 PySide6 / cryptography，真实装配例在 Windows 按环境阻断（Linux 不阻断）。
+#   C3: audit journal 目录句柄 Errno 13 观察项，沿用既有记录。
+#   C4: 软链 WinError 1314 观察项，沿用既有记录。
+#   D5 历史挂账与全量并发负载下偶发 flaky（test_d5_three_paths_chain.py::test_meta_edit_object_set_drift_denied）
+#       单独重跑通过，非本轮引入，沿用既有记录。
+
+# ============ 7. 本轮未做 / 禁止事项核对 ============
+#   未连接真实云盘 / 缤纷云 / 小蓝 S4；未使用真实凭据；未碰正式资料；未执行真实上传 / 下载 / 删除 / 覆盖 / 移动 / 迁移。
+#   未重写 E1/E2/E3/D5/D6 已验收机制；未新增 D8 或其他开发阶段；未进入 F 集成发布。
+#   完成后停在待 ChatGPT 独立复核状态；未自行宣布 E4 通过。

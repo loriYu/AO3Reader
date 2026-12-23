@@ -2985,8 +2985,8 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 | 3 | F5 测试（14 例） | `5a375671c8f9da0ab5f3501e731ec4f09342225a` | `d686912250fb5d7c98af8cbe12574784b4a61168` | 1 文件，+447 / −0（`tests/test_d7_f5_backup_restore_rollback.py`） |
 | 4 | Linux 实测日志 | `afe71f397dc7736054daf1b86370e70ed1583093` | `5a375671c8f9da0ab5f3501e731ec4f09342225a` | 1 文件，+68 / −0 |
 | 5 | Windows 未运行记录 | `27962ea5ef619f2fe56fe67f2f9070475b326943` | `afe71f397dc7736054daf1b86370e70ed1583093` | 1 文件，+35 / −0 |
-| 6 | 台账主体（本章） | `<待回填>` | `27962ea5ef619f2fe56fe67f2f9070475b326943` | 1 文件（台账；自身 SHA 经回填笔落定） |
-| 7 | 台账回填笔 | `<待回填>` | 笔 6 | 1 文件，numstat 回填时核实 |
+| 6 | 台账主体（本章） | `8889972268d4ee8a0ef7812d718d3a7be94b562e` | `27962ea5ef619f2fe56fe67f2f9070475b326943` | 1 文件，+87 / −7（台账；自身 SHA 经回填笔落定） |
+| 7 | 台账回填笔 | `<待回填>` | `8889972268d4ee8a0ef7812d718d3a7be94b562e` | 1 文件，numstat 回填时核实 |
 
 > 上表笔 1–5 父子链与 numstat 已逐笔按 `git show --numstat` 核实，与真实父子链一致；历史提交不改写。Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；中文文件名路径段 `urllib.parse.quote(seg, safe="")` 分段编码；固定 SHA 核验以 `curl -sL` 下载字节与 SHA-256 比对为准。
 

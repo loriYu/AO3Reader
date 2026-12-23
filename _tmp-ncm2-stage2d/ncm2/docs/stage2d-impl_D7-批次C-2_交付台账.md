@@ -2996,6 +2996,7 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 | 12 | 第二轮 · Windows 未运行记录 | `73ffd04397c68470d2e3ab2760106035f6cc9a1a` | `c931026bf7d1dc032919e345ab669e216475f1e8` | 1 文件，+11 / −11 |
 | 13 | 第二轮 · 台账主体（本章） | `f95597834aee6e7577a6749cee8d8f888f728b10` | `73ffd04397c68470d2e3ab2760106035f6cc9a1a` | 1 文件，+32 / −25（台账；自身 SHA 经回填笔落定） |
 | 14 | 第二轮 · 台账回填笔 | `fdc472641b325493d30930a29ed5ff642d184153` | `f95597834aee6e7577a6749cee8d8f888f728b10` | 1 文件，+1 / −1 |
+| 15 | 第二轮 · 台账链表补录 | `38228c4c87a3f3aaeb3dfa1e841c44a3b3c9fafa` | `fdc472641b325493d30930a29ed5ff642d184153` | 1 文件，+1 / −0 |
 
 > 上表笔 1–12 父子链与 numstat 已逐笔按 `git show --numstat` 核实，与真实父子链一致；历史提交不改写。Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；中文文件名路径段 `urllib.parse.quote(seg, safe="")` 分段编码；固定 SHA 核验以 `curl -sL` 下载字节与 SHA-256 比对为准。
 

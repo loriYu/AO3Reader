@@ -2655,3 +2655,165 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 - 远端身份关联三态：(a) 本地清洗前后身份核验已实现；(b) Mock 重传 / 写回后的远端身份关联快照 R1.2 隔离补齐，R1.3 收口当前版本权威重读与远端指纹 / 版本 ID 强校验，R1.3.1 修正版本替换场景夹具；此为隔离演练，不代表真实云端重传 / 对账链路已验证；(c) 真实云端适配仍未接入。
 - 既有平台限制挂账沿用不销：C1/C2 PySide6（Windows 未装，真实启动装配例阻断）、C3 audit journal 目录句柄 Errno 13、C4 软链 WinError 1314；D5 历史挂账不销；全量并发下 `test_d5_three_paths_chain.py::test_meta_edit_object_set_drift_denied` 偶发 flaky，单独重跑通过，非本轮引入。
 - 状态：待 ChatGPT 独立复核（2026-12-23）。本轮不宣布 E4 通过，不进入 F；E4-R1.3.1 为 R1.3 复核定点测试修正，不新增开发阶段；隔离 Mock 通过不代表真实云端操作被允许，真实云盘链路尚未验证，未开放任何真实云端写入口。
+
+## 三十、D7 批次 F：集成测试与发布回滚验收（隔离环境补测；F5 占位，挂账不销）
+
+> 状态：待 ChatGPT 独立复核（2026-12-23）。修复基线 `e688c3ac2dc985e804fe0e8fd23455a99fe2f5b8`。本轮按用户裁定方案 2 受限推进：仅对现有 F1–F4 能力做隔离环境集成补测，编排既有服务、不新增业务实现；F5 备份 / 恢复 / 发布回滚为占位实现，本轮不新造业务、不描述为已验证能力；挂账①继续阻断生产可信路径，保持 fail-closed。
+> 前置门禁事实（如实保留，不推定）：台账 E4 本体、R1、R1.1、R1.2、R1.3、R1.3.1 六章状态均为“待 ChatGPT 独立复核”，无一章记录复核通过；F 任务书前置所述“E4 最终验收通过”在仓库证据中尚未成立，本轮不据此推定 E4 已验收。
+> 边界沿用：隔离库 / 隔离目录 / 临时数据 / 内存 Mock Adapter；不连真实小蓝云盘 / 缤纷云 / 小蓝 S4，不用真实云端凭据，不碰正式资料，不做正式部署，不开放真实云端写入口；不改写 E1/E2/E3/E4/D5/D6 已验收机制；不借本轮销 C1–C4 / D5 / UV 历史挂账；单项补测通过不等于 F 批次通过。
+
+### 30.1 范围与推进口径
+
+| 批次项 | 本轮处置 | 状态口径 |
+|---|---|---|
+| F1 本地完整入库链 | 复用既有 IngestService / 编码 / 元数据 / 查重 / 版本留痕，补跨模块串联与 DB 最终态断言 | Linux 隔离补测通过（5 例）；Windows 未运行 |
+| F2 跨模块权限与任务集成 | 复用既有 GrantService / GrantedTaskService / PolicyGate / AuditService / ConfirmService，补模式闸门、例外范围、授权链入队、失败不重放断言 | Linux 隔离补测通过（9 例）；Windows 未运行 |
+| F3 云端隔离集成（仅 Mock） | 复用既有 E1 对账 / E2 上传 / E3 删除 / E4 身份快照编排，补同库闭环与拒绝路径断言 | Linux 隔离补测通过（3 例）；Windows 未运行；Mock 演练不代表真实云端验证 |
+| F4 并发与幂等 | 复用既有任务调度 / 授权原子消费 / 恢复机制，补单行幂等、并发授权竞争、终态不重放断言 | Linux 隔离补测通过（3 例）；Windows 未运行；跨进程 / 跨机器线性化未验证 |
+| F5 备份 / 恢复 / 发布回滚 | 现有代码为占位（Protocol + Placeholder，backup/restore 抛 NotImplementedError），本轮不实现、不演练 | 仍然阻断发布 / 未验证（UV-5） |
+
+### 30.2 本轮新增文件（未改源码）
+
+| 文件 | 类型 | 说明 |
+|---|---|---|
+| `docs/stage2d-impl_D7-F_集成验收_范围清单与能力映射.md` | 文档 | F1–F4 范围 / 既有实现入口 / 既有测试 / 补测点 / 四态初判；F5 占位事实表；挂账四态表 |
+| `tests/test_d7_f1_local_ingest_chain.py` | 测试 | F1 入库链 5 例 |
+| `tests/test_d7_f2_permission_task_chain.py` | 测试 | F2 权限任务链 9 例 |
+| `tests/test_d7_f3_cloud_isolation_chain.py` | 测试 | F3 云端隔离链 3 例 |
+| `tests/test_d7_f4_concurrency_idempotency.py` | 测试 | F4 并发幂等 3 例 |
+| `docs/stage2d-impl_D7-批次F_集成验收_Linux_result.txt` | 日志 | Linux offscreen 定向 / D5D6 / E1–E4 / 全量实测记录 |
+| `docs/stage2d-impl_D7-批次F_集成验收_windows_实测_result.txt` | 日志 | Windows 环境未接入状态记录（不冒充通过） |
+| `docs/stage2d-impl_D7-批次F5_备份恢复回滚_占位登记.txt` | 登记 | F5 占位事实、逐项阻断状态与未执行动作记录 |
+
+**未改动**：`src/ncm2/` 源码；表结构；E1/E2/E3/E4/D5/D6 已验收机制；既有状态常量与既有测试断言。
+
+### 30.3 测试清单（`tests/`，新 4 文件 20 例）
+
+| 文件 | 例数 | 覆盖要点（断言 DB 实际持久化任务状态 / 授权 / 身份 / 快照） |
+|---|---:|---|
+| `test_d7_f1_local_ingest_chain.py` | 5 | 入库落库身份一致且 current 唯一；重复提交去重；目录批量；未支持格式不落库；生产绑定缺失 fail-closed |
+| `test_d7_f2_permission_task_chain.py` | 9 | OFFICE 云端写拒绝；HOME 上传准入；ro 拒写；上下文不可用拒绝；例外白名单 / 非白名单 / ALL 范围约束；授权链入队 DB 断言；失败任务重启不重放 |
+| `test_d7_f3_cloud_isolation_chain.py` | 3 | 同库上传 MATCHED→删除 GONE；OFFICE 授权阶段拒绝且远端零调用；远端读取异常 fail-closed，不进 matched/completed |
+| `test_d7_f4_concurrency_idempotency.py` | 3 | 重复入队单行幂等；同一授权并发原子消费；终态任务不自动重放 |
+
+隔离样本：内存 Mock transport 共享对象字典；虚构书名 / 作者 / 路径；无真实凭据、无真实云盘地址。
+
+### 30.4 双端实测结果
+
+#### 30.4.1 Linux（vm，offscreen）
+
+- 环境：Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；cryptography 51.0.1；PySide6 6.12.1；`QT_QPA_PLATFORM=offscreen`；取证时间 2026-12-23 18:14:12 +0800。
+- F1–F4 定向（4 文件）：**20 passed**（7.23s，0 failed）。
+- D5/D6 分组（`tests/test_d5_*.py tests/test_d6_*.py`）：**199 passed**（61.48s，0 failed）。
+- E1–E4 分组（`tests/test_d7_e1_*.py … test_d7_e4_*.py`）：**190 passed**（36.02s，0 failed）。
+- 全量：**1102 passed, 1 warning**（196.29s，0 failed）；基线 1082 + 本轮新增 20，数量吻合。
+- 警告：既有 zipfile 重复名 UserWarning，非本轮引入。
+- 编译 / 导入：`py_compile` 4 个测试文件 OK；本轮未改源码。
+
+#### 30.4.2 Windows（隔离副本；本轮客户端未接入，未运行，不冒充通过）
+
+- 本轮取证时段仅 Linux 云主机在线，Windows 客户端环境未接入（无 Windows 解释器 / 隔离副本目录 / 桌面通道）；F1–F4 20 例未在 Windows 实跑，不计 Windows 通过数。
+- 预判：四个测试文件顶层无 cryptography / PySide6 直接导入（已逐文件 grep 核对），调用链为服务层 + 隔离 SQLite + 临时目录 + 内存 Mock，理论可运行；待 Windows 在线后按既有隔离副本口径补跑。
+- 既有 D5/D6/E1–E4 Windows 记录属于历史提交记录，不沿用作本轮 F 批次的 Windows 通过证据。
+- 完整取证见 `docs/stage2d-impl_D7-批次F_集成验收_windows_实测_result.txt`。
+
+### 30.5 历史挂账四态逐项登记（本轮不自动销账）
+
+四态口径：已有证据支持 / 本轮补测通过 / 环境阻断未测 / 仍然阻断发布。
+
+#### 30.5.1 C1 / C2 / C3 / C4
+
+| 编号 | 事项 | 本轮状态 | 依据 |
+|---|---|---|---|
+| C1 | Windows 缺 PySide6，UI / 真实启动装配例 collection 即阻断 | 环境阻断未测 | 既有台账；本轮客户端未接入 |
+| C2 | Windows 缺 cryptography / 依赖，真实装配例阻断 | 环境阻断未测 | 同上 |
+| C3 | audit journal 目录句柄 Errno 13（PermissionError），落盘成功路径未在 Windows 验证 | 环境阻断未测；fail-closed 语义由既有隔离测试遵守 | `test_d6_audit_service.py` 既有证据 |
+| C4 | 软链创建 WinError 1314（特权限制） | 环境阻断未测 | 既有基线 |
+
+#### 30.5.2 D5 十项历史挂账（逐条沿用，不销）
+
+| # | 挂账要点 | 本轮状态 |
+|---|---|---|
+| 1 | 生产统一上下文提供者未开放；组件齐备，生产链未接线（挂账①阻断） | 仍然阻断发布（UV-10） |
+| 2 | 归档取源字节只读凭证业务层直签；只读性质可确认，直签路径待收口 | 仍然阻断发布（受限成立） |
+| 3 | 多对象批量授权受 `max_uses=1` 限制；不得扩大授权次数绕过一次性语义 | 仍然阻断发布（设计边界沿用） |
+| 4 | 跨进程 / 跨机器分布式调度并发；进程内定序不覆盖跨进程 / 跨机器线性化 | 仍然阻断发布（设计边界，UV-7） |
+| 5 | 悬挂 `issued` 授权跨进程 / 重启后主动回收未实现 | 仍然阻断发布 |
+| 6 | `preview_digest` 未按本次重建对象重新计算；对象漂移由集合比对兜底 | 仍然阻断发布（受限成立） |
+| 7 | Qt/PySide6 与非 UI 同进程混跑 abort 根因未查明；现行分进程执行 | 技术债务保留 |
+| 8 | 缺 D4→D5 逐行 diff；待基线补齐 | 文档缺口 |
+| 9 | writer 空变更早退；空变更授权语义边界待专题收口 | 仍然阻断发布（生产缺绑定 fail-closed 已收口） |
+| 10 | batch-metadata 等创建路径绕过入口待确认；隔离形态回退直提交可达 | 仍然阻断发布（受限成立） |
+| 另 | 远端适配器未开放；云端真实远端副作用端到端用例待适配器开放后补 | 仍然阻断发布 |
+
+#### 30.5.3 D3 遗留边界（OI-1～OI-11）
+
+| 编号 | 事项 | 本轮状态 |
+|---|---|---|
+| OI-1 | 未知枚举独立负向用例 | 已有证据支持（D3.1d 补证关闭） |
+| OI-2 | `confirm()` 路径篡改完整性负向用例 | 已有证据支持（关闭） |
+| OI-3 | A 类载荷字段逐项篡改负向用例 | 已有证据支持（关闭） |
+| OI-4 | 跨独立 Engine / 跨进程竞争未验证 | 仍然阻断发布（未验证） |
+| OI-5 | 真实历史 Schema 5 结构一致性未验证 | 仍然阻断发布（未验证，UV-1） |
+| OI-6a | 装配中途异常时 QApplication 单例 / engine 确定性回收 | 观察缺口 |
+| OI-6b | 真实磁盘损坏 / 库锁定导致迁移或恢复中断端到端 | 仍然阻断发布（未验证） |
+| OI-6c | 会话级事务异常回滚 | 已有证据支持（`test_database.py::test_session_rollback_on_error`） |
+| OI-6d | closer 抛错后其余服务继续关闭的直接断言 | 观察缺口 |
+| OI-7 | M5b/M6 执行层是否重新验证授权（挂账①阻断） | 仍然阻断发布（未接线） |
+| OI-8 | 审计事件写入 / 脱敏 / 受控查看 | 已有证据支持（D6-A 已落地） |
+| OI-9 | 进程内随机 secret 重启 / 跨进程边界 | 设计边界（沿用） |
+| OI-10 | 对象摘要由明细行派生，未落独立 `object_digest` 列 | 设计边界（沿用） |
+| OI-11 | 迁移工具链无版本化 ALTER / 回滚脚本 | 范围外（沿用） |
+
+#### 30.5.4 UV-1～UV-10（证据未取得，保持未验证）
+
+| 编号 | 未验证内容 | 本轮状态 |
+|---|---|---|
+| UV-1 | 真实历史 Schema 列 / 约束 / 索引与现行逐列一致；正式库只读读取与迁移 | 仍然阻断发布（未验证） |
+| UV-2 | 云端连通、上传-回读-核验-补缺真实远端沙箱 | 仍然阻断发布；隔离 Mock 已有 E2 演练，真实远端未验证 |
+| UV-3 | 删除工作流真实远端（移入→恢复→彻底删除、补偿、留痕） | 仍然阻断发布；隔离 Mock 已有 E3 演练 |
+| UV-4 | 凭据 Vault 加密存取 / 锁定解锁 / 迁移真实演练 | 仍然阻断发布；隔离 Mock 已有 E4 演练 |
+| UV-5 | 备份损坏可恢复性演练；备份 / 恢复占位 Protocol | 仍然阻断发布（F5 占位，未验证） |
+| UV-6 | 后台九类入口行为（定时检查 / 失败重试 / 续跑 / 监控目录 / 拆分子任务 / 手动重跑等） | 仍然阻断发布（未验证） |
+| UV-7 | 跨进程 / 跨机器分布式调度并发与线性化 | 仍然阻断发布（未验证） |
+| UV-8 | FTS 搜索、百万级数据分页 / 排序 / 统计性能 | 仍然阻断发布（未验证） |
+| UV-9 | 依赖边界静态检查与绕过路径自动化专项 | 仍然阻断发布（未验证） |
+| UV-10 | 生产可信链端到端（真实 HOME/OFFICE 模式来源）验收 | 仍然阻断发布（挂账①未解决） |
+
+#### 30.5.5 并发 flaky 与观察项
+
+| 项 | 现状 | 本轮状态 |
+|---|---|---|
+| `test_d5_three_paths_chain.py::test_meta_edit_object_set_drift_denied` | 全量并发偶发 flaky；单独重跑通过，非本轮引入 | 观察项保留，不销账；本轮全量未触发 |
+| `test_ingest_archive.py::test_duplicate_exact_name_rejected` zipfile 重复名 UserWarning | 既有观察警告，非本轮引入 | 观察项保留 |
+| `UploadService.execute` 对 head 传输异常未 try/except 收敛，异常直接上抛 | 既有行为，非本轮引入；F3 用例按异常上抛即 fail-closed 断言 | 观察项；是否定点收敛留待复核判定 |
+
+### 30.6 提交链与 Raw 核验
+
+| 序 | 笔类型 | 完整 SHA | 父 SHA | numstat |
+|---|---|---|---|---|
+| 1 | 范围清单文档 | `fa9ed1ce60cde74bc12075716f7806efe89ff47b` | `e688c3ac2dc985e804fe0e8fd23455a99fe2f5b8` | 1 文件，+221 / −0 |
+| 2 | 集成测试（4 文件） | `afda180c4ce0f4573aff7782d939be920fc19be6` | `fa9ed1ce60cde74bc12075716f7806efe89ff47b` | 4 文件，+917 / −0（f1 +185、f2 +213、f3 +295、f4 +224） |
+| 3 | Linux 实测日志 | `3c31b942ca06ea1b620ffa5eec04aff52e6a0b84` | `afda180c4ce0f4573aff7782d939be920fc19be6` | 1 文件，+86 / −0 |
+| 4 | Windows 实测记录 | `79ffe50e2994768ff8bbe2bfcf6d8427610e9e46` | `3c31b942ca06ea1b620ffa5eec04aff52e6a0b84` | 1 文件，+48 / −0 |
+| 5 | F5 占位登记 | `01fe837ab1e0448c4cd113c844d3f6dce3a574e8` | `79ffe50e2994768ff8bbe2bfcf6d8427610e9e46` | 1 文件，+40 / −0 |
+| 6 | 台账（三十章，本笔） | 见本笔提交后 `git rev-parse HEAD` | `01fe837ab1e0448c4cd113c844d3f6dce3a574e8` | 1 文件，见提交后 numstat |
+
+提交链连续、祖先不可改写；远端 `main` 指针与本地 HEAD 一致后推送。Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；中文文件名路径段 `urllib.parse.quote(seg, safe="")` 分段编码；固定 SHA 核验以 `curl -sL` 下载字节与 SHA-256 比对为准。
+
+### 30.7 关键实现定位（供独立复核按图索骥）
+
+| 项 | 源码 / 测试文件 | 入口 |
+|---|---|---|
+| 入库链编排 | `library/ingest/service.py`、`library/ingest/handler.py` | `IngestService.import_paths`；`build_import_handler` 生产绑定缺失 fail-closed 分支 |
+| 权限闸门 / 授权链 | `security/policy_gate.py`、`security/grant_service.py`、`tasks/grant_task_service.py` | `PolicyGate`；`GrantService`；`register_request / confirm_and_enqueue` |
+| 云端隔离编排 | `cloud/upload_service.py`、`cloud/delete_service.py` | E2 `build_plan→enqueue→prepare→request_authorization→confirm_task→execute`；E3 `enqueue→preview→request_authorization→confirm_task→execute` |
+| 并发 / 幂等 | `tasks/task_repository.py`、`tasks/task_scheduler.py`、`tasks/recovery.py` | 幂等键查重；授权一次性消费；终态恢复不重放 |
+| F5 占位 | `core/backup_storage.py` | `BackupStorage` Protocol；`BackupStoragePlaceholder.backup/restore` 抛 `NotImplementedError` |
+
+### 30.8 边界与停止条件
+
+- 仅使用隔离库、隔离目录、临时测试数据与内存 Mock Adapter；未触碰正式资料；未连接真实小蓝云盘 / 缤纷云 / 小蓝 S4；无真实上传 / 下载 / 删除 / 覆盖 / 移动 / 复制 / 迁移；未使用真实云端凭据。
+- 未改 E1 只读适配层 / 对账采集层、E2 上传编排、E3 删除编排、E4 Vault / 清洗 / 复核 / 身份快照；未重写 D5 授权 / D6 确认 / 审计已验收机制；生产 fail-closed 未改为默认放行；未开放 UI / 任务中心真实云端写入口或批量清洗正式资料入口。
+- F5 备份 / 恢复 / 回滚未实现，挂账①及 UV 系列未解决前，不宣布 F 整体验收通过；本轮 F1–F4 单项隔离补测通过不等于 F 批次通过。
+- 状态：待 ChatGPT 独立复核（2026-12-23）。本轮不宣布 E4 / F 通过，不进入 F 之外的新开发阶段，不新增 D8，不自行启动正式生产部署；隔离 Mock 通过不代表真实云端操作被允许。

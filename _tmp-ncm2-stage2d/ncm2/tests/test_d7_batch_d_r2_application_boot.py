@@ -9,7 +9,8 @@
 2. 经真实应用的模式切换服务建立权威状态，关闭后二次启动从同一隔离库恢复；
 3. 损坏权威状态：真实应用装配失败关闭，不回落默认模式；
 4. entry / PolicyGate / GrantedTaskService / SecurityContext 共享同一注册表实例；
-5. 缺权威来源时，真实启动路径不能绕过生产装配检查登记可执行任务。
+5. 缺权威来源时，真实启动路径不能绕过生产装配检查登记可执行任务；
+6. 权威状态存储读取异常：真实装配链 fail-closed，不回落宽松默认、不出可执行入口。
 
 口径：只补测试，不重写 D-1 实现；隔离库 / 隔离目录；不执行真实上传 / 下载 /
 删除 / 覆盖 / 迁移；不进入批次 E1–E4 / F。
@@ -198,3 +199,53 @@ def test_missing_authority_source_blocks_register_request(
         assert len(app.repo.list()) == 0
     finally:
         app.close()
+
+
+# ---------------------------------------------------------------- 6. 读取异常失败关闭
+
+
+def test_boot_authority_state_store_read_error_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    """权威状态存储读取异常：真实装配链失败关闭，不回落默认 / 不出执行入口。
+
+    注入点为 ``ModeStateStore.load`` 类方法；调用发生在
+    ``create_application([])`` 真实装配过程中（``app.py`` 可信模式注册表步），
+    测试不直接实例化 store、不直接调用 ``load()`` 后断言异常。
+    """
+    from ncm2.context import AppContext
+    from ncm2.security.mode_state_store import ModeStateStore
+
+    calls = {"load": 0}
+
+    def _controlled_read_error(self: ModeStateStore) -> None:
+        calls["load"] += 1
+        # 模拟权威库读取抛底层异常，按生产 fail-closed 口径收敛为不可用错误。
+        raise SecurityContextUnavailableError(
+            "权威模式状态不可读: 受控注入：模拟权威库读取异常"
+        )
+
+    monkeypatch.setattr(ModeStateStore, "load", _controlled_read_error)
+
+    # 观测后续执行入口装配是否被到达：注册表步中断后应不会触发。
+    entry_attached = {"called": False}
+    _orig_attach_entry = AppContext.attach_protected_entry
+
+    def _spy_attach_entry(self: AppContext, *args: Any, **kwargs: Any) -> Any:
+        entry_attached["called"] = True
+        return _orig_attach_entry(self, *args, **kwargs)
+
+    monkeypatch.setattr(AppContext, "attach_protected_entry", _spy_attach_entry)
+
+    monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+    from main import create_application
+
+    with pytest.raises(SecurityContextUnavailableError) as exc_info:
+        create_application([])
+
+    # 读取异常确由真实装配链在可信模式注册表步触发，非测试直接调用 load。
+    assert calls["load"] == 1
+    assert "不可读" in str(exc_info.value)
+    # 装配在注册表步中断：后续闸门 / 执行入口 / 编排服务均未装配，
+    # 未产生可放行的宽松注册表或可执行任务入口（app.py:57–60、79）。
+    assert entry_attached["called"] is False

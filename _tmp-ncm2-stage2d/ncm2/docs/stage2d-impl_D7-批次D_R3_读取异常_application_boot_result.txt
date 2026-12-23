@@ -1,0 +1,63 @@
+# 批次: D7 批次 D · R3 定向（真实启动权威状态读取异常 fail-closed 集成测试）Linux offscreen 实测
+# 环境: Linux；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；QT_QPA_PLATFORM=offscreen
+# 范围: 仅在 tests/test_d7_batch_d_r2_application_boot.py 新增 1 例真实应用启动读取异常测试；
+#       未改 ModeStateStore / ModeRegistry / AppContext / Ncm2Application，未重做 D-2~D-4，未改 D5/D6 已验收机制。
+# 口径: 经 main.create_application([]) 真实实例化 Ncm2Application（隔离库 / tmp_path / offscreen，不进事件循环）；
+#       不连真实云盘、不访问正式资料、无真实上传/下载/删除/覆盖/迁移；不进入 E1–E4/F。
+
+# ============ 0. 编译 / 导入检查 ============
+# 命令: python -m py_compile <测试文件>；PYTHONPATH=src 导入 main.create_application
+# py_compile: OK（1 文件）
+# import: OK（main.create_application 可导入）
+
+# ============ A. 真实应用启动集成测试（9 例；本轮新增第 9 例）============
+# 命令: QT_QPA_PLATFORM=offscreen PYTHONPATH=src python -m pytest tests/test_d7_batch_d_r2_application_boot.py -q
+# 结果: 9 passed in 2.77s（0 failed）
+
+# 用例 / 断言对象:
+# 1 test_boot_empty_db_registry_unavailable_and_writes_denied
+#    空库首启真实应用: snapshot available=False / mode="" / authorization=ro / version=0；
+#    闸门 decide(METADATA_WRITE/LOCAL/SINGLE/CONFIRMED,1) 拒绝，reason_code=CONTEXT_UNAVAILABLE；不回落 office/home。
+# 2 test_boot_switch_persists_then_restart_recovers
+#    首启经 app.mode_switch.switch_to(home,rw) 落盘；close；二次 create_application 同库恢复 home/rw/version=1；
+#    两实例注册表不同但同源；ModeStateStore.load() 一致。
+# 3-6 test_corrupted_authority_fails_boot_closed（参数化 4 例）
+#    非法模式 local / 非法授权 admin / 负代际 -1 / 代际非整数 "x": create_application 抛 SecurityContextUnavailableError，装配失败关闭，不回落默认。
+# 7 test_real_boot_components_share_one_registry
+#    真实启动路径: entry._mode_registry / gate._provider / grant_tasks._mode_registry / entry._context._registry 均为 app._registry 同一实例；读取同源快照。
+# 8 test_missing_authority_source_blocks_register_request
+#    空库首启缺可信来源: grant_tasks.register_request 抛 GrantTaskError；拒绝路径未留任务登记（repo.list() 为空）。
+# 9 test_boot_authority_state_store_read_error_fails_closed（本轮新增）
+#    注入点 ModeStateStore.load 类方法（装配链: create_application → app.py:56 attach_mode_registry →
+#    context.py:159 ModeStateStore → context.py:160 ModeRegistry.from_store → mode_registry.py:92 store.load()）；
+#    经 create_application([]) 真实装配触发，测试不直接实例化 store、不直接调 load() 后断言。
+#    断言: 抛 SecurityContextUnavailableError；受控读取异常计数 ==1（确由真实装配链在可信模式注册表步触发）；
+#    异常消息含“不可读”；后续执行入口装配未到达（attach_protected_entry 观测标记 False），
+#    未产生可放行宽松注册表或可执行任务入口（app.py:57–60、79），不回落 office/home 默认。
+
+# ============ B. 定向回归（真实应用组 + R2 + D 闸门 + 模式切换/版本/授权，10 文件）============
+# 命令: QT_QPA_PLATFORM=offscreen PYTHONPATH=src python -m pytest <10 文件> -q
+# 文件: test_d7_batch_d_r2_application_boot.py / test_d7_batch_d_r2_trusted_mode.py /
+#       test_d7_batch_d_production_gate.py / test_zzz_grant_startup_wiring.py / test_context.py /
+#       test_grant_startup_resilience.py / test_policy_gate.py / test_grant_service.py /
+#       test_d6_mode_switch.py / test_d6_mode_version.py
+# 结果: 207 passed in 23.46s（0 failed）；基线 R2-补证 206 passed，净增 1（本轮新增用例），无新增 failed。
+
+# ============ C. base 全量（排除 7 个独立进程文件）============
+# 命令: QT_QPA_PLATFORM=offscreen PYTHONPATH=src python -m pytest tests/ --ignore=<7 独立进程> -q
+# 排除: test_d5_three_paths_chain.py / test_ui_app.py / test_ui_b5.py / test_ui_preview_consistency.py
+#       test_d6_d_privacy_leak_closure.py / test_d6_d_privacy_platform_search.py / test_d6_d_ui_presentation.py
+# 结果: 754 passed, 1 warning in 79.75s（0 failed）
+# 对比 R2-补证基线 base 753 passed: 净增 1（本批新增），无新增 failed。
+
+# ============ D. 独立进程分组（7 文件单独运行）============
+# 结果: 79 passed in 14.76s（与基线一致，0 failed）
+
+# ============ 警告（既有夹具，非本轮回归）============
+# tests/test_ingest_archive.py::test_duplicate_exact_name_rejected —— zipfile UserWarning: Duplicate name: '甲.txt'
+
+# ============ Windows 口径 ============
+# 本批测试经真实 Ncm2Application 装配链，app.py:16 导入 PySide6；Windows 隔离副本未装 PySide6，
+# 且此前取证时到 github.com:443 网络不通、副本未拉取本批提交。该文件在 Windows 标注未覆盖，
+# 不以 Linux 结果冒充 Windows 通过；沿用既有 C1/C2（PySide6 未装）/ C3（audit journal 目录句柄 Errno13）/
+# C4（软链 WinError1314）平台限制挂账，不在本轮销账。详见台账十六章与 Windows 实测日志。

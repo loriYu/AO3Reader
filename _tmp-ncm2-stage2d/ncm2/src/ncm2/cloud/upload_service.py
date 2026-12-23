@@ -33,6 +33,7 @@ from ..library.orm import (
     UPLOAD_TASK_UPLOADING,
     UPLOAD_TASK_VERIFYING,
     UPLOAD_VERIFY_UNVERIFIED,
+    BookVersionRow,
     UploadTaskRow,
 )
 from ..security import policy
@@ -76,6 +77,7 @@ class UploadTaskView:
     remote_fingerprint: str
     remote_size: Optional[int]
     remote_etag: str
+    version_snapshot: str
     attempts: int
     fail_reason: str
     error_kind: str
@@ -185,7 +187,8 @@ class UploadService:
             return self._abort(row, "本地身份证据不足（哈希缺失或大小未知）", "metadata_incomplete")
         if row.local_sha256 and sha256 != row.local_sha256:
             return self._abort(row, "实读哈希与库快照不一致，源文件已变化", "source_changed")
-        if row.local_size and size != row.local_size:
+        # 仅 ``None`` 表示大小未知；合法零字节 ``0`` 是有效值，不得用真值判断短路跳过比较。
+        if row.local_size is not None and size != row.local_size:
             return self._abort(row, "实读大小与库快照不一致，源文件已变化", "source_changed")
 
         row.status = UPLOAD_TASK_PREVIEWED
@@ -214,6 +217,18 @@ class UploadService:
 
         if self._grant is None:
             return self._abort(row, "持久化授权服务未装配，fail-closed", "grant_unavailable")
+
+        # 授权前绑定具体版本身份：唯一匹配 book_versions 真实 version_id；
+        # 零条 / 多条 / 字段缺失 / 版本不确定 → 阻断，不提交授权请求。
+        with self._db.session() as s:
+            version_id = self._resolve_version_id(
+                s, book_id=row.book_id, sha256=row.local_sha256, size=row.local_size,
+            )
+        if version_id is None:
+            return self._abort(
+                row, "本地版本身份无法唯一匹配 book_versions，拒绝进入授权", "version_unresolved",
+            )
+        row.version_snapshot = version_id
 
         objects = self._grant_objects(row)
         record = self._grant.submit_request(
@@ -278,6 +293,7 @@ class UploadService:
         data = self._recheck_source(row)
         if data is None:
             return _view(row)
+
         expected_objects = self._grant_objects(row)
         scope_enum = _parse_scope(row_scope(row))
 
@@ -286,6 +302,17 @@ class UploadService:
         record = self._grant.get(row.grant_id)
         if record is None:
             return self._abort(row, "授权记录已不存在，阻断上传", "grant_missing")
+
+        # 授权后、实际执行前重新核对版本身份：与授权快照不一致即阻断，要求重新授权。
+        with self._db.session() as s:
+            current_version = self._resolve_version_id(
+                s, book_id=row.book_id, sha256=row.local_sha256, size=row.local_size,
+            )
+        if current_version is None or current_version != row.version_snapshot:
+            return self._abort(
+                row, "执行前版本身份与授权快照不一致，需重新授权", "version_changed",
+            )
+
         param_digest, preview_digest = record.param_digest, record.preview_digest
 
         # 授权绑定只读核验（不占用）。
@@ -493,6 +520,33 @@ class UploadService:
             )
         return transport
 
+    @staticmethod
+    def _resolve_version_id(
+        session: Any, *, book_id: str, sha256: str, size: Optional[int],
+    ) -> Optional[str]:
+        """按 ``book_id + sha256 + size`` 在 ``book_versions`` 唯一匹配真实 ``version_id``。
+
+        仅返回数据库真实存在的 ``version_id``；禁止用路径、哈希或自造编号冒充版本
+        ID。字段缺失 / 大小未知 / 零条 / 多条 / 版本号为空 / 查询异常 → ``None``
+        （fail-closed，由调用方阻断授权或上传，不猜测、不任选一条）。
+        """
+        if not book_id or not sha256 or size is None:
+            return None
+        try:
+            rows = session.scalars(
+                select(BookVersionRow).where(
+                    BookVersionRow.book_id == book_id,
+                    BookVersionRow.sha256 == sha256,
+                    BookVersionRow.size == size,
+                )
+            ).all()
+        except Exception:
+            return None
+        if len(rows) != 1:
+            return None
+        version_id = (rows[0].version_id or "").strip()
+        return version_id or None
+
     def _find_by_key(self, key: str) -> Optional[UploadTaskRow]:
         with self._db.session() as s:
             return s.scalars(
@@ -571,6 +625,7 @@ def _view(row: UploadTaskRow) -> UploadTaskView:
         remote_fingerprint=row.remote_fingerprint,
         remote_size=row.remote_size,
         remote_etag=row.remote_etag,
+        version_snapshot=row.version_snapshot,
         attempts=row.attempts,
         fail_reason=row.fail_reason,
         error_kind=row.error_kind,

@@ -48,6 +48,8 @@ from ..library.orm import (
     REMOTE_LINK_MISSING,
     REMOTE_LINK_READ_FAILED,
     REMOTE_LINK_UNVERIFIED,
+    VERSION_STATUS_CURRENT,
+    BookVersionRow,
     CleanTaskRow,
     RemoteIdentityLinkRow,
 )
@@ -62,6 +64,9 @@ RULE_SET_RULES = (
     "blank_line_compress",
     "summary_collapse",
 )
+
+#: 远端 dict 字段缺失哨兵（与 None 区分：显式传 None 与缺键都不回退本地值）。
+_MISSING = object()
 
 #: 可恢复阶段（崩溃 / 中断后重启先重新核验身份再定，不盲目重放）。
 RECOVERABLE_STAGES = (
@@ -338,6 +343,8 @@ class CleanService:
         """A06 重传后远端身份关联快照重新核验（隔离 Mock，不接真实云端）。
 
         - 仅对已完成写回的任务核验；未完成 fail-closed，不产生远端关联结论；
+        - 本地当前版本身份核验时重读权威版本表（``book_versions`` 当前行），
+          不把入队快照 / 旧关联快照冒充当前版本；
         - 远端身份来自 Adapter 实际返回，不复制 / 沿用旧快照；
         - 新快照 ``snapshot_version`` 在同 book/file/version 历史上递增，旧快照保留；
         - 远端读取失败 / 对象缺失 / 指纹不符 / 大小不符 / 版本不一致均 fail-closed，
@@ -349,8 +356,9 @@ class CleanService:
         if adapter is None:
             return self._abort(row, "隔离远端 Adapter 未装配，fail-closed", "adapter_unavailable")
 
-        local = self._local_version(row)
-        local_version_id = local["version_id"]
+        # 核验时重读本地权威当前版本；取不到可信当前版本身份一律 fail-closed。
+        current = self._current_version(row)
+        local_version_id = "" if current is None else current["version_id"]
 
         try:
             remote_obj = adapter.read_remote_object(row.source_path)
@@ -377,21 +385,51 @@ class CleanService:
         size = remote_obj.get("size", None)
         etag = str(remote_obj.get("etag", "") or "")
         confidence = str(remote_obj.get("identity_confidence", "partial") or "partial")
-        remote_version_id = str(remote_obj.get("local_version_id", local_version_id) or local_version_id)
+
+        # 远端 local_version_id 必须显式提供且非空；缺键 / 空值不得回退本地值，
+        # 也不得复制本地版本 ID 伪造远端确认。
+        remote_raw_vid = remote_obj.get("local_version_id", _MISSING)
+        remote_version_id = ""
+        if remote_raw_vid is _MISSING or str(remote_raw_vid).strip() == "":
+            remote_vid_missing = True
+        else:
+            remote_vid_missing = False
+            remote_version_id = str(remote_raw_vid)
 
         reasons: list[str] = []
+        # 本地当前版本身份不可信：无当前行 / 多候选 / 版本标识或指纹 / 大小缺失。
+        if current is None:
+            reasons.append("本地当前版本身份缺失或不可信，fail-closed")
+        else:
+            # 权威当前版本内容必须与任务入队时的原始身份一致；入队后版本已被
+            # 推进 / 替换则旧任务绑定的当前版本失效，拒绝沿用旧 local_version_id。
+            if row.source_sha256 and current["sha256"] != row.source_sha256:
+                reasons.append("本地当前版本指纹已变化，旧版本失效")
+            if (row.source_size is not None and current["size"] is not None
+                    and current["size"] != row.source_size):
+                reasons.append("本地当前版本大小已变化，旧版本失效")
+
         if not backend or not key:
             reasons.append("远端身份缺少后端或对象键")
+        # 指纹算法必须明确为 sha256；缺失 / 空值 / 不支持的算法一律拒绝。
+        if algo != "sha256":
+            reasons.append("远端指纹算法缺失或不支持（须为 sha256）")
+        # 指纹必须非空且为合法 64 位十六进制 SHA-256；ETag / 大小 / confidence
+        # 不得单独作为内容指纹替代品。
+        if not fingerprint:
+            reasons.append("远端指纹缺失")
+        elif not is_sha256_hex(fingerprint):
+            reasons.append("远端指纹格式非法（非合法 SHA-256）")
+        elif fingerprint != row.cleaned_sha256:
+            reasons.append("远端指纹与本地清洗产物不一致")
         if size is None:
             reasons.append("远端大小缺失")
-        if algo == "sha256" and fingerprint and not is_sha256_hex(fingerprint):
-            reasons.append("远端指纹标记为 SHA-256 但格式非法")
-        if fingerprint and fingerprint != row.cleaned_sha256:
-            reasons.append("远端指纹与本地当前版本不一致")
-        if size is not None and row.cleaned_size is not None and size != row.cleaned_size:
-            reasons.append("远端大小与本地当前版本不一致")
-        if remote_version_id != local_version_id:
-            reasons.append("远端快照沿用了旧 local_version_id")
+        elif row.cleaned_size is not None and size != row.cleaned_size:
+            reasons.append("远端大小与本地清洗产物不一致")
+        if remote_vid_missing:
+            reasons.append("远端未提供 local_version_id")
+        elif current is not None and remote_version_id != current["version_id"]:
+            reasons.append("远端 local_version_id 与本地当前版本不一致")
 
         if reasons:
             self._record_link(
@@ -472,18 +510,28 @@ class CleanService:
             raise KeyError(f"清洗任务不存在: {task_id}")
         return row
 
-    def _local_version(self, row: CleanTaskRow) -> dict[str, Any]:
-        """从入队快照解析本地当前版本身份（version_id / 指纹 / 大小）。"""
-        try:
-            snap = json.loads(row.before_snapshot_json or "{}")
-            version = snap.get("version", {}) or {}
-            return {
-                "version_id": str(version.get("version_id", "") or ""),
-                "sha256": str(version.get("sha256", "") or ""),
-                "size": version.get("size", None),
-            }
-        except json.JSONDecodeError:
-            return {"version_id": "", "sha256": "", "size": None}
+    def _current_version(self, row: CleanTaskRow) -> Optional[dict[str, Any]]:
+        """核验时重读本地权威当前版本（``book_versions`` 当前行）。
+
+        不读取入队快照 / 旧关联快照冒充当前版本。返回 ``None`` 表示当前版本身份
+        缺失、多候选无法唯一判定，或版本标识 / 指纹 / 大小不可信，调用方 fail-closed。
+        """
+        with self._db.session() as s:
+            current_rows = list(s.scalars(
+                select(BookVersionRow).where(
+                    BookVersionRow.book_id == row.book_id,
+                    BookVersionRow.status == VERSION_STATUS_CURRENT,
+                )
+            ).all())
+        if len(current_rows) != 1:
+            return None
+        cur = current_rows[0]
+        version_id = str(cur.version_id or "")
+        sha = str(cur.sha256 or "")
+        size = cur.size
+        if not version_id or not is_sha256_hex(sha) or size is None:
+            return None
+        return {"version_id": version_id, "sha256": sha, "size": size}
 
     def _record_link(
         self, row: CleanTaskRow, *, present: bool, state: str,

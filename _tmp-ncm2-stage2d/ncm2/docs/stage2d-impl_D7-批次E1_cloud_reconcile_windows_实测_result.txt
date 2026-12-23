@@ -1,0 +1,57 @@
+# 批次: D7 批次 E1（云端适配与只读对账）Windows 隔离副本实测 / 未覆盖记录
+# 取证时间: 2026-12-23 10:21:14 +08:00
+# 环境: Windows AMD64；Python 3.13.16；pytest 9.2.0；SQLAlchemy 2.1.10；git 2.56.1.windows.1；PySide6 未安装
+# 副本: %TEMP%\ncm2-win-check（隔离副本，副本内不提交、不改动历史）
+
+# ============ 1. 副本状态取证 ============
+# 命令: git -C <副本> rev-parse HEAD
+# 输出: 8395d98c037bffb2212e5244a6b7ae3c6c2137b1（fetch 后 checkout 到远端 main 本批台账前最后一笔）
+# 命令: git -C <副本> fetch origin main
+# 输出: From https://github.com/loriYu/AO3Reader
+#        * branch  main  -> FETCH_HEAD
+#          8e379d1..8395d98  main  -> origin/main
+# 命令: git -C <副本> rev-parse origin/main
+# 输出: 8395d98c037bffb2212e5244a6b7ae3c6c2137b1（远端 main）
+# 说明: checkout 8395d98 后工作区干净（git status --short 0 行）；副本内不产生提交。
+#       E1 源码包 src/ncm2/cloud/ 与测试 tests/test_d7_e1_cloud_reconcile.py 均就位（Test-Path = True）。
+
+# ============ 2. E1 云端适配 / 对账隔离测试（Windows 实测）============
+# 前置: $env:PYTHONPATH=<ncm2>\src；$env:QT_QPA_PLATFORM=offscreen；工作目录 <ncm2>
+# 命令: python -m pytest tests/test_d7_e1_cloud_reconcile.py -q
+# 结果: 27 passed in 2.16s（0 failed，0 skipped）
+# 说明: E1 云端适配层为纯 Python 标准库（json / xml.etree / dataclass / enum / datetime / re /
+#       typing）+ SQLAlchemy 只读清单采集，不经 ui/app.py 装配链，不依赖 PySide6；
+#       故在未装 PySide6 的 Windows 副本可实际运行。27 例与 Linux 同一文件、同一隔离口径。
+
+# ============ 3. D 批次非启动类定向子集（Windows 实测）============
+# 命令: python -m pytest tests/test_d7_batch_d_production_gate.py
+#                          tests/test_d7_batch_d_r2_trusted_mode.py tests/test_policy_gate.py -q
+# 结果: 74 passed in 4.88s（0 failed）
+# 说明: 仅运行不经真实应用启动装配链的闸门 / 可信模式 / 策略策略测试；未纳入 UI 与真实启动文件。
+
+# ============ 4. 未覆盖项（PySide6 未装，不以 Linux 结果冒充）============
+# 阻断最小复现:
+#   命令: python -c "import ncm2.ui.app"
+#   输出（尾部）:
+#     File "...\src\ncm2\ui\__init__.py", line 7, in <module>
+#       from .app import Ncm2Application, run
+#     File "...\src\ncm2\ui\app.py", line 16, in <module>
+#       from PySide6.QtWidgets import QApplication
+#     ModuleNotFoundError: No module named 'PySide6'
+#   退出码: 1
+# 未覆盖: D 批次 9 例真实 Ncm2Application 启动集成测试（test_d7_batch_d_r2_application_boot.py）
+#   经 app.py:16 导入 PySide6；Windows 副本未装 PySide6，收集 / 运行即被阻断，**在 Windows 未覆盖运行**。
+#   该 9 例以 Linux offscreen 实测为准；E1 本轮不新增经真实应用启动装配链的用例。
+
+# 沿用既有平台限制挂账（不在本轮销账）:
+#   C1/C2 · PySide6 未装: UI 组收集期 9 文件 + 运行期 5 例（既有基线）；本轮真实应用启动测试同被阻断。
+#   C3 · audit journal 目录项持久化: Windows os.open(目录, O_RDONLY) 抛 PermissionError [Errno 13]，7 例；
+#        fail-closed 语义被遵守，落盘成功路径未在 Windows 验证。
+#   C4 · 软链特权限制 WinError 1314: test_ingest_pipeline 软链 file/dir 2 failed；test_path_guard.py 主动 skip 1 例。
+#
+# Windows 补跑前提: 安装 PySide6 且 git 协议 / raw HTTPS 网络恢复后，在隔离副本 checkout 本批提交，
+# 用 QT_QPA_PLATFORM=offscreen 运行真实启动测试文件。
+
+# ============ 5. 边界 ============
+# 未连接真实小蓝云盘 / 缤纷云 / 小蓝 S4，未使用真实凭据；无真实上传 / 下载 / 删除 / 覆盖 / 移动 / 迁移；
+# 未改约三万本正式资料；未改 D5/D6 已验收机制；未销历史挂账；未进入 E2–E4/F。

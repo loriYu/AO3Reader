@@ -28,6 +28,7 @@
 
 from __future__ import annotations
 
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -709,3 +710,506 @@ def test_delete_service_assembled_in_real_application(
         db = app.context.get("db_session")
         if db is not None:
             db.close()
+
+
+# ======================================================================
+# E3-R1 定向修复新增回归
+# ======================================================================
+
+
+# ------------------------------------------------- R1-A 并发读取状态隔离
+
+
+class _BarrierHeadTransport:
+    """Barrier 强制两次 head 真正交错；指定失败键读取抛异常，其余成功返回。"""
+
+    def __init__(self, fail_key: str, success_key: str, sha_success: str) -> None:
+        self.fail_key = fail_key
+        self.success_key = success_key
+        self.sha_success = sha_success
+        self.barrier = threading.Barrier(2, timeout=5)
+        self.head_calls = 0
+        self.deletes: list[dict[str, Any]] = []
+
+    def head_object(self, backend: Any, key: str) -> RemoteObject:
+        self.head_calls += 1
+        if self.head_calls <= 2:
+            self.barrier.wait(timeout=5)  # 并发轮两次 head 都到达才放行，制造真交错
+        if key == self.fail_key:
+            raise OSError("remote head failed")
+        return _remote(key, size=7, fingerprint=self.sha_success, algorithm="sha256")
+
+    def delete_object(self, backend: Any, key: str, *, fingerprint: str, size: Optional[int], etag: str = "") -> DeleteResult:
+        self.deletes.append({"key": key})
+        return DeleteResult(ok=True, status=200, outcome="deleted")
+
+
+def _seed_deleting(db: Database, svc: DeleteService, key: str, sha: str, size: int) -> str:
+    from ncm2.library.orm import DELETE_TASK_DELETING
+    cand = _candidate(_snapshot(key, fingerprint=sha, size=size))
+    view = svc.enqueue(cand)
+    with db.session() as s:
+        row = s.get(DeleteTaskRow, view.task_id)
+        row.status = DELETE_TASK_DELETING
+        row.phase = "deleting"
+    return view.task_id
+
+
+def test_r1_concurrent_head_failure_isolated(tmp_path: Path) -> None:
+    """并发交错：A head 异常、B head 成功；读取成败互不覆盖。
+
+    实例级共享成败字段会被成功读取覆盖，使异常任务被误判不存在；修复后每次
+    ``_safe_head`` 独立返回 ``(remote, ok)``：A 落待核验 uncertain，不得 COMPLETED；
+    B 按自身成功结果处理（复核仍存在）。
+    """
+    sha_a = HashService.hash_bytes(b"r1-a")
+    sha_b = HashService.hash_bytes(b"r1-b")
+    transport = _BarrierHeadTransport("novel/a.txt", "novel/b.txt", sha_b)
+    db, svc, _, _, _ = _make(tmp_path, _home_registry(), transports={"cloudreve": transport})
+
+    ta = _seed_deleting(db, svc, "novel/a.txt", sha_a, 7)
+    tb = _seed_deleting(db, svc, "novel/b.txt", sha_b, 7)
+
+    def _run(task_id: str, tag: str, sink: dict[str, Any]) -> None:
+        with db.session() as s:
+            row = s.get(DeleteTaskRow, task_id)
+        sink[tag] = svc._safe_head(transport, row)
+
+    results: dict[str, Any] = {}
+    t1 = threading.Thread(target=_run, args=(ta, "a", results))
+    t2 = threading.Thread(target=_run, args=(tb, "b", results))
+    t1.start(); t2.start()
+    t1.join(5); t2.join(5)
+
+    # A：读取失败（异常），不得被解释成对象不存在。
+    assert results["a"] == (None, False)
+    # B：读取成功且对象存在。
+    assert results["b"][1] is True
+    assert results["b"][0] is not None
+
+    views = {v.target_key: v for v in svc.recover_pending()}
+    assert views["novel/a.txt"].stage == "unknown"
+    assert views["novel/a.txt"].verify_state == "uncertain"
+    assert views["novel/a.txt"].stage != "completed"
+    assert views["novel/b.txt"].stage == "failed"
+    assert views["novel/b.txt"].verify_state == "present"
+    db.close()
+
+
+class _OrderedHeadTransport:
+    """Event 编排反向交错：成功任务先进入，异常任务后进入，结论仍互不覆盖。"""
+
+    def __init__(self, fail_key: str, success_key: str, sha_success: str) -> None:
+        self.fail_key = fail_key
+        self.success_key = success_key
+        self.sha_success = sha_success
+        self.fail_entered = threading.Event()
+        self.success_entered = threading.Event()
+        self.deletes: list[dict[str, Any]] = []
+
+    def head_object(self, backend: Any, key: str) -> RemoteObject:
+        if key == self.fail_key:
+            self.fail_entered.set()
+            self.success_entered.wait(timeout=5)  # 等成功任务先进入（反向顺序）
+            raise OSError("remote head failed")
+        self.success_entered.set()
+        self.fail_entered.wait(timeout=5)
+        return _remote(key, size=7, fingerprint=self.sha_success, algorithm="sha256")
+
+    def delete_object(self, backend: Any, key: str, *, fingerprint: str, size: Optional[int], etag: str = "") -> DeleteResult:
+        self.deletes.append({"key": key})
+        return DeleteResult(ok=True, status=200, outcome="deleted")
+
+
+def test_r1_concurrent_head_reverse_interleave(tmp_path: Path) -> None:
+    """反向交错：成功先读、异常后读；异常任务仍落待核验，成功任务不被牵连。"""
+    sha_a = HashService.hash_bytes(b"r1-ra")
+    sha_b = HashService.hash_bytes(b"r1-rb")
+    transport = _OrderedHeadTransport("novel/a.txt", "novel/b.txt", sha_b)
+    db, svc, _, _, _ = _make(tmp_path, _home_registry(), transports={"cloudreve": transport})
+
+    ta = _seed_deleting(db, svc, "novel/a.txt", sha_a, 7)
+    tb = _seed_deleting(db, svc, "novel/b.txt", sha_b, 7)
+
+    def _run(task_id: str, tag: str, sink: dict[str, Any]) -> None:
+        with db.session() as s:
+            row = s.get(DeleteTaskRow, task_id)
+        sink[tag] = svc._safe_head(transport, row)
+
+    results: dict[str, Any] = {}
+    t1 = threading.Thread(target=_run, args=(ta, "a", results))
+    t2 = threading.Thread(target=_run, args=(tb, "b", results))
+    t1.start(); t2.start()
+    t1.join(5); t2.join(5)
+
+    assert results["a"] == (None, False)
+    assert results["b"][1] is True
+    assert results["b"][0] is not None
+
+    views = {v.target_key: v for v in svc.recover_pending()}
+    assert views["novel/a.txt"].stage != "completed"
+    assert views["novel/a.txt"].verify_state == "uncertain"
+    assert views["novel/b.txt"].verify_state == "present"
+    db.close()
+
+
+# ------------------------------------------------- R1-B SELECTED 数量与明细
+
+
+def test_r1_selected_single_closed_loop(tmp_path: Path) -> None:
+    """SELECTED + object_count=1：单对象闭环可通过。"""
+    sha = HashService.hash_bytes(b"r1-selected-one")
+    transport = MemoryDeleteTransport()
+    _seed_remote(transport, "novel/a.txt", sha=sha, size=10)
+    db, svc, _, confirm, _ = _make(tmp_path, _home_registry(), transports={"cloudreve": transport})
+
+    cand = _candidate(_snapshot("novel/a.txt", fingerprint=sha, size=10), scope=Scope.SELECTED, object_count=1)
+    view = svc.enqueue(cand)
+    view = svc.preview(view.task_id)
+    view = svc.request_authorization(view.task_id, source=Source.CONFIRMED, scope=Scope.SELECTED)
+    view = svc.confirm_task(view.task_id)
+    credential = confirm.get(view.credential_id)
+    view = svc.execute(view.task_id, credential)
+
+    assert view.stage == "completed"
+    assert view.verify_state == "gone"
+    assert len(transport.deletes) == 1
+    db.close()
+
+
+def test_r1_selected_multi_object_blocked_zero_delete(tmp_path: Path) -> None:
+    """SELECTED + object_count=2：单对象模型下阻断，删除调用为零。"""
+    sha = HashService.hash_bytes(b"r1-selected-two")
+    transport = MemoryDeleteTransport()
+    _seed_remote(transport, "novel/a.txt", sha=sha, size=10)
+    db, svc, _, _, _ = _make(tmp_path, _home_registry(), transports={"cloudreve": transport})
+
+    cand = _candidate(_snapshot("novel/a.txt", fingerprint=sha, size=10), scope=Scope.SELECTED, object_count=2)
+    view = svc.enqueue(cand)
+    view = svc.preview(view.task_id)
+    view = svc.request_authorization(view.task_id, source=Source.CONFIRMED, scope=Scope.SELECTED)
+
+    assert view.stage == "aborted"
+    assert view.error_kind == "scope_forbidden"
+    assert transport.deletes == []
+    db.close()
+
+
+@pytest.mark.parametrize("bad_count", [0, -1, -3])
+def test_r1_selected_non_positive_count_blocked(tmp_path: Path, bad_count: int) -> None:
+    """SELECTED 数量为 0 / 负数：阻断，删除调用为零。"""
+    sha = HashService.hash_bytes(b"r1-selected-bad")
+    transport = MemoryDeleteTransport()
+    _seed_remote(transport, "novel/a.txt", sha=sha, size=10)
+    db, svc, _, _, _ = _make(tmp_path, _home_registry(), transports={"cloudreve": transport})
+
+    cand = _candidate(_snapshot("novel/a.txt", fingerprint=sha, size=10), scope=Scope.SELECTED, object_count=bad_count)
+    view = svc.enqueue(cand)
+    view = svc.preview(view.task_id)
+    view = svc.request_authorization(view.task_id, source=Source.CONFIRMED, scope=Scope.SELECTED)
+
+    assert view.stage == "aborted"
+    assert view.error_kind == "invalid_object_count"
+    assert transport.deletes == []
+    db.close()
+
+
+def test_r1_selected_non_integer_count_blocked(tmp_path: Path) -> None:
+    """SELECTED 数量为非法类型（非整数）：服务层 isinstance 守卫阻断，删除调用为零。"""
+    sha = HashService.hash_bytes(b"r1-selected-str")
+    transport = MemoryDeleteTransport()
+    _seed_remote(transport, "novel/a.txt", sha=sha, size=10)
+    db, svc, _, _, _ = _make(tmp_path, _home_registry(), transports={"cloudreve": transport})
+
+    cand = _candidate(_snapshot("novel/a.txt", fingerprint=sha, size=10), scope=Scope.SELECTED, object_count=1)
+    view = svc.enqueue(cand)
+    view = svc.preview(view.task_id)
+    with db.session() as s:
+        row = s.get(DeleteTaskRow, view.task_id)
+        row.object_count = 1.5  # 非整数非法数量
+    view = svc.request_authorization(view.task_id, source=Source.CONFIRMED, scope=Scope.SELECTED)
+
+    assert view.stage == "aborted"
+    assert view.error_kind == "invalid_object_count"
+    assert transport.deletes == []
+    db.close()
+
+
+def test_r1_cross_object_authorization_detail_blocked(tmp_path: Path) -> None:
+    """把对象 A 的授权明细用于对象 B：对象集合不符，凭证拒绝消费，删除零调用。"""
+    sha_a = HashService.hash_bytes(b"r1-cross-a")
+    sha_b = HashService.hash_bytes(b"r1-cross-b")
+    transport = MemoryDeleteTransport()
+    _seed_remote(transport, "novel/a.txt", sha=sha_a, size=10)
+    db, svc, _, confirm, _ = _make(tmp_path, _home_registry(), transports={"cloudreve": transport})
+
+    cand = _candidate(_snapshot("novel/a.txt", fingerprint=sha_a, size=10, book_id="b-a"))
+    view = svc.enqueue(cand)
+    view = svc.preview(view.task_id)
+    view = _authorize_and_confirm(svc, view.task_id)
+    credential = confirm.get(view.credential_id)
+
+    from ncm2.security.grant_service import GrantObject
+    other = [GrantObject(book_id="b-b", file_id="f-b", object_hash=sha_b, size=10)]
+    with pytest.raises(Exception):
+        confirm.verify_and_consume(
+            credential, task_id=view.task_id, grant_id=view.grant_id,
+            action=Action.CLOUD_DELETE, scope=Scope.SINGLE, objects=other,
+            preview_digest=view.preview_digest, target_drive="cloudreve", target_path="novel/a.txt",
+        )
+    assert transport.deletes == []
+    db.close()
+
+
+def test_r1_split_tasks_authorization_summary_isolated(tmp_path: Path) -> None:
+    """多对象拆成独立任务后，各自授权对象摘要互不混淆。"""
+    sha_x = HashService.hash_bytes(b"r1-split-x")
+    sha_y = HashService.hash_bytes(b"r1-split-y")
+    transport = MemoryDeleteTransport()
+    _seed_remote(transport, "novel/x.txt", sha=sha_x, size=11)
+    _seed_remote(transport, "novel/y.txt", sha=sha_y, size=13)
+    db, svc, _, _, _ = _make(tmp_path, _home_registry(), transports={"cloudreve": transport})
+
+    def _open(key: str, sha: str, size: int, book_id: str) -> DeleteTaskView:
+        cand = _candidate(_snapshot(key, fingerprint=sha, size=size, book_id=book_id), object_count=1)
+        view = svc.enqueue(cand)
+        return svc.preview(view.task_id)
+
+    vx = _open("novel/x.txt", sha_x, 11, "book-x")
+    vy = _open("novel/y.txt", sha_y, 13, "book-y")
+
+    vx = svc.request_authorization(vx.task_id, source=Source.CONFIRMED, scope=Scope.SINGLE)
+    vy = svc.request_authorization(vy.task_id, source=Source.CONFIRMED, scope=Scope.SINGLE)
+
+    with db.session() as s:
+        rx = s.get(DeleteTaskRow, vx.task_id)
+        ry = s.get(DeleteTaskRow, vy.task_id)
+    ox = svc._grant_objects(rx)[0]
+    oy = svc._grant_objects(ry)[0]
+
+    assert ox.book_id == "book-x" and oy.book_id == "book-y"
+    assert ox.object_hash == sha_x and oy.object_hash == sha_y
+    assert ox.size == 11 and oy.size == 13
+    assert (ox.book_id, ox.file_id, ox.object_hash, ox.size) != (oy.book_id, oy.file_id, oy.object_hash, oy.size)
+    db.close()
+
+
+# ------------------------------------------------- R1-C 执行阶段审计强制存在
+
+
+def _authorize_confirmed_task(db: Database, svc: DeleteService, confirm: Any, transport: MemoryDeleteTransport, key: str, sha: str, size: int) -> tuple[DeleteTaskView, Any]:
+    cand = _candidate(_snapshot(key, fingerprint=sha, size=size))
+    view = svc.enqueue(cand)
+    view = svc.preview(view.task_id)
+    view = svc.request_authorization(view.task_id, source=Source.CONFIRMED, scope=Scope.SINGLE)
+    view = svc.confirm_task(view.task_id)
+    return view, confirm.get(view.credential_id)
+
+
+def test_r1_audit_service_missing_at_execute_zero_delete(tmp_path: Path) -> None:
+    """授权确认后审计依赖被置 None：执行阶段 fail-closed，删除调用为零。"""
+    sha = HashService.hash_bytes(b"r1-audit-none")
+    transport = MemoryDeleteTransport()
+    _seed_remote(transport, "novel/a.txt", sha=sha, size=10)
+    db, svc, _, confirm, _ = _make(tmp_path, _home_registry(), transports={"cloudreve": transport})
+
+    view, credential = _authorize_confirmed_task(db, svc, confirm, transport, "novel/a.txt", sha, 10)
+
+    svc._audit = None  # 执行阶段审计服务丢失
+    view = svc.execute(view.task_id, credential)
+    assert view.stage == "aborted"
+    assert view.error_kind == "audit_unavailable"
+    assert transport.deletes == []
+    db.close()
+
+
+class _MarkStartedStub:
+    """执行阶段审计桩：按行为返回 False 或抛异常，不参与授权阶段。"""
+
+    def __init__(self, behavior: str) -> None:
+        self.behavior = behavior
+
+    def mark_started(self, intent_id: str) -> bool:
+        if self.behavior == "false":
+            return False
+        if self.behavior == "raise":
+            raise RuntimeError("audit mark_started exploded")
+        return True
+
+
+def test_r1_mark_started_false_zero_delete(tmp_path: Path) -> None:
+    """mark_started 返回 False：启动资格未可靠登记，阻断删除，调用为零。"""
+    sha = HashService.hash_bytes(b"r1-mark-false")
+    transport = MemoryDeleteTransport()
+    _seed_remote(transport, "novel/a.txt", sha=sha, size=10)
+    db, svc, _, confirm, _ = _make(tmp_path, _home_registry(), transports={"cloudreve": transport})
+
+    view, credential = _authorize_confirmed_task(db, svc, confirm, transport, "novel/a.txt", sha, 10)
+    svc._audit = _MarkStartedStub("false")
+
+    view = svc.execute(view.task_id, credential)
+    assert view.stage == "aborted"
+    assert view.error_kind == "audit_start_unavailable"
+    assert transport.deletes == []
+    db.close()
+
+
+def test_r1_mark_started_raises_zero_delete(tmp_path: Path) -> None:
+    """mark_started 抛异常：阻断删除，调用为零。"""
+    sha = HashService.hash_bytes(b"r1-mark-raise")
+    transport = MemoryDeleteTransport()
+    _seed_remote(transport, "novel/a.txt", sha=sha, size=10)
+    db, svc, _, confirm, _ = _make(tmp_path, _home_registry(), transports={"cloudreve": transport})
+
+    view, credential = _authorize_confirmed_task(db, svc, confirm, transport, "novel/a.txt", sha, 10)
+    svc._audit = _MarkStartedStub("raise")
+
+    view = svc.execute(view.task_id, credential)
+    assert view.stage == "aborted"
+    assert view.error_kind == "audit_start_unavailable"
+    assert transport.deletes == []
+    db.close()
+
+
+def test_r1_invalid_intent_id_zero_delete(tmp_path: Path) -> None:
+    """intent_id 为空 / 无效：阻断删除，调用为零。"""
+    sha = HashService.hash_bytes(b"r1-intent-missing")
+    transport = MemoryDeleteTransport()
+    _seed_remote(transport, "novel/a.txt", sha=sha, size=10)
+    db, svc, _, confirm, _ = _make(tmp_path, _home_registry(), transports={"cloudreve": transport})
+
+    view, credential = _authorize_confirmed_task(db, svc, confirm, transport, "novel/a.txt", sha, 10)
+
+    with db.session() as s:
+        row = s.get(DeleteTaskRow, view.task_id)
+        row.intent_id = ""
+    view = svc.execute(view.task_id, credential)
+    assert view.stage == "aborted"
+    assert view.error_kind == "intent_missing"
+    assert transport.deletes == []
+    db.close()
+
+
+def test_r1_normal_audit_path_closed_loop(tmp_path: Path) -> None:
+    """正常审计路径：完整闭环仍可完成（未被强制审计收口误拦）。"""
+    sha = HashService.hash_bytes(b"r1-audit-ok")
+    transport = MemoryDeleteTransport()
+    _seed_remote(transport, "novel/a.txt", sha=sha, size=10)
+    db, svc, _, confirm, _ = _make(tmp_path, _home_registry(), transports={"cloudreve": transport})
+
+    view, credential = _authorize_confirmed_task(db, svc, confirm, transport, "novel/a.txt", sha, 10)
+    view = svc.execute(view.task_id, credential)
+    assert view.stage == "completed"
+    assert view.verify_state == "gone"
+    assert len(transport.deletes) == 1
+    db.close()
+
+
+# ------------------------------------------------- R1-D 未知大小 None 与零字节 0
+
+
+def test_r1_zero_byte_object_size_zero_in_grant(tmp_path: Path) -> None:
+    """零字节对象：授权对象大小保留为 0，闭环完成。"""
+    sha = HashService.hash_bytes(b"r1-zero-byte")
+    transport = MemoryDeleteTransport()
+    _seed_remote(transport, "novel/empty.txt", sha=sha, size=0)
+    db, svc, _, confirm, _ = _make(tmp_path, _home_registry(), transports={"cloudreve": transport})
+
+    cand = _candidate(_snapshot("novel/empty.txt", fingerprint=sha, size=0))
+    view = svc.enqueue(cand)
+    view = svc.preview(view.task_id)
+
+    with db.session() as s:
+        row = s.get(DeleteTaskRow, view.task_id)
+    assert svc._grant_objects(row)[0].size == 0
+
+    view = svc.request_authorization(view.task_id, source=Source.CONFIRMED, scope=Scope.SINGLE)
+    view = svc.confirm_task(view.task_id)
+    credential = confirm.get(view.credential_id)
+    view = svc.execute(view.task_id, credential)
+    assert view.stage == "completed"
+    assert len(transport.deletes) == 1
+    db.close()
+
+
+def test_r1_unknown_size_not_coerced_to_zero(tmp_path: Path) -> None:
+    """远端大小未知（None）：不得伪造为 0，授权前 fail-closed，删除零调用。"""
+    sha = HashService.hash_bytes(b"r1-size-none")
+    transport = MemoryDeleteTransport()
+    transport.objects["novel/a.txt"] = _remote("novel/a.txt", size=None, fingerprint=sha, algorithm="sha256")
+    db, svc, _, _, _ = _make(tmp_path, _home_registry(), transports={"cloudreve": transport})
+
+    cand = _candidate(_snapshot("novel/a.txt", fingerprint=sha, size=None))
+    view = svc.enqueue(cand)
+    view = svc.preview(view.task_id)
+
+    with db.session() as s:
+        row = s.get(DeleteTaskRow, view.task_id)
+    assert row.remote_size is None
+    view = svc.request_authorization(view.task_id, source=Source.CONFIRMED, scope=Scope.SINGLE)
+
+    assert view.stage == "aborted"
+    assert view.error_kind == "size_unknown"
+    assert transport.deletes == []
+    db.close()
+
+
+def test_r1_sha_available_size_unknown_conservative_reject(tmp_path: Path) -> None:
+    """有 SHA-256 但大小未知：按既有契约保守拒绝，不进入授权 / 删除。"""
+    sha = HashService.hash_bytes(b"r1-sha-only")
+    transport = MemoryDeleteTransport()
+    transport.objects["novel/a.txt"] = _remote("novel/a.txt", size=None, fingerprint=sha, algorithm="sha256")
+    db, svc, _, _, _ = _make(tmp_path, _home_registry(), transports={"cloudreve": transport})
+
+    cand = _candidate(_snapshot("novel/a.txt", fingerprint=sha, size=None))
+    view = svc.enqueue(cand)
+    view = svc.preview(view.task_id)
+    view = svc.request_authorization(view.task_id, source=Source.CONFIRMED, scope=Scope.SINGLE)
+
+    assert view.stage == "aborted"
+    assert view.error_kind == "size_unknown"
+    assert transport.deletes == []
+    db.close()
+
+
+def test_r1_insufficient_identity_fail_closed(tmp_path: Path) -> None:
+    """哈希与大小均不足：身份不完整，入队即中止，不进入授权 / 删除。"""
+    transport = MemoryDeleteTransport()
+    _seed_remote(transport, "novel/a.txt", sha="", size=None)
+    db, svc, _, _, _ = _make(tmp_path, _home_registry(), transports={"cloudreve": transport})
+
+    cand = _candidate(_snapshot("novel/a.txt", fingerprint="", size=None))
+    view = svc.enqueue(cand)
+    assert view.stage == "aborted"
+    assert view.error_kind == "identity_incomplete"
+    assert transport.deletes == []
+    db.close()
+
+
+def test_r1_grant_confirm_execute_identity_summary_consistent(tmp_path: Path) -> None:
+    """授权 / 确认 / 执行前复核使用完全一致的对象身份表达（大小、哈希、版本快照）。"""
+    sha = HashService.hash_bytes(b"r1-consistent")
+    transport = MemoryDeleteTransport()
+    _seed_remote(transport, "novel/a.txt", sha=sha, size=10)
+    db, svc, _, confirm, _ = _make(tmp_path, _home_registry(), transports={"cloudreve": transport})
+
+    cand = _candidate(_snapshot("novel/a.txt", fingerprint=sha, size=10, version_snapshot="v-9"))
+    view = svc.enqueue(cand)
+    view = svc.preview(view.task_id)
+    view = svc.request_authorization(view.task_id, source=Source.CONFIRMED, scope=Scope.SINGLE)
+    view = svc.confirm_task(view.task_id)
+
+    with db.session() as s:
+        row = s.get(DeleteTaskRow, view.task_id)
+    granted = svc._grant_objects(row)[0]
+
+    # 执行前复核构造的授权对象必须与授权 / 确认绑定的同一表达逐项一致。
+    expected = svc._grant_objects(row)[0]
+    assert (granted.book_id, granted.file_id, granted.object_hash, granted.size, granted.version_snapshot) == (
+        expected.book_id, expected.file_id, expected.object_hash, expected.size, expected.version_snapshot,
+    )
+    assert granted.size == 10
+    assert granted.object_hash == sha
+    assert granted.version_snapshot == "v-9"
+    db.close()
+

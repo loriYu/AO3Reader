@@ -2797,7 +2797,7 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 | 3 | Linux 实测日志 | `3c31b942ca06ea1b620ffa5eec04aff52e6a0b84` | `afda180c4ce0f4573aff7782d939be920fc19be6` | 1 文件，+86 / −0 |
 | 4 | Windows 实测记录 | `79ffe50e2994768ff8bbe2bfcf6d8427610e9e46` | `3c31b942ca06ea1b620ffa5eec04aff52e6a0b84` | 1 文件，+48 / −0 |
 | 5 | F5 占位登记 | `01fe837ab1e0448c4cd113c844d3f6dce3a574e8` | `79ffe50e2994768ff8bbe2bfcf6d8427610e9e46` | 1 文件，+40 / −0 |
-| 6 | 台账（三十章，本笔） | 见本笔提交后 `git rev-parse HEAD` | `01fe837ab1e0448c4cd113c844d3f6dce3a574e8` | 1 文件，见提交后 numstat |
+| 6 | 台账（三十章） | `da052802369492843878024f47c30f5b308ad76f` | `01fe837ab1e0448c4cd113c844d3f6dce3a574e8` | 1 文件，+162 / −0 |
 
 提交链连续、祖先不可改写；远端 `main` 指针与本地 HEAD 一致后推送。Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；中文文件名路径段 `urllib.parse.quote(seg, safe="")` 分段编码；固定 SHA 核验以 `curl -sL` 下载字节与 SHA-256 比对为准。
 

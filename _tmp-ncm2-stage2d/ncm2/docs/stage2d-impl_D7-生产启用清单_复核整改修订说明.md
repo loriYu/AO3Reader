@@ -121,7 +121,27 @@ ChatGPT 独立复核提出五类口径缺陷：依赖循环、UV-6/UV-9 混合�
 | `tests/` | **零改动**（断言未删、未放宽、未改写） |
 
 - 未连接真实小蓝云盘 / 缤纷云 / 小蓝 S4；未使用真实凭据；未操作正式书库；未解除生产 fail-closed；未销账 UV-10、UV-7、C1–C4、D5 十项及其他历史挂账；未新增 D8；未启动部署。
-- 提交链、完整 SHA、父 SHA、真实 numstat 与 Raw 链接见提交后核验记录（本说明成文时提交尚未产生，HEAD 以实际落库提交为准）。
+
+### 4.1 提交链与 numstat（文档整改笔）
+
+| 项 | 值 |
+|---|---|
+| 本轮整改提交 HEAD | `8260082bb005db035ce34c2e459d1aecba4ab99d` |
+| 父 SHA | `e5a5d31a2807b699cae2486b3ff9e3a2fca9a241`（首版清单落库提交） |
+| 连续父子链 | `b6165408…` → `e5a5d31a…` → `8260082…`（历史提交未改写） |
+| 主清单 numstat | `246 / 105`（1 文件） |
+| 本说明 numstat | `128 / 0`（1 文件，新增） |
+| 合计 | 2 文件，`374 / 105` |
+| 源码/测试 diff | 相对基线 `e5a5d31`：`src/ncm2/`、`tests/` 零文件改动 |
+
+### 4.2 Raw 链接与哈希核验（HEAD `8260082`）
+
+| 文件 | 字节 | SHA-256 | Raw |
+|---|---|---|---|
+| 主清单（未随回填变化） | 59518 | `befda32e472126b3be890b4fbb15c6902fc9288b360c67f03ae0e4da0a295eca` | https://raw.githubusercontent.com/loriYu/AO3Reader/8260082bb005db035ce34c2e459d1aecba4ab99d/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_D7-%E7%94%9F%E4%BA%A7%E5%90%AF%E7%94%A8%E5%87%86%E5%A4%87%E4%B8%8E%E5%89%A9%E4%BD%99%E9%A3%8E%E9%99%A9%E6%B8%85%E5%8D%95.md |
+| 本说明 | 以补充提交后 Raw 核验为准 | 以补充提交后 Raw 核验为准 | https://raw.githubusercontent.com/loriYu/AO3Reader/8260082bb005db035ce34c2e459d1aecba4ab99d/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_D7-%E7%94%9F%E4%BA%A7%E5%90%AF%E7%94%A8%E6%B8%85%E5%8D%95_%E5%A4%8D%E6%A0%B8%E6%95%B4%E6%94%B9%E4%BF%AE%E8%AE%A2%E8%AF%B4%E6%98%8E.md |
+
+> 核验方式：本地 `sha256sum` 与 `curl -sL` 下载远端字节比对，字节数与 SHA-256 双匹配。本说明在 4.1/4.2 回填后产生紧随其后的文档补充提交，最终 HEAD、Raw 基址与说明文件哈希以补充提交后的核验记录为准；主清单内容与哈希不随回填变化。
 
 ## 5. 状态
 

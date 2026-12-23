@@ -1428,3 +1428,135 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 - 小蓝 S4 保持暂停，不发任何请求；本轮不提供真实云端访问入口，不因上传编排而绕过既有模式权限。
 - 跨进程 / 跨机器分布式并发定序、多端授权同步、真实断点续传与分片上传协调仍不在本轮，沿用历史挂账；Windows PySide6 未装（C1/C2）、audit journal 目录句柄（C3）、软链特权（C4）沿用，不在本轮销账。
 - 状态：待 ChatGPT 独立复核（2026-12-23）。E2 完成不代表允许真实云端操作；本批通过仅表示上传 / 补缺编排、状态机、核验、恢复幂等与权限审计复用在隔离环境具备验收证据，真实云盘上传尚未验证，E3 尚未开始。
+
+## 二十、D7 批次 E2 · R1：零字节大小核验 + 版本身份贯通（定向修复）
+
+> 状态：待 ChatGPT 独立复核（2026-12-23）。开工基线 E2 主体台账笔 `5a72b12`；本批只修复复核确认的两个缺口，不重做 E2，不重写 UploadService / 状态机 / ORM / 权限服务。仍在隔离库 + 内存 mock transport 内验证，不连真实云盘、不持真实凭据、不触碰正式资料。
+> 本批为定向整改：既有 E2 主体结论未被宣告通过；"隔离 mock 上传通过"与"真实云端上传尚未验证"须明确区分，E3 尚未开始。
+
+### 20.1 复核缺口与本轮目标
+
+E2 主体源码与隔离测试经初步独立复核暂不验收，确认两个缺口，本轮只修这两点：
+
+1. **零字节文件大小核验被跳过**：`UploadService.prepare()` 用 `row.local_size and size != row.local_size` 真值判断，合法零字节 `local_size=0` 被 `and` 短路、跳过大小比较。
+2. **版本快照传递丢失**：`LocalSnapshot` 定义了 `version_snapshot`，但 E1 对账对象构造链路未携带该字段；上传任务与授权绑定未贯通版本身份。
+
+- **方案拍板（方案 1：上传编排层补查，不改 E1）**：E1 `LocalItem` 与对账采集层保持不变；E2 在候选进入授权前，按 `book_id + sha256 + size` 到 `book_versions` 查询真实 `version_id`，贯通 `book_versions → UploadTask.version_snapshot → GrantObject → 授权预览 → 执行前复核`。
+- **版本身份硬约束**：只使用库内真实存在的 `version_id`，禁止路径 / 哈希 / 自造编号冒充版本 ID；查询必须唯一命中，零条 / 多条 / 字段缺失 / 大小未知 / 版本号为空一律 fail-closed，不猜测、不任选；授权对象绑定具体版本身份，两个不同 `version_id` 不被视为同一授权对象；授权后、实际执行前重新核对版本身份，变化即阻断并要求重新授权；查询失败 / 字段缺失 / 身份不确定时不继续授权或上传。
+- **复用既有（不重写）**：`ModeRegistry` 可信快照、`PolicyGate` 闸门、`GrantService` 授权闭环、`AuditService` 意图持久化、E1 对账报告与远端对象模型、既有 `GrantObject` 对象指纹（已纳入 `version_snapshot`）。
+
+### 20.2 源码事实（模块与口径）
+
+**`upload_service.py`（编排服务，定向改动；未改 E1 / ORM 表结构）**
+
+- **缺口一 · 零字节大小核验**：`prepare()` 大小判断由 `if row.local_size and size != row.local_size:` 改为 `if row.local_size is not None and size != row.local_size:`；仅 `None` 表示大小未知，合法零字节 `0` 参与比较，不被真值判断短路跳过。前置证据判断（哈希缺失或大小未知 → `metadata_incomplete`）与哈希核验分支保持不变；`_recheck_source()` 执行前复读此前已是 `is not None` 口径，本轮未改。
+- **缺口二 · 版本身份贯通**：
+  - 新增静态方法 `_resolve_version_id(session, *, book_id, sha256, size)`：按 `book_id + sha256 + size` 查 `book_versions`；`book_id` / `sha256` 空或 `size is None` → `None`；查询异常 → `None`；结果数 `!= 1` → `None`；`version_id` 去空白后为空 → `None`。仅返回库内真实 `version_id`。
+  - `request_authorization()`：闸门通过、`grant` 服务可用后先解析版本身份；`None` 即 `_abort(version_unresolved)`，不提交授权请求；命中后 `row.version_snapshot = version_id`，再构造授权对象并 `finalize_preview`（`snapshot_json=version_snapshot`）。
+  - `execute()`：源复读、授权记录存在性核验之后、`verify` 之前，重查当前版本身份；`None` 或与 `row.version_snapshot` 不符 → `_abort(version_changed)`，不触达传输。版本重核刻意排在 `grant_missing` 检查之后，以免无授权例先报 `version_changed` 覆盖既有 `grant_missing` 断言。
+  - `UploadTaskView` 新增 `version_snapshot: str` 字段，`_view(row)` 回填 `row.version_snapshot`，供测试经视图断言留痕。
+- **对象绑定指纹**：`GrantObject` 指纹 / 摘要计算已纳入 `version_snapshot`（既有 `grant_service.py`）；不同 `version_id` 产生不同对象签名 / 摘要，授权绑定对齐自然拒绝跨版本对象，本轮未改该指纹算法。
+- **未改动**：E1 `LocalItem` / `collect_local_inventory` 采集层；ORM `upload_tasks` / `book_versions` 表结构；D5/D6 授权、审计、确认与执行机制；`isolated_test` 测试标记不影响生产路径。
+
+### 20.3 测试清单（`tests/test_d7_e2_upload_service.py`，26 例；既有 20 + R1 新增 6）
+
+| # | 用例 | 断言对象 |
+|---|---|---|
+| 1 | `test_upload_success_matched` | 远端有 SHA-256，指纹 + 大小一致 → COMPLETED，核验 MATCHED，授权占用、审计闭环 SUCCESS |
+| 2 | `test_upload_remote_mismatch_not_completed` | 远端指纹 / 大小不一致 → MISMATCH，FAILED、授权撤销、不报完成 |
+| 3 | `test_upload_etag_only_is_hash_unavailable` | 仅 ETag 无 SHA-256 → HASH_UNAVAILABLE，ETag 不当 SHA-256 |
+| 4 | `test_upload_size_mismatch_without_hash` | 无哈希但大小矛盾 → MISMATCH |
+| 5 | `test_recover_remote_present_matched` | 重启恢复：远端身份匹配 → COMPLETED，不重复上传 |
+| 6 | `test_recover_remote_absent_keeps_failed` | 远端不存在 → FAILED 待重试，不盲目重放 |
+| 7 | `test_recover_remote_conflict_aborts_without_overwrite` | 身份冲突 / 不确定 → ABORTED，不自动覆盖远端 |
+| 8 | `test_enqueue_idempotent_same_identity` | 同身份重复入队命中幂等键 |
+| 9 | `test_enqueue_same_path_different_identity_is_new_task` | 同路径不同身份 → 新任务 |
+| 10 | `test_source_changed_after_prepare_aborts` | prepare 后源变化 → ABORTED(source_changed)，传输零调用 |
+| 11 | `test_office_upload_denied_zero_transport` | OFFICE 拒绝，触达传输前阻断，mock transport 调用次数为零 |
+| 12 | `test_context_unavailable_zero_transport` | 上下文不可用拒绝，transport 调用次数为零 |
+| 13 | `test_missing_gate_or_registry_fails_closed` | 缺 gate / registry 构造期 fail-closed |
+| 14 | `test_execute_without_grant_blocked` | 无授权记录 → ABORTED(grant_missing)，不触达传输 |
+| 15 | `test_audit_unavailable_aborts_zero_transport` | 审计意图未持久化 → ABORTED(audit_unavailable)，传输零调用 |
+| 16 | `test_zero_byte_size_zero_preserved` | 零字节 `size == 0` 且 `is not None`，不误判缺失（0→0 既有例） |
+| 17 | `test_size_unknown_is_none_not_zero` | 大小未知落 `None`，不被压成 0 |
+| 18 | `test_classify_split_by_reconcile_status` | 七档对账分流，仅两档入队，排除项带依据 |
+| 19 | `test_read_failure_not_misclassified_missing` | REMOTE_READ_FAILED 不入队，不误判缺失 |
+| 20 | `test_upload_service_assembled_in_real_application` | 经 `main.create_application` 真实启动装配，UI / 任务中心不持写入口（Windows 被 PySide6 阻断，见 20.4.2） |
+| 21 | `test_zero_byte_grown_to_nonzero_aborts` | **R1 新增**：快照 `0` → 实际非零 → `source_changed` 阻断；快照 0 未被压成未知（覆盖 0→非零；0→0 由 #16 覆盖，None 由 #17 覆盖） |
+| 22 | `test_version_snapshot_bound_from_book_versions` | **R1 新增**：唯一命中真实 `version_id=v-abc123`，任务视图 `version_snapshot` 回填，授权记录 `objects[0].version_snapshot` 携带同一版本身份 |
+| 23 | `test_version_unresolved_zero_records_aborts_before_grant` | **R1 新增**：零条版本记录 → 授权前 ABORTED(version_unresolved)，无 grant_id，transport.puts / heads 均为空 |
+| 24 | `test_version_changed_before_execution_aborts` | **R1 新增**：授权后执行前版本身份改变 → ABORTED(version_changed)，需重新授权，transport.puts / heads 均为空 |
+| 25 | `test_distinct_version_ids_are_distinct_grant_objects` | **R1 新增**：同书同哈希同大小、不同 `version_snapshot` → `_objects_equal` 为 False；同版本则相等 |
+| 26 | `test_resolve_version_id_multiple_and_missing_fail_closed` | **R1 新增**：零条 / 多条 / book_id 或哈希缺失 / 大小 None / 版本号为空 → 解析器均返回 None，不猜测任选 |
+
+> 既有 5 个走到授权 / 执行的旧例与 `source_changed` 例补 `_seed_version` 版本夹具（先插 `BookRow` 以满足 `book_versions.book_id` 外键）；旧例断言口径未改。
+
+### 20.4 双端实测结果（实际运行，非旧日志替代）
+
+#### 20.4.1 Linux（vm，offscreen）
+
+- 环境：Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；`QT_QPA_PLATFORM=offscreen`；取证时间 2026-12-23 12:24:28 +0800。
+- E2-R1 服务层全量：**26 passed**（4.38s，0 failed；既有 20 + 新增 6）。
+- E1 / R1 既有回归：**38 passed**（3.46s，0 failed；E1 27 + R1 11）。
+- D 批次已验收机制定向回归：**40 passed**（5.41s，0 failed）。
+- D4/D5/D6 授权 / 安全链路回归：**357 passed**（37.31s，0 failed）。
+- 全量：**897 passed, 1 warning**（76.43s，0 failed；既有 891 + R1 新增 6）；警告为既有 `test_ingest_archive.py` zipfile 重复名 UserWarning，非本轮引入。
+- 编译 / 导入：`py_compile` OK；`ncm2.cloud` 包导入 OK，懒加载无循环导入。
+
+#### 20.4.2 Windows（隔离副本 `%TEMP%\ncm2-win-check`，实际取证）
+
+- 环境：Windows AMD64；Python 3.13.16；pytest 9.2.0；SQLAlchemy 2.1.10；git 2.56.1.windows.1；**PySide6 未安装**。取证时间 2026-12-23 12:31:10 +08:00；基线 `origin/main=d3463668`，checkout 后取证，副本内不提交。
+- E2-R1 服务层可跑子集：**25 passed, 1 failed**（5.25s，0 断言失败；1 例失败为 PySide6 环境阻断，非断言失败）。R1 新增 6 例经 `-k` 单独复核 **6 passed, 20 deselected**（1.82s）。
+- **未覆盖**：真实装配 1 例（#20）经 `main.create_application` 真实实例化 `Ncm2Application`，导入链触发 `app.py:16` 的 `from PySide6.QtWidgets import QApplication`，副本未装 PySide6，运行即被 `ModuleNotFoundError: No module named 'PySide6'` 阻断；该例以 Linux offscreen 实测为准，**不以 Linux 结果冒充 Windows 通过**。
+- E1 既有 27 例：**27 passed**（2.16s，0 failed）；R1 隔离可跑子集：**6 passed, 5 deselected**（1.20s，真实装配 5 例沿用既有 PySide6 阻断记录）。D 非启动类定向子集：**74 passed**（4.32s，0 failed）。
+- 沿用既有平台限制（不在本轮销账）：C1/C2 PySide6 未装；C3 audit journal 目录句柄 Errno 13；C4 软链 WinError 1314（2 failed + 1 skip）。
+- 完整取证见 Windows 日志 `stage2d-impl_D7-批次E2-R1_upload_service_windows_实测_result.txt`。
+
+### 20.5 提交链与 Raw 核验
+
+| 序 | 笔类型 | 完整 SHA | 父 SHA | numstat |
+|---|---|---|---|---|
+| 1 | 源码（`cloud/upload_service.py`） | `9fdb4fde1eb421fc9fa2900d7dc8f50f151c41e9` | `5a72b121339b51f268911d04ff93f6050cc05833` | 1 文件，+56 / −1 |
+| 2 | 隔离测试（`tests/test_d7_e2_upload_service.py`） | `4368c6f8e6b7b8d828ff415ec861ae6a81780d27` | `9fdb4fde1eb421fc9fa2900d7dc8f50f151c41e9` | 1 文件，+212 / −1 |
+| 3 | Linux 日志 | `d346366881c92714a3fe6971948834df75d6ee94` | `4368c6f8e6b7b8d828ff415ec861ae6a81780d27` | 1 文件，+127 / −0 |
+| 4 | Windows 日志 | `c763e05530b27557ff0ff666d5849c81675e2de6` | `d346366881c92714a3fe6971948834df75d6ee94` | 1 文件，+97 / −0 |
+| 5 | 台账（二十章，本笔） | 见提交后 `git show --numstat` | `c763e05530b27557ff0ff666d5849c81675e2de6` | 1 文件，见提交后 numstat |
+
+提交链连续：`5a72b12 → 9fdb4fd → 4368c6f → d346366 → c763e05 → 台账笔`；祖先链未改写，远端 `main` 指针与本地 HEAD 一致后推送。
+
+Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；中文文件名路径段 `urllib.parse.quote(seg, safe="")` 分段编码；下列各笔固定 SHA 核验均为 HTTP 200，下载字节 = 本地字节，下载 SHA-256 = 本地 SHA-256。
+
+#### 20.5.1 笔1 源码 Raw 核验（固定 `9fdb4fd`，相对 `ncm2/src/ncm2/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `cloud/upload_service.py` | 26484 | `004a60c2dc3bd22b06cf292f49863e1c3c6848d2dd56023338ca67895dbef451` |
+
+#### 20.5.2 笔2 测试 Raw 核验（固定 `4368c6f`，相对 `ncm2/tests/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `test_d7_e2_upload_service.py` | 38361 | `8537ef98f849861d888f9aa1637dbd905560ff8a341ebf70b876fa80edae0c9f` |
+
+#### 20.5.3 笔3 Linux 日志 Raw 核验（固定 `d346366`，相对 `ncm2/docs/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `stage2d-impl_D7-批次E2-R1_upload_service_result.txt` | 10869 | `fc4abc1dd068e75015a5cd19a932454e6d237ea4de308010290be10f1354da28` |
+
+#### 20.5.4 笔4 Windows 日志 Raw 核验（固定 `c763e05`，相对 `ncm2/docs/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `stage2d-impl_D7-批次E2-R1_upload_service_windows_实测_result.txt` | 8099 | `80fdb635ba29ab3198468b4ec30fac5f88f4463f1c35e0d0cce5f70976122cf4` |
+
+> 台账文件自身随台账笔更新；其 Raw 以最后一笔固定 SHA 为准，不在本表列历史快照哈希，避免台账内容与其自身哈希互相漂移。
+
+### 20.6 边界与挂账沿用
+
+- 仅使用隔离库、隔离目录与临时测试数据；未触碰约三万本正式资料；未连接真实小蓝云盘 / 缤纷云 / 小蓝 S4；无真实上传 / 下载 / 删除 / 覆盖 / 移动 / 复制 / 迁移；未使用真实云端凭据。
+- 未改 E1 `LocalItem` / 对账采集层；未改 ORM 表结构；未重写 UploadService 状态机 / 授权 / 审计 / 确认机制；未改 D5/D6 已验收机制；生产 fail-closed 未改为默认放行；`isolated_test` 测试标记不影响生产路径。
+- 版本身份只取自 `book_versions` 库内真实 `version_id`，不由路径 / 哈希 / 自造编号生成；编排层补查不改 E1 已验收只读适配层。
+- 真实 HTTP 上传传输（Cloudreve v4 分片 / S3 Multipart）未接入，归后续批次；本轮全部 mock transport。真实云端上传 / 核验尚未在真实小蓝云盘 / 缤纷云验证，隔离 mock 通过不代表真实链路可用。
+- 既有平台限制挂账沿用不销：C1/C2 PySide6 未装（Windows 真实装配例阻断）、C3 audit journal 目录句柄 Errno 13、C4 软链 WinError 1314；跨进程 / 跨机器并发定序、多端授权同步、真实断点续传与分片协调沿用历史挂账。
+- 状态：待 ChatGPT 独立复核（2026-12-23）。本轮定向整改不宣布 E2 通过，不进入 E3；E2 完成不代表允许真实云端操作，真实云盘上传尚未验证，E3 尚未开始。

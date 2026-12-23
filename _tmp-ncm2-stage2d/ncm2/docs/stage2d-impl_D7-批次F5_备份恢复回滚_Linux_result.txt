@@ -1,12 +1,13 @@
-# 批次: D7 批次 F · F5 备份 / 恢复 / 发布回滚 第五轮单点修复 Linux offscreen 实测
+# 批次: D7 批次 F · F5 备份 / 恢复 / 发布回滚 第六轮单点修复 Linux offscreen 实测
 # 环境: Linux；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；cryptography 51.0.1；PySide6 6.12.1；QT_QPA_PLATFORM=offscreen
-# 修复基线: f000299c470ba39e3addc10d3190e4d0ce88d011（第四轮定稿收尾笔，clean HEAD）
-# 取证时间: 2026-12-23 22:09:11 +0800
-# 范围: 仅收口第四轮复核后唯一未闭合边界——_reopen_untouched_current() 异常处理范围不全：
-#       关键表预检 _open_key_tables 在 try 之外，except 未含 SQLAlchemyError / 兜底，裸
-#       sqlite3.Error / SQLAlchemyError / OSError 可绕过外层 except SnapshotError。第三、四轮
-#       已通过源码复核的保护副本复制化、Library 逐文件核验、STARTED 门禁、恢复回退逻辑保持不动，
-#       不回退、不放宽。不重写 F5，不扩展新功能。
+# 修复基线: 514f496e675e387d26f45f0d086df7cedfad89f4（第五轮补录收口笔，clean HEAD）
+# 取证时间: 2026-12-23 22:28:56 +0800
+# 范围: 仅处理第六轮复核后两点——① state==none 重开失败分支的审计闭环：既有 except SnapshotError
+#       置 protect_retained=True 后直接 raise，跳过 _complete_audit，失败意图不闭环、无 EXEC_FAILURE；
+#       补兜底独立临时连接在原库完成 FAILED + EXEC_FAILURE，临时库不可用则 fail-closed 不伪造成功；
+#       ② 台账 §30.10.7 提交链补登漏登记的 8e88d328…（0d6872f 父，列在其前）与 514f496…（链尾）。
+#       不重做第五轮已通过的异常包装逻辑；第三、四、五轮已复核的保护副本复制化、Library 逐文件核验、
+#       STARTED 门禁、恢复回退逻辑保持不动，不回退、不放宽。不重写 F5，不扩展新功能。
 # 口径: 断言以数据库持久化结果与文件系统最终状态为准，不只检查函数返回值；不改写 E1/E2/E3/E4/D5/D6 已验收机制；
 #       不连真实小蓝云盘 / 缤纷云 / 小蓝 S4，不持真实凭据，不操作正式资料，不做正式部署。
 # 边界: 隔离 Mock 与服务层通过不等于真实云端链路已验证；F1–F4 当前隔离范围通过不等于 F 批次整体通过；
@@ -19,12 +20,13 @@
 # py_compile: OK（COMPILE_OK）
 # import: OK（IMPORT_OK，无模块循环导入）
 
-# ============ 1. F5 定向组（1 文件 26 例，直查 DB 持久化 + 文件系统最终状态）============
+# ============ 1. F5 定向组（1 文件 27 例，直查 DB 持久化 + 文件系统最终状态）============
 # 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest
 #             tests/test_d7_f5_backup_restore_rollback.py -v
-# 结果: 26 passed in 6.88s（0 failed）
+# 结果: 27 passed in 13.01s（0 failed）
 #
-# 用例拆分（26 个 def，前 24 例为第三、四轮保留，未删未放宽；后 2 例为本轮新增）:
+# 用例拆分（27 个 def，前 24 例为第三 / 四轮保留，未删未放宽；第 25–26 例为第五轮新增、本轮按审计闭环口径改造；
+#           第 27 例为本轮新增审计持久化失败反例）:
 #   PASSED test_backup_creates_manifest_and_hashes                  正常备份：清单生成、条目大小 / SHA-256 回读、DB 快照可打开
 #   PASSED test_restore_reopens_db_and_data_consistent            正常恢复：恢复后库可打开，books 身份摘要与备份一致
 #   PASSED test_restore_rejects_corrupted_file                     备份资料文件损坏 → RestoreVerificationError，当前数据完好
@@ -56,31 +58,41 @@
 #                                                                   口径说明：该例为逻辑身份摘要比对，不是 DB 文件字节级 / SHA 指纹核验
 #   PASSED test_reopen_failure_before_db_replace_retains_protect    既有保留：DB 替换前失败后再注入数据库重开失败：操作明确失败、不伪装成功；保护副本完整保留，
 #                                                                   DB 可独立打开、关键表可读，Library 逐文件 rel/size/SHA-256 完整；唯一可用保护副本不被清理
-#   PASSED test_reopen_key_table_preconnect_failure_wraps_snapshot_error  【本轮新增 A】_switch_in_phase 已关闭活动数据库；os.replace 替换前抛 OSError（DB 未真正替换）；
-#                                                                   在 _open_key_tables() 对当前 DB 预检时注入 sqlite3.connect 失败（sqlite3.Error）。
+#   PASSED test_reopen_key_table_preconnect_failure_wraps_snapshot_error  【第五轮新增 · 本轮改造 A】_switch_in_phase 已关闭活动数据库；os.replace 替换前抛 OSError（DB 未真正替换）；
+#                                                                   在 _open_key_tables() 对受控位置库预检时注入 sqlite3.Error（按路径区分，保护副本路径校验不受影响）。
 #                                                                   断言最终向调用方抛出明确 SnapshotError（含子类），不是裸 sqlite 异常；保护副本完整保留
 #                                                                   （DB 可独立打开、关键表可读、books 计数=2、Library 逐文件 rel/size/SHA-256 齐全）；
-#                                                                   服务与审计入口都保持进入前旧对象，未被错绑到不可用连接
-#   PASSED test_reopen_sqlalchemy_query_failure_wraps_and_closes_entry    【本轮新增 B】关键表预检成功；新 Database 会话查询阶段注入 SQLAlchemyError
-#                                                                   （子类化 RealDatabase，session() 抛 SQLAlchemyError，close() 置类标志 closed=True）。
+#                                                                   服务与审计入口都保持进入前旧对象，未被错绑到不可用连接；
+#                                                                   直查底层 DB：restore intent 闭环 outcome=failed / status=recorded / audit_state=recorded，
+#                                                                   落一条 EXEC_FAILURE，无 EXEC_SUCCESS。
+#   PASSED test_reopen_sqlalchemy_query_failure_wraps_and_closes_entry    【第五轮新增 · 本轮改造 B】关键表预检成功；新 Database 会话查询阶段注入 SQLAlchemyError
+#                                                                   （子类化 RealDatabase，类级 session_calls 计数：重开入口第一次会话抛 SQLAlchemyError，
+#                                                                   兜底临时入口会话走父类正常实现；close() 置类标志 closed=True）。
 #                                                                   断言异常被统一转换为 SnapshotError；部分创建的新入口已被关闭（closed=True）；
-#                                                                   保护副本完整保留、不清理唯一副本；服务与审计入口都保持进入前旧对象，未错绑
+#                                                                   保护副本完整保留、不清理唯一副本；服务与审计入口都保持进入前旧对象，未错绑；
+#                                                                   直查底层 DB：restore intent 闭环 failed / recorded，落一条 EXEC_FAILURE，无 EXEC_SUCCESS。
+#   PASSED test_reopen_failure_audit_persist_failure_fails_closed          【本轮新增 C】重开查询失败 + 审计持久化本身失败：patch audit.complete_intent 抛 OSError。
+#                                                                   断言抛 SnapshotError，不伪装成功；临时入口已关闭（closed=True）；服务 / 审计入口保持进入前旧对象未错绑；
+#                                                                   保护副本完整保留；直查底层 DB：restore intent 未闭环（status≠recorded、outcome≠failed），
+#                                                                   既无 EXEC_SUCCESS，也无伪造的 EXEC_FAILURE 落库（successes=0、failures=0）。
 
 # ============ 2. 本轮故障注入细节 / DB 与 Library 最终状态 / 保护副本保留或清理 ============
-# - 本轮收口点：_reopen_untouched_current() 将 _open_key_tables 关键表预检、Database 构造、
-#   SQLAlchemy 会话查询、书籍身份摘要比较、Library 逐文件核验全部纳入同一个 try。
-#   分两个 except 分支：
-#     * except (RestoreVerificationError, SnapshotError)：已是明确快照类错误，关闭已建入口后直接重抛，不重复包装；
-#     * except Exception：sqlite3.Error / SQLAlchemyError / OSError / 其他普通运行异常一律包成 SnapshotError，
-#       并以 `raise ... from exc` 保留原始异常作为 cause；已建入口必须关闭（_close_entry 静态辅助，
-#       close 自身异常吞掉、不掩盖原始失败原因）。
-# - 重开验证通过口径：关键表可读、书籍身份摘要一致（按 book_id 排序比对 book_id/title/author，逻辑摘要，
+# - 本轮收口点：state==none 重开失败分支不再直接 raise 跳过失败审计。新增 _close_failed_audit_loop()：
+#   * 保存进入前审计入口 saved_audit_db；新建临时独立入口打开原 db_path，临时绑到 AuditService._db；
+#   * 复用 D6 既有 complete_intent(FAILED) 闭环——不绕过持久化判定，不把内存日志当作数据库持久化成功；
+#     事件落库成功则 intent 置 FAILED / RECORDED 并落 EXEC_FAILURE；临时库不可用或写入失败则不伪造成功，
+#     intent 保留 STARTED（或 D6 既有 REPAIR_PENDING）待人工核对；
+#   * finally 关闭临时入口（复用第五轮 _close_entry 静态辅助），并把 AuditService._db 恢复回 saved_audit_db；
+#     服务入口 self._db 全程保持进入前旧关闭对象，不重绑、不错绑到不可用连接。
+# - 重开验证通过口径（第五轮保持）：关键表可读、书籍身份摘要一致（按 book_id 排序比对 book_id/title/author，逻辑摘要，
 #   非 DB 文件字节指纹）、Library 相对路径 / size / SHA-256 完全一致后，才返回新入口并重绑 self._db 与
 #   AuditService._db；任一环节失败即抛 SnapshotError，外层置 protect_retained=True，禁止 finally 清理唯一保护副本。
 # - 新增 A（关键表预检连接失败）：DB 未真正替换；受控 DB 与 Library 无文件变更；服务 / 审计入口未错绑；
-#   保护目录保留完整 DB 与全部 Library 文件，DB 可独立打开、六张关键表可读。
+#   保护目录保留完整 DB 与全部 Library 文件，DB 可独立打开、六张关键表可读；兜底临时连接在原库完成失败审计落库。
 # - 新增 B（SQLAlchemy 查询失败）：预检通过、部分创建新入口；会话查询抛 SQLAlchemyError；新入口在异常处理中被关闭；
-#   保护副本完整保留；服务 / 审计入口未错绑。
+#   保护副本完整保留；服务 / 审计入口未错绑；兜底临时连接完成失败审计落库。
+# - 新增 C（审计持久化本身失败）：重开查询失败且 complete_intent 写入抛异常；兜底闭环吞掉异常、不伪造成功；
+#   保护副本完整保留；intent 留 STARTED 未闭环；无成功事件，也无伪造失败事件。
 # - DB 替换前失败、重开核验成功（第四轮保留例）：受控 DB 与 Library 未发生文件变更；重开核验成功后保护副本清理；
 #   重开核验失败：保护目录保留完整 DB 与全部 Library 文件，留待人工处理，不在 finally 中无条件删除。
 # - 保护副本完整性（第三轮保留）：回退 / 重开核对均不移动消耗保护目录内 DB；回退采用 copy2 / copytree 复制，
@@ -89,10 +101,14 @@
 # - 服务 / 审计重绑：重开成功后 self._db 与 AuditService._db 指向同一重开入口；测试经 svc._db 本身会话查询，
 #   不通过手动新建 Database 的测试辅助函数掩盖服务自身关闭状态。
 
-# ============ 3. 审计 intent 生命周期与失败路径结果（第三轮口径，本轮未改动）============
+# ============ 3. 审计 intent 生命周期与失败路径结果（本轮补重开失败兜底闭环口径）============
 # - 备份路径：begin_intent（stated）→ 正式提交前 mark_started（started）→ complete_intent(SUCCESS, recorded)，内部落 EXEC_SUCCESS。
 # - 恢复 / 回滚路径：begin_intent（stated）→ 保护副本建成后、破坏性切换前 mark_started（started）；STARTED 未持久化则拒绝切换；
 #   切换成功后在重开库补记 EXEC_SUCCESS（action 显式透传）；失败路径 complete_intent(FAILED) 落 EXEC_FAILURE，不同时产生成功事件。
+# - 本轮新增兜底闭环：state==none 重开当前库失败、活动入口已关闭时，不再直接跳过失败审计。新建临时独立连接打开原库，
+#   复用 D6 complete_intent 完成 FAILED 闭环；能可靠写入则 intent 置 FAILED / RECORDED 并落 EXEC_FAILURE；
+#   原库确实打不开 / 写入不可靠时，不伪造审计成功，intent 保留 STARTED（或 REPAIR_PENDING）与完整保护副本，
+#   并在 SnapshotError 的 cause 上保留原始失败原因；未为写失败审计绕过 D6 持久化要求，未把内存日志当作持久化成功。
 # - 直查方式：测试直接读 audit_intents 表（status/outcome/audit_state）与安全事件表，不只断言服务返回值。
 # - 跨库口径：恢复会替换数据库，审计历史随快照一并回退；切换后库上的结果事件位置与状态已在上文用例核对；旧 intent 不在新库属固有跨库限制。
 # - 未改动 D5/D6 已验收机制，未新增审计事件类型，未绕过挂账①生产可信上下文。
@@ -101,7 +117,7 @@
 # 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest
 #             tests/test_d7_f1_local_ingest_chain.py tests/test_d7_f2_permission_task_chain.py
 #             tests/test_d7_f3_cloud_isolation_chain.py tests/test_d7_f4_concurrency_idempotency.py -q
-# 结果: 26 passed in 6.36s（0 failed）；F1/F3/F4 未返工，F2 成功路径断言保留未删未放宽。
+# 结果: 26 passed in 7.91s（0 failed）；F1/F3/F4 未返工，F2 成功路径断言保留未删未放宽。
 
 # ============ 5. D5 / D6 受影响回归组 ============
 # 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest
@@ -112,7 +128,7 @@
 #             tests/test_d6_d_privacy_platform_search.py tests/test_d6_d_ui_presentation.py
 #             tests/test_d6_entry_audit_gate.py tests/test_d6_mode_switch.py tests/test_d6_mode_version.py
 #             tests/test_d6_permission_denied_audit.py -q
-# 分组结果: 199 passed in 49.26s（0 failed）。
+# 分组结果: 199 passed in 59.07s（0 failed）。
 # 历史观察项: tests/test_d5_three_paths_chain.py::test_meta_edit_object_set_drift_denied 为既有并发 flaky 单例
 #             （分组偶发失败、单独重跑通过）；本轮分组未复现该失败，历史口径继续保留，原始分组失败不以单例重跑成功覆盖。
 # 说明: F5 改动集中在独立编排类 core/snapshot_backup.py，未改动 D5 授权 / 任务链路与 D6 审计既有机制；本轮未重复无关全量 1102，
@@ -132,7 +148,7 @@
 # - SADeprecationWarning: SQLAlchemy 2.1 建议 driver_connection 替代 _ConnectionFairy.connection，非阻断，待后续统一清理。
 # - 既有 zipfile 重复名 UserWarning；既有并发 flaky 单例历史口径保留（见 §5 分组 / 观察项记录）。
 # - UV-7 跨进程 / 跨机器线性化仍未验证；本轮不实现分布式锁。
-# - UV-5 未销账：本轮收口重开验证异常范围并补预检连接失败 / SQLAlchemy 查询失败两例隔离证据；是否销账由 ChatGPT 再独立决定，本轮不自行销账。
+# - UV-5 未销账：本轮补重开失败兜底审计闭环及审计持久化失败反例隔离证据；是否销账由 ChatGPT 再独立决定，本轮不自行销账。
 
 # ============ 8. 架构边界（如实记录，不伪成功）============
 # - 本应用为纯桌面 Python 库管理工具，无安装包 / 分发包 / 程序产物目录；程序文件版本由 Git 管理，应用内不存在可切换

@@ -2659,7 +2659,7 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 ## 三十、D7 批次 F：集成测试与发布回滚验收（隔离环境补测；F5 占位，挂账不销）
 
 > 状态：待 ChatGPT 独立复核（2026-12-23）。修复基线 `e688c3ac2dc985e804fe0e8fd23455a99fe2f5b8`。本轮按用户裁定方案 2 受限推进：仅对现有 F1–F4 能力做隔离环境集成补测，编排既有服务、不新增业务实现；F5 备份 / 恢复 / 发布回滚为占位实现，本轮不新造业务、不描述为已验证能力；挂账①继续阻断生产可信路径，保持 fail-closed。
-> 前置门禁事实（如实保留，不推定）：台账 E4 本体、R1、R1.1、R1.2、R1.3、R1.3.1 六章状态均为“待 ChatGPT 独立复核”，无一章记录复核通过；F 任务书前置所述“E4 最终验收通过”在仓库证据中尚未成立，本轮不据此推定 E4 已验收。
+> 前置门禁事实（如实保留，不推定）：对话记录中 E4-R1.3.1 已经 ChatGPT 独立复核给出通过结论；仓库台账各章状态仍记为“待复核”，属台账归档滞后（台账记录与对话验收结论不一致），等待统一归档修正——不写成 E4 从未验收，也不据此推定 F 已验收。
 > 边界沿用：隔离库 / 隔离目录 / 临时数据 / 内存 Mock Adapter；不连真实小蓝云盘 / 缤纷云 / 小蓝 S4，不用真实云端凭据，不碰正式资料，不做正式部署，不开放真实云端写入口；不改写 E1/E2/E3/E4/D5/D6 已验收机制；不借本轮销 C1–C4 / D5 / UV 历史挂账；单项补测通过不等于 F 批次通过。
 
 ### 30.1 范围与推进口径
@@ -2786,7 +2786,7 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 |---|---|---|
 | `test_d5_three_paths_chain.py::test_meta_edit_object_set_drift_denied` | 全量并发偶发 flaky；单独重跑通过，非本轮引入 | 观察项保留，不销账；本轮全量未触发 |
 | `test_ingest_archive.py::test_duplicate_exact_name_rejected` zipfile 重复名 UserWarning | 既有观察警告，非本轮引入 | 观察项保留 |
-| `UploadService.execute` 对 head 传输异常未 try/except 收敛，异常直接上抛 | 既有行为，非本轮引入；F3 用例按异常上抛即 fail-closed 断言 | 观察项；是否定点收敛留待复核判定 |
+| `UploadService.execute` / `recover_pending` 传输异常收敛（本轮补证最小改动） | 本轮对 `_put` / `head_object` 两段异常包 try/except，落 FAILED 可恢复态、授权草稿回收、审计失败闭环；异常仍向上抛出原异常，不吞异常、不伪造成功 | 本轮补测通过；异常时授权走 revoke（与既有 mismatch 路径一致），是否应保留 issued 待恢复属独立复核判定点 |
 
 ### 30.6 提交链与 Raw 核验
 
@@ -2798,6 +2798,7 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 | 4 | Windows 实测记录 | `79ffe50e2994768ff8bbe2bfcf6d8427610e9e46` | `3c31b942ca06ea1b620ffa5eec04aff52e6a0b84` | 1 文件，+48 / −0 |
 | 5 | F5 占位登记 | `01fe837ab1e0448c4cd113c844d3f6dce3a574e8` | `79ffe50e2994768ff8bbe2bfcf6d8427610e9e46` | 1 文件，+40 / −0 |
 | 6 | 台账（三十章） | `da052802369492843878024f47c30f5b308ad76f` | `01fe837ab1e0448c4cd113c844d3f6dce3a574e8` | 1 文件，+162 / −0 |
+| 7 | 台账回填笔 | `44308731810aabceee371b9ea804892f6a9cab06` | `da052802369492843878024f47c30f5b308ad76f` | 1 文件，+1 / −1 |
 
 提交链连续、祖先不可改写；远端 `main` 指针与本地 HEAD 一致后推送。Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；中文文件名路径段 `urllib.parse.quote(seg, safe="")` 分段编码；固定 SHA 核验以 `curl -sL` 下载字节与 SHA-256 比对为准。
 
@@ -2817,3 +2818,58 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 - 未改 E1 只读适配层 / 对账采集层、E2 上传编排、E3 删除编排、E4 Vault / 清洗 / 复核 / 身份快照；未重写 D5 授权 / D6 确认 / 审计已验收机制；生产 fail-closed 未改为默认放行；未开放 UI / 任务中心真实云端写入口或批量清洗正式资料入口。
 - F5 备份 / 恢复 / 回滚未实现，挂账①及 UV 系列未解决前，不宣布 F 整体验收通过；本轮 F1–F4 单项隔离补测通过不等于 F 批次通过。
 - 状态：待 ChatGPT 独立复核（2026-12-23）。本轮不宣布 E4 / F 通过，不进入 F 之外的新开发阶段，不新增 D8，不自行启动正式生产部署；隔离 Mock 通过不代表真实云端操作被允许。
+
+### 30.9 本轮 F1–F4 定向补证（基线 `44308731810aabceee371b9ea804892f6a9cab06`）
+
+> 状态：待 ChatGPT 独立复核。本轮只补独立复核指出的测试覆盖与异常状态缺口，不扩大业务范围、不新增 D8；F1–F4 单项补证通过不等于 F 批次通过。
+
+#### 30.9.1 补测点与处置
+
+| 批次项 | 复核指出缺口 | 本轮处置 | 状态口径 |
+|---|---|---|---|
+| F1 | ZIP 解压后完整进入正式入库链未证明；三层身份 / current 唯一未断言 | 新增虚构 ZIP 全链用例：受理→解压→路径安全→识别→查重→版本留痕→正式入库；断言 books/book_files/book_versions 身份一致、current 唯一、指纹对齐、重复提交不重复、穿越成员不逃逸 | Linux 隔离补测通过（F1 合计 8 例）；Windows 未运行 |
+| F2 | 授权链只断言 ISSUED/QUEUED；无完整执行路径；审计事件未实际落库；缺审计持久化失败 fail-closed | 新增完整授权执行链（登记→确认入队→调度执行→授权 CONSUMED / 任务 SUCCEEDED / 目标写回 / EXEC_SUCCESS 事件落库 / 意图闭环）；新增 STARTED 持久化不可用 fail-closed（零副作用、意图 failed、无成功事件） | Linux 隔离补测通过（F2 合计 11 例）；Windows 未运行 |
+| F3 | head_object 异常直接上抛，任务可能遗留 UPLOADING 非终态 | 最小收敛 execute 与 recover_pending 传输异常：落 FAILED 可恢复态、verify_state unverified、授权草稿回收、审计失败闭环；异常仍上抛；新增 head/put 两异常用例，断言 DB 最终态、授权、审计、远端调用次数、恢复不重复上传 | Linux 隔离补测通过（F3 合计 4 例）；Windows 未运行 |
+| F4 | 现有并发范围保留 | 保留既有 3 例；不实现跨进程 / 跨机器分布式锁，UV-7 继续未验证 | Linux 隔离补测通过（3 例）；Windows 未运行 |
+
+#### 30.9.2 源码最小改动（仅 1 文件）
+
+`src/ncm2/cloud/upload_service.py`：
+
+- `execute` 中 `_put`（put_object）与 `head_object` 两段分别捕获 `errors.CloudError / OSError / TimeoutError`；捕获后经 `_transport_exception_failed` 收敛，然后 `raise` 原异常（不吞异常、不伪造成功、不降断言）。
+- `_transport_exception_failed`：`verify_state=unverified`（不标 matched/mismatch）；有 `grant_id` 则 `revoke` 回收授权草稿；`_complete_audit(FAILED, reason=...)`；`_fail` 落 FAILED 可恢复态；不 consume 授权。
+- `recover_pending`：head 读取异常单独捕获，落 `failed / retry_pending`，不中断整轮恢复、不盲目重放上传。
+- 未改 E1/E2/E3/E4/D5/D6 已验收机制；未放宽既有断言。
+
+#### 30.9.3 Linux 分组结果（本轮未重复全量 1102）
+
+- 编译 / 导入：`py_compile` OK。
+- F1–F4 定向回归组（4 文件）：**26 passed**（7.42s，0 failed）。
+- D5/D6/E2 受影响分组：**43 passed**（12.12s，0 failed）。
+- 既有压缩包受理回归：**41 passed, 1 warning**（5.46s，0 failed；zipfile 重复名 UserWarning 为既有观察警告）。
+- E1/E2/E3 云端隔离分组：**99 passed**（21.45s，0 failed）。
+- 本轮未跑：Linux 全量 1102（按任务书不要求重复）；E4 Vault / 迁移 / 脱敏 / 身份 / 清洗 / 复核分组未重跑（源码收敛仅涉及 upload_service.py）。
+- 日志：`docs/stage2d-impl_D7-批次F_补证_Linux_result.txt`。
+
+#### 30.9.4 Windows 口径
+
+- 客户端环境未接入；本轮新增 / 改动用例未在 Windows 实跑，不计 Windows 通过数，不以 Linux 冒充。
+- 预判：三个测试文件顶层无 cryptography / PySide6 直接导入，纯服务层 + 隔离 SQLite + 临时目录 + 内存 Mock，理论可运行；待 Windows 在线后补跑。
+- 记录：`docs/stage2d-impl_D7-批次F_补证_windows_实测_result.txt`。
+
+#### 30.9.5 保留阻断项（不销账）
+
+- F5 备份 / 恢复 / 发布回滚：占位实现，未演练；UV-5 保持未验证。
+- 挂账①（生产统一上下文提供者未接线，UV-10）：生产可信路径继续 fail-closed，不绕过、不放开生产写入口。
+- UV-7（跨进程 / 跨机器并发线性化）：未实现分布式锁，保持未验证。
+- C1/C2/C3/C4、D5 十项、D3 OI、UV-1～10 沿用三十章 30.5 登记，本轮不自动销账。
+
+#### 30.9.6 本轮补证提交链
+
+| 序 | 笔类型 | 完整 SHA | 父 SHA | numstat |
+|---|---|---|---|---|
+| 1 | 源码最小收敛 | `168a6446daa54368270e677a0b3e9ba2e019ed7b` | `44308731810aabceee371b9ea804892f6a9cab06` | 1 文件，+44 / −4（`src/ncm2/cloud/upload_service.py`） |
+| 2 | 测试（f1/f2/f3） | `d11046d0bf24c1123b7c8f44782a278716f7cc4e` | `168a6446daa54368270e677a0b3e9ba2e019ed7b` | 3 文件，+352 / −22（f1 +90/−1、f2 +170/−1、f3 +92/−20） |
+| 3 | Linux 补证日志 | `60867f33e662613a766d5fd874987eb6a613456c` | `d11046d0bf24c1123b7c8f44782a278716f7cc4e` | 1 文件，+109 / −0 |
+| 4 | Windows 补证记录 | `17b6746d84395308d1c70b71b0ed9d20a4ab7692` | `60867f33e662613a766d5fd874987eb6a613456c` | 1 文件，+45 / −0 |
+| 5 | 台账补充（本章） | （本笔提交后回填） | `17b6746d84395308d1c70b71b0ed9d20a4ab7692` | （本笔提交后回填） |

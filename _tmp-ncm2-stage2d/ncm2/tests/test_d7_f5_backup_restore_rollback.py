@@ -30,6 +30,7 @@ from typing import Any
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 from ncm2.config import Ncm2Paths
 from ncm2.core.hash_service import HashService
@@ -850,7 +851,8 @@ def test_switch_failure_before_db_replace_reopens_service(env, monkeypatch):
     # 审计服务也重绑到同一入口。
     assert svc._audit._db is svc._db
 
-    # DB 身份未变；Library 相对路径 / 大小 / SHA-256 均未变。
+    # 书籍身份摘要（book_id/title/author）未变；Library 相对路径 / 大小 / SHA-256 均未变。
+    # 口径说明：此处为逻辑身份摘要比对，不是 DB 文件字节级 / SHA 指纹核验。
     post_lib = _lib_inventory(paths)
     assert post_lib == pre_lib
 
@@ -914,3 +916,119 @@ def test_reopen_failure_before_db_replace_retains_protect(env, monkeypatch):
         assert pf.exists(), f"保护副本缺文件: {rel}"
         assert pf.stat().st_size == entry["size"]
         assert digest.hash_file(pf) == entry["sha256"]
+
+
+def _assert_protect_complete(paths, baseline, expect_books: int) -> Path:
+    """核对保护副本完整保留：DB 可独立打开、关键表可读、Library 逐文件齐全。"""
+    retained = _protect_dirs(paths)
+    assert len(retained) == 1
+    protect = retained[0]
+    p_db = protect / "ncm2.db"
+    assert p_db.exists()
+    conn = sqlite3.connect(str(p_db))
+    try:
+        for table in ("books", "book_files", "book_versions", "auth_grants",
+                      "security_audit_events", "audit_intents"):
+            conn.execute(f"SELECT count(*) FROM {table}")
+        assert conn.execute("SELECT count(*) FROM books").fetchone()[0] == expect_books
+    finally:
+        conn.close()
+    protect_lib = protect / "library"
+    digest = HashService()
+    for rel, entry in baseline.items():
+        pf = protect_lib / rel
+        assert pf.exists(), f"保护副本缺文件: {rel}"
+        assert pf.stat().st_size == entry["size"]
+        assert digest.hash_file(pf) == entry["sha256"]
+    return protect
+
+
+def test_reopen_key_table_preconnect_failure_wraps_snapshot_error(env, monkeypatch):
+    """关键表预检连接失败：裸 sqlite3 异常被统一转换为 SnapshotError；
+    保护副本完整保留；服务未伪装成功，审计入口未错绑到不可用连接。
+    """
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    _, lib2 = _seed_second(db, hs, paths, name="第二本.txt",
+                           suffix="，第二本独有段落。")
+    rec = svc.backup(label="基线")
+    baseline = {e["rel"].removeprefix("library/"): e for e in rec["entries"]
+                if e["kind"] == "library"}
+    target_db = Path(paths.db_path)
+    old_db = svc._db
+
+    real_replace = os.replace
+
+    def flaky_replace(src, dst, *a, **k):
+        if Path(dst) == target_db:
+            raise OSError("DB 替换前模拟失败")
+        return real_replace(src, dst, *a, **k)
+
+    monkeypatch.setattr(os, "replace", flaky_replace)
+
+    real_connect = sqlite3.connect
+
+    def flaky_connect(path, *a, **k):
+        if Path(path) == target_db:
+            raise sqlite3.Error("模拟关键表预检连接失败")
+        return real_connect(path, *a, **k)
+
+    monkeypatch.setattr(sqlite3, "connect", flaky_connect)
+
+    # 最终向调用方抛出明确的 SnapshotError（含其子类），不是裸 sqlite 异常。
+    with pytest.raises(SnapshotError):
+        svc.restore(rec["backup_id"])
+
+    _assert_protect_complete(paths, baseline, expect_books=2)
+
+    # 服务未伪装成恢复成功：服务与审计入口都保持进入前旧对象，未被错绑。
+    assert svc._db is old_db
+    assert svc._audit._db is old_db
+
+
+def test_reopen_sqlalchemy_query_failure_wraps_and_closes_entry(env, monkeypatch):
+    """关键表预检成功，但新 Database 会话查询阶段抛 SQLAlchemy 异常：
+    异常统一转换为 SnapshotError；部分创建的新入口被关闭；保护副本完整保留。
+    """
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    _, lib2 = _seed_second(db, hs, paths, name="第二本.txt",
+                           suffix="，第二本独有段落。")
+    rec = svc.backup(label="基线")
+    baseline = {e["rel"].removeprefix("library/"): e for e in rec["entries"]
+                if e["kind"] == "library"}
+    target_db = Path(paths.db_path)
+    old_db = svc._db
+
+    real_replace = os.replace
+
+    def flaky_replace(src, dst, *a, **k):
+        if Path(dst) == target_db:
+            raise OSError("DB 替换前模拟失败")
+        return real_replace(src, dst, *a, **k)
+
+    monkeypatch.setattr(os, "replace", flaky_replace)
+
+    from ncm2.db.database import Database as RealDatabase
+
+    class BoomSessionDatabase(RealDatabase):
+        closed = False
+
+        def session(self):
+            raise SQLAlchemyError("模拟会话查询阶段失败")
+
+        def close(self):
+            type(self).closed = True
+            super().close()
+
+    monkeypatch.setattr("ncm2.db.database.Database", BoomSessionDatabase)
+
+    with pytest.raises(SnapshotError):
+        svc.restore(rec["backup_id"])
+
+    # 部分创建的新入口已被关闭。
+    assert BoomSessionDatabase.closed is True
+
+    _assert_protect_complete(paths, baseline, expect_books=2)
+
+    # 审计入口未错绑：服务与审计入口都保持进入前旧对象。
+    assert svc._db is old_db
+    assert svc._audit._db is old_db

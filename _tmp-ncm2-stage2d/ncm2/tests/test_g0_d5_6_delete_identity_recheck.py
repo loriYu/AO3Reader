@@ -39,7 +39,7 @@ from ncm2.cloud import (  # noqa: E402
 from ncm2.cloud.base import RemoteObject  # noqa: E402
 from ncm2.db.database import Database  # noqa: E402
 from ncm2.core.hash_service import HashService  # noqa: E402
-from ncm2.library.orm import ConfirmCredentialRow, DeleteTaskRow  # noqa: E402
+from ncm2.library.orm import AuthGrantRow, ConfirmCredentialRow, DeleteTaskRow  # noqa: E402
 from ncm2.security import (  # noqa: E402
     Action,
     AuditService,
@@ -115,7 +115,7 @@ def _make(
 
 def _remote(
     key: str, *, size: int, fingerprint: str = "", algorithm: str = "",
-    etag: str = "", version_snapshot: str = "", confidence: str = "high",
+    etag: str = "", version_snapshot: str = "v1", confidence: str = "high",
 ) -> RemoteObject:
     return RemoteObject(
         backend="cloudreve", key=key, normalized_path=key,
@@ -127,7 +127,7 @@ def _remote(
 
 
 def _snapshot(
-    key: str, *, fingerprint: str, size: int, version_snapshot: str = "",
+    key: str, *, fingerprint: str, size: int, version_snapshot: str = "v1",
 ) -> RemoteTargetSnapshot:
     return RemoteTargetSnapshot(
         backend=CloudBackend.CLOUDREVE, key=key, book_id="b1", file_id="f1",
@@ -300,4 +300,88 @@ def test_stale_preview_digest_not_silently_accepted(tmp_path: Path) -> None:
     assert record.uses_remaining == 1
     _credential_still_issued(db, view.credential_id)
     assert audit.list_events(task_id=task_id, event_type="EXEC_SUCCESS") == []
+    db.close()
+
+
+# ------------------------------------------------- 8. 预览缺版本身份不可执行
+
+
+def test_preview_missing_version_identity_not_executable(tmp_path: Path) -> None:
+    """三元组必要字段缺失（版本身份为空）：不生成可执行删除预览，落不可执行中止态；
+    空版本快照不是合法空身份，不进入授权 / 确认，删除传输调用为零。"""
+    sha = HashService.hash_bytes(b"no-version")
+    transport = MemoryDeleteTransport()
+    transport.objects["novel/a.txt"] = _remote(
+        "novel/a.txt", size=10, fingerprint=sha, algorithm="sha256",
+        etag="e1", version_snapshot="",
+    )
+    db, svc, grant, confirm, audit = _make(tmp_path, transport)
+
+    cand = DeleteCandidate(
+        snapshot=_snapshot("novel/a.txt", fingerprint=sha, size=10, version_snapshot=""),
+        scope=Scope.SINGLE, object_count=1, basis="用户在远端清单中明确选定该对象",
+    )
+    view = svc.enqueue(cand)
+    # 入队身份完整性即判不完整；再次预览仍保持中止，不进入可执行态。
+    assert view.stage == "aborted"
+    assert view.error_kind == "identity_incomplete"
+    view = svc.preview(view.task_id)
+    assert view.stage == "aborted"
+    assert transport.deletes == []
+
+    # 未产生授权记录 / 确认凭证 / 成功审计。
+    with db.session() as s:
+        assert s.query(AuthGrantRow).count() == 0
+    assert audit.list_events(event_type="EXEC_SUCCESS") == []
+    db.close()
+
+
+def test_preview_remote_version_gone_not_executable(tmp_path: Path) -> None:
+    """入队快照带版本 v1；预览重读远端时版本身份已消失（空串）→ 预览不可执行，
+    不进入授权 / 确认，删除传输调用为零。"""
+    sha = HashService.hash_bytes(b"preview-version-gone")
+    transport = MemoryDeleteTransport()
+    transport.objects["novel/a.txt"] = _remote(
+        "novel/a.txt", size=10, fingerprint=sha, algorithm="sha256",
+        etag="e1", version_snapshot="",
+    )
+    db, svc, grant, confirm, audit = _make(tmp_path, transport)
+
+    cand = DeleteCandidate(
+        snapshot=_snapshot("novel/a.txt", fingerprint=sha, size=10, version_snapshot="v1"),
+        scope=Scope.SINGLE, object_count=1, basis="用户在远端清单中明确选定该对象",
+    )
+    view = svc.enqueue(cand)
+    view = svc.preview(view.task_id)
+    assert view.stage == "aborted"
+    assert view.error_kind == "identity_incomplete"
+    assert transport.deletes == []
+    with db.session() as s:
+        assert s.query(AuthGrantRow).count() == 0
+    assert audit.list_events(event_type="EXEC_SUCCESS") == []
+    db.close()
+
+
+# ------------------------------------------------- 9. 身份完全一致受控闭环
+
+
+def test_full_identity_match_closed_loop(tmp_path: Path) -> None:
+    """SHA-256 / size / 版本身份完全一致，ETag 不变 → 正常走既有受控执行闭环。"""
+    sha = HashService.hash_bytes(b"full-match")
+    transport = MemoryDeleteTransport()
+    transport.objects["novel/a.txt"] = _remote(
+        "novel/a.txt", size=10, fingerprint=sha, algorithm="sha256",
+        etag="e1", version_snapshot="v1",
+    )
+    db, svc, grant, confirm, _audit = _make(tmp_path, transport)
+
+    task_id, view, credential = _open_authorize_confirm(
+        svc, grant, confirm, "novel/a.txt",
+        _snapshot("novel/a.txt", fingerprint=sha, size=10, version_snapshot="v1"),
+    )
+
+    view = svc.execute(task_id, credential)
+    assert view.stage == "completed"
+    assert view.verify_state == "gone"
+    assert len(transport.deletes) == 1
     db.close()

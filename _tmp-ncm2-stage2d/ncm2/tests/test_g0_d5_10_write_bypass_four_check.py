@@ -165,8 +165,16 @@ def test_path1_single_write_missing_binding_four_check(chain):
     assert _records(writer, BID1) == []
     # 四查 · 授权状态：未新增授权记录。
     assert _grant_count(chain["grant_service"]) == before_grants
-    # 四查 · 审计事件：不得产生成功事件；早退路径不经受保护入口，不落拒绝事件。
+    # 四查 · 审计事件：不得产生成功事件；缺绑定早退经入口补拒绝审计（grant_id 留空，
+    # 保留 operation / target / reason 可追溯信息，不为补审计伪造授权）。
     assert audit.list_events(event_type=EVENT_EXEC_SUCCESS) == []
+    denied = audit.list_events(event_type=EVENT_PERMISSION_DENIED)
+    assert len(denied) == 1
+    event = denied[0]
+    assert event["action"] == Action.METADATA_WRITE.value
+    assert event["target"] == BID1
+    assert event["grant_id"] is None
+    assert "缺少持久化授权绑定" in (event["reason"] or "")
 
 
 # ------------------------------------------------- 路径 2：批量元数据写回 · 缺绑定整批拒绝
@@ -196,8 +204,15 @@ def test_path2_batch_write_missing_binding_four_check(chain):
     assert _records(writer, BID2) == []
     # 四查 · 授权状态：未新增授权记录。
     assert _grant_count(chain["grant_service"]) == before_grants
-    # 四查 · 审计事件：无成功事件。
+    # 四查 · 审计事件：无成功事件；整批缺绑定早退逐目标补拒绝审计。
     assert audit.list_events(event_type=EVENT_EXEC_SUCCESS) == []
+    denied = audit.list_events(event_type=EVENT_PERMISSION_DENIED)
+    assert len(denied) == 1
+    event = denied[0]
+    assert event["action"] == Action.METADATA_WRITE.value
+    assert event["target"] == BID2
+    assert event["grant_id"] is None
+    assert "缺少持久化授权绑定" in (event["reason"] or "")
 
 
 # ------------------------------------------------- 路径 5：适配器未装配直调 · 锚点闸门拦截
@@ -220,6 +235,34 @@ def test_path5_gateway_not_assembled_bypassed_denied(chain):
     assert _records(writer, BID1) == []
     # 四查 · 审计事件：锚点闸门在适配器层拦截，不经入口核验，不落成功事件。
     assert audit.list_events(event_type=EVENT_EXEC_SUCCESS) == []
+
+
+def test_path5_not_assembled_is_pre_assembly_diagnostic_boundary(chain):
+    """B 类 · 未装配适配器构造绕过：锚点闸门 fail-closed 拦截。
+
+    边界标注（不算完整审计闭环）：该路径在适配器层抛 ``AdapterNotAssembledError``，
+    适配器构造时不持有 ``AuditService`` / 入口句柄，无法在此持久化拒绝事件；此时审计
+    表为空属于“装配前安全诊断边界”，不得误判为漏记，也不得为补审计而自动创建不受控
+    数据库或默认安全上下文、绕过装配限制。
+    """
+    db, writer, audit = chain["db"], chain["writer"], chain["audit"]
+    payload = {
+        "action": "update", "book_id": BID1,
+        "changes": {"title": "绕过直改"}, "op_id": "op-bypass-boundary",
+    }
+
+    gateway = MetadataGateway(db)
+    with pytest.raises(AdapterNotAssembledError):
+        gateway.update_book(None, payload)
+
+    # 四查 · 数据库 / 目标数据：资料与操作记录均未被改写。
+    assert _title(db, BID1) == TITLE_BID1
+    assert _records(writer, BID1) == []
+    # 边界：适配器未装配，拒绝事件无法持久化；审计表既无成功事件，也不经适配器落拒绝事件。
+    assert audit.list_events(event_type=EVENT_EXEC_SUCCESS) == []
+    assert audit.list_events(event_type=EVENT_PERMISSION_DENIED) == []
+    # 未新增授权记录；未触发任何默认放行 / 自动建库写库。
+    assert _grant_count(chain["grant_service"]) == 0
 
 
 # ------------------------------------------------- 路径 1b：伪造绑定直提交 · 拒绝并留拒绝审计

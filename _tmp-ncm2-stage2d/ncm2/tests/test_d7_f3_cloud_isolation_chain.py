@@ -85,6 +85,7 @@ class MemoryCloudTransport:
             normalized_path=key, name=key.rsplit("/", 1)[-1], size=len(data),
             last_modified=datetime.now(timezone.utc), fingerprint=sha256,
             fingerprint_algorithm="sha256", etag=etag, identity_confidence="high",
+            version_snapshot="v1",
         )
         return UploadResult(ok=True, status=200, remote_size=len(data), etag=etag,
                             fingerprint=sha256, fingerprint_algorithm="sha256")
@@ -205,7 +206,7 @@ def test_f3_upload_then_delete_closed_loop(tmp_path: Path) -> None:
     snapshot = RemoteTargetSnapshot(
         backend=CloudBackend.CLOUDREVE, key="src/a.txt", book_id="b1", file_id="f1",
         fingerprint=sha, fingerprint_algorithm="sha256", size=size, etag=view.remote_etag,
-        identity_confidence="high", version_snapshot="",
+        identity_confidence="high", version_snapshot="v1",
     )
     cand = DeleteCandidate(snapshot=snapshot, scope=Scope.SINGLE, object_count=1,
                            basis="用户明确选定该对象")

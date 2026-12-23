@@ -154,19 +154,20 @@ def _make(
 def _remote(
     key: str, *, size: int, fingerprint: str = "",
     algorithm: str = "", etag: str = "", confidence: str = "high",
+    version_snapshot: str = "v-1",
 ) -> RemoteObject:
     return RemoteObject(
         backend="cloudreve", key=key, normalized_path=key, name=key.rsplit("/", 1)[-1],
         size=size, last_modified=datetime.now(timezone.utc),
         fingerprint=fingerprint, fingerprint_algorithm=algorithm, etag=etag,
-        identity_confidence=confidence,
+        identity_confidence=confidence, version_snapshot=version_snapshot,
     )
 
 
 def _snapshot(
     key: str, *, book_id: str = "b1", file_id: str = "f1",
     fingerprint: str = "", algorithm: str = "sha256", size: int = 10,
-    etag: str = "", confidence: str = "high", version_snapshot: str = "",
+    etag: str = "", confidence: str = "high", version_snapshot: str = "v-1",
 ) -> RemoteTargetSnapshot:
     return RemoteTargetSnapshot(
         backend=CloudBackend.CLOUDREVE, key=key, book_id=book_id, file_id=file_id,
@@ -184,10 +185,11 @@ def _candidate(
 
 def _seed_remote(
     transport: MemoryDeleteTransport, key: str, *, sha: str, size: int,
-    etag: str = "etag-1",
+    etag: str = "etag-1", version_snapshot: str = "v-1",
 ) -> None:
     transport.objects[key] = _remote(
-        key, size=size, fingerprint=sha, algorithm="sha256", etag=etag, confidence="high",
+        key, size=size, fingerprint=sha, algorithm="sha256", etag=etag,
+        confidence="high", version_snapshot=version_snapshot,
     )
 
 

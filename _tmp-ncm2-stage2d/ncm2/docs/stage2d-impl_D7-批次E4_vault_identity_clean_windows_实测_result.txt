@@ -1,0 +1,182 @@
+# 批次: D7 批次 E4（凭据 Vault / 完整五级身份 / A06·A07 清洗闭环 / 冲突停止与恢复核验）Windows 隔离副本实测 / 未覆盖记录
+# 取证时间: 2026-12-23 15:11:39 +08:00
+# 环境: Windows AMD64；Python 3.13.16；pytest 9.2.0；SQLAlchemy 2.1.10；git 2.56.1.windows.1；PySide6 未安装；cryptography 未安装
+# 副本: %TEMP%\ncm2-win-check（隔离副本，副本内不提交、不改动历史）
+# 基线: 远端 main e1f656056356c122692ba159247555bf000c5bc3（E4 源码笔 ccd70f3 + 测试笔 e1f6560 已推送；origin/main 与副本 HEAD 一致）
+# 范围: 复核 E4 在 Windows 可运行子集；隔离实现，不接真实云盘，不操作正式资料；不进入 F 集成发布。
+# 口径: 隔离库 / tmp_path / offscreen；隔离测试只用专门生成的假凭据；不连真实小蓝云盘 / 缤纷云 / 小蓝 S4，不用真实云端凭据，
+#       不碰正式资料。两类环境阻断单列，不以 Linux 结果冒充通过：
+#       (a) PySide6 未装：凡经 main.create_application 真实装配链导入 ui/app.py 的用例在 Windows ModuleNotFoundError 阻断；
+#       (b) cryptography 未装：crypto/vault/迁移演练链 import cryptography 失败，collection 阶段 ModuleNotFoundError 阻断。
+#       本批未擅自 pip 安装缺依赖；缺依赖导致的未运行如实记为环境阻断。
+
+# ============ 1. 副本状态取证 ============
+# 命令: git -C <副本> fetch origin main
+# 输出: From https://github.com/loriYu/AO3Reader ; 255aa36..e1f6560  main  -> origin/main
+# 命令: git -C <副本> rev-parse HEAD / origin/main
+# 输出: e1f656056356c122692ba159247555bf000c5bc3（两者一致）
+# 命令: python -c "import cryptography" / "import PySide6"
+# 输出: 两者均 ModuleNotFoundError / Traceback（未安装）。
+# 说明: checkout 后工作区干净（除 __pycache__ 临时物）；副本内不产生提交。E4 七个源码模块与六个测试文件均就位。
+
+# ============ 2. E4 新增测试 · 服务层四文件（Windows 实测，不经真实应用启动装配链，不依赖 cryptography）============
+# 前置: $env:PYTHONPATH=<ncm2>\src；$env:QT_QPA_PLATFORM=offscreen；$env:NCM2_DATA_DIR=<临时隔离目录>；工作目录 <ncm2>
+# 命令: python -m pytest tests/test_d7_e4_redact_ext.py tests/test_d7_e4_identity.py
+#             tests/test_d7_e4_clean_service.py tests/test_d7_e4_review_service.py -q
+# 结果: 54 passed in 5.34s（0 failed；0 环境阻断）
+# 分布: 脱敏扩展 11 + 五级身份 18 + A06 清洗闭环 14 + A07 人工复核 11 = 54
+#
+# ---- 2.1 redact_ext（11 例，纯标准库 + D6 既有 redact，不依赖 cryptography / PySide6）----
+#  1  test_authorization_bearer_header_redacted
+#  2  test_authorization_basic_header_redacted
+#  3  test_url_query_sensitive_params_redacted
+#  4  test_url_api_key_param_redacted
+#  5  test_extra_sensitive_pair_values_redacted
+#  6  test_exception_message_does_not_leak_credential
+#  7  test_plaintext_secret_in_free_text_redacted_via_d6
+#  8  test_structure_dict_recursive_redaction
+#  9  test_structure_json_string_parsed_and_redacted
+# 10  test_structure_preserves_non_sensitive_scalar_types
+# 11  test_d6_redact_behavior_preserved
+#
+# ---- 2.2 identity（18 例，纯 dataclass / 校验纯函数，不依赖 cryptography / PySide6）----
+# 12  test_full_five_level_snapshot_consistent
+# 13  test_local_only_snapshot_without_remote_is_consistent
+# 14  test_missing_book_id_rejected
+# 15  test_missing_file_id_rejected
+# 16  test_missing_source_path_rejected
+# 17  test_missing_version_id_rejected
+# 18  test_file_version_fingerprint_mismatch_rejected
+# 19  test_file_version_size_mismatch_rejected
+# 20  test_etag_cannot_masquerade_as_content_hash
+# 21  test_copy_missing_entry_id_rejected
+# 22  test_copy_archive_fingerprint_invalid_rejected
+# 23  test_remote_present_missing_backend_or_key_rejected
+# 24  test_remote_fingerprint_marked_sha256_but_invalid_rejected
+# 25  test_conflict_same_content_not_conflict
+# 26  test_conflict_content_change_should_new_version
+# 27  test_conflict_uncertain_candidate_stops
+# 28  test_no_current_version_first_registration
+# 29  test_snapshot_roundtrip_to_dict_reverifies
+#
+# ---- 2.3 clean_service（14 例，A06 服务层 + 内存 CleanAdapter，不依赖 cryptography / PySide6）----
+# 30  test_clean_closed_loop_completed_and_written_once
+# 31  test_clean_before_after_fingerprint_and_size_differ
+# 32  test_clean_apply_idempotent_no_second_write
+# 33  test_clean_repeat_enqueue_returns_existing_task
+# 34  test_clean_incomplete_identity_aborted_before_preview
+# 35  test_clean_identity_changed_aborted
+# 36  test_clean_source_read_failure_aborted
+# 37  test_clean_postwrite_verify_mismatch_stops_no_write
+# 38  test_clean_no_adapter_fail_closed
+# 39  test_clean_original_object_untouched
+# 40  test_clean_recover_reverifies_consistent
+# 41  test_clean_recover_conflict_when_original_changed
+# 42  test_clean_audit_persist_failure_blocks_write
+# 43  test_clean_local_path_has_no_cloud_transport
+#
+# ---- 2.4 review_service（11 例，A07 服务层 + 内存 ReviewAdapter，不依赖 cryptography / PySide6）----
+# 44  test_review_closed_loop_writeback_and_old_copy_list
+# 45  test_review_items_individually_traceable
+# 46  test_review_cannot_submit_conclusion_without_check
+# 47  test_review_does_not_auto_infer_conclusion_from_approved
+# 48  test_review_rejected_cannot_write_back
+# 49  test_review_no_adapter_fail_closed
+# 50  test_review_missing_actor_rejected
+# 51  test_review_invalid_decision_rejected
+# 52  test_review_invalid_conclusion_rejected
+# 53  test_review_conclusion_persisted_with_actor_and_timestamps
+# 54  test_review_old_copies_listed_but_not_deleted
+
+# ============ 3. E4 阻断组 · cryptography 未装（环境阻断，Windows 未运行，非代码缺陷）============
+# 命令: python -m pytest tests/test_d7_e4_crypto_vault.py tests/test_d7_e4_vault_migration.py -q
+# 结果: 2 errors during collection（ModuleNotFoundError: No module named 'cryptography'），26 例未在 Windows 运行
+# 阻断栈:
+#   tests/test_d7_e4_vault_migration.py:32: from ncm2.security.vault import VaultService
+#   src/ncm2/security/vault.py:27: from ..core import crypto
+#   src/ncm2/core/crypto.py:36: from cryptography.fernet import Fernet, InvalidToken
+#   E   ModuleNotFoundError: No module named 'cryptography'
+# 阻断范围:
+#   test_d7_e4_crypto_vault.py 21 例（crypto 往返 / 错口令 / 损坏 / 版本化格式 / 不明文 / Vault 锁定 fail-closed /
+#     读写 / 无明文落库 / 同范围冲突 / 三维隔离 / 吊销 / 过期 / 轮换链 / 更新 / 终态不可复活 / 损坏解密 / 缺失 /
+#     视图异常不回显 / lock 释放）
+#   test_d7_e4_vault_migration.py 5 例（成功加密回读校验 / 中断检查点恢复 / 回滚一致性 / 未解锁 fail-closed / 运行留痕）
+# 说明: 该 26 例在 Linux offscreen（cryptography 51.0.1）实测通过（见 Linux 日志 A1/A2）；Windows 因缺加密库未覆盖，
+#       不擅自安装依赖，留待环境补齐后补跑。
+
+# ============ 4. 既有云端 / 授权安全链路回归（Windows 可运行子集）============
+# ---- 4.1 E3 删除服务 ----
+# 命令: python -m pytest tests/test_d7_e3_delete_service.py -q
+# 结果: 45 passed, 1 failed in 10.87s（1 例 PySide6 装配阻断，见第 6 节 F1；45 例与 Linux 同文件同口径）
+#
+# ---- 4.2 E1 / E2 云端既有回归 ----
+# 命令: python -m pytest tests/test_d7_e1_cloud_reconcile.py tests/test_d7_e1_r1_cloud_read_assembly.py
+#             tests/test_d7_e2_upload_service.py -q
+# 结果: 58 passed, 6 failed in 7.23s（6 例 PySide6 装配阻断，见第 6 节 F2–F7；0 断言失败）
+#
+# ---- 4.3 D 批次定向 ----
+# 命令: python -m pytest tests/test_d7_batch_d_production_gate.py
+#             tests/test_d7_batch_d_r2_application_boot.py tests/test_d7_batch_d_r2_trusted_mode.py -q
+# 结果: 31 passed, 9 failed in 6.09s（9 例 PySide6 启动 / 装配链阻断，见第 6 节；0 断言失败）
+#
+# ---- 4.4 D4/D5/D6 授权 / 安全链路（剔除 4 个 collection 即需 PySide6 的文件后，19 个纯服务层子集）----
+# 命令: python -m pytest <d4_grant_entry, d5_*, d6_*, grant_service, grant_startup_resilience, permit,
+#             policy_gate, zzz_grant_startup_wiring 共 19 文件> -q
+# 结果: 305 passed, 11 failed in 46.89s
+#   其中 7 例为既有 C3 audit journal 目录句柄阻断（见第 6 节 C3）；
+#   其中 4 例为 PySide6 装配链阻断（grant_startup_resilience 1 + zzz_grant_startup_wiring 3，见第 6 节）；
+#   0 断言失败。
+# 另 4 文件在 collection 阶段即需 PySide6，整体 ERROR（见第 6 节 F8–F11）:
+#   test_d5_three_paths_chain.py、test_d6_d_privacy_leak_closure.py、
+#   test_d6_d_privacy_platform_search.py、test_d6_d_ui_presentation.py
+#
+# ---- 4.5 数据库 / schema 迁移 ----
+# 命令: python -m pytest tests/test_database.py tests/test_schema_migration.py -q
+# 结果: 15 passed in 3.41s（0 failed；SCHEMA_VERSION 10 → 11，按常量比较）
+
+# ============ 5. 结果分类口径（实际运行通过 / 环境阻断 / 未覆盖 / 尚未实现 / 仅 Mock）============
+# 实际运行通过（Windows 解释器实测）: E4 服务层 54；E3 服务层 45；E1/E2 服务层 58；D 服务层 31；
+#   安全链路纯服务层 305；数据库 / schema 15。
+# 环境阻断 · cryptography 未装: E4 crypto_vault 21 + vault_migration 5 = 26 例 collection ERROR，未运行。
+# 环境阻断 · PySide6 未装: 真实 Ncm2Application 启动装配 / 真实应用链类用例整体未覆盖（E3 1、E1/E2 6、D 9、
+#   安全链路 4 装配失败 + 4 文件 collection ERROR）。
+# 尚未实现 / 归后续批次: 真实 HTTP 云端链路（Cloudreve v4 / S3 上传 / 删除 / 备份盘写入）、真实凭据 Vault 生产接入。
+# 仅 Mock 验证: 本轮全部远端 / 写回交互经内存 reader / Mock Adapter；隔离 mock 通过不等于真实链路可用。
+
+# ============ 6. Windows 未覆盖 / 既有挂账沿用（不以 Linux 冒充，不销账）============
+# PySide6 阻断最小复现:
+#   命令: python -c "import ncm2.ui.app"
+#   输出（尾部）: File "...\src\ncm2\ui\app.py", line 16, in <module>
+#                 from PySide6.QtWidgets import QApplication
+#                 ModuleNotFoundError: No module named 'PySide6'
+#
+# F1  test_delete_service_assembled_in_real_application（E3 真实启动装配例）: 导入链触发 app.py:16 PySide6，
+#     Windows 未覆盖；以 Linux offscreen 实测为准。
+# F2–F6 E1-R1 5 例真实装配 / HOME 放行 / OFFICE 拒绝 / 上下文不可用 / UI 入口例；F7 E2 上传真实装配例:
+#     同为 PySide6 装配链阻断，Windows 未覆盖，以 Linux 实测为准。
+# F8  test_d5_three_paths_chain.py（collection 直接 / 连带导入 PySide6 QApplication）
+# F9  test_d6_d_privacy_leak_closure.py（collection 导入 PySide6 QApplication / QMessageBox）
+# F10 test_d6_d_privacy_platform_search.py（collection 导入 PySide6 QApplication / QLineEdit / QMessageBox）
+# F11 test_d6_d_ui_presentation.py（collection 导入 PySide6 QApplication / QMessageBox）
+# 安全链路装配失败 4 例: test_grant_startup_resilience.py::test_recovery_failure_preserves_original_error_and_blocks_grant_slot；
+#     test_zzz_grant_startup_wiring.py::test_full_assembly_expires_unconsumed_and_keeps_terminal、
+#     test_recovery_failure_fails_closed、test_second_assembly_is_idempotent（均经装配链导入 app.py 触发 PySide6）。
+#
+# C3 · audit journal 目录句柄权限限制（Errno 13 / fsync 断言）: test_d6_audit_service.py 7 例 journal 相关
+#     （test_db_failure_journal_ok_is_equivalent_pre_audit /
+#     test_two_dimensions_separated_success_not_downgraded_on_audit_failure /
+#     test_journal_append_only_keeps_prior_snapshot_after_update /
+#     test_journal_dir_fsync_on_create_and_append /
+#     test_journal_multi_level_new_dir_syncs_parent_entries /
+#     test_journal_recovers_prior_intent_after_corrupted_tail /
+#     test_mark_started_falls_back_to_journal_when_db_unavailable），系既有平台限制挂账，非本轮 E4 改动引入；
+#     沿用不销，不在 Windows 改判通过。
+# C4 · 软链特权限制 WinError 1314: 既有 ingest / path_guard 软链例沿用既有挂账；本批未跑 ingest 链路。
+# C1/C2 · PySide6 未装: 真实启动装配类用例在 Windows 整体未覆盖；服务层 / DB / 内存 mock 用例不受影响。
+# cryptography · Windows 隔离环境未装: 仅阻断 crypto/vault/迁移演练链；脱敏 / 身份 / 清洗 / 复核服务层不受影响。
+
+# ============ 边界 ============
+# 本批不提供真实云端写入口 / UI 删除 / 批量清洗正式资料入口；未连接真实小蓝云盘 / 缤纷云 / 小蓝 S4；
+# 无真实上传 / 下载 / 删除 / 覆盖 / 移动 / 复制 / 迁移；未触碰正式资料；不改 E1/E2/E3/D5/D6 已验收机制；
+# 不为通过测试销 C1/C2/C3/C4 或 D5 历史挂账；F 集成发布尚未开始。
+# E4 停在待 ChatGPT 独立复核状态，不自行宣布 E4 通过。

@@ -140,6 +140,30 @@ def _intents(db: Database, action: str) -> list[dict[str, Any]]:
              "outcome": r.outcome, "audit_state": r.audit_state} for r in rows]
 
 
+def _query_audit_file(paths: Ncm2Paths, action: str) -> dict[str, Any]:
+    """兜底闭环后审计入口已恢复旧对象；直查底层 DB 文件，不依赖 audit._db。
+
+    返回该 action 的意图状态列表与成功 / 失败事件计数，用于核验失败审计
+    是否真正落库、是否被误标成成功。
+    """
+    conn = sqlite3.connect(str(paths.db_path))
+    try:
+        intents = conn.execute(
+            "SELECT status, outcome, audit_state FROM audit_intents "
+            "WHERE action=?", (action,)).fetchall()
+        failures = conn.execute(
+            "SELECT count(*) FROM security_audit_events "
+            "WHERE event_type='EXEC_FAILURE' AND action=?", (action,)).fetchone()[0]
+        successes = conn.execute(
+            "SELECT count(*) FROM security_audit_events "
+            "WHERE event_type='EXEC_SUCCESS' AND action=?", (action,)).fetchone()[0]
+    finally:
+        conn.close()
+    return {"intents": [{"status": r[0], "outcome": r[1],
+                         "audit_state": r[2]} for r in intents],
+            "failures": failures, "successes": successes}
+
+
 # --------------------------------------------------------------------------- #
 # 1. 正常备份、清单生成、哈希回读
 # --------------------------------------------------------------------------- #
@@ -945,6 +969,7 @@ def _assert_protect_complete(paths, baseline, expect_books: int) -> Path:
 
 def test_reopen_key_table_preconnect_failure_wraps_snapshot_error(env, monkeypatch):
     """关键表预检连接失败：裸 sqlite3 异常被统一转换为 SnapshotError；
+    底层原库仍可独立打开，兜底临时连接在原库完成 FAILED + EXEC_FAILURE 闭环；
     保护副本完整保留；服务未伪装成功，审计入口未错绑到不可用连接。
     """
     paths, db, guard, hs, audit, svc, bid, lib = env
@@ -965,14 +990,16 @@ def test_reopen_key_table_preconnect_failure_wraps_snapshot_error(env, monkeypat
 
     monkeypatch.setattr(os, "replace", flaky_replace)
 
-    real_connect = sqlite3.connect
+    # 仅让受控位置库的关键表预检（sqlite3 打开 + 关键表计数）失败；保护副本
+    # 路径校验与兜底 SQLAlchemy 连接不受影响，底层原库仍可独立打开写失败审计。
+    real_open = svc._open_key_tables
 
-    def flaky_connect(path, *a, **k):
-        if Path(path) == target_db:
+    def _preconnect_failure(db_path):
+        if Path(db_path) == target_db:
             raise sqlite3.Error("模拟关键表预检连接失败")
-        return real_connect(path, *a, **k)
+        return real_open(db_path)
 
-    monkeypatch.setattr(sqlite3, "connect", flaky_connect)
+    monkeypatch.setattr(svc, "_open_key_tables", _preconnect_failure)
 
     # 最终向调用方抛出明确的 SnapshotError（含其子类），不是裸 sqlite 异常。
     with pytest.raises(SnapshotError):
@@ -984,10 +1011,91 @@ def test_reopen_key_table_preconnect_failure_wraps_snapshot_error(env, monkeypat
     assert svc._db is old_db
     assert svc._audit._db is old_db
 
+    # 失败审计可靠落库：restore 意图闭环为 failed / recorded，落一条
+    # EXEC_FAILURE；不得产生 EXEC_SUCCESS。
+    audit_state = _query_audit_file(paths, "restore")
+    assert len(audit_state["intents"]) == 1
+    intent = audit_state["intents"][0]
+    assert intent["outcome"] == "failed"
+    assert intent["status"] == "recorded"
+    assert intent["audit_state"] == "recorded"
+    assert audit_state["failures"] == 1
+    assert audit_state["successes"] == 0
+
 
 def test_reopen_sqlalchemy_query_failure_wraps_and_closes_entry(env, monkeypatch):
-    """关键表预检成功，但新 Database 会话查询阶段抛 SQLAlchemy 异常：
-    异常统一转换为 SnapshotError；部分创建的新入口被关闭；保护副本完整保留。
+    """关键表预检成功，但新 Database 会话查询阶段抛 SQLAlchemyError：
+    异常统一转换为 SnapshotError；部分创建的重开入口被关闭；兜底临时连接在
+    原库完成失败审计闭环；保护副本完整保留。
+    """
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    _, lib2 = _seed_second(db, hs, paths, name="第二本.txt",
+                           suffix="，第二本独有段落。")
+    rec = svc.backup(label="基线")
+    baseline = {e["rel"].removeprefix("library/"): e for e in rec["entries"]
+                if e["kind"] == "library"}
+    target_db = Path(paths.db_path)
+    old_db = svc._db
+
+    real_replace = os.replace
+
+    def flaky_replace(src, dst, *a, **k):
+        if Path(dst) == target_db:
+            raise OSError("DB 替换前模拟失败")
+        return real_replace(src, dst, *a, **k)
+
+    monkeypatch.setattr(os, "replace", flaky_replace)
+
+    from ncm2.db.database import Database as RealDatabase
+
+    class BoomSessionDatabase(RealDatabase):
+        # 类级计数：重开入口第一次会话查询抛 SQLAlchemyError；兜底临时入口
+        # 的会话走正常父类实现，保证失败审计能可靠落库。
+        session_calls = 0
+        closed = False
+
+        def session(self):
+            type(self).session_calls += 1
+            if type(self).session_calls == 1:
+                raise SQLAlchemyError("模拟会话查询阶段失败")
+            return super().session()
+
+        def close(self):
+            type(self).closed = True
+            super().close()
+
+    monkeypatch.setattr("ncm2.db.database.Database", BoomSessionDatabase)
+
+    with pytest.raises(SnapshotError):
+        svc.restore(rec["backup_id"])
+
+    # 部分创建的重开入口已被关闭。
+    assert BoomSessionDatabase.closed is True
+
+    _assert_protect_complete(paths, baseline, expect_books=2)
+
+    # 审计入口未错绑：服务与审计入口都保持进入前旧对象。
+    assert svc._db is old_db
+    assert svc._audit._db is old_db
+
+    # 失败审计可靠落库：restore 意图闭环为 failed / recorded，落一条
+    # EXEC_FAILURE；不得产生 EXEC_SUCCESS。
+    audit_state = _query_audit_file(paths, "restore")
+    assert len(audit_state["intents"]) == 1
+    intent = audit_state["intents"][0]
+    assert intent["outcome"] == "failed"
+    assert intent["status"] == "recorded"
+    assert intent["audit_state"] == "recorded"
+    assert audit_state["failures"] == 1
+    assert audit_state["successes"] == 0
+
+
+def test_reopen_failure_audit_persist_failure_fails_closed(env, monkeypatch):
+    """重开失败 + 审计持久化本身失败：fail-closed，不伪造 FAILED 已落库。
+
+    注入 complete_intent 写入异常：不产生 EXEC_SUCCESS，服务 / 审计入口
+    不错绑，保护副本完整保留；restore 意图未被闭环（保留 STARTED），
+    不得把未完成意图标记成已完成。
     """
     paths, db, guard, hs, audit, svc, bid, lib = env
     _, lib2 = _seed_second(db, hs, paths, name="第二本.txt",
@@ -1021,14 +1129,28 @@ def test_reopen_sqlalchemy_query_failure_wraps_and_closes_entry(env, monkeypatch
 
     monkeypatch.setattr("ncm2.db.database.Database", BoomSessionDatabase)
 
+    # 审计闭环写入本身失败：complete_intent 抛异常，兜底不得伪装持久化成功。
+    def _audit_write_failure(*_a, **_k):
+        raise OSError("模拟失败审计写入异常")
+
+    monkeypatch.setattr(audit, "complete_intent", _audit_write_failure)
+
     with pytest.raises(SnapshotError):
         svc.restore(rec["backup_id"])
 
-    # 部分创建的新入口已被关闭。
+    # 临时入口已关闭；服务 / 审计入口保持进入前旧对象，未错绑。
     assert BoomSessionDatabase.closed is True
+    assert svc._db is old_db
+    assert svc._audit._db is old_db
 
     _assert_protect_complete(paths, baseline, expect_books=2)
 
-    # 审计入口未错绑：服务与审计入口都保持进入前旧对象。
-    assert svc._db is old_db
-    assert svc._audit._db is old_db
+    # 审计未能持久化：restore 意图仍为 started（未闭环），不是 recorded；
+    # 既无 EXEC_SUCCESS，也无伪造的 EXEC_FAILURE 落库。
+    audit_state = _query_audit_file(paths, "restore")
+    assert len(audit_state["intents"]) == 1
+    intent = audit_state["intents"][0]
+    assert intent["status"] != "recorded"
+    assert intent["outcome"] != "failed"
+    assert audit_state["successes"] == 0
+    assert audit_state["failures"] == 0

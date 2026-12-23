@@ -1,0 +1,75 @@
+# 批次: D7 批次 E4-R1.1（脱敏持久化缺口单点定向修复）Linux offscreen 实测
+# 环境: Linux；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；cryptography 51.0.1；PySide6 6.12.1；QT_QPA_PLATFORM=offscreen
+# 修复基线: 18a67612c2f5ec98404db911329a1222e3a6fc4a（E4-R1 台账笔；E1/E2/E3/D5/D6、E4 既有 80 例与 R1 29 例断言未删、未放宽、未改写）
+# 取证时间: 2026-12-23 16:48:24 +0800
+# 范围: 仅修 library/review_service.py 中未过 redact_ext 的持久化入口——①create_review 前后快照递归脱敏后再序列化；
+#       ②add_item 的 target_ref / note 写库前脱敏；③write_back 的 old_copy_refs 逐条脱敏、written_ref 脱敏后再追加备注；
+#       ④排查其他直接写库字符串字段（actor 为操作者标识必须保留原值；book_id/file_id/source_sha256 为非敏感业务标识与指纹，保留；
+#       status/conclusion/decision 为枚举；异常消息模板不写库）。不重做其他 E4 功能，不进入 F，不扩大到其他批次。
+# 口径: 全部远端 / 写回交互经注入内存 Mock Adapter，隔离库 / tmp_path / offscreen；隔离测试只使用专门生成的假凭据；
+#       反例测试直接查询数据库原始字段，不只断言视图返回；不改写 E1/E2/E3/D5/D6 已验收机制；不为通过测试销 C1/C2/C3/C4 或 D5 历史挂账。
+# 边界: 隔离 mock 与服务层通过不等于真实云端链路已验证；本轮不开放真实云端写入口；F 尚未开始；完成后停在待 ChatGPT 独立复核状态。
+
+# ============ 0. 编译 / 导入检查 ============
+# 命令: python -m py_compile（本轮改动源码）
+#             src/ncm2/library/review_service.py
+# py_compile: OK（PYCOMPILE_OK）
+# import: OK（IMPORT_OK；review_service → security.redact_ext，无模块循环导入）
+
+# ============ 1. R1.1 定向测试（新增独立文件 7 例，直查 DB 原始字段，含非敏感保留）============
+# 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest
+#             tests/test_d7_e4r1_1_review_persist_redact.py -v
+# 结果: 7 passed in 2.83s
+#   PASSED test_before_snapshot_bearer_redacted_in_db          before_snapshot 嵌套 Authorization Bearer，DB 原始字段无原始令牌
+#   PASSED test_after_snapshot_url_token_redacted_in_db         after_snapshot URL query token，DB 原始字段无原始令牌；非敏感参数 page=2 保留
+#   PASSED test_add_item_target_ref_api_key_redacted_in_db      add_item target_ref 含 api_key，DB 与视图均无原始值
+#   PASSED test_add_item_note_client_secret_redacted_in_db      add_item note 含 client_secret，DB 与视图均无原始值
+#   PASSED test_write_back_written_ref_sensitive_query_redacted_in_db  write_back written_ref 含 signature，DB 备注无原始签名；keep=yes 保留
+#   PASSED test_old_copy_refs_signature_redacted_in_db          old_copy_refs 含 signature，DB 清单无原始签名；普通旧本名保留
+#   PASSED test_non_sensitive_identifiers_and_notes_preserved   正常标题 / 非敏感对象标识 / 普通备注 / 普通旧本名在 DB 与视图均保留
+
+# 隔离假凭据样本（非真实凭据）: BEARER_TOKEN=eyJ-R11-BEARER-SECRET-7788；URL_TOKEN=tok-1234567890；
+#   API_KEY=ak-9876543210；CLIENT_SECRET=cs-5555secret；WRITE_SIG=sig-9999xyz；OLD_SIG=sig-7777abc。
+
+# ============ 2. E4 既有 80 例 + R1 29 例回归（不删 / 不放宽 / 不改写断言）============
+# 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest
+#             tests/test_d7_e4r1_vault_unlock.py tests/test_d7_e4r1_review_gate.py
+#             tests/test_d7_e4r1_clean_identity.py tests/test_d7_e4r1_redact_wiring.py
+#             tests/test_d7_e4_clean_service.py tests/test_d7_e4_crypto_vault.py
+#             tests/test_d7_e4_vault_migration.py tests/test_d7_e4_redact_ext.py
+#             tests/test_d7_e4_identity.py tests/test_d7_e4_review_service.py -q
+# 结果: 109 passed in 12.90s
+# 说明: 既有闭环 / 闸门 / 旧本清单只记不删 / actor 原值保留 / 普通备注与普通旧本名保留等断言全部通过；
+#       未改坏 R1 四项修复（脱敏接线 / Vault 口令 / A07 闸门 / A06 身份核验）与 E4 原有机制。
+
+# ============ 3. D5 / D6 / E4 关键回归分组 ============
+# 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest tests/ -k
+#             "audit or grant or confirm or policy or permit or entry or credential or clean or review or vault or redact or identity or schema or database" -q
+# 结果: 591 passed, 468 deselected in 105.64s（R1 基线 584 + 本轮新增 7）
+
+# ============ 4. 全量回归 ============
+# 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest tests/ -q
+# 结果: 1058 passed, 1 failed, 1 warning in 205.54s（R1 基线 1052 + 本轮新增 7）
+# 唯一 failed: tests/test_d5_three_paths_chain.py::test_meta_edit_object_set_drift_denied —— 既有全量并发负载下偶发 flaky，
+#       单独重跑通过（1 passed in 2.35s），非本轮引入，沿用既有挂账记录。
+# 既有观察项（非本轮引入）: tests/test_ingest_archive.py::test_duplicate_exact_name_rejected
+#       zipfile 重复名 UserWarning: Duplicate name '甲.txt'（观察项，沿用既有记录）。
+
+# ============ 5. 远端身份关联边界（如实标注，沿用 R1 三态，本轮不声称已完成）============
+#   (a) 本地清洗前后身份核验: 已实现（R1 收口，本轮未改动）。
+#   (b) Mock 重传 / 写回后的远端身份关联快照: 本轮未实现。RemoteIdentityLinkRow 仅有 ORM 建模与
+#       RemoteLinkIdentity 快照结构，无服务层写入快照、无重传后重新核验并递增 snapshot_version 的环节；
+#       历史快照不沿用为当前事实的重传后核验流程待后续受控接入。本批不声称已完成重传后远端重新核验。
+#   (c) 真实云端适配: 尚未接入。本地清洗闭环不联网；未连接小蓝云盘 / 缤纷云 / 小蓝 S4；无真实凭据。
+
+# ============ 6. 既有挂账沿用（不为凑通过数字销账）============
+#   C1/C2: Windows 环境缺 PySide6 / cryptography，真实装配例在 Windows 按环境阻断（Linux 不阻断）。
+#   C3: audit journal 目录句柄 Errno 13 观察项，沿用既有记录。
+#   C4: 软链 WinError 1314 观察项，沿用既有记录。
+#   D5 历史挂账与全量并发负载下偶发 flaky（test_d5_three_paths_chain.py::test_meta_edit_object_set_drift_denied）
+#       单独重跑通过，非本轮引入，沿用既有记录。
+
+# ============ 7. 本轮未做 / 禁止事项核对 ============
+#   未连接真实云盘 / 缤纷云 / 小蓝 S4；未使用真实凭据；未碰正式资料；未执行真实上传 / 下载 / 删除 / 覆盖 / 移动 / 迁移。
+#   未重写 E1/E2/E3/D5/D6 已验收机制；未新增 D8 或其他开发阶段；未进入 F 集成发布。
+#   完成后停在待 ChatGPT 独立复核状态；未自行宣布 E4 通过。

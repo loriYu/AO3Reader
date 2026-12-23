@@ -267,7 +267,7 @@
 | 3 | 台账回填提交链与 Raw 核验（仅文档） | `c184bf7dd99d4c3fa48086ac15653b26f8ed3329` | `ae4e921c2ab6b34f01276dbd560c6866a9692ee3` | 1 文件，+12 / −1 | 远端 Raw 27800 字节，sha256 与本地 `e8b004b4671d9861f64d8d1996e6865eb91e031d8a083f45cda93becb242ca4a` 双匹配 |
 | 5 | 第二笔源码（D5-6 + D5-9） | `45260d318954fce6e83e1f0e6dd007ab643d7967` | `c2b796c1660b8f58342d753ada464f976abf46c6` | 4 文件，+72 / −8（base.py 3/0；delete_model.py 7/3；delete_service.py 49/2；entry_point.py 13/3） | Raw 见 §6.2 源码链接 |
 | 6 | 第二笔测试（D5-6 4 + D5-9 5 + D5-10 4） | `6fb7d102ff1e04ce80113209d4b67aeab4b547b9` | `45260d318954fce6e83e1f0e6dd007ab643d7967` | 3 文件，+787 / −0（d5_10 250/0；d5_6 303/0；d5_9 234/0） | Raw 见 §6.2 测试链接 |
-| 7 | 第二笔台账 + 证据文件（仅文档） | 待回填 | `6fb7d102ff1e04ce80113209d4b67aeab4b547b9` | 待回填 | 待回填 |
+| 7 | 第二笔台账 + 证据文件（仅文档） | `34f6a590fbd4305fd09409acef4499c8d3c05fad` | `6fb7d102ff1e04ce80113209d4b67aeab4b547b9` | 3 文件，+299 / −12（diff 176/0；result 38/0；台账 85/12） | 远端 Raw 38728 字节，sha256 `4c12624a434535339e40bfa9fe13716b65d993d8a18019a683cc65e8501b166b` 双匹配（笔 7 版本） |
 
 - 第二笔相对基线 `c2b796c`：源码仅上述 4 文件、测试仅上述 3 个新增文件；无既有测试断言改动；证据文件 2 个随台账笔入库。
 - **下一笔候选（待本笔复核后推进，隔离内；受 2.1 可信链前置约束）**：
@@ -298,11 +298,13 @@
 | `tests/test_g0_d5_9_empty_change_audit_events.py` | 8943 | `af63c68bc88d5ab6737d2257bbc74ddf5a34be958ff4146a79775510b1d68a8a` | `…/6fb7d102ff1e04ce80113209d4b67aeab4b547b9/tests/test_g0_d5_9_empty_change_audit_events.py` |
 | `tests/test_g0_d5_10_write_bypass_four_check.py` | 10475 | `54666f923de975d731511307a5d323fe3fe6023788aa1deb57ac54165b2c0237` | `…/6fb7d102ff1e04ce80113209d4b67aeab4b547b9/tests/test_g0_d5_10_write_bypass_four_check.py` |
 
-**笔 7 台账 + 证据（SHA 待回填）**
+**笔 7 台账 + 证据（`34f6a59`）**
 
 | 文件 | 本地字节 | 本地 sha256 | Raw |
 |---|---|---|---|
-| `docs/G0_second_fix_full.diff` | 9138 | `7308124c3a59e8d621e6415b411fe2569f17276370826da3cadcae31b5d6926e` | 待回填 |
-| `docs/G0_second_pytest_result.txt` | 1886 | `b144b43a0cbe2970ce257e8c2536bfc1ffce0504ef155545d9471d721846cd38` | 待回填 |
-| 本台账 | 待回填 | 待回填 | 待回填 |
+| `docs/G0_second_fix_full.diff` | 9138 | `7308124c3a59e8d621e6415b411fe2569f17276370826da3cadcae31b5d6926e` | `…/34f6a590fbd4305fd09409acef4499c8d3c05fad/docs/G0_second_fix_full.diff` |
+| `docs/G0_second_pytest_result.txt` | 1886 | `b144b43a0cbe2970ce257e8c2536bfc1ffce0504ef155545d9471d721846cd38` | `…/34f6a590fbd4305fd09409acef4499c8d3c05fad/docs/G0_second_pytest_result.txt` |
+| 本台账（笔 7 版本） | 38728 | `4c12624a434535339e40bfa9fe13716b65d993d8a18019a683cc65e8501b166b` | `…/34f6a590fbd4305fd09409acef4499c8d3c05fad/docs/stage2d-impl_G0-%E9%9A%94%E7%A6%BB%E6%94%B6%E5%8F%A3_%E7%8E%B0%E7%8A%B6%E6%A0%B8%E6%9F%A5%E4%B8%8E%E7%BC%BA%E5%8F%A3%E6%A0%B8%E5%AE%9A.md` |
+
+> 注：笔 8 为回填笔（仅文档），台账自身字节 / sha256 以笔 7 版本为准；笔 8 不再回填自身哈希。
 

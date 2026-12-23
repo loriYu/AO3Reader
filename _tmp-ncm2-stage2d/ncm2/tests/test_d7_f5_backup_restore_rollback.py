@@ -813,3 +813,104 @@ def test_restore_success_event_position_after_switch(env):
     assert len(success_events) == 1
     # 切换后库为快照内容，不含切换前登记的旧 restore intent（跨库快照口径）。
     assert _intents(svc._db, "restore") == []
+
+
+# --------------------------------------------------------------------------- #
+# 14. DB 替换前失败窗口：活动连接已关闭，受控位置未变更 → 重开当前库并重绑
+# --------------------------------------------------------------------------- #
+
+def test_switch_failure_before_db_replace_reopens_service(env, monkeypatch):
+    """close 后、DB 文件替换前失败：原 DB/Library 未变，服务自身重开并把
+    服务与审计服务重绑到同一入口；保护副本仅在恢复核验成功后清理。
+    """
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    _, lib2 = _seed_second(db, hs, paths, name="第二本.txt",
+                           suffix="，第二本独有段落。")
+    rec = svc.backup(label="基线")
+
+    # 切换前身份与 Library 清单（DB 文件未被替换前失败，应保持不变）。
+    pre_books = _books(db)
+    pre_lib = _lib_inventory(paths)
+    target_db = Path(paths.db_path)
+
+    real_replace = os.replace
+
+    def flaky_replace(src, dst, *a, **k):
+        if Path(dst) == target_db:
+            raise OSError("DB 替换前模拟失败（os.replace 未真正替换）")
+        return real_replace(src, dst, *a, **k)
+
+    monkeypatch.setattr(os, "replace", flaky_replace)
+    with pytest.raises(OSError):
+        svc.restore(rec["backup_id"])
+
+    # 服务自身已恢复可用：通过 svc._db 本身查询，不另行新建 Database 代替验证。
+    assert svc._db is not None
+    assert _books(svc._db) == pre_books
+    # 审计服务也重绑到同一入口。
+    assert svc._audit._db is svc._db
+
+    # DB 身份未变；Library 相对路径 / 大小 / SHA-256 均未变。
+    post_lib = _lib_inventory(paths)
+    assert post_lib == pre_lib
+
+    # 恢复核验成功后保护副本才清理。
+    assert _protect_dirs(paths) == []
+
+
+def test_reopen_failure_before_db_replace_retains_protect(env, monkeypatch):
+    """DB 替换前失败后重开数据库也失败：明确 fail-closed，不伪装成功；
+    保护副本完整保留（DB 可独立打开、Library 逐文件齐全），不清理唯一副本。
+    """
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    _, lib2 = _seed_second(db, hs, paths, name="第二本.txt",
+                           suffix="，第二本独有段落。")
+    rec = svc.backup(label="基线")
+    baseline = {e["rel"].removeprefix("library/"): e for e in rec["entries"]
+                if e["kind"] == "library"}
+    target_db = Path(paths.db_path)
+
+    real_replace = os.replace
+
+    def flaky_replace(src, dst, *a, **k):
+        if Path(dst) == target_db:
+            raise OSError("DB 替换前模拟失败")
+        return real_replace(src, dst, *a, **k)
+
+    monkeypatch.setattr(os, "replace", flaky_replace)
+
+    class BoomDatabase:
+        def __init__(self, *a, **k):
+            raise OSError("模拟重开数据库失败")
+
+    monkeypatch.setattr("ncm2.db.database.Database", BoomDatabase)
+
+    with pytest.raises(SnapshotError):
+        svc.restore(rec["backup_id"])
+
+    # 保护副本完整保留，未被清理。
+    retained = _protect_dirs(paths)
+    assert len(retained) == 1
+    protect = retained[0]
+    p_db = protect / "ncm2.db"
+    assert p_db.exists()
+
+    conn = sqlite3.connect(str(p_db))
+    try:
+        for table in ("books", "book_files", "book_versions", "auth_grants",
+                      "security_audit_events", "audit_intents"):
+            conn.execute(f"SELECT count(*) FROM {table}")
+        protect_books = conn.execute("SELECT count(*) FROM books").fetchone()[0]
+    finally:
+        conn.close()
+    # 保护副本是切换前当前库：基线两本。
+    assert protect_books == 2
+
+    # 保护副本 Library 逐文件齐全，相对路径 / 大小 / SHA-256 与基线一致。
+    protect_lib = protect / "library"
+    digest = HashService()
+    for rel, entry in baseline.items():
+        pf = protect_lib / rel
+        assert pf.exists(), f"保护副本缺文件: {rel}"
+        assert pf.stat().st_size == entry["size"]
+        assert digest.hash_file(pf) == entry["sha256"]

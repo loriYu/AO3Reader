@@ -130,11 +130,15 @@ class RemoteTargetSnapshot:
         - 远端键非空；
         - 置信度不是 ``uncertain``（同名多对象 / 路径冲突不自动删除）；
         - 至少具备可比对大小或可用 SHA-256 之一；
-        - 存在指纹时必须是可用 SHA-256，不得以 ETag 充当哈希身份。
+        - 存在指纹时必须是可用 SHA-256，不得以 ETag 充当哈希身份；
+        - 必须具备权威版本快照（三元组：SHA-256 | size | version_snapshot）。
+          空版本快照不得当作合法空身份；版本身份缺失时预览不进入可执行状态。
         """
         if not self.key or self.identity_confidence == "uncertain":
             return False
         if self.fingerprint and not self.has_sha256():
+            return False
+        if not self.version_snapshot:
             return False
         return self.size is not None or self.has_sha256()
 

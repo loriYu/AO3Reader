@@ -188,9 +188,12 @@ class LibraryWriter:
             # 形态（entry.legacy_chain_allowed=True）保留旧无绑定兼容行为。
             if not self._legacy_allowed():
                 if binding is None:
+                    reason = "生产形态缺少持久化授权绑定：空变更须先完成授权只读核验"
+                    self._entry._record_permission_denied(
+                        OperationKind.METADATA_WRITE, book_id, None, None, reason,
+                    )
                     return ExecutionResult.denied(
-                        OperationKind.METADATA_WRITE.value, book_id,
-                        "生产形态缺少持久化授权绑定：空变更须先完成授权只读核验",
+                        OperationKind.METADATA_WRITE.value, book_id, reason,
                     )
                 denied = self._entry.verify_grant_only(
                     OperationKind.METADATA_WRITE, binding
@@ -319,12 +322,17 @@ class LibraryWriter:
                 continue
 
             if binding_missing:
-                # 生产形态无持久化授权绑定：整批拒绝，空变更 / 写回均不放行。
+                # 生产形态无持久化授权绑定：整批拒绝，空变更 / 写回均不放行；
+                # 早退前经入口留拒绝审计（不伪造授权、不占 ONCE、不写目标数据）。
+                reason = "生产形态缺少持久化授权绑定：批量写回须经持久化授权核验"
+                self._entry._record_permission_denied(
+                    OperationKind.METADATA_WRITE, book_id, None, None, reason,
+                )
                 results.append({
                     "book_id": book_id,
                     "ok": False,
                     "outcome": "denied",
-                    "reason": "生产形态缺少持久化授权绑定：批量写回须经持久化授权核验",
+                    "reason": reason,
                     "changed": False,
                 })
                 if on_progress is not None:

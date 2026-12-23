@@ -191,6 +191,14 @@ class DeleteService:
         if remote.identity_confidence == "uncertain":
             return self._abort(row, "同名多对象 / 身份冲突，无法唯一对齐，停止", "identity_uncertain")
 
+        # 权威版本身份缺失：预览不得进入可执行状态。空版本快照不是合法空身份，
+        # 不得用入队旧值 / ETag / 路径补造版本身份；协议暂不提供版本身份时受控阻断。
+        remote_version = getattr(remote, "version_snapshot", "") or ""
+        if not remote_version:
+            return self._abort(
+                row, "远端对象缺少权威版本身份，预览不可执行", "identity_incomplete",
+            )
+
         # 远端现状与入队快照逐项比对；矛盾即中止，不用过期快照进入授权。
         match, reason = _compare_remote(_snapshot_from_row(row), remote)
         if not match:
@@ -200,11 +208,7 @@ class DeleteService:
         row.fingerprint_algorithm = remote.fingerprint_algorithm or ""
         row.remote_size = remote.size
         row.etag = remote.etag or ""
-        # 远端当前能提供版本身份则采用；无法提供时保留入队快照，但执行前复核
-        # 会因“无法重新取得权威版本身份”阻断，不得用旧值冒充当前版本。
-        remote_version = getattr(remote, "version_snapshot", "") or ""
-        if remote_version:
-            row.version_snapshot = remote_version
+        row.version_snapshot = remote_version
         row.preview_digest = compute_preview_digest(
             _normalize_backend(row.backend), row.target_key, _snapshot_from_row(row),
         )
@@ -662,7 +666,8 @@ def _snapshot_from_row(row: DeleteTaskRow) -> RemoteTargetSnapshot:
 
 
 def _current_snapshot_from_remote(row: DeleteTaskRow, remote: base.RemoteObject) -> RemoteTargetSnapshot:
-    """用本次重读的远端对象重建当前身份快照；版本身份优先取远端，缺失回退固化值。"""
+    """用本次重读的远端对象重建当前身份快照；版本身份只取本次重读远端值，
+    缺失即空，不回退入队旧版本（旧版本不得冒充当前版本身份）。"""
     remote_version = getattr(remote, "version_snapshot", "") or ""
     return RemoteTargetSnapshot(
         backend=_normalize_backend(row.backend),
@@ -674,7 +679,7 @@ def _current_snapshot_from_remote(row: DeleteTaskRow, remote: base.RemoteObject)
         size=remote.size,
         etag=remote.etag or "",
         identity_confidence=remote.identity_confidence or "partial",
-        version_snapshot=remote_version or row.version_snapshot,
+        version_snapshot=remote_version,
     )
 
 
@@ -686,8 +691,8 @@ def _compare_remote(
 
     快照大小已知时，远端大小缺失（None）视为身份证据不足、拒绝匹配；
     None 不折算为 0，合法零字节 0↔0 仍可正常匹配。
-    快照绑定了版本身份时，执行前重读必须重新取得一致的远端版本身份；远端版本
-    为空 / 缺失即证据不足拒绝，不得用入队旧版本快照冒充当前版本。
+    三元组要求权威版本身份：快照缺少版本身份、或执行前重读远端版本为空 /
+    与快照不一致，均证据不足拒绝；不得用入队旧版本、ETag 或路径冒充当前版本。
     """
     if snapshot.has_sha256() and remote.has_sha256():
         if snapshot.fingerprint.lower() != (remote.fingerprint or "").lower():
@@ -700,11 +705,12 @@ def _compare_remote(
         if snapshot.size != remote.size:
             return False, "大小不一致"
     remote_version = getattr(remote, "version_snapshot", "") or ""
-    if snapshot.version_snapshot:
-        if not remote_version:
-            return False, "执行前无法重新取得远端权威版本身份"
-        if snapshot.version_snapshot != remote_version:
-            return False, "版本身份不一致"
+    if not snapshot.version_snapshot:
+        return False, "快照缺少权威版本身份"
+    if not remote_version:
+        return False, "执行前无法重新取得远端权威版本身份"
+    if snapshot.version_snapshot != remote_version:
+        return False, "版本身份不一致"
     return True, ""
 
 

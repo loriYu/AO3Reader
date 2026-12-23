@@ -748,11 +748,14 @@ class LocalSnapshotBackup:
         入口并抛 :class:`SnapshotError`，由调用方保留保护副本 fail-closed。
         """
         db_path = Path(self._paths.db_path)
-        self._open_key_tables(db_path)
-        from ..db.database import Database
         check_db: Any = None
         try:
+            # 1. 关键表预检（sqlite3 连接 + 关键表计数）纳入同一异常范围。
+            self._open_key_tables(db_path)
+            # 2. 新建 SQLAlchemy 入口。
+            from ..db.database import Database
             check_db = Database(db_path)
+            # 3. 会话查询书籍身份摘要。
             from sqlalchemy import select
             from ..library.orm import BookRow
             with check_db.session() as s:
@@ -760,21 +763,40 @@ class LocalSnapshotBackup:
                     {"book_id": b.book_id, "title": b.title, "author": b.author}
                     for b in s.scalars(select(BookRow)).all()
                 ]
+            # 4. 书籍身份摘要比对（按 book_id 排序，口径为逻辑身份摘要，非 DB 文件字节指纹）。
             if protect_summary is not None:
                 books_sorted = sorted(books, key=lambda b: b["book_id"])
                 expected_books = sorted(
                     protect_summary["books"], key=lambda b: b["book_id"])
                 if books_sorted != expected_books:
                     raise RestoreVerificationError("重开后书籍身份与切换前摘要不一致")
+            # 5. Library 逐文件清单核验（相对路径 / 大小 / SHA-256）。
             if protect_summary is not None:
                 self._verify_library_inventory(
                     Path(self._paths.library), protect_summary.get("library", {}))
-        except (RestoreVerificationError, sqlite3.Error, OSError) as exc:
+        except (RestoreVerificationError, SnapshotError):
+            # 已是明确的快照类错误：关闭已建入口后直接重抛，不重复包装。
             if check_db is not None:
-                check_db.close()
+                self._close_entry(check_db)
+            raise
+        except Exception as exc:
+            # sqlite3.Error / SQLAlchemyError / OSError / 其他普通运行异常一律
+            # 转换为 SnapshotError 并保留原始异常作为 cause，避免绕过外层
+            # except SnapshotError 直接裸抛；已建入口必须关闭。
+            self._close_entry(check_db)
             raise SnapshotError(
                 f"DB 替换前失败后重开当前库失败，需人工核查: {exc}") from exc
         return check_db
+
+    @staticmethod
+    def _close_entry(check_db: Any) -> None:
+        """尽力关闭重开入口；关闭自身异常不掩盖原始失败原因。"""
+        if check_db is None:
+            return
+        try:
+            check_db.close()
+        except Exception:
+            pass
 
     def _library_inventory(self, lib_root: Path) -> dict[str, dict[str, Any]]:
         """扫描资料目录，返回 {相对路径: {size, sha256}} 逐文件清单（跳过符号链接）。"""

@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
+from sqlalchemy import select
 
 os_environ = __import__("os").environ
 os_environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -53,7 +54,12 @@ from ncm2.cloud.reconcile import (  # noqa: E402
 )
 from ncm2.db.database import Database  # noqa: E402
 from ncm2.core.hash_service import HashService  # noqa: E402
-from ncm2.library.orm import UploadTaskRow  # noqa: E402
+from ncm2.library.orm import (  # noqa: E402
+    VERSION_STATUS_CURRENT,
+    BookRow,
+    BookVersionRow,
+    UploadTaskRow,
+)
 from ncm2.security import (  # noqa: E402
     Action,
     AuditService,
@@ -63,6 +69,7 @@ from ncm2.security import (  # noqa: E402
     Scope,
     Source,
 )
+from ncm2.security.grant_service import GrantObject  # noqa: E402
 from ncm2.security.mode_registry import ModeRegistry  # noqa: E402
 
 
@@ -174,6 +181,22 @@ def _local(
     )
 
 
+def _seed_version(
+    db: Database, *, book_id: str, sha256: str, size: int,
+    version_id: str = "v-initial",
+) -> None:
+    """在隔离库 ``book_versions`` 写入一条唯一匹配的当前版本记录（真实 version_id）。
+
+    版本身份取自数据库真实记录，不用路径 / 哈希 / 自造编号冒充；仅隔离测试使用。
+    """
+    with db.session() as s:
+        s.add(BookRow(book_id=book_id))
+        s.add(BookVersionRow(
+            version_id=version_id, book_id=book_id, source_path="",
+            sha256=sha256, size=size, status=VERSION_STATUS_CURRENT, relation="initial",
+        ))
+
+
 def _item(status: MatchStatus, *, local: Optional[LocalItem] = None,
           remote: Optional[RemoteObject] = None, basis: str = "") -> ReconcileItem:
     return ReconcileItem(status=status, basis=basis or status.value, local=local, remote=remote)
@@ -215,6 +238,7 @@ def test_upload_success_matched(tmp_path: Path) -> None:
         tmp_path, _home_registry(),
         transports={"cloudreve": transport}, reader=reader,
     )
+    _seed_version(db, book_id="b1", sha256=sha, size=len(data))
 
     report = _report([_item(
         MatchStatus.REMOTE_MISSING, local=_local("b1", "f1", "src/a.txt", sha, len(data)),
@@ -253,6 +277,7 @@ def test_upload_remote_mismatch_not_completed(tmp_path: Path) -> None:
         tmp_path, _home_registry(),
         transports={"cloudreve": transport}, reader=reader,
     )
+    _seed_version(db, book_id="b1", sha256=sha, size=len(data))
 
     report = _report([_item(
         MatchStatus.REMOTE_MISSING, local=_local("b1", "f1", "src/a.txt", sha, len(data)),
@@ -289,6 +314,7 @@ def test_upload_etag_only_is_hash_unavailable(tmp_path: Path) -> None:
         tmp_path, _home_registry(),
         transports={"cloudreve": transport}, reader=reader,
     )
+    _seed_version(db, book_id="b1", sha256=sha, size=len(data))
 
     report = _report([_item(
         MatchStatus.REMOTE_MISSING, local=_local("b1", "f1", "src/a.txt", sha, len(data)),
@@ -321,6 +347,7 @@ def test_upload_size_mismatch_without_hash(tmp_path: Path) -> None:
         tmp_path, _home_registry(),
         transports={"cloudreve": transport}, reader=reader,
     )
+    _seed_version(db, book_id="b1", sha256=sha, size=len(data))
 
     report = _report([_item(
         MatchStatus.REMOTE_MISSING, local=_local("b1", "f1", "src/a.txt", sha, len(data)),
@@ -483,6 +510,7 @@ def test_source_changed_after_prepare_aborts(tmp_path: Path) -> None:
     report = _report([_item(
         MatchStatus.REMOTE_MISSING, local=_local("b1", "f1", "src/a.txt", sha, len(data)),
     )])
+    _seed_version(db, book_id="b1", sha256=sha, size=len(data))
     cand = svc.build_plan(report, CloudBackend.CLOUDREVE).eligible[0]
     view = svc.enqueue(cand)
     view = svc.prepare(view.task_id)
@@ -607,6 +635,7 @@ def test_audit_unavailable_aborts_zero_transport(tmp_path: Path) -> None:
         tmp_path, _home_registry(),
         transports={"cloudreve": transport}, reader=reader, audit=False,
     )
+    _seed_version(db, book_id="b1", sha256=sha, size=len(data))
     report = _report([_item(
         MatchStatus.REMOTE_MISSING, local=_local("b1", "f1", "src/a.txt", sha, len(data)),
     )])
@@ -742,3 +771,185 @@ def test_upload_service_assembled_in_real_application(
         db = app.context.get("db_session")
         if db is not None:
             db.close()
+
+
+# ================================================================ R1 定向修复
+# 缺口一：零字节 size=0 不得被真值判断短路跳过大小核验；
+# 缺口二：版本身份取自 book_versions 真实 version_id，贯通任务留痕与授权绑定。
+
+
+# ------------------------------------------------- R1-1. 零字节长成非零 → 阻断
+
+
+def test_zero_byte_grown_to_nonzero_aborts(tmp_path: Path) -> None:
+    """快照 size=0、实际源已变为非零字节 → prepare 阻断 source_changed，0 不被压成未知。"""
+    empty_sha = HashService.hash_bytes(b"")
+    data = "后来补写的非空正文".encode("utf-8")
+    reader = MemoryReader({"src/a.txt": data})
+    transport = MemoryUploadTransport()
+    db, svc, _, _ = _make(
+        tmp_path, _home_registry(),
+        transports={"cloudreve": transport}, reader=reader,
+    )
+    report = _report([_item(
+        MatchStatus.REMOTE_MISSING, local=_local("b1", "f1", "src/a.txt", empty_sha, 0),
+    )])
+    cand = svc.build_plan(report, CloudBackend.CLOUDREVE).eligible[0]
+    view = svc.enqueue(cand)
+    assert view.local_size == 0
+    view = svc.prepare(view.task_id)
+
+    assert view.stage == "aborted"
+    assert view.error_kind == "source_changed"
+    assert view.local_size == 0
+    db.close()
+
+
+# ------------------------------------------------- R1-2. 版本身份贯通任务 / 授权对象
+
+
+def test_version_snapshot_bound_from_book_versions(tmp_path: Path) -> None:
+    """唯一命中 book_versions 真实 version_id：写入任务留痕并进入授权预览绑定对象。"""
+    data = "版本绑定正文".encode("utf-8")
+    sha = HashService.hash_bytes(data)
+    reader = MemoryReader({"src/a.txt": data})
+    transport = MemoryUploadTransport()
+    db, svc, grant, _ = _make(
+        tmp_path, _home_registry(),
+        transports={"cloudreve": transport}, reader=reader,
+    )
+    _seed_version(db, book_id="b1", sha256=sha, size=len(data), version_id="v-abc123")
+
+    report = _report([_item(
+        MatchStatus.REMOTE_MISSING, local=_local("b1", "f1", "src/a.txt", sha, len(data)),
+    )])
+    cand = svc.build_plan(report, CloudBackend.CLOUDREVE).eligible[0]
+    view = svc.enqueue(cand)
+    view = svc.prepare(view.task_id)
+    view = svc.request_authorization(view.task_id, source=Source.DEFAULT, scope=Scope.SINGLE)
+
+    assert view.stage != "aborted"
+    assert view.grant_id
+    assert view.version_snapshot == "v-abc123"
+    record = grant.get(view.grant_id)
+    assert record is not None
+    assert record.objects[0].version_snapshot == "v-abc123"
+    db.close()
+
+
+# ------------------------------------------------- R1-3. 零条版本记录 → 授权前 fail-closed
+
+
+def test_version_unresolved_zero_records_aborts_before_grant(tmp_path: Path) -> None:
+    """book_versions 无匹配版本 → 授权前阻断，不提交授权请求，传输零调用。"""
+    data = "无版本记录".encode("utf-8")
+    sha = HashService.hash_bytes(data)
+    reader = MemoryReader({"src/a.txt": data})
+    transport = MemoryUploadTransport()
+    db, svc, grant, _ = _make(
+        tmp_path, _home_registry(),
+        transports={"cloudreve": transport}, reader=reader,
+    )
+    # 故意不 seed 任何 book_versions 记录。
+    report = _report([_item(
+        MatchStatus.REMOTE_MISSING, local=_local("b1", "f1", "src/a.txt", sha, len(data)),
+    )])
+    cand = svc.build_plan(report, CloudBackend.CLOUDREVE).eligible[0]
+    view = svc.enqueue(cand)
+    view = svc.prepare(view.task_id)
+    view = svc.request_authorization(view.task_id, source=Source.DEFAULT, scope=Scope.SINGLE)
+
+    assert view.stage == "aborted"
+    assert view.error_kind == "version_unresolved"
+    assert view.grant_id == ""
+    assert transport.puts == [] and transport.heads == []
+    db.close()
+
+
+# ------------------------------------------------- R1-4. 执行前版本身份变化 → 阻断
+
+
+def test_version_changed_before_execution_aborts(tmp_path: Path) -> None:
+    """授权后、执行前 book_versions 版本身份改变 → ABORTED(version_changed)，需重新授权。"""
+    data = "授权后换版本".encode("utf-8")
+    sha = HashService.hash_bytes(data)
+    reader = MemoryReader({"src/a.txt": data})
+    transport = MemoryUploadTransport()
+    db, svc, _, _ = _make(
+        tmp_path, _home_registry(),
+        transports={"cloudreve": transport}, reader=reader,
+    )
+    _seed_version(db, book_id="b1", sha256=sha, size=len(data), version_id="v-old")
+
+    report = _report([_item(
+        MatchStatus.REMOTE_MISSING, local=_local("b1", "f1", "src/a.txt", sha, len(data)),
+    )])
+    cand = svc.build_plan(report, CloudBackend.CLOUDREVE).eligible[0]
+    view = svc.enqueue(cand)
+    view = svc.prepare(view.task_id)
+    view = svc.request_authorization(view.task_id, source=Source.DEFAULT, scope=Scope.SINGLE)
+    view = svc.confirm_task(view.task_id)
+
+    # 授权后：版本记录被替换为另一版本身份（同内容新 version_id）。
+    with db.session() as s:
+        for row in s.scalars(
+            select(BookVersionRow).where(BookVersionRow.book_id == "b1")
+        ).all():
+            row.version_id = "v-new"
+
+    view = svc.execute(view.task_id)
+    assert view.stage == "aborted"
+    assert view.error_kind == "version_changed"
+    assert transport.puts == [] and transport.heads == []
+    db.close()
+
+
+# ------------------------------------------------- R1-5. 不同 version_id 不视为同一授权对象
+
+
+def test_distinct_version_ids_are_distinct_grant_objects() -> None:
+    """授权对象绑定指纹纳入 version_snapshot：同书同哈希同大小、不同版本 → 不相等。"""
+    base = dict(book_id="b1", file_id="f1", object_hash="9" * 64, size=10)
+    old = GrantObject(version_snapshot="v-1", **base)
+    new = GrantObject(version_snapshot="v-2", **base)
+    same = GrantObject(version_snapshot="v-1", **base)
+    assert GrantService._objects_equal([old], [new]) is False
+    assert GrantService._objects_equal([old], [same]) is True
+
+
+# ------------------------------------------------- R1-6. 解析器：多条 / 字段缺失 fail-closed
+
+
+def test_resolve_version_id_multiple_and_missing_fail_closed(tmp_path: Path) -> None:
+    """版本解析：零条、多条、book_id/哈希缺失、大小未知 → 均返回 None，不猜测任选。"""
+    db, svc, _, _ = _make(tmp_path, _home_registry())
+
+    with db.session() as s:
+        # 零条匹配。
+        assert UploadService._resolve_version_id(
+            s, book_id="b1", sha256="x", size=1,
+        ) is None
+        # 字段缺失 / 大小未知。
+        assert UploadService._resolve_version_id(
+            s, book_id="", sha256="x", size=1,
+        ) is None
+        assert UploadService._resolve_version_id(
+            s, book_id="b1", sha256="", size=1,
+        ) is None
+        assert UploadService._resolve_version_id(
+            s, book_id="b1", sha256="x", size=None,
+        ) is None
+
+    # 多条命中：防御性 fail-closed（唯一约束兜底之外的代码层断言）。
+    class _FakeScalar:
+        def all(self) -> list[Any]:
+            return [object(), object()]
+
+    class _FakeSession:
+        def scalars(self, *_a: Any, **_k: Any) -> _FakeScalar:
+            return _FakeScalar()
+
+    assert UploadService._resolve_version_id(
+        _FakeSession(), book_id="b1", sha256="x", size=1,
+    ) is None
+    db.close()

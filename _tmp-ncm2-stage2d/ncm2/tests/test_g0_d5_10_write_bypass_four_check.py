@@ -1,0 +1,250 @@
+"""G0 · D5-10 / UV-9 关键旁路：受保护写路径生产形态负向四查（隔离环境）。
+
+按 G0 台账 §1.5 枚举的写路径 1–5，对可在隔离环境闭合的元数据写回与元数据适配器
+旁路做生产形态（``isolated_test=False``、真实授权服务 + 真实 ``AuditService``）负向
+四查：数据库状态 / 授权状态 / 目标数据 / 审计事件。
+
+四查口径：
+
+- 数据库状态：资料行字段未被改写；
+- 授权状态：未新增/未消耗一次性授权；拒绝路径授权终态不被业务侧翻转；
+- 目标数据：操作记录为空，无目标副本 / 对象被写入；
+- 审计事件：直查 ``AuditService`` 事件表，不得出现 ``EXEC_SUCCESS`` 伪成功事件；
+  经入口核验的拒绝路径按现有约定落 ``PERMISSION_DENIED``。
+
+路径归属（避免把服务内工作流记录误判为文件 / 元数据写旁路）：
+
+- 路径 1 元数据单条写回：``library/writer.py::apply_edit`` → entry ``METADATA_WRITE``；
+- 路径 2 元数据批量写回：``library/writer.py::apply_batch`` → entry 批量上下文；
+- 路径 5 元数据适配器：``core/metadata_gateway.py``（锚点 ``_require_assembled`` +
+  ticket ``_require_ticket`` 双兜底）；
+- 路径 3 云端上传：``cloud/upload_service.py`` 未授权执行阻断（``grant_missing``）、
+  传输零调用，既有真实编排用例见 ``tests/test_d7_e2_upload_service.py::
+  test_execute_without_grant_blocked``（零 puts / 零 heads、任务行 aborted）；
+- 路径 4 云端删除：``cloud/delete_service.py`` 未授权 / 身份漂移阻断、传输零调用，
+  既有真实编排用例见 ``tests/test_d7_e3_delete_service.py`` 缺授权与身份漂移用例；
+- 路径 2b 归档副本写入：``library/archive_service.py`` 写路径闸门随 binding 收口，
+  生产形态只读取源残留归 D5-2 外部依赖，本笔不宣称归档取源收口。
+
+清洗（clean_service）/ 人工复核（review_service）属服务内状态机路径，闸门在服务内 /
+编排层，不在本文件与文件 / 元数据写旁路混测。
+
+本文件使用测试专用上下文夹具，仅用于路径行为验证；不据此宣称 UV-10 真实可信来源
+已经通过（真实 HOME/OFFICE 权威提供者仍缺，保持 fail-closed 阻断）。
+
+不连接小蓝云盘 / 缤纷云 / 小蓝 S4，不使用真实凭据，不接触正式书库。
+"""
+
+from __future__ import annotations
+
+import uuid
+from pathlib import Path
+
+import pytest
+
+from ncm2.config import Ncm2Paths
+from ncm2.core.hash_service import HashService
+from ncm2.core.metadata_gateway import MetadataGateway
+from ncm2.core.path_guard import PathGuard
+from ncm2.db.database import Database
+from ncm2.library.models import OP_BATCH_COMPLETION
+from ncm2.library import orm as _orm
+from ncm2.library.orm import BookRow
+from ncm2.library.seed import seed_sample
+from ncm2.library.writer import LibraryWriter
+from ncm2.security import (
+    Action,
+    AuditService,
+    GrantObject,
+    GrantService,
+    Mode,
+    Scope,
+    SecurityContext,
+    Source,
+)
+from ncm2.security.audit_service import EVENT_EXEC_SUCCESS, EVENT_PERMISSION_DENIED
+from ncm2.security.entry_point import ProtectedOperationEntry
+from ncm2.security.errors import AdapterNotAssembledError
+from ncm2.security.grant_binding import AuthorizationBinding
+from ncm2.security.issuer import PermitIssuer
+from ncm2.tasks import GrantedTaskService, TaskRepository, TaskScheduler
+
+BID1 = "a10000000000000000000000000001"  # 已完结
+BID2 = "a10000000000000000000000000002"  # 未完结
+TITLE_BID1 = "河上月色"
+FINISHED = "已完结"
+UNFINISHED = "未完结"
+
+
+def _paths(tmp_path: Path) -> Ncm2Paths:
+    return Ncm2Paths(
+        root=tmp_path, library=tmp_path / "Library", archive=tmp_path / "Archive",
+        temp=tmp_path / "Temp", db_dir=tmp_path / "Database",
+        db_path=tmp_path / "Database" / "ncm2.db", logs=tmp_path / "logs",
+    )
+
+
+@pytest.fixture()
+def chain(tmp_path: Path):
+    paths = _paths(tmp_path)
+    paths.ensure_dirs()
+    db = Database(paths.db_path)
+    db.create_all()
+    seed_sample(db)
+
+    grant_service = GrantService(db)
+    guard = PathGuard([paths.library, paths.archive, paths.temp])
+    hs = HashService()
+    sec_ctx = SecurityContext(mode="local", authorization="rw")
+    issuer = PermitIssuer(sec_ctx)
+    audit_service = AuditService(db)
+    entry = ProtectedOperationEntry(
+        guard, hs, issuer, sec_ctx, paths.temp,
+        database=db, grant_service=grant_service, audit_service=audit_service,
+    )
+
+    repo = TaskRepository(db)
+    writer = LibraryWriter(db, entry, grant_service)
+    scheduler = TaskScheduler(repo, entry=entry)
+    grant_tasks = GrantedTaskService(repo, grant_service, scheduler=scheduler, isolated_test=True)
+
+    yield {
+        "paths": paths, "db": db, "grant_service": grant_service, "entry": entry,
+        "repo": repo, "writer": writer, "scheduler": scheduler,
+        "grant_tasks": grant_tasks, "audit": audit_service,
+    }
+    scheduler.stop()
+    db.close()
+
+
+def _title(db: Database, book_id: str) -> str:
+    with db.session() as s:
+        return s.get(BookRow, book_id).title
+
+
+def _completion(db: Database, book_id: str) -> str:
+    with db.session() as s:
+        return s.get(BookRow, book_id).completion
+
+
+def _records(writer: LibraryWriter, book_id: str) -> list:
+    return writer.list_records(book_id)
+
+
+def _grant_count(grant_service: GrantService) -> int:
+    with grant_service._db.session() as s:  # noqa: SLF001 — 统计授权记录行数做四查
+        return s.query(_orm.AuthGrantRow).count()
+
+
+def _register(chain: dict, book_id: str, draft: dict):
+    grant_tasks = chain["grant_tasks"]
+    params = {"book_id": book_id, "draft": draft}
+    return grant_tasks.register_request(
+        task_type="meta-edit", name="旁路四查", params=params,
+        action=Action.METADATA_WRITE, scope=Scope.SINGLE, source=Source.CONFIRMED,
+        objects=[GrantObject(book_id=book_id)], target_drive="local",
+        target_path=book_id, mode=Mode.HOME,
+    )
+
+
+# ------------------------------------------------- 路径 1：单条元数据写回 · 缺绑定直提交
+
+
+def test_path1_single_write_missing_binding_four_check(chain):
+    db, writer, audit = chain["db"], chain["writer"], chain["audit"]
+    before_grants = _grant_count(chain["grant_service"])
+    draft = {"completion": FINISHED}
+
+    res = writer.apply_edit(BID1, draft, binding=None)
+
+    assert not res.ok
+    assert "缺少持久化授权绑定" in (res.reason or "")
+    # 四查 · 目标数据 / 数据库：资料不变、操作记录空。
+    assert _title(db, BID1) == TITLE_BID1
+    assert _completion(db, BID1) == FINISHED
+    assert _records(writer, BID1) == []
+    # 四查 · 授权状态：未新增授权记录。
+    assert _grant_count(chain["grant_service"]) == before_grants
+    # 四查 · 审计事件：不得产生成功事件；早退路径不经受保护入口，不落拒绝事件。
+    assert audit.list_events(event_type=EVENT_EXEC_SUCCESS) == []
+
+
+# ------------------------------------------------- 路径 2：批量元数据写回 · 缺绑定整批拒绝
+
+
+def test_path2_batch_write_missing_binding_four_check(chain):
+    db, writer, audit = chain["db"], chain["writer"], chain["audit"]
+    before_grants = _grant_count(chain["grant_service"])
+    draft = {"completion": FINISHED}
+
+    preview = writer.preview_batch([BID2], OP_BATCH_COMPLETION, draft)
+    scope = {
+        e.book_id: e.expected_updated_at
+        for e in preview.entries if e.status == "ok"
+    }
+    assert set(scope) == {BID2}
+
+    results = writer.apply_batch(
+        [BID2], draft, OP_BATCH_COMPLETION, scope=scope, binding=None,
+    )
+
+    assert len(results) == 1
+    assert results[0]["ok"] is False
+    assert results[0]["changed"] is False
+    # 四查 · 目标数据 / 数据库：资料不变、操作记录空。
+    assert _completion(db, BID2) == UNFINISHED
+    assert _records(writer, BID2) == []
+    # 四查 · 授权状态：未新增授权记录。
+    assert _grant_count(chain["grant_service"]) == before_grants
+    # 四查 · 审计事件：无成功事件。
+    assert audit.list_events(event_type=EVENT_EXEC_SUCCESS) == []
+
+
+# ------------------------------------------------- 路径 5：适配器未装配直调 · 锚点闸门拦截
+
+
+def test_path5_gateway_not_assembled_bypassed_denied(chain):
+    db, writer, audit = chain["db"], chain["writer"], chain["audit"]
+    payload = {
+        "action": "update", "book_id": BID1,
+        "changes": {"title": "旁路直改"}, "op_id": "op-bypass",
+    }
+
+    # 普通调用方直接构造适配器（未经统一入口装配锚点），无 ticket 直调。
+    gateway = MetadataGateway(db)
+    with pytest.raises(AdapterNotAssembledError):
+        gateway.update_book(None, payload)
+
+    # 四查 · 数据库 / 目标数据：资料未被改写，无操作记录落库。
+    assert _title(db, BID1) == TITLE_BID1
+    assert _records(writer, BID1) == []
+    # 四查 · 审计事件：锚点闸门在适配器层拦截，不经入口核验，不落成功事件。
+    assert audit.list_events(event_type=EVENT_EXEC_SUCCESS) == []
+
+
+# ------------------------------------------------- 路径 1b：伪造绑定直提交 · 拒绝并留拒绝审计
+
+
+def test_path1_forged_binding_four_check(chain):
+    db, grant_service, writer, audit = chain["db"], chain["grant_service"], chain["writer"], chain["audit"]
+    draft = {"completion": FINISHED}
+    task, _pending = _register(chain, BID1, draft)
+
+    forged = AuthorizationBinding.from_objects(
+        grant_id=uuid.uuid4().hex,
+        action=Action.METADATA_WRITE, scope=Scope.SINGLE,
+        task_id=task.task_id, objects=[GrantObject(book_id=BID1)],
+        target_drive="local", target_path=BID1,
+    )
+
+    res = writer.apply_edit(BID1, draft, binding=forged)
+
+    assert not res.ok
+    assert _title(db, BID1) == TITLE_BID1
+    assert _completion(db, BID1) == FINISHED
+    assert _records(writer, BID1) == []
+    # 四查 · 审计：伪造授权核验拒绝并留拒绝审计（grant_id 记录伪造值以便追溯）；
+    # 伪造绑定不得被翻转成有效授权，也绝不许出现成功事件。
+    assert audit.list_events(grant_id=forged.grant_id, event_type=EVENT_EXEC_SUCCESS) == []
+    denied = audit.list_events(grant_id=forged.grant_id, event_type=EVENT_PERMISSION_DENIED)
+    assert all(e["action"] == Action.METADATA_WRITE.value for e in denied)

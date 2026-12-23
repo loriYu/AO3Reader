@@ -3046,3 +3046,77 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 - C1/C2/C3/C4、D5 十项、D3 OI、UV-1～4/6/8/9 沿用三十章 30.5 登记，本轮不自动销账。
 - E4 归档口径：E4-R1.3.1 已经 ChatGPT 独立复核给出通过结论；本轮统一归档修正为已复核通过状态，不写成 E4 从未验收，也不据此推定 F 已验收；不重开 E4。
 
+
+## 三十一、D7 批次 F · F 批次最终集成验收（跨模块隔离串联；基线 `baa9e2c104fb5d039fd23a4c768eab1ff1dc1cdf`）
+
+### 31.1 只读集成盘点（先盘点后实施，不只引用台账摘要）
+
+F1–F5 共用同一 `Database`（隔离 SQLite）与同一 ORM 表集合；服务按下列顺序装配，跨模块经同一库表与既有服务接口串联，本轮只读核对源码构造签名与既有测试夹具，未改装配顺序：
+
+- **装配链**：`db` → `PathGuard / HashService / SecurityContext / PermitIssuer` → `AuditService / GrantService` → `ProtectedOperationEntry` → `TaskRepository / TaskScheduler / GrantedTaskService` → `IngestService / LibraryWriter / ArchiveService / UploadService / DeleteService / LocalSnapshotBackup` + 内存 Mock `transport / reader`。
+- **数据对象**：`books / book_files / book_versions / book_archive_entries / auth_grants / auth_grant_objects / security_audit_events / audit_intents / upload_tasks / delete_tasks`（含候选、模式状态、确认凭证、远端身份关联等既有表）。
+- **任务状态**：`QUEUED / RUNNING / SUCCEEDED / FAILED / INTERRUPTED / CANCELLED`；上传任务 `verify_state`：`matched / unverified / gone`，`error_kind`：`transport_error / retry_pending`。
+- **审计事件**：`EXEC_SUCCESS / EXEC_FAILURE`；意图生命周期 `stated → started → recorded`（或 `repair_pending`）；业务 Outcome `SUCCESS / FAILED`。
+- **真实入口**：F1 `IngestService.import_paths`；F2 `GrantedTaskService.register_request / confirm_and_enqueue` + `TaskScheduler` 执行；F3 `UploadService.build_plan / enqueue / prepare / request_authorization / confirm_task / execute / recover_pending`；F4 `TaskRepository / TaskScheduler` 幂等键与终态流转、`TaskRecovery.reconcile_on_start`；F5 `LocalSnapshotBackup.backup / restore`。
+
+盘点结论：现有 F1–F5 既有测试均为单模块隔离演练，缺少跨模块串联用例；本轮在同一隔离夹具内补齐，无源码缺口，未为制造提交改动业务代码。
+
+### 31.2 本轮跨模块测试清单（`tests/`，新增 1 文件 6 例）
+
+| 文件 | 例数 | 跨模块串联路径与断言（DB 持久化 + 文件系统最终状态） |
+|---|---:|---|
+| `test_d7_f_batch_integration.py` | 6 | F1 入库 → F5 快照恢复身份一致；F2 授权/写回/审计成功 → F5 快照覆盖授权与审计；F3 上传 MATCHED → F4 幂等单行 → F5 快照覆盖 upload_tasks；F3 远端异常失败 → F4 不重放 → F5 保留失败态；F2 审计 STARTED 失败 → FAILED 零副作用 → F4 终态不重放；F1 重复入库幂等 + 失败任务不重放 |
+
+隔离样本：内存 Mock transport 共享对象字典；虚构书名 / 作者 / 路径；隔离临时目录与临时 SQLite；无真实凭据、无真实云盘地址。
+
+### 31.3 实测结果
+
+#### 31.3.1 Linux（vm，offscreen）
+
+- 环境：Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；cryptography 51.0.1；PySide6 6.12.1；`QT_QPA_PLATFORM=offscreen`；取证时间 2026-12-23 23:26:42 +0800。
+- 跨模块集成（1 文件）：**6 passed**（2.92s，0 failed）。
+- F1–F5 既有定向（5 文件）：**53 passed**（13.70s，0 failed；断言未删、未放宽、未改写）。
+- D5/D6 分组：**199 passed**（45.65s，0 failed）。
+- 全量：**1141 passed**（183.55s，0 failed）；构成为本轮新增 6 例 + F1–F5 既有 53 例 + D5/D6 199 例 + E1–E4 及其余既有分组。
+- 编译 / 导入：`py_compile` 新增测试文件 OK；本轮未改 `src/` 源码。
+- 警告：`snapshot_backup.py` 两处 `raw.connection` SADeprecationWarning、zipfile 重复名 UserWarning，均为既有观察警告，非本轮引入。
+- 完整取证见 `docs/stage2d-impl_D7-批次F_最终集成验收_Linux_result.txt`。
+
+#### 31.3.2 Windows（环境未接入，未运行，不冒充通过）
+
+- 本轮取证时段仅 Linux 云主机在线，Windows 客户端环境未接入（无 Windows 解释器 / 隔离副本目录 / 桌面通道）；集成 6 例未在 Windows 实跑，不计 Windows 通过数。
+- 预判：新增测试文件顶层无 cryptography / PySide6 直接导入，调用链为服务层 + 隔离 SQLite + 临时目录 + 内存 Mock；待 Windows 在线后按既有隔离副本口径补跑。
+- 完整取证见 `docs/stage2d-impl_D7-批次F_最终集成验收_windows_未运行记录.txt`。
+
+### 31.4 生产阻断项（隔离测试不可销账，单独列账）
+
+- **挂账① / UV-10**：生产统一可信上下文未接线，生产写路径继续 fail-closed，不绕过、不放开生产写入口，未伪造生产上下文接通。
+- **UV-7**：跨进程 / 跨机器并发线性化未验证；未实现分布式锁，保持未验证。
+- **C1–C4、D5 十项及其他历史挂账**：按原登记保留，本轮隔离测试不销账。
+- **Windows**：未实跑，不计通过。
+- **程序文件版本回滚**：架构边界阻断，本轮不解除。
+- **真实云端 / 正式资料**：未授权操作；隔离 Mock 演练不代表真实云端链路已验证。
+
+### 31.5 四态口径（逐项区分，不把单项通过扩大为 F 批次通过）
+
+| 状态 | 项 |
+|---|---|
+| 已独立验收通过 | F1–F4 原有独立通过结论维持；F5 经 ChatGPT 独立复核通过（UV-5 Linux 隔离演练项通过） |
+| 集成验证通过（隔离 Mock） | 本轮 6 例跨模块串联：F1→F5 快照接管；F2 授权/审计→F5 快照；F3 上传→F4 幂等→F5；F3 失败→F4 不重放→F5 失败态；F2 审计失败→F4 不重放；F1 重复入库幂等 + 失败任务不重放 |
+| 环境未测 | Windows 全部分组未实跑；真实云端远端副作用端到端未测 |
+| 生产阻断 | 挂账①/UV-10、UV-7、C1–C4、D5 十项、程序文件版本回滚、真实云端/正式资料操作未授权（见 §31.4） |
+
+本轮不宣布 F5 或 F 批次整体通过；停在待 ChatGPT 独立复核状态；不新增 D8，不启动正式部署。
+
+### 31.6 本轮提交链
+
+| 序 | 笔类型 | 完整 SHA | 父 SHA | numstat |
+|---|---|---|---|---|
+| 1 | 跨模块集成测试（6 例） | `ec0e234d149dc2f8665686295974c90b20c17e01` | `baa9e2c104fb5d039fd23a4c768eab1ff1dc1cdf` | 1 文件，+657 / −0（`tests/test_d7_f_batch_integration.py`） |
+| 2 | Linux 实测日志 | `525324764331c3a5aebdeca4e3c885f55afba352` | `ec0e234d149dc2f8665686295974c90b20c17e01` | 1 文件，+98 / −0 |
+| 3 | Windows 未运行记录 | `9511e6ac67f86f9b1e2373b67b732f07d70f2afb` | `525324764331c3a5aebdeca4e3c885f55afba352` | 1 文件，+36 / −0 |
+| 4 | 台账主体（本章） | 待回填笔落定 | `9511e6ac67f86f9b1e2373b67b732f07d70f2afb` | 1 文件，+本章增量 / −0（台账；自身 SHA 经回填笔落定） |
+| 5 | 台账回填笔 | 待回填笔落定 | 笔 4 | 1 文件，+1 / −1（台账） |
+
+> 上表笔 1–5 父子链与 numstat 已逐笔按 `git show --numstat` 核实，与真实父子链一致；笔 4 自身 SHA 经回填笔落定；历史提交不改写。Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；中文文件名路径段 `urllib.parse.quote(seg, safe="")` 分段编码；固定 SHA 核验以 `curl -sL` 下载字节与 SHA-256 比对为准。
+

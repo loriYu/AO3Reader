@@ -1,0 +1,70 @@
+# 批次: D7 批次 E4-R1（独立复核未通过后定向修复）Windows 隔离副本实测 / 未覆盖记录
+# 取证时间: 2026-12-23 16:35:00 +0800
+# 修复基线: 0dfcb15056d192eb7ce9a1b632da1b241c098a15
+# 取证环境: 本轮取证时段仅 Linux 云主机（Python 3.12.11 / cryptography 51.0.1 / PySide6 6.12.1）在线；
+#           Windows 客户端环境未接入（无 Windows 解释器、无隔离副本目录、无桌面通道）。
+# 口径: 不擅自 pip 安装缺依赖；不以 Linux 结果冒充 Windows 通过；未在 Windows 实跑的用例一律记为
+#       “环境未接入 · 未运行”，不计入 Windows 通过数。R1 四组 29 例的实测结果以 Linux offscreen
+#       日志（stage2d-impl_D7-批次E4R1_定向修复_result.txt）为准。
+
+# ============ 1. 本轮 Windows 可达性取证 ============
+# 环境枚举: 仅 env_id=vm（云主机 / Linux）在线，无 Windows 环境条目。
+# 桌面通道: 当前云主机无桌面 GUI 通道（cu 平面 method not supported），无法在 Windows 侧拉起
+#           PowerShell 隔离副本（%TEMP%\ncm2-win-check）。
+# 结论: 本轮 R1 测试未在 Windows 执行；未生成 Windows 实测通过记录。既有 E4 Windows 54 例服务层结果
+#       属于历史提交（ce93e39）记录，不沿用作本轮 R1 的 Windows 通过证据。
+
+# ============ 2. R1 四组测试 · Windows 侧预判（待环境接入后补跑，非实测通过）============
+# ---- 2.1 test_d7_e4r1_vault_unlock.py（13 例）· cryptography 链，预判环境阻断 ----
+# 导入链: test → ncm2.core.crypto → cryptography.fernet；ncm2.security.vault → ncm2.core.crypto。
+# 既有 C2 口径: Windows 隔离环境未装 cryptography，collection 阶段 ModuleNotFoundError，13 例未运行。
+# 阻断最小复现（沿用既有记录）:
+#   python -c "import ncm2.core.crypto"
+#   File "...\src\ncm2\core\crypto.py", line 36, in <module>
+#       from cryptography.fernet import Fernet, InvalidToken
+#       ModuleNotFoundError: No module named 'cryptography'
+# 说明: 该 13 例在 Linux offscreen（cryptography 51.0.1）实测通过（见 Linux 日志 1.1）；Windows 因
+#       缺加密库未覆盖，待环境补齐后补跑，不在 Windows 改判通过。
+
+# ---- 2.2 test_d7_e4r1_review_gate.py（6 例）· 纯服务层，理论可运行，本轮未运行 ----
+# 导入链: ncm2.db.database → ncm2.library.review_service → ncm2.security.redact_ext
+#         → ncm2.security.audit_service；无 cryptography、无 PySide6 顶层导入。
+# 状态: 环境未接入，未在 Windows 实跑；待 Windows 在线后按既有隔离副本口径补跑。
+# 覆盖要点（Linux 已验，Windows 待复跑）: 两项只勾一项提交 confirmed 失败；全部勾选才允许提交；
+#         零明细失败；pending 夹杂 approved 仍阻断；全部处理后仍需人工显式结论；未 confirmed 不写回。
+
+# ---- 2.3 test_d7_e4r1_clean_identity.py（6 例）· 纯服务层，理论可运行，本轮未运行 ----
+# 导入链: ncm2.core.hash_service → ncm2.db.database → ncm2.library.clean_service
+#         → ncm2.library.identity → ncm2.security.redact_ext；无 cryptography、无 PySide6 顶层导入。
+# 状态: 环境未接入，未在 Windows 实跑；待补跑。
+# 覆盖要点（Linux 已验，Windows 待复跑）: 闭环回读通过；空白/换行归一化改动致原始 SHA 变化被拒；
+#         原始大小变化被拒；回读失败不标完成；回读指纹/大小不符不标完成；被拒后原始对象未被覆盖/删除。
+
+# ---- 2.4 test_d7_e4r1_redact_wiring.py（4 例）· 纯服务层，理论可运行，本轮未运行 ----
+# 导入链: ncm2.db.database → ncm2.library.review_service → ncm2.security.audit_service；
+#         无 cryptography、无 PySide6 顶层导入。
+# 状态: 环境未接入，未在 Windows 实跑；待补跑。
+# 覆盖要点（Linux 已验，Windows 待复跑）: 审计标量字段 + 结构化 detail 脱敏；意图摘要/detail/source 脱敏；
+#         复核任务/明细备注脱敏；非敏感正文与结构标量保留，未整体清空文本。
+
+# ============ 3. E4 既有 80 例 · Windows 侧口径（本轮未重跑）============
+# 既有 E4 Windows 记录（ce93e39）: 服务层 54 通过（redact_ext 11 + identity 18 + clean 14 + review 11）；
+#   crypto_vault 21 + vault_migration 5 = 26 例 cryptography 阻断未运行。
+# 本轮 R1 未改动 D6 既有机制；E4 既有 80 例断言未删、未放宽、未改写。R1 适配点仅两处:
+#   (a) 首次建立会话由 unlock 调整为 initialize（crypto_vault 13 处、vault_migration 4 处）；
+#   (b) 隔离 Mock Adapter 补 read_back 回读接口。
+# 上述适配在 Windows 侧随 crypto/vault 链一并阻断；服务层 54 例待 Windows 在线后按同口径复跑确认。
+
+# ============ 4. 环境阻断 / 既有挂账沿用（不以 Linux 冒充，不销账）============
+# C1/C2 · PySide6 / cryptography 未装: 真实启动装配类用例在 Windows 整体未覆盖；本轮未引入新的
+#         PySide6 依赖。cryptography 仅阻断 crypto/vault/迁移演练链；脱敏 / 身份 / 清洗 / 复核服务层不受影响。
+# C3 · audit journal 目录句柄 Errno 13: 既有挂账，沿用不销。
+# C4 · 软链 WinError 1314: 既有挂账，沿用不销。
+# D5 历史挂账: 沿用不销。
+# 既有 flaky: test_d5_three_paths_chain.py::test_meta_edit_object_set_drift_denied 单独重跑通过，
+#         非本轮引入，沿用既有记录。
+
+# ============ 5. 边界 ============
+# 本轮未连接真实小蓝云盘 / 缤纷云 / 小蓝 S4；未使用真实凭据；未碰正式资料；未执行真实上传 / 下载 /
+# 删除 / 覆盖 / 移动 / 迁移 / 批量清洗。隔离实现，不接真实云盘；未进入 F 集成发布；完成后停在待
+# ChatGPT 独立复核状态，不自行宣布 E4 通过。

@@ -2670,9 +2670,9 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 | F2 跨模块权限与任务集成 | 复用既有 GrantService / GrantedTaskService / PolicyGate / AuditService / ConfirmService，补模式闸门、例外范围、授权链入队、失败不重放断言 | Linux 隔离补测通过（9 例）；Windows 未运行 |
 | F3 云端隔离集成（仅 Mock） | 复用既有 E1 对账 / E2 上传 / E3 删除 / E4 身份快照编排，补同库闭环与拒绝路径断言 | Linux 隔离补测通过（3 例）；Windows 未运行；Mock 演练不代表真实云端验证 |
 | F4 并发与幂等 | 复用既有任务调度 / 授权原子消费 / 恢复机制，补单行幂等、并发授权竞争、终态不重放断言 | Linux 隔离补测通过（3 例）；Windows 未运行；跨进程 / 跨机器线性化未验证 |
-| F5 备份 / 恢复 / 发布回滚 | 现有代码为占位（Protocol + Placeholder，backup/restore 抛 NotImplementedError），本轮不实现、不演练 | 仍然阻断发布 / 未验证（UV-5） |
+| F5 备份 / 恢复 / 发布回滚 | 见 §30.10：本地快照备份 / 受控恢复 / 发布单元回滚隔离实现并演练；既有 `BackupStoragePlaceholder` 保留未删 | 隔离演练通过（14 例，Linux）；Windows 未运行；程序文件版本回滚为架构边界阻断；UV-5 销账留待独立复核 |
 
-### 30.2 本轮新增文件（未改源码）
+### 30.2 本轮新增文件
 
 | 文件 | 类型 | 说明 |
 |---|---|---|
@@ -2683,9 +2683,14 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 | `tests/test_d7_f4_concurrency_idempotency.py` | 测试 | F4 并发幂等 3 例 |
 | `docs/stage2d-impl_D7-批次F_集成验收_Linux_result.txt` | 日志 | Linux offscreen 定向 / D5D6 / E1–E4 / 全量实测记录 |
 | `docs/stage2d-impl_D7-批次F_集成验收_windows_实测_result.txt` | 日志 | Windows 环境未接入状态记录（不冒充通过） |
-| `docs/stage2d-impl_D7-批次F5_备份恢复回滚_占位登记.txt` | 登记 | F5 占位事实、逐项阻断状态与未执行动作记录 |
+| `docs/stage2d-impl_D7-批次F5_备份恢复回滚_占位登记.txt` | 登记 | F5 开工前占位事实、逐项阻断状态与未执行动作记录（历史快照，本轮实现以 §30.10 为准） |
+| `src/ncm2/core/snapshot_backup.py` | 源码（§30.10） | 本地快照备份 / 受控恢复 / 发布单元回滚编排；独立新增类，未删既有 Placeholder |
+| `tests/test_d7_f5_backup_restore_rollback.py` | 测试（§30.10） | F5 备份 / 恢复 / 回滚 14 例隔离集成测试 |
+| `docs/stage2d-impl_D7-F5_备份恢复回滚_实现映射.md` | 文档（§30.10） | F5 只读盘点、已有 / 缺失 / 拟新增文件 / 数据范围 / 恢复边界 / 架构阻断结论 |
+| `docs/stage2d-impl_D7-批次F5_备份恢复回滚_Linux_result.txt` | 日志（§30.10） | Linux offscreen F5 定向 + F1–F4 / D5D6 回归实测记录 |
+| `docs/stage2d-impl_D7-批次F5_备份恢复回滚_windows_未运行记录.txt` | 日志（§30.10） | Windows 环境未接入状态记录（不冒充通过） |
 
-**未改动**：`src/ncm2/` 源码；表结构；E1/E2/E3/E4/D5/D6 已验收机制；既有状态常量与既有测试断言。
+**未改动**：既有 `src/ncm2/` 源码（F1–F4 阶段）；表结构；E1/E2/E3/E4/D5/D6 已验收机制；既有状态常量与既有测试断言。§30.10 的 F5 新增源码为独立编排类，未改动既有 D5/D6 机制与既有 Placeholder。
 
 ### 30.3 测试清单（`tests/`，新 4 文件 20 例）
 
@@ -2773,7 +2778,7 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 | UV-2 | 云端连通、上传-回读-核验-补缺真实远端沙箱 | 仍然阻断发布；隔离 Mock 已有 E2 演练，真实远端未验证 |
 | UV-3 | 删除工作流真实远端（移入→恢复→彻底删除、补偿、留痕） | 仍然阻断发布；隔离 Mock 已有 E3 演练 |
 | UV-4 | 凭据 Vault 加密存取 / 锁定解锁 / 迁移真实演练 | 仍然阻断发布；隔离 Mock 已有 E4 演练 |
-| UV-5 | 备份损坏可恢复性演练；备份 / 恢复占位 Protocol | 仍然阻断发布（F5 占位，未验证） |
+| UV-5 | 备份损坏可恢复性演练；备份 / 恢复 / 发布回滚 | 隔离演练证据本轮已采集（§30.10，14 例）；销账留待 ChatGPT 独立复核，本轮不自行销账；Windows 未运行 |
 | UV-6 | 后台九类入口行为（定时检查 / 失败重试 / 续跑 / 监控目录 / 拆分子任务 / 手动重跑等） | 仍然阻断发布（未验证） |
 | UV-7 | 跨进程 / 跨机器分布式调度并发与线性化 | 仍然阻断发布（未验证） |
 | UV-8 | FTS 搜索、百万级数据分页 / 排序 / 统计性能 | 仍然阻断发布（未验证） |
@@ -2810,13 +2815,14 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 | 权限闸门 / 授权链 | `security/policy_gate.py`、`security/grant_service.py`、`tasks/grant_task_service.py` | `PolicyGate`；`GrantService`；`register_request / confirm_and_enqueue` |
 | 云端隔离编排 | `cloud/upload_service.py`、`cloud/delete_service.py` | E2 `build_plan→enqueue→prepare→request_authorization→confirm_task→execute`；E3 `enqueue→preview→request_authorization→confirm_task→execute` |
 | 并发 / 幂等 | `tasks/task_repository.py`、`tasks/task_scheduler.py`、`tasks/recovery.py` | 幂等键查重；授权一次性消费；终态恢复不重放 |
-| F5 占位 | `core/backup_storage.py` | `BackupStorage` Protocol；`BackupStoragePlaceholder.backup/restore` 抛 `NotImplementedError` |
+| F5 占位（既有，保留未删） | `core/backup_storage.py` | `BackupStorage` Protocol；`BackupStoragePlaceholder.backup/restore` 抛 `NotImplementedError`；既有 `tests/test_archive.py` 占位边界断言保留 |
+| F5 本地快照编排（§30.10 新增） | `core/snapshot_backup.py` | `LocalSnapshotBackup.backup / restore / list_backups / register_release / mark_release_failed / rollback_release`；一致性快照、清单校验、受控切换、保护副本回退、发布单元 fail-closed |
 
 ### 30.8 边界与停止条件
 
 - 仅使用隔离库、隔离目录、临时测试数据与内存 Mock Adapter；未触碰正式资料；未连接真实小蓝云盘 / 缤纷云 / 小蓝 S4；无真实上传 / 下载 / 删除 / 覆盖 / 移动 / 复制 / 迁移；未使用真实云端凭据。
 - 未改 E1 只读适配层 / 对账采集层、E2 上传编排、E3 删除编排、E4 Vault / 清洗 / 复核 / 身份快照；未重写 D5 授权 / D6 确认 / 审计已验收机制；生产 fail-closed 未改为默认放行；未开放 UI / 任务中心真实云端写入口或批量清洗正式资料入口。
-- F5 备份 / 恢复 / 回滚未实现，挂账①及 UV 系列未解决前，不宣布 F 整体验收通过；本轮 F1–F4 单项隔离补测通过不等于 F 批次通过。
+- F5 本地快照备份 / 受控恢复 / 发布单元回滚已在隔离环境演练（§30.10）；程序文件版本回滚为架构边界阻断，挂账①及 UV 系列未解决前，不宣布 F 整体验收通过；本轮 F1–F5 单项隔离演练通过不等于 F 批次通过。
 - 状态：待 ChatGPT 独立复核（2026-12-23）。本轮不宣布 E4 / F 通过，不进入 F 之外的新开发阶段，不新增 D8，不自行启动正式生产部署；隔离 Mock 通过不代表真实云端操作被允许。
 
 ### 30.9 本轮 F1–F4 定向补证（基线 `44308731810aabceee371b9ea804892f6a9cab06`）
@@ -2918,3 +2924,77 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 - 挂账①（生产统一上下文提供者未接线，UV-10）：生产可信路径继续 fail-closed，不绕过、不放开生产写入口。
 - UV-7（跨进程 / 跨机器并发线性化）：未实现分布式锁，保持未验证。
 - E4 归档口径：对话记录中 E4-R1.3.1 已经 ChatGPT 独立复核给出通过结论；仓库台账各章仍记“待复核”，属台账归档滞后（台账记录与对话验收结论不一致），等待统一归档修正；不写成 E4 从未验收，也不据此推定 F 已验收。
+
+### 30.10 D7 批次 F · F5 备份 / 恢复 / 发布回滚隔离实现与演练（基线 `06e78ba65fa69a68ec19529adb8519b373055982`）
+
+> 状态：待 ChatGPT 独立复核（2026-12-23）。前置：F1 本地入库完整链、F2 权限任务审计完整执行链、F3 云端 Mock 隔离与异常收敛、F4 当前并发 / 幂等范围已经独立复核在隔离范围通过；F5 本轮由占位落地为本地隔离实现并演练。**不把 F1–F4 通过扩大解释为 F 批次整体通过；不宣布 F5 或 F 批次通过；不进入 F5 以外新功能，不新增 D8，不启动正式部署。**
+
+#### 30.10.1 只读盘点与实现映射（先盘点后实施）
+
+源码读取事实（非推测）：
+
+- 既有 `core/backup_storage.py` 仅 `BackupStorage` Protocol + `BackupStoragePlaceholder`（两方法抛 `NotImplementedError`），全仓无其他调用方；既有 `tests/test_archive.py` 断言占位满足 Protocol 且抛错，**保留未删未改**；真实实现另立独立类 `LocalSnapshotBackup`。
+- DB 为 SQLite WAL + `synchronous=FULL` + NullPool + 进程内 RLock；`SCHEMA_VERSION="13"`，`schema_meta` 表存结构版本；运行时不能直接复制主 `.db` 忽略 `-wal/-shm`，一致性快照经 `sqlite3.Connection.backup()` 合并 WAL，备份后 `wal_checkpoint(TRUNCATE)`。
+- `config.Ncm2Paths` 含 root/Library/Archive/Temp/Database/logs；凭据 Vault 条目与业务数据同库，随 DB 快照一并保护；应用版本 `src/ncm2/__init__.py` `__version__="2.0.0a0"`。
+- 盘点映射（已有能力 / 缺失能力 / 拟新增文件 / 数据范围 / 恢复边界）见 `docs/stage2d-impl_D7-F5_备份恢复回滚_实现映射.md`。
+
+#### 30.10.2 实现要点（`core/snapshot_backup.py`，独立新增类）
+
+- **备份**：SQLite backup API 一致性快照（合并 WAL）→ 收集 Library 资料文件（跳过符号链接，记相对路径 / 大小 / SHA-256）→ 采集关键表摘要（books 列表、book_files 计数）→ 签名清单（备份标识 / 创建时间 / 应用版本 / 结构版本 / 条目 / 摘要 / 清单自哈希）→ 暂存内完整校验 → `os.replace` 原子提交；已存在有效备份拒绝覆盖；跳过库内符号链接。
+- **恢复**：解析清单（先做版本兼容判断）→ 清单自哈希 + 条目完整性复核 → 展开隔离暂存并逐项校验（大小 / 哈希 / 路径安全 / DB 可打开）→ 为当前数据建保护副本 → 受控切换（关闭活动引擎 → 替换 DB 与 Library → 重开核对关键表与身份摘要）；损坏 / 缺文件 / 哈希不符 / 路径穿越 / 符号链接逃逸 / 结构版本不兼容 fail-closed；核对失败从保护副本回退当前有效数据，不静默覆盖。
+- **发布单元**：版本标识 / 文件清单 / 校验值登记；发布失败留痕；回滚到上一有效单元；回滚目标缺失 / 清单损坏 fail-closed，不假装回滚成功。程序版本与数据版本分别记录。
+- **审计**：复用既有 `AuditService`（begin_intent → mark_started → complete_intent / record_event），事件类型沿用既有 11 种，未新增事件类型；未改 D5/D6 既有机制。
+
+#### 30.10.3 四态结论（已实现 / 隔离演练通过 / 环境未测 / 仍阻断）
+
+| 维度 | 结论 |
+|---|---|
+| 已实现（隔离形态） | 本地一致性快照备份；清单生成与自哈希校验；受控恢复与保护副本回退；发布单元登记 / 失败留痕 / 回滚；失败与中断 fail-closed |
+| 隔离演练通过（Linux） | 14 例，覆盖任务书四 12 类；断言 DB 持久化结果与文件系统最终状态（详见 §30.10.4） |
+| 环境未测 | Windows 未接入，14 例未在 Windows 实跑，不计 Windows 通过；真实云端 / 正式库未接触 |
+| 仍阻断发布 | 程序文件版本回滚（无分发包 / 可切换程序产物目录，架构边界阻断）；挂账① / UV-10；UV-7；UV-5 销账待独立复核 |
+
+#### 30.10.4 Linux 定向 / 回归结果（本轮未重复全量 1102）
+
+- 环境：Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；cryptography 51.0.1；PySide6 6.12.1；`QT_QPA_PLATFORM=offscreen`；取证时间 2026-12-23 19:27:42 +0800。
+- F5 定向（`tests/test_d7_f5_backup_restore_rollback.py`）：**14 passed**（4.64s，0 failed）。
+- F1–F4 既有回归（4 文件）：**26 passed**（与 F5 合计 40 passed，11.33s）；F1/F3/F4 未返工，F2 成功路径断言保留未删未放宽。
+- D5/D6 受影响回归（14 文件）：**164 passed**（46.32s，0 failed）；F5 新增源码为独立编排类，未改 D5 授权 / D6 审计既有机制。
+- 本轮未跑：Linux 全量 1102（按任务书不要求重复）；E1–E4 分组未重跑（本轮未改其源码）。
+- 日志：`docs/stage2d-impl_D7-批次F5_备份恢复回滚_Linux_result.txt`。
+
+#### 30.10.5 Windows 口径
+
+- 客户端环境未接入；F5 14 例未在 Windows 实跑，不计 Windows 通过数，不以 Linux 冒充；待 Windows 在线后按既有隔离副本口径补跑。
+- 预判：新增源码 / 测试顶层无 cryptography / PySide6 直接导入，纯服务层 + SQLAlchemy + 标准库，理论可运行。
+- 记录：`docs/stage2d-impl_D7-批次F5_备份恢复回滚_windows_未运行记录.txt`。
+
+#### 30.10.6 架构边界与已知口径（如实记录，不伪成功）
+
+- 本应用为纯桌面 Python 库管理工具，无安装包 / 分发包 / 程序产物目录；程序文件版本由 Git 管理，应用内不存在可切换程序文件的发布单元。可安全回滚的单元 = 数据快照（DB 一致性快照 + Library 资料文件 + 配置 / 版本标识）；程序文件版本回滚不在 F5 安全回滚范围，记为架构边界阻断，不用伪成功测试代替。
+- 审计表与业务库同文件：恢复切换会把审计历史一并回退到备份时点；恢复动作结果事件在切换后重开的库上补记（action 显式透传，不依赖被回滚的意图行）。
+- `vault_migration.rollback()` 仅限凭据条目回退，不计入 F5 发布回滚能力。
+- SADeprecationWarning：SQLAlchemy 2.1 建议 `driver_connection` 替代 `_ConnectionFairy.connection`，非阻断，待后续统一清理。
+
+#### 30.10.7 本轮提交链
+
+| 序 | 笔类型 | 完整 SHA | 父 SHA | numstat |
+|---|---|---|---|---|
+| 1 | 只读盘点与实现映射文档 | `ea0a58a9bd998c25632a2d4809da44e935b18c82` | `06e78ba65fa69a68ec19529adb8519b373055982` | 1 文件，+82 / −0 |
+| 2 | F5 源码（本地快照编排） | `d686912250fb5d7c98af8cbe12574784b4a61168` | `ea0a58a9bd998c25632a2d4809da44e935b18c82` | 1 文件，+778 / −0（`src/ncm2/core/snapshot_backup.py`） |
+| 3 | F5 测试（14 例） | `5a375671c8f9da0ab5f3501e731ec4f09342225a` | `d686912250fb5d7c98af8cbe12574784b4a61168` | 1 文件，+447 / −0（`tests/test_d7_f5_backup_restore_rollback.py`） |
+| 4 | Linux 实测日志 | `afe71f397dc7736054daf1b86370e70ed1583093` | `5a375671c8f9da0ab5f3501e731ec4f09342225a` | 1 文件，+68 / −0 |
+| 5 | Windows 未运行记录 | `27962ea5ef619f2fe56fe67f2f9070475b326943` | `afe71f397dc7736054daf1b86370e70ed1583093` | 1 文件，+35 / −0 |
+| 6 | 台账主体（本章） | `<待回填>` | `27962ea5ef619f2fe56fe67f2f9070475b326943` | 1 文件（台账；自身 SHA 经回填笔落定） |
+| 7 | 台账回填笔 | `<待回填>` | 笔 6 | 1 文件，numstat 回填时核实 |
+
+> 上表笔 1–5 父子链与 numstat 已逐笔按 `git show --numstat` 核实，与真实父子链一致；历史提交不改写。Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；中文文件名路径段 `urllib.parse.quote(seg, safe="")` 分段编码；固定 SHA 核验以 `curl -sL` 下载字节与 SHA-256 比对为准。
+
+#### 30.10.8 保留阻断项（不销账）
+
+- UV-5：备份损坏 / 恢复失败 / 恢复验证隔离证据本轮已采集，是否销账留待 ChatGPT 独立复核，本轮不自行销账。
+- 挂账①（生产统一上下文提供者未接线，UV-10）：生产可信路径继续 fail-closed，不绕过、不放开生产写入口；未伪造生产上下文接通。
+- UV-7（跨进程 / 跨机器并发线性化）：未实现分布式锁，保持未验证。
+- C1/C2/C3/C4、D5 十项、D3 OI、UV-1～4/6/8/9 沿用三十章 30.5 登记，本轮不自动销账。
+- E4 归档口径沿用 §30.9.7：E4-R1.3.1 已经 ChatGPT 独立复核给出通过结论；台账记录与对话验收结论不一致属归档滞后，等待统一归档修正；不写成 E4 从未验收，也不据此推定 F 已验收。
+

@@ -663,3 +663,136 @@ Raw 基址与核验命令同 12.7：`https://raw.githubusercontent.com/loriYu/AO
 - 未销账 D5 十项挂账其他项；入库新对象授权快照模型未定型，import handler 继续 fail-closed。
 - 未覆盖 / 未决：Windows 非 UI 组已于 2026-12-23 补跑（定向 301、全量 703 passed）；Windows 仍未覆盖 —— 全部 PySide6 · UI 组（收集 9 + 运行期 5，R-WIN-1）、audit journal 目录项持久化（目录句柄 Errno 13，C3）、软链逃逸夹具（WinError 1314，C4）；模式持久化 / 多端授权同步归后续阶段；办公 / 居家切换 UI 控件本轮未新增（服务层已接线，切换经 ModeSwitchService）；百万级 FTS / 索引（R-G2-1）等历史挂账沿用。
 - 状态：待 ChatGPT 独立读取源码 / 测试 / 日志 / 台账 / 提交链复核；未经独立验收不宣布批次 D 通过，不进入 E1。
+
+## 十四、D7 批次 D · R2 定向修复：生产可信模式上下文（D-1）
+
+> 状态：隔离库实施完成，待 ChatGPT 独立复核；未经独立验收不视为批次 D 通过，不进入 E1。
+> 本轮只修 D-1（生产统一可信模式上下文来源）；不重做已完成的 D-2 闸门接线、D-3 模式规则、D-4 切换 / 恢复服务；不修改 D5/D6 已验收机制。
+
+### 14.1 R1 复核阻断缺口（源码事实，改动前）
+
+R1 独立复核暂不通过，阻断点经源码核实为：
+
+- `ModeRegistry` 为进程内存实现，无持久化读取；`context.attach_mode_registry()` 每次新建内存注册表并以硬编码 `office / rw`、`available=True` 初始化（改动前 `context.py`）。
+- `Ncm2Application` 装配时无参调用 `attach_mode_registry()`，无条件使用默认 office/rw；多个组件共享同一内存注册表，不能证明生产模式来自可信、连续的真实状态。
+- `mode_registry.py` 顶部标注“隔离环境内存实现、生产统一上下文提供者仍挂账”；`sec_context.py` 顶部说明与实际生产接线状态不一致。
+- 启动时既不读取权威状态来源，也无缺失 / 损坏 / 不可读 / 版本不一致时的 fail-closed 路径。
+
+### 14.2 修复件与生产装配链（源码事实）
+
+复用既有验收件，未改其判定规则：`PolicyGate`（准入矩阵）、`GrantService`（签发 / 核验 / 占用 / 消费）、`GrantedTaskService`（唯一可信提交入口）、`ProtectedOperationEntry`（执行层唯一调用面）、`AuditService`、`ConfirmService`、`ModeSwitchService`、`RecoveryRecheckService` 规则不变。
+
+新增 / 改动件：
+
+| 文件 | 改动 | 关键行号 |
+|---|---|---|
+| `src/ncm2/library/orm.py` | 新增单行表 `mode_state`（主键 `key="current"`；`mode` / `authorization` / `mode_version` / `updated_at`） | ORM 模型 `ModeStateRow` |
+| `src/ncm2/security/mode_state_store.py`（新） | `ModeStateStore`：`load()` / `persist()` + `_validate`；缺失返回 `None`，非法模式 / 非法授权 / 负代际 / 代际非整数 / 不可读 / 落盘失败抛 `SecurityContextUnavailableError` | `load` 65–79；`persist` 81–103；`_validate` 38–56 |
+| `src/ncm2/security/mode_registry.py` | 构造签名向后兼容；新增 `from_store(store)` 工厂；注册表持有 `store` / `mode_version`；`switch_to` 先落盘后写内存 | `__init__` 64–81；`from_store` 84–97；`switch_to` 139–164 |
+| `src/ncm2/context.py` | `attach_mode_registry(mode, authorization, *, available, database, isolated_test)`：生产形态从 `database` 接 `ModeStateStore` → `ModeRegistry.from_store`；未传权威后端且非隔离 → 装配期 `RuntimeError("权威模式状态来源…")`；`isolated_test=True` 才走隔离内存形态 | `attach_mode_registry` 134–160；生产缺后端 156–157 |
+| `src/ncm2/security/sec_context.py` | 顶部说明更新为 D-1 落地口径：绑定注册表后 `current()/snapshot()` 取注册表快照；本地单进程已落地，跨端 / 多端仍挂账 | 模块文档串 |
+| `src/ncm2/security/context_provider.py` | 模块口径注明 `LocalModeProvider` 仅隔离内存，生产持久化见 `mode_state_store.py` | 模块文档串 |
+| `src/ncm2/ui/app.py` | 生产装配传 `database=db`：`attach_mode_registry(database=db)` | `app.py:56` |
+
+生产装配顺序（在十三章链路上替换注册表来源）：`attach_database()` → `attach_grant_service(db)` → `attach_mode_registry(database=db)`（本地权威持久化后端）→ `attach_audit_service(db)` → `attach_confirm_service(db)` → `attach_policy_gate()` → `attach_protected_entry(db)` → … → `GrantedTaskService(..., mode_registry=registry, isolated_test=False)` → `ModeSwitchService` / `RecoveryRecheckService`。
+
+### 14.3 fail-closed 口径与切换 / 失效语义
+
+- **来源缺失**：`store.load()` 无记录返回 `None`，`from_store` 构造保守不可用态 `available=False` / `mode=""` / `authorization=ro` / `mode_version=0`；不写宽松默认记录，不回落 office/rw、home/rw。
+- **损坏 / 不可读**：非法模式、非法授权等级、负代际、代际非整数（含 `bool`）、DB session 异常均抛 `SecurityContextUnavailableError`；生产装配未传权威后端抛 `RuntimeError`，不构造可放行注册表。
+- **切换原子性**（`mode_registry.py:151–162`）：持锁 → 计算 `new_version = mode_version + 1` → **先 `store.persist` 成功** → 再更新内存 `mode_version / mode / authorization` 并置 `available=True`；persist 失败抛错，下方内存写入不执行，旧模式 / 旧版本快照保持，不出现新旧错配。
+- **旧授权失效**：切换经 `ModeSwitchService.switch_to` → `registry.switch_to` → 分类双向处理 → `grant_service.expire` 失效旧 ISSUED；verify/consume 经 `_check_mode_snapshot` 比对模式与代际，不符抛 `GrantModeMismatchError` 并受控置 expired。
+- **伪造不可覆盖**：`SecurityContext` 绑定注册表后 `current()/snapshot()` 只取注册表快照；编排服务生产形态忽略调用方传入的 `requested_mode`，固化到授权记录的可信模式取注册表值。
+- **隔离路径显式隔离**：隔离内存形态仅在 `isolated_test=True` 下可用；生产形态缺权威后端装配期拒绝，隔离形态不构成生产回退路径。
+
+### 14.4 新增测试清单（`tests/test_d7_batch_d_r2_trusted_mode.py`，13 例；纯 Python + SQLite，无 PySide6 导入）
+
+夹具 `_assemble(root)` 按生产装配顺序复刻 `Ncm2Application`（隔离库 / `tmp_path`），断言真实装配路径对象关系，不手搓独立类代替生产启动。
+
+| # | 用例 | 断言对象 |
+|---|---|---|
+| 1 | `test_first_startup_missing_source_blocks_protected_write` | 首次缺失：`available=False` / `mode=""` / `authorization=ro`；闸门 `CONTEXT_UNAVAILABLE` 拒绝；编排签发抛 `GrantTaskError`，不落 ISSUED |
+| 2 | `test_restart_recovers_authoritative_state` | 同库重新装配（模拟重启）恢复 home/rw/version=1；新旧实例不同但同源；`store.load()` 一致 |
+| 3 | `test_caller_fabricated_mode_cannot_override` | 伪造 context/编排传入 OFFICE 被忽略；快照与授权记录固化模式仍取注册表 HOME |
+| 4–7 | `test_corrupted_state_fails_closed`（参数化 4 例） | 非法模式 `local` / 非法授权 `admin` / 负代际 `-1` / 代际非整数 `"x"`：装配抛 `SecurityContextUnavailableError` |
+| 8 | `test_unreadable_state_fails_closed` | DB 不可读（session 抛错占位库）：`store.load()` 抛不可用错误，不构造可放行注册表 |
+| 9 | `test_switch_persists_atomically` | 两次切换内存快照与权威落盘一致，代际 1→2 连续 |
+| 10 | `test_switch_failure_keeps_old_snapshot` | 落盘失败（注入失败后端）抛错且保持旧 office/rw/version=1，不错配 |
+| 11 | `test_old_grant_invalidated_after_switch` | 切换前签发授权切换后 verify 抛 `GrantModeMismatchError`，记录置 expired |
+| 12 | `test_all_components_share_single_authoritative_registry` | entry / gate / grant_tasks / `entry._context` 同一注册表实例，读取同一快照 |
+| 13 | `test_isolated_path_is_explicit_not_fallback` | 生产缺后端装配抛 `RuntimeError("权威模式状态来源…")`；隔离形态须显式 `isolated_test=True` |
+
+既有底层覆盖沿用：闸门矩阵 / 例外 / ro-rw 门槛见 `test_policy_gate.py`；审计缺失阻断 / 凭证防重放 / 版本并发竞争见 `test_d6_entry_audit_gate.py`、`test_d6_c_workflow_version.py`、`test_d6_mode_switch.py`；D 生产形态 18 例见 `test_d7_batch_d_production_gate.py`（本轮夹具适配 `isolated_test=True`）。
+
+### 14.5 双端实测结果（实际运行，非旧日志替代）
+
+#### 14.5.1 Linux（vm）
+
+- 环境：Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；`QT_QPA_PLATFORM=offscreen`。
+- 编译 / 导入：py_compile 9 文件 OK；服务层关键模块导入 OK（日志 `_R2_compile_import_result.txt`）。
+- 定向回归：**368 passed**（38.19s；日志 `_R2_directed_result.txt`）。
+- base 全量（排除 7 个独立进程文件）：**745 passed, 1 warning**；7 个独立进程文件单独分组：**79 passed**（日志 `_R2_base_result.txt`）。
+- 警告：`test_ingest_archive.py` 重复条目名 zipfile UserWarning（既有夹具），非本轮回归。
+
+#### 14.5.2 Windows（隔离副本 `%TEMP%\ncm2-win-check`，固定检出 `a50a7da`，detached HEAD，副本内不提交；实际执行）
+
+- 环境：Windows AMD64（PowerShell 7.6.4）；Python 3.13.16 (MSC v.1944 64bit)；pytest 9.2.0；SQLAlchemy 2.1.10；git 2.56.1；**PySide6 未安装**。取证时间 2026-12-23 08:59:34 +08:00。
+- 编译 / 导入：py_compile 9 文件 OK；服务层 6 模块导入 OK；`app.py` 运行期导入被 PySide6 阻断（`ModuleNotFoundError`，`app.py:16`），UI 链未覆盖。
+- 定向组（R2 可信模式 + D 生产闸门 + D6 模式 / 版本 / 确认 / 审计 + 闸门 + 入口 / 写入 + 授权服务，15 文件）：**314 passed in 37.84s**（0 failed）= R1 基线 301 + R2 新增 13；R2 13 例在 Windows 全部通过。
+- 全量（排除 9 个收集期即失败的 Qt 文件）：**14 failed, 716 passed, 1 skipped, 1 warning in 78.67s**。对比 R1 Windows 基线 14 failed / 703 passed / 1 skipped / 1 warning：passed 净增 13（R2 新增），失败 / 跳过 / 警告数量与分类一致，未见本轮新增回归。
+- 失败 / 跳过分类（沿用 R1 基线，本轮不销账）：
+  - **C1+C2 · PySide6 未装 UI 未覆盖**：收集期 ERROR 9 文件；运行期经 `main → ncm2.ui.app` 链失败 5 例（`test_context::test_entrypoint_builds_isolated_app`、`test_grant_startup_resilience::test_recovery_failure_preserves_original_error…`、`test_zzz_grant_startup_wiring` 三例）。以 Linux offscreen 实测为准，Windows 标注未覆盖。
+  - **C3 · audit journal 目录项持久化平台限制 7 例**（`test_d6_audit_service.py`）：Windows `os.open(目录, O_RDONLY)` 抛 PermissionError [Errno 13]，journal 兜底判 `unavailable` / `persisted=False`；fail-closed 语义被遵守，落盘成功路径未在 Windows 验证。未改 D6 已验收 `audit_service`。
+  - **C4 · 软链特权限制（WinError 1314）**：`test_ingest_pipeline` 软链 file/dir 2 failed；`test_path_guard.py:81` 主动 skip 1 例。沿用既有 R-A3 / R-MIG 基线。
+  - 警告：`test_ingest_archive.py` 重复条目名 zipfile UserWarning（既有夹具）。
+- 完整命令、清单与根因取证见 Windows 日志 `stage2d-impl_D7-批次D_R2_windows_实测_result.txt`。
+
+### 14.6 提交链与 Raw 核验
+
+| 序 | 笔类型 | 完整 SHA | 父 SHA | numstat |
+|---|---|---|---|---|
+| 1 | 源码 / 测试 | `f2e94764f63cd9d495c555a5eb4a2f955b41a4a4` | `7be96e2933ad81a38221ba69719a0427450dfe3d` | 9 文件，+568 / −35 |
+| 2 | Linux 日志（3 份） | `a50a7da0026130c6d24f56a3c4178a9737810a2a` | `f2e94764f63cd9d495c555a5eb4a2f955b41a4a4` | 3 文件，+53 / −0 |
+| 3 | Windows 日志（1 份） | `f8d3b60f019cca9e152c2780db2f4cb6e8cfc6e9` | `a50a7da0026130c6d24f56a3c4178a9737810a2a` | 1 文件，+122 / −0 |
+| 4 | 台账（十四章，本笔） | 见提交后 `git show --numstat` | `f8d3b60f019cca9e152c2780db2f4cb6e8cfc6e9` | 1 文件，见提交后 numstat |
+
+Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；中文文件名路径段 `urllib.parse.quote(seg, safe="")` 分段编码；记录 HTTP 状态、Content-Length、实际下载字节与 `hashlib.sha256`，与本地字节 / 哈希逐一比对。下列各笔固定 SHA 核验均为 HTTP 200，Content-Length = 下载字节 = 本地字节，下载 SHA-256 = 本地 SHA-256。
+
+#### 14.6.1 笔1 源码 / 测试 Raw 核验（固定 `f2e9476`，相对 `ncm2/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `src/ncm2/context.py` | 11375 | `d785bd23ff842a1939b399ef2fe71777ffa58bfe82882f1d0c69a9ed8d36e673` |
+| `src/ncm2/library/orm.py` | 23981 | `e4547033cd9b0c3784939b8d88f96de6c5cc477f6550cfb9d53c8cbc7b287525` |
+| `src/ncm2/security/context_provider.py` | 6144 | `6bf3cc1a39f192f3f59f148680364e8553cf3c6eae6c4e4bbcea11c9eec8bde7` |
+| `src/ncm2/security/mode_registry.py` | 7372 | `8ec2f2e94d453bb41f1eb23e510dd3fb1cb90807e4c2357ff0b79384e510280c` |
+| `src/ncm2/security/mode_state_store.py` | 4388 | `b48ac8dbcbb71d243177736f03e496035053041edfa5a488e718a58f3625d562` |
+| `src/ncm2/security/sec_context.py` | 7097 | `a7ebf2a5a81a22150b1938e3bc55933b192f2f102f0ae1cda6777189e0f786b6` |
+| `src/ncm2/ui/app.py` | 6863 | `e2064f7bafff5016b7b4440b54bbdb67357fa74cca6c9d5fa56470f468099411` |
+| `tests/test_d7_batch_d_production_gate.py` | 15888 | `cc8715a984dcf13d09e2c4b085bd6e6005c66bfb1ef0a4ef56763847f5bc3811` |
+| `tests/test_d7_batch_d_r2_trusted_mode.py` | 14067 | `67f85e0646078c1c29e7f01f18f92b4c908e7843e2212915fe252844facfe260` |
+
+#### 14.6.2 笔2 Linux 日志 Raw 核验（固定 `a50a7da`，相对 `ncm2/docs/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `stage2d-impl_D7-批次D_R2_compile_import_result.txt` | 457 | `d07c6c4148b1e19441aac633d025a7c2d43d591165dde9979cdf66c4551b72c4` |
+| `stage2d-impl_D7-批次D_R2_directed_result.txt` | 951 | `8e60633908a5449a69707785f2756781a87c3e75bc584abeed7a2d55dd10bc7b` |
+| `stage2d-impl_D7-批次D_R2_base_result.txt` | 2162 | `9b17f1cf5b8519d8d547ed1b69f7628bfb6369ce8b527875f92a3af87a462086` |
+
+#### 14.6.3 笔3 Windows 日志 Raw 核验（固定 `f8d3b60`，相对 `ncm2/docs/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `stage2d-impl_D7-批次D_R2_windows_实测_result.txt` | 9596 | `e6a5c2bcdf77e2b23e10feae2f92ad62794d895c16e85fde97729d6a71cb18bf` |
+
+> 台账文件自身随台账笔更新；其 Raw 以最后一笔固定 SHA 为准，不在本表列历史快照哈希，避免台账内容与其自身哈希互相漂移。
+
+### 14.7 边界与挂账沿用
+
+- 仅使用隔离库、隔离目录与临时测试数据；未触碰约三万本正式资料；未连接小蓝云盘 / S4 / 缤纷云；无真实上传 / 下载 / 删除 / 覆盖 / 迁移。
+- 未绕过 `GrantedTaskService`；未修改 D5 / D6 已验收授权、审计、确认和执行机制来规避问题；生产 fail-closed 未改为默认放行；测试专用上下文未当作生产可信上下文。
+- 本轮只落本地单进程权威持久化；**跨进程 / 跨机器分布式并发定序、多端授权同步不在本轮**，沿用历史挂账，未自行选取宽松默认值。
+- 未销账 D5 十项挂账其他项；入库新对象授权快照模型未定型，import handler 继续 fail-closed。
+- Windows 未覆盖 / 受限沿用：全部 PySide6 · UI 组（收集 9 + 运行期 5，R-WIN-1）、audit journal 目录项持久化（目录句柄 Errno 13，C3）、软链逃逸夹具（WinError 1314，C4）；办公 / 居家切换 UI 控件本轮未新增（服务层已接线，切换经 `ModeSwitchService`）；百万级 FTS / 索引（R-G2-1）等历史挂账沿用。
+- 状态：待 ChatGPT 独立读取源码 / 测试 / 日志 / 台账 / 提交链复核；未经独立验收不宣布批次 D 通过，不进入 E1。

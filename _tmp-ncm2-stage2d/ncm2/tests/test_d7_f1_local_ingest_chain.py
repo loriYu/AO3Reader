@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -21,7 +22,7 @@ from ncm2.core.hash_service import HashService
 from ncm2.core.path_guard import PathGuard
 from ncm2.db.database import Database
 from ncm2.library.ingest import IngestService, build_import_handler
-from ncm2.library.orm import BookFileRow, BookRow, BookVersionRow
+from ncm2.library.orm import BookFileRow, BookRow, BookVersionRow, VERSION_STATUS_CURRENT
 from ncm2.library.reader import BookQuery, LibraryReader
 from ncm2.security.entry_point import ProtectedOperationEntry
 from ncm2.security.issuer import PermitIssuer
@@ -183,3 +184,91 @@ def test_f1_production_binding_missing_fails_closed(env):
     # 数据库无正式入库记录。
     assert _count(db, BookRow) == 0
     assert _count(db, BookFileRow) == 0
+
+
+# ---------------------------------------------------------------- ZIP 完整入库链
+
+def _make_zip(zip_path: Path, members: dict[str, bytes]) -> None:
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, data in members.items():
+            zf.writestr(zipfile.ZipInfo(name), data)
+
+
+def _current_version_count(db: Database) -> int:
+    with db.session() as s:
+        return len(s.scalars(
+            select(BookVersionRow).where(BookVersionRow.status == VERSION_STATUS_CURRENT)
+        ).all())
+
+
+def test_f1_zip_full_chain_persists_three_layer_identity(env):
+    """虚构 ZIP 走受理→解压→路径安全→识别→查重→版本留痕→正式入库。
+
+    断言 books / book_files / book_versions 三层身份一致，current 版本唯一，指纹对齐；
+    解压产物不逃逸受控目录。
+    """
+    db, svc, _, _, paths = env
+    members = {"沈既明-北岸来信.txt": (BODY + "全文完").encode("utf-8")}
+    archive = paths.library / "合集.zip"
+    _make_zip(archive, members)
+
+    report = svc.import_paths([str(paths.library)])
+    assert report.ingested == 1
+
+    # 三层各落一行。
+    assert _count(db, BookRow) == 1
+    assert _count(db, BookFileRow) == 1
+    assert _count(db, BookVersionRow) == 1
+
+    with db.session() as s:
+        book = s.scalars(select(BookRow)).first()
+        file_row = s.scalars(select(BookFileRow)).first()
+        version = s.scalars(select(BookVersionRow)).first()
+
+    # 版本当前唯一，指纹与文件身份对齐，book_id 三层贯通。
+    assert _current_version_count(db) == 1
+    assert version.status == VERSION_STATUS_CURRENT
+    assert version.sha256 == file_row.sha256
+    assert version.size == file_row.size
+    assert version.book_id == book.book_id == file_row.book_id
+
+    # 解压受控：库目录内无穿越残留，临时目录不外泄正式正文。
+    leftovers = [p for p in paths.library.rglob("*") if p.is_file()]
+    assert all(".." not in p.name for p in leftovers)
+
+
+def test_f1_zip_reimport_no_duplicate_record(env):
+    """同一 ZIP 重复提交：不产生重复正式记录（book / file / version 均不增）。"""
+    db, svc, _, _, paths = env
+    members = {"顾清让-青峦旧闻.txt": (BODY + "全文完").encode("utf-8")}
+    archive = paths.library / "合集.zip"
+    _make_zip(archive, members)
+
+    first = svc.import_paths([str(paths.library)])
+    assert first.ingested == 1
+    assert _count(db, BookRow) == 1
+    assert _count(db, BookFileRow) == 1
+    assert _count(db, BookVersionRow) == 1
+
+    second = svc.import_paths([str(paths.library)])
+    assert second.skipped + second.duplicate >= 1
+    # 重复提交不产生第二条正式记录，版本记录也不重复。
+    assert _count(db, BookRow) == 1
+    assert _count(db, BookFileRow) == 1
+    assert _count(db, BookVersionRow) == 1
+    assert _current_version_count(db) == 1
+
+
+def test_f1_zip_traversal_member_rejected_no_escape(env, tmp_path: Path):
+    """ZIP 内穿越成员被路径安全规则拒绝，产物不落到受控目录之外。"""
+    db, svc, _, _, paths = env
+    members = {"../../evil.txt": b"evil"}
+    archive = paths.library / "穿越.zip"
+    _make_zip(archive, members)
+
+    report = svc.import_paths([str(paths.library)])
+    assert _count(db, BookRow) == 0
+    assert _count(db, BookFileRow) == 0
+    assert _count(db, BookVersionRow) == 0
+    # 逃逸目标不得落在临时根或库目录之外。
+    assert not (tmp_path / "evil.txt").exists()

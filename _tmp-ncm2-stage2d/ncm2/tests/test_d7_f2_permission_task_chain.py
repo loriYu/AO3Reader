@@ -24,13 +24,16 @@ from ncm2.config import Ncm2Paths
 from ncm2.core.hash_service import HashService
 from ncm2.core.path_guard import PathGuard
 from ncm2.db.database import Database
-from ncm2.library.orm import AuthGrantRow
+from ncm2.library.orm import AuditIntentRow, AuthGrantRow, BookRow
+from ncm2.library.seed import seed_sample
+from ncm2.library.writer import LibraryWriter
 from ncm2.security import (
     Action,
     AuditService,
     GrantObject,
     GrantService,
     Mode,
+    Outcome,
     PolicyGate,
     Scope,
     SecurityContext,
@@ -40,6 +43,8 @@ from ncm2.security.entry_point import ProtectedOperationEntry
 from ncm2.security.issuer import PermitIssuer
 from ncm2.security.mode_registry import ModeRegistry
 from ncm2.tasks import GrantedTaskService, TaskRepository, TaskScheduler, TaskStatus
+
+BID1 = "a10000000000000000000000000001"
 
 
 def _paths(tmp_path: Path) -> Ncm2Paths:
@@ -211,3 +216,167 @@ def test_f2_failed_task_not_replayed_after_restart(chain):
     loaded = scheduler.restore_pending()
     assert loaded == 0
     assert repo.get(task.task_id).status == TaskStatus.FAILED.value
+
+
+# ---------------------------------------------------------------- 完整执行链 + 审计落库
+
+@pytest.fixture()
+def full_chain(tmp_path: Path):
+    """完整授权任务执行链路装配：seed 样本 + 可信入口 + 调度器 + meta-edit 处理句柄。"""
+    paths = _paths(tmp_path)
+    paths.ensure_dirs()
+    db = Database(paths.db_path)
+    db.create_all()
+    seed_sample(db)
+
+    grant_service = GrantService(db)
+    guard = PathGuard([paths.library, paths.archive, paths.temp])
+    hs = HashService()
+    ctx = SecurityContext(mode="local", authorization="rw")
+    issuer = PermitIssuer(ctx)
+    audit_service = AuditService(db)
+    entry = ProtectedOperationEntry(
+        guard, hs, issuer, ctx, paths.temp,
+        database=db, grant_service=grant_service, audit_service=audit_service,
+    )
+    writer = LibraryWriter(db, entry, grant_service)
+    repo = TaskRepository(db)
+    scheduler = TaskScheduler(repo, entry=entry)
+    grant_tasks = GrantedTaskService(repo, grant_service, scheduler=scheduler, isolated_test=True)
+
+    def meta_handler(task: object, _entry: object) -> dict[str, object]:
+        params = TaskRepository.params(task)
+        book_id = str(params["book_id"])
+        binding = grant_tasks.resolve_binding(
+            task,  # type: ignore[arg-type]
+            object_provider=lambda _t: [GrantObject(book_id=book_id)],
+        )
+        res = writer.apply_edit(
+            book_id, params["draft"], task_id=task.task_id,  # type: ignore[attr-defined]
+            binding=binding,
+        )
+        if not res.ok:
+            raise PermissionError(res.reason)
+        return {"summary": f"元数据写回 {book_id}"}
+
+    scheduler.register("meta-edit", meta_handler)
+
+    yield {
+        "paths": paths, "db": db, "grant_service": grant_service, "audit": audit_service,
+        "entry": entry, "repo": repo, "writer": writer,
+        "scheduler": scheduler, "grant_tasks": grant_tasks,
+    }
+    scheduler.stop()
+    db.close()
+
+
+def _wait(repo: TaskRepository, task_id: str, status: TaskStatus, timeout: float = 3.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        current = repo.get(task_id)
+        if current.status == status.value:
+            return
+        time.sleep(0.01)
+    current = repo.get(task_id)
+    raise AssertionError(
+        f"任务 {task_id} 未进入 {status.value}；实际={current.status} "
+        f"error={current.error_code}: {current.error_message}"
+    )
+
+
+def test_f2_authorized_task_full_execution_persists_audit(full_chain):
+    """登记 → 确认入队 → 调度实际执行 → 授权 consumed / 任务 SUCCEEDED / 审计事件落库。
+
+    断言数据库实际持久化：授权一次性占用、目标资料写回、EXEC_SUCCESS 事件关联
+    任务 / 授权 / 目标 / 结果、意图闭环；不只检查内存对象或准入返回值。
+    """
+    db, repo = full_chain["db"], full_chain["repo"]
+    grant_tasks = full_chain["grant_tasks"]
+    grant_service = full_chain["grant_service"]
+    scheduler = full_chain["scheduler"]
+    audit = full_chain["audit"]
+
+    draft = {"title": "F2 定稿标题"}
+    params = {"book_id": BID1, "draft": draft}
+    objects = [GrantObject(book_id=BID1)]
+
+    task, pending = grant_tasks.register_request(
+        task_type="meta-edit", name="F2 完整执行", params=params,
+        action=Action.METADATA_WRITE, scope=Scope.SINGLE, source=Source.CONFIRMED,
+        objects=objects, target_drive="local", target_path=BID1, mode=Mode.HOME,
+    )
+    grant_tasks.confirm_and_enqueue(pending.grant_id)
+
+    scheduler.start()
+    try:
+        _wait(repo, task.task_id, TaskStatus.SUCCEEDED)
+    finally:
+        scheduler.stop()
+
+    result = repo.result(task.task_id)
+    assert result.outcome == "success"
+
+    # 授权一次性占用：ISSUED → CONSUMED，不被复用。
+    record = grant_service.get(pending.grant_id)
+    assert record.status == "consumed"
+    assert record.task_id == task.task_id
+
+    # 隔离库标题被真实写回。
+    with db.session() as s:
+        assert s.get(BookRow, BID1).title == "F2 定稿标题"
+
+    # 审计事件实际落库：EXEC_SUCCESS 关联任务 / 授权 / 目标 / 结果。
+    events = audit.list_events(task_id=task.task_id)
+    success = [e for e in events if e["event_type"] == "EXEC_SUCCESS"]
+    assert len(success) == 1
+    event = success[0]
+    assert event["grant_id"] == pending.grant_id
+    assert event["task_id"] == task.task_id
+    assert event["target"] == BID1
+    assert event["result"] == "success"
+
+    # 意图记录闭环落库：业务 outcome 与审计 state 两维分别落位。
+    with db.session() as s:
+        rows = list(s.query(AuditIntentRow).filter_by(task_id=task.task_id))
+    assert len(rows) == 1
+    intent = rows[0]
+    assert intent.outcome == "success"
+    assert intent.status == "recorded"
+    assert intent.audit_state == "recorded"
+    assert intent.event_id
+
+
+def test_f2_audit_persist_failure_fail_closed_no_side_effect(full_chain):
+    """审计持久化不可用：fail-closed，业务失败、零副作用、意图按失败回写、无成功事件。"""
+    db, writer, repo = full_chain["db"], full_chain["writer"], full_chain["repo"]
+    grant_tasks = full_chain["grant_tasks"]
+    audit = full_chain["audit"]
+
+    task, pending = grant_tasks.register_request(
+        task_type="meta-edit", name="审计失败阻断",
+        params={"book_id": BID1, "draft": {"title": "阻断标题"}},
+        action=Action.METADATA_WRITE, scope=Scope.SINGLE, source=Source.CONFIRMED,
+        objects=[GrantObject(book_id=BID1)], target_drive="local", target_path=BID1,
+        mode=Mode.HOME,
+    )
+    grant_tasks.confirm_and_enqueue(pending.grant_id)
+    binding = grant_tasks.resolve_binding(
+        repo.get(task.task_id), object_provider=lambda _t: [GrantObject(book_id=BID1)],
+    )
+
+    # 模拟 STARTED 在库 / journal 任一载体都未可靠登记成功。
+    audit.mark_started = lambda *a, **k: False  # noqa: SLF001
+
+    res = writer.apply_edit(BID1, {"title": "阻断标题"}, binding=binding)
+
+    assert res.outcome == Outcome.FAILED, res.reason
+    # 零副作用：目标资料未被改写。
+    with db.session() as s:
+        assert s.get(BookRow, BID1).title != "阻断标题"
+    # 意图按失败回写留痕，不凭 STARTED 推断成功，也不重执行业务副作用。
+    with db.session() as s:
+        rows = list(s.query(AuditIntentRow).filter_by(task_id=task.task_id))
+    assert rows and rows[0].outcome == "failed"
+    # 未产生 EXEC_SUCCESS 成功事件。
+    events = audit.list_events(task_id=task.task_id)
+    assert not [e for e in events if e["event_type"] == "EXEC_SUCCESS"]

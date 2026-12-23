@@ -24,6 +24,8 @@ from ncm2.cloud.reconcile import LocalItem, MatchStatus, ReconcileItem, Reconcil
 from ncm2.core.hash_service import HashService
 from ncm2.db.database import Database
 from ncm2.library.orm import (
+    AuthGrantRow,
+    AuditIntentRow,
     BookRow,
     BookVersionRow,
     DeleteTaskRow,
@@ -68,11 +70,14 @@ class MemoryCloudTransport:
         self.heads: list[dict[str, Any]] = []
         self.deletes: list[dict[str, Any]] = []
         self.head_override: Optional[Any] = None
+        self.put_override: Optional[Any] = None
 
     # 上传
     def put_object(self, backend: Any, key: str, data: bytes, *,
                    sha256: str, size: int, chunk_size: int = 0) -> Any:
         from ncm2.cloud import UploadResult
+        if self.put_override is not None:
+            return self.put_override(key, data)
         self.puts.append({"key": key, "size": size, "sha256": sha256})
         etag = f"etag-{len(data)}-{sha256[:8]}"
         self.objects[key] = RemoteObject(
@@ -253,26 +258,9 @@ def test_f3_office_cloud_upload_denied_zero_call(tmp_path: Path) -> None:
     db.close()
 
 
-def test_f3_remote_read_failure_fail_closed(tmp_path: Path) -> None:
-    """远端读取抛异常：fail-closed，不得标记核验成功。
-
-    既有实现对传输层读取异常上抛（不在本轮收敛为落库 failed 状态，该异常收敛缺口
-    登记为观察项）；本用例断言：异常向上抛出、DB 任务未进入 matched / completed 成功态。
-    """
-    data = "远端读取失败正文".encode("utf-8")
+def _seed_upload_chain(db: Database, upload: UploadService, transport: MemoryCloudTransport,
+                       reader: MemoryReader, data: bytes) -> tuple[Any, LocalItem, str]:
     sha = HashService.hash_bytes(data)
-    reader = MemoryReader({"src/a.txt": data})
-
-    def _boom(_key: str) -> Optional[RemoteObject]:
-        raise OSError("simulated remote read failure")
-
-    transport = MemoryCloudTransport()
-    transport.head_override = _boom
-    db = Database(tmp_path / "ncm2.db")
-    db.create_all()
-    _seed_version(db, book_id="b1", sha256=sha, size=len(data))
-
-    upload = _make_upload(db, _home(), transport, reader)
     local = LocalItem(
         book_id="b1", file_id="f1", normalized_path="src/a.txt",
         title="示例", author="作者", sha256=sha, size=len(data), source_path="src/a.txt",
@@ -282,14 +270,98 @@ def test_f3_remote_read_failure_fail_closed(tmp_path: Path) -> None:
     view = upload.prepare(view.task_id)
     view = upload.request_authorization(view.task_id, source=Source.DEFAULT, scope=Scope.SINGLE)
     view = upload.confirm_task(view.task_id)
+    return view, local, sha
 
-    # 读取异常上抛（fail-closed），不产生成功核验。
+
+def test_f3_head_exception_settles_failed_no_success(tmp_path: Path) -> None:
+    """远端核验读取抛异常：任务落明确 FAILED / 可恢复态，不遗留 UPLOADING 非终态。
+
+    断言 DB 最终状态：status=failed、verify_state=unverified、error_kind=transport_error；
+    授权未消费（revoked）；审计意图 outcome=failed；远端调用次数可核对；恢复时不盲目重放上传。
+    异常不被吞掉：execute 仍向上抛出原 OSError。
+    """
+    data = "远端核验读取失败正文".encode("utf-8")
+    reader = MemoryReader({"src/a.txt": data})
+
+    def _boom(_key: str) -> Optional[RemoteObject]:
+        raise OSError("simulated remote head failure")
+
+    transport = MemoryCloudTransport()
+    transport.head_override = _boom
+    db = Database(tmp_path / "ncm2.db")
+    db.create_all()
+    _seed_version(db, book_id="b1", sha256=HashService.hash_bytes(data), size=len(data))
+
+    upload = _make_upload(db, _home(), transport, reader)
+    view, _, _ = _seed_upload_chain(db, upload, transport, reader, data)
+
+    # 异常上抛（不吞掉、不伪造成功）。
     with pytest.raises(OSError):
         upload.execute(view.task_id)
 
     with db.session() as s:
         row = s.scalars(select(UploadTaskRow)).first()
-    assert row is not None
-    assert row.verify_state != "matched"
+        grant = s.get(AuthGrantRow, row.grant_id)
+        intent = s.scalars(select(AuditIntentRow).where(AuditIntentRow.task_id == row.task_id)).first()
+
+    # 任务落明确失败 / 可恢复态，不遗留执行中，不标核验成功。
+    assert row.status == "failed"
+    assert row.verify_state == "unverified"
+    assert row.error_kind == "transport_error"
     assert row.status != "completed"
+    assert row.verify_state != "matched"
+    # 授权未消费，已回收（revoked），不被复用。
+    assert grant.status == "revoked"
+    assert grant.consumed_at is None
+    # 审计意图按失败闭环。
+    assert intent is not None
+    assert intent.outcome == "failed"
+    # 远端调用：put 已发生 1 次，head 1 次（抛异常）；无第二次上传。
+    assert len(transport.puts) == 1
+    assert len(transport.heads) == 1
+
+    # 恢复流程：head 仍异常 → 落 recover_read_error 待核验，不产生第二次 put。
+    puts_before = len(transport.puts)
+    views = upload.recover_pending()
+    assert len(views) == 1
+    assert views[0].stage == "failed"
+    assert views[0].error_kind == "retry_pending"
+    assert len(transport.puts) == puts_before
+    db.close()
+
+
+def test_f3_put_exception_failed_zero_head(tmp_path: Path) -> None:
+    """上传写入抛异常：任务落 FAILED，零 head 调用，授权回收、审计失败，无远端对象。"""
+    data = "远端写入失败正文".encode("utf-8")
+    reader = MemoryReader({"src/a.txt": data})
+
+    def _boom(_key: str, _data: bytes) -> Any:
+        raise OSError("simulated remote put failure")
+
+    transport = MemoryCloudTransport()
+    transport.put_override = _boom
+    db = Database(tmp_path / "ncm2.db")
+    db.create_all()
+    _seed_version(db, book_id="b1", sha256=HashService.hash_bytes(data), size=len(data))
+
+    upload = _make_upload(db, _home(), transport, reader)
+    view, _, _ = _seed_upload_chain(db, upload, transport, reader, data)
+
+    with pytest.raises(OSError):
+        upload.execute(view.task_id)
+
+    with db.session() as s:
+        row = s.scalars(select(UploadTaskRow)).first()
+        grant = s.get(AuthGrantRow, row.grant_id)
+        intent = s.scalars(select(AuditIntentRow).where(AuditIntentRow.task_id == row.task_id)).first()
+
+    assert row.status == "failed"
+    assert row.verify_state == "unverified"
+    assert row.error_kind == "transport_error"
+    assert grant.status == "revoked"
+    assert grant.consumed_at is None
+    assert intent is not None and intent.outcome == "failed"
+    # 写入未成功：零 head 核验，无远端对象落库。
+    assert transport.heads == []
+    assert transport.objects == {}
     db.close()

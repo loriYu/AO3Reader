@@ -2670,7 +2670,7 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 | F2 跨模块权限与任务集成 | 复用既有 GrantService / GrantedTaskService / PolicyGate / AuditService / ConfirmService，补模式闸门、例外范围、授权链入队、失败不重放断言 | Linux 隔离补测通过（9 例）；Windows 未运行 |
 | F3 云端隔离集成（仅 Mock） | 复用既有 E1 对账 / E2 上传 / E3 删除 / E4 身份快照编排，补同库闭环与拒绝路径断言 | Linux 隔离补测通过（3 例）；Windows 未运行；Mock 演练不代表真实云端验证 |
 | F4 并发与幂等 | 复用既有任务调度 / 授权原子消费 / 恢复机制，补单行幂等、并发授权竞争、终态不重放断言 | Linux 隔离补测通过（3 例）；Windows 未运行；跨进程 / 跨机器线性化未验证 |
-| F5 备份 / 恢复 / 发布回滚 | 见 §30.10：本地快照备份 / 受控恢复 / 发布单元回滚隔离实现；既有 `BackupStoragePlaceholder` 保留未删 | 已有隔离实现和初步演练，经四轮独立复核后第五轮收口重开验证异常范围并补两例故障注入；26 例 Linux；Windows 未运行；程序文件版本回滚为架构边界阻断；F5 未通过，UV-5 销账留待独立复核 |
+| F5 备份 / 恢复 / 发布回滚 | 见 §30.10：本地快照备份 / 受控恢复 / 发布单元回滚隔离实现；既有 `BackupStoragePlaceholder` 保留未删 | 已有隔离实现和初步演练，经五轮独立复核后第六轮补重开失败兜底审计闭环与审计持久化失败反例；27 例 Linux；Windows 未运行；程序文件版本回滚为架构边界阻断；F5 未通过，UV-5 销账留待独立复核 |
 
 ### 30.2 本轮新增文件
 
@@ -2685,7 +2685,7 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 | `docs/stage2d-impl_D7-批次F_集成验收_windows_实测_result.txt` | 日志 | Windows 环境未接入状态记录（不冒充通过） |
 | `docs/stage2d-impl_D7-批次F5_备份恢复回滚_占位登记.txt` | 登记 | F5 开工前占位事实、逐项阻断状态与未执行动作记录（历史快照，本轮实现以 §30.10 为准） |
 | `src/ncm2/core/snapshot_backup.py` | 源码（§30.10） | 本地快照备份 / 受控恢复 / 发布单元回滚编排；独立新增类，未删既有 Placeholder |
-| `tests/test_d7_f5_backup_restore_rollback.py` | 测试（§30.10） | F5 备份 / 恢复 / 回滚 26 例隔离集成测试 |
+| `tests/test_d7_f5_backup_restore_rollback.py` | 测试（§30.10） | F5 备份 / 恢复 / 回滚 27 例隔离集成测试 |
 | `docs/stage2d-impl_D7-F5_备份恢复回滚_实现映射.md` | 文档（§30.10） | F5 只读盘点、已有 / 缺失 / 拟新增文件 / 数据范围 / 恢复边界 / 架构阻断结论 |
 | `docs/stage2d-impl_D7-批次F5_备份恢复回滚_Linux_result.txt` | 日志（§30.10） | Linux offscreen F5 定向 + F1–F4 / D5D6 回归实测记录 |
 | `docs/stage2d-impl_D7-批次F5_备份恢复回滚_windows_未运行记录.txt` | 日志（§30.10） | Windows 环境未接入状态记录（不冒充通过） |
@@ -2778,7 +2778,7 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 | UV-2 | 云端连通、上传-回读-核验-补缺真实远端沙箱 | 仍然阻断发布；隔离 Mock 已有 E2 演练，真实远端未验证 |
 | UV-3 | 删除工作流真实远端（移入→恢复→彻底删除、补偿、留痕） | 仍然阻断发布；隔离 Mock 已有 E3 演练 |
 | UV-4 | 凭据 Vault 加密存取 / 锁定解锁 / 迁移真实演练 | 仍然阻断发布；隔离 Mock 已有 E4 演练 |
-| UV-5 | 备份损坏可恢复性演练；备份 / 恢复 / 发布回滚 | 保留未销账；第五轮收口重开验证异常范围，补充关键表预检连接失败 / SQLAlchemy 查询失败两例隔离证据（§30.10.8，26 例）；销账留待 ChatGPT 独立复核，本轮不自行销账；Windows 未运行 |
+| UV-5 | 备份损坏可恢复性演练；备份 / 恢复 / 发布回滚 | 保留未销账；第六轮补重开失败兜底审计闭环（FAILED + EXEC_FAILURE 落库）与审计持久化本身失败 fail-closed 反例（§30.10.8，27 例）；销账留待 ChatGPT 独立复核，本轮不自行销账；Windows 未运行 |
 | UV-6 | 后台九类入口行为（定时检查 / 失败重试 / 续跑 / 监控目录 / 拆分子任务 / 手动重跑等） | 仍然阻断发布（未验证） |
 | UV-7 | 跨进程 / 跨机器分布式调度并发与线性化 | 仍然阻断发布（未验证） |
 | UV-8 | FTS 搜索、百万级数据分页 / 排序 / 统计性能 | 仍然阻断发布（未验证） |
@@ -2927,7 +2927,7 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 
 ### 30.10 D7 批次 F · F5 备份 / 恢复 / 发布回滚隔离实现与演练（首轮基线 `06e78ba65fa69a68ec19529adb8519b373055982`；第二轮定向修复基线 `a2a0f55c320ca410f1a69af1a6084c6871ceeae6`）
 
-> 状态：待 ChatGPT 独立复核（2026-12-23）。前置：F1 本地入库完整链、F2 权限任务审计完整执行链、F3 云端 Mock 隔离与异常收敛、F4 当前并发 / 幂等范围已经独立复核在隔离范围通过；F5 首轮由占位落地为本地隔离实现并演练，经四轮复核后第五轮单点收口重开验证异常处理范围（预检 / 构造 / 会话查询 / 摘要比对 / Library 核验同一 try，普通异常统一转换 SnapshotError 并保留 cause，已建入口关闭）。**F5 未通过，F 批次仍未通过；不把 F1–F4 通过扩大解释为 F 批次整体通过；不宣布 F5 或 F 批次通过；不进入 F5 以外新功能，不新增 D8，不启动正式部署。**
+> 状态：待 ChatGPT 独立复核（2026-12-23）。前置：F1 本地入库完整链、F2 权限任务审计完整执行链、F3 云端 Mock 隔离与异常收敛、F4 当前并发 / 幂等范围已经独立复核在隔离范围通过；F5 首轮由占位落地为本地隔离实现并演练，经五轮复核后第六轮补 state==none 重开失败分支的兜底审计闭环（临时独立连接打开原库复用 D6 complete_intent 完成 FAILED + EXEC_FAILURE；临时库不可用则 fail-closed 不伪造成功，intent 留 STARTED / REPAIR_PENDING），并补审计持久化本身失败反例。**F5 未通过，F 批次仍未通过；不把 F1–F4 通过扩大解释为 F 批次整体通过；不宣布 F5 或 F 批次通过；不进入 F5 以外新功能，不新增 D8，不启动正式部署。**
 
 #### 30.10.1 只读盘点与实现映射（先盘点后实施）
 
@@ -2946,6 +2946,7 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 - **阻断一（第三轮修复）**：回退改为复制而非移动——DB 经 `copy2` 从保护副本复制回受控位置，保护目录内 DB 不被提前消耗；Library 回退逐文件核对相对路径集合 / 大小 / SHA-256（不只比对书籍数量）；保护副本创建中途失败整体清理，不留半成品；切换前失败（state=none）的临时保护副本安全清理；回退成功后服务与审计服务都绑定到重开的同一数据库入口。
 - **阻断一（第四轮修复）**：补齐 DB 替换前失败窗口——`_switch_in_phase()` 关闭活动引擎后、DB 文件替换前（mkdir / `os.replace`）发生异常时，state 仍为 none，受控位置文件未变更，但活动连接可能已关闭。外层据此区分：state != none 走保护副本完整回退；state == none 用原 db_path 重开当前库，核对关键表、切换前书籍身份摘要（按 book_id 排序比对）与 Library 逐文件清单，核验成功才把服务与审计服务重绑到重开入口；核验失败关闭新建入口并抛 SnapshotError，保留保护副本 fail-closed，不伪装成功。重开构造纳入核对 try，构造失败不被当作恢复成功；保护副本仅在成功、回退成功或重开核验成功后清理。
 - **阻断一（第五轮修复）**：收口 `_reopen_untouched_current()` 异常处理范围——`_open_key_tables` 关键表预检、`Database` 构造、SQLAlchemy 会话查询、书籍身份摘要比较、Library 逐文件核验全部纳入同一个 try。分两个 except 分支：`(RestoreVerificationError, SnapshotError)` 已是明确快照类错误，关闭已建入口后直接重抛、不重复包装；`except Exception` 将 `sqlite3.Error` / `SQLAlchemyError` / `OSError` / 其他普通运行异常一律包成 `SnapshotError`，以 `raise ... from exc` 保留原始异常作为 cause，已建入口必须关闭（`_close_entry` 静态辅助，close 自身异常吞掉、不掩盖原始失败原因）。核验口径：关键表可读、书籍身份摘要一致（book_id/title/author 逻辑摘要，非 DB 文件字节指纹）、Library 相对路径 / size / SHA-256 完全一致后才返回新入口并重绑 `self._db` 与 `AuditService._db`；任一环节失败即抛 SnapshotError，外层置 `protect_retained=True`，禁止 finally 清理唯一保护副本。
+- **阻断一（第六轮修复）**：补齐 state==none 重开失败分支的审计闭环。既有 `except SnapshotError` 置 `protect_retained=True` 后直接 `raise`，跳过外层 `_complete_audit(success=False)`，失败意图不闭环、无 EXEC_FAILURE。新增 `_close_failed_audit_loop()`：保存进入前审计入口，新建临时独立入口打开原 `db_path` 并临时绑到 `AuditService._db`，复用 D6 既有 `complete_intent(FAILED)` 闭环（不绕过持久化判定，不把内存日志当作持久化成功）；事件落库成功则 intent 置 FAILED / RECORDED 并落 EXEC_FAILURE；临时库不可用或写入失败则不伪造成功，intent 保留 STARTED（或 D6 既有 REPAIR_PENDING）待人工核对。`finally` 关闭临时入口，恢复 `AuditService._db` 为进入前对象；服务入口 `self._db` 全程不重绑、不错绑到不可用连接。重开失败时保护副本继续保留，不在 finally 清理唯一副本。
 - **发布单元（第二轮修复）**：`register_release(version_id, source_backup_id)` 从真实备份快照复制实体 DB + Library 到 `Releases/<version>`，清单版本标识改为 version_id 并重签自哈希，不再使用手写虚构 SHA / size；`rollback_release(previous_version_id)` 先 `require_files=True` 校验实体（DB + Library + 哈希）与结构版本兼容，再复用受控恢复链路真实恢复目标快照，重开 DB / Library 核对回到目标版本，记 `rolled_back_at`；缺失 / 损坏 / 哈希不符目标拒绝恢复，当前数据不被破坏。程序版本与数据版本分别记录。
 - **审计（第三轮收口）**：复用既有 `AuditService`（begin_intent → mark_started → complete_intent / record_event），事件类型沿用既有 11 种，未新增事件类型；未改 D5/D6 既有机制。执行前审计未可靠持久化（`persisted=False`）fail-closed，拒绝进入破坏性操作；正式备份提交前、破坏性切换前推进 STARTED，STARTED 未持久化则拒绝提交 / 切换，不得先替换 DB 或 Library 再补审计；成功路径走完 stated → started → recorded 并落 EXEC_SUCCESS，失败路径闭环 FAILED 落 EXEC_FAILURE，不同时产生成功事件；intent 状态与事件直查数据库，不只断言返回值。发布失败事件留在失败时点的 v2 库，回滚后 v1 库只含回滚动作结果事件。
 
@@ -2954,23 +2955,23 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 | 维度 | 结论 |
 |---|---|
 | 已实现（隔离形态） | 本地一致性快照备份；清单生成与自哈希校验；受控恢复与保护副本分阶段回退；发布单元从真实快照登记 / 失败留痕 / 真实回滚；失败与中断 fail-closed；STARTED 执行前审计阻断 |
-| 隔离演练通过（Linux） | 26 例，覆盖任务书四 12 类 + 阻断一 / 二定向故障注入 + 第三轮保护副本完整性 / 真部分复制 / STARTED 生命周期 + 第四轮 DB 替换前失败窗口重开 / 双绑与重开失败副本保留 + 第五轮重开验证异常范围收口（预检连接失败 / SQLAlchemy 查询失败两例注入）；断言 DB 持久化结果与文件系统最终状态（详见 §30.10.4）；是否通过仍待独立复核 |
-| 环境未测 | Windows 未接入，26 例未在 Windows 实跑，不计 Windows 通过；真实云端 / 正式库未接触 |
-| 仍阻断发布 | 程序文件版本回滚（无分发包 / 可切换程序产物目录，架构边界阻断）；挂账① / UV-10；UV-7；UV-5 销账待独立复核；F5 第五轮单点修复后尚未通过复核 |
+| 隔离演练通过（Linux） | 27 例，覆盖任务书四 12 类 + 阻断一 / 二定向故障注入 + 第三轮保护副本完整性 / 真部分复制 / STARTED 生命周期 + 第四轮 DB 替换前失败窗口重开 / 双绑与重开失败副本保留 + 第五轮重开验证异常范围收口（预检连接失败 / SQLAlchemy 查询失败两例注入）+ 第六轮重开失败兜底审计闭环（FAILED + EXEC_FAILURE 落库）与审计持久化本身失败 fail-closed 反例；断言 DB 持久化结果与文件系统最终状态（详见 §30.10.4）；是否通过仍待独立复核 |
+| 环境未测 | Windows 未接入，27 例未在 Windows 实跑，不计 Windows 通过；真实云端 / 正式库未接触 |
+| 仍阻断发布 | 程序文件版本回滚（无分发包 / 可切换程序产物目录，架构边界阻断）；挂账① / UV-10；UV-7；UV-5 销账待独立复核；F5 第六轮单点修复后尚未通过复核 |
 
 #### 30.10.4 Linux 定向 / 回归结果（本轮未重复全量 1102）
 
-- 环境：Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；cryptography 51.0.1；PySide6 6.12.1；`QT_QPA_PLATFORM=offscreen`；第五轮取证时间 2026-12-23 22:09:11 +0800。
-- F5 定向（`tests/test_d7_f5_backup_restore_rollback.py`）：**26 passed**（6.88s，0 failed；前 24 例第三 / 四轮保留未删未放宽，后 2 例第五轮新增）。
-- F1–F4 既有回归（4 文件）：**26 passed**（6.36s，0 failed）；F1/F3/F4 未返工，F2 成功路径断言保留未删未放宽。
-- D5/D6 受影响回归（17 文件）：**199 passed**（49.26s，0 failed）。历史观察项：`test_d5_three_paths_chain.py::test_meta_edit_object_set_drift_denied` 为既有并发 flaky 单例（分组偶发失败、单跑通过），本轮分组未复现；历史口径继续保留，原始分组失败不以单例重跑成功覆盖。F5 源码为独立编排类，未改 D5 授权 / D6 审计既有机制。
+- 环境：Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；cryptography 51.0.1；PySide6 6.12.1；`QT_QPA_PLATFORM=offscreen`；第六轮取证时间 2026-12-23 22:28:56 +0800。
+- F5 定向（`tests/test_d7_f5_backup_restore_rollback.py`）：**27 passed**（13.01s，0 failed；前 24 例第三 / 四轮保留未删未放宽，第 25–26 例第五轮新增、本轮按审计闭环口径改造，第 27 例本轮新增审计持久化失败反例）。
+- F1–F4 既有回归（4 文件）：**26 passed**（7.91s，0 failed）；F1/F3/F4 未返工，F2 成功路径断言保留未删未放宽。
+- D5/D6 受影响回归（17 文件）：**199 passed**（59.07s，0 failed）。历史观察项：`test_d5_three_paths_chain.py::test_meta_edit_object_set_drift_denied` 为既有并发 flaky 单例（分组偶发失败、单跑通过），本轮分组未复现；历史口径继续保留，原始分组失败不以单例重跑成功覆盖。F5 源码为独立编排类，未改 D5 授权 / D6 审计既有机制。
 - 口径说明：DB 替换前失败场景的身份比对为书籍身份摘要（book_id/title/author）与 Library 清单，不是 DB 文件字节级 / SHA 指纹核验。
 - 本轮未跑：Linux 全量 1102（按任务书不要求重复）；E1–E4 分组未重跑（本轮未改其源码）。
 - 日志：`docs/stage2d-impl_D7-批次F5_备份恢复回滚_Linux_result.txt`。
 
 #### 30.10.5 Windows 口径
 
-- 客户端环境未接入；F5 26 例未在 Windows 实跑，不计 Windows 通过数，不以 Linux 冒充；待 Windows 在线后按既有隔离副本口径补跑。
+- 客户端环境未接入；F5 27 例未在 Windows 实跑，不计 Windows 通过数，不以 Linux 冒充；待 Windows 在线后按既有隔离副本口径补跑。
 - 预判：修改源码 / 测试顶层无 cryptography / PySide6 直接导入，纯服务层 + SQLAlchemy + 标准库，理论可运行。
 - 记录：`docs/stage2d-impl_D7-批次F5_备份恢复回滚_windows_未运行记录.txt`。
 
@@ -3025,13 +3026,20 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 | 37 | 第五轮 · Windows 未运行记录 | `529ccb1b7e06dbc9b74a49faf821479a2948d9e1` | `30532270a873d6ed22f9eebac8bcd1f1d084ae8c` | 1 文件，+10 / −8 |
 | 38 | 第五轮 · 台账主体（本章） | `fc2aedbbe16374a0d67c4146e2bf635d371e8466` | `529ccb1b7e06dbc9b74a49faf821479a2948d9e1` | 1 文件，+22 / −15（台账；自身 SHA 经回填笔落定） |
 | 39 | 第五轮 · 台账回填笔 | `a05918a0d68295daa80c13d7fda047216996c6d9` | `fc2aedbbe16374a0d67c4146e2bf635d371e8466` | 1 文件，+1 / −1（台账） |
-| 40 | 第五轮 · 台账口径收口 | `0d6872f8b303fab82e2a067a2dc5d5f57b03cd6d` | `8e88d328f4191f5fb7daa87c95e9af93b73cdd51` | 1 文件，+2 / −2（台账） |
+| 40 | 第五轮 · 台账链表补录回填 | `8e88d328f4191f5fb7daa87c95e9af93b73cdd51` | `a05918a0d68295daa80c13d7fda047216996c6d9` | 1 文件，+2 / −1（台账；0d6872f 父提交，列在其前） |
+| 41 | 第五轮 · 台账口径收口 | `0d6872f8b303fab82e2a067a2dc5d5f57b03cd6d` | `8e88d328f4191f5fb7daa87c95e9af93b73cdd51` | 1 文件，+2 / −2（台账） |
+| 42 | 第五轮 · 台账链表补录收口 | `514f496e675e387d26f45f0d086df7cedfad89f4` | `0d6872f8b303fab82e2a067a2dc5d5f57b03cd6d` | 1 文件，+2 / −1（台账；链尾） |
+| 43 | 第六轮 · F5 源码（重开失败兜底审计闭环） | `ff8a1d17717daa8dd74a3891b9a7c20ba293df0a` | `514f496e675e387d26f45f0d086df7cedfad89f4` | 1 文件，+40 / −0（`src/ncm2/core/snapshot_backup.py`） |
+| 44 | 第六轮 · F5 测试（27 例） | `4764e3e220aa994979672c0e4b9513cb624475f8` | `ff8a1d17717daa8dd74a3891b9a7c20ba293df0a` | 1 文件，+131 / −9（`tests/test_d7_f5_backup_restore_rollback.py`） |
+| 45 | 第六轮 · Linux 实测日志 | `827351594efe3163d49883575374018a90e82f74` | `4764e3e220aa994979672c0e4b9513cb624475f8` | 1 文件，+47 / −31 |
+| 46 | 第六轮 · Windows 未运行记录 | `b69f4148991f70b602af74e3ea5f25016691327c` | `827351594efe3163d49883575374018a90e82f74` | 1 文件，+11 / −10 |
+| 47 | 第六轮 · 台账主体（本章） | 本笔（SHA / 父 SHA 以 `git log` 为准） | `b69f4148991f70b602af74e3ea5f25016691327c` | 1 文件，见提交后 `git show --numstat`（台账；自身 SHA 经回填笔落定） |
 
-> 上表笔 1–40 父子链与 numstat 已逐笔按 `git show --numstat` 核实，与真实父子链一致；笔 22、笔 32、笔 38 自身 SHA 经回填笔落定；历史提交不改写。Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；中文文件名路径段 `urllib.parse.quote(seg, safe="")` 分段编码；固定 SHA 核验以 `curl -sL` 下载字节与 SHA-256 比对为准。
+> 上表笔 1–47 父子链与 numstat 已逐笔按 `git show --numstat` 核实，与真实父子链一致；笔 22、笔 32、笔 38、笔 47 自身 SHA 经回填笔落定；历史提交不改写。Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；中文文件名路径段 `urllib.parse.quote(seg, safe="")` 分段编码；固定 SHA 核验以 `curl -sL` 下载字节与 SHA-256 比对为准。
 
 #### 30.10.8 保留阻断项（不销账）
 
-- UV-5：备份损坏可恢复性演练；备份 / 恢复 / 发布回滚。本轮保留未销账，补充隔离证据：①备份文件损坏拒绝；②恢复前验证失败当前数据不变；③恢复切换中途失败保护副本完整回退；④保护副本回退失败时副本保留且目录内 DB + 全部 Library 文件完整；⑤正常恢复后 DB / Library / 身份关系一致，Library 逐文件 rel/size/SHA-256 核对；⑥真实 v1 数据快照回滚成功；⑦回滚目标损坏或缺失 fail-closed；⑧保护副本 DB 回退不被提前移动消耗；⑨Library 两个文件真部分复制后回退完整恢复；⑩STARTED 未持久化拒绝提交 / 切换；⑪保护副本创建失败不留半成品；⑫回退后服务与审计双绑；⑬恢复成功事件落在切换后重开库；⑭DB 替换前失败（os.replace 未真正替换）后服务经 svc._db 本身重开可用、审计服务重绑同一入口，原 DB / Library 身份与清单未变，核验成功后保护副本清理；⑮DB 替换前失败后重开数据库也失败：明确 fail-closed 不伪装成功，保护副本完整保留（DB 可独立打开、Library 逐文件齐全）；⑯关键表预检连接失败（sqlite3.connect 抛 sqlite3.Error）：异常统一转换为 SnapshotError，保护副本完整保留，服务 / 审计入口未错绑；⑰SQLAlchemy 会话查询阶段失败（抛 SQLAlchemyError）：异常统一转换为 SnapshotError，部分创建的新入口已关闭，保护副本完整保留。是否销账由 ChatGPT 再独立决定，本轮不自行销账。
+- UV-5：备份损坏可恢复性演练；备份 / 恢复 / 发布回滚。本轮保留未销账，补充隔离证据：①备份文件损坏拒绝；②恢复前验证失败当前数据不变；③恢复切换中途失败保护副本完整回退；④保护副本回退失败时副本保留且目录内 DB + 全部 Library 文件完整；⑤正常恢复后 DB / Library / 身份关系一致，Library 逐文件 rel/size/SHA-256 核对；⑥真实 v1 数据快照回滚成功；⑦回滚目标损坏或缺失 fail-closed；⑧保护副本 DB 回退不被提前移动消耗；⑨Library 两个文件真部分复制后回退完整恢复；⑩STARTED 未持久化拒绝提交 / 切换；⑪保护副本创建失败不留半成品；⑫回退后服务与审计双绑；⑬恢复成功事件落在切换后重开库；⑭DB 替换前失败（os.replace 未真正替换）后服务经 svc._db 本身重开可用、审计服务重绑同一入口，原 DB / Library 身份与清单未变，核验成功后保护副本清理；⑮DB 替换前失败后重开数据库也失败：明确 fail-closed 不伪装成功，保护副本完整保留（DB 可独立打开、Library 逐文件齐全）；⑯关键表预检连接失败（sqlite3.connect 抛 sqlite3.Error）：异常统一转换为 SnapshotError，保护副本完整保留，服务 / 审计入口未错绑；⑰SQLAlchemy 会话查询阶段失败（抛 SQLAlchemyError）：异常统一转换为 SnapshotError，部分创建的新入口已关闭，保护副本完整保留；⑱重开失败兜底审计闭环：临时独立连接打开原库复用 D6 complete_intent，能可靠写入则 restore intent 闭环 FAILED / RECORDED 并落 EXEC_FAILURE，无 EXEC_SUCCESS，服务 / 审计入口未错绑；⑲审计持久化本身失败（complete_intent 抛异常）：fail-closed 不伪造 FAILED 已落库，intent 留 STARTED 未闭环，既无 EXEC_SUCCESS 也无伪造 EXEC_FAILURE，临时入口关闭，保护副本完整保留。是否销账由 ChatGPT 再独立决定，本轮不自行销账。
 - 挂账①（生产统一上下文提供者未接线，UV-10）：生产可信路径继续 fail-closed，不绕过、不放开生产写入口；未伪造生产上下文接通。
 - UV-7（跨进程 / 跨机器并发线性化）：未实现分布式锁，保持未验证。
 - C1/C2/C3/C4、D5 十项、D3 OI、UV-1～4/6/8/9 沿用三十章 30.5 登记，本轮不自动销账。

@@ -315,6 +315,7 @@ class LocalSnapshotBackup:
         state: dict[str, str] = {"phase": "none"}
         success = False
         rollback_ok = False
+        recovered = False
         protect_retained = False
         try:
             # 1. 清单自哈希 + 条目完整性复核（展开前完成）。
@@ -352,8 +353,8 @@ class LocalSnapshotBackup:
             success = True
             return record
         except Exception as exc:
-            # 只要 DB 或 Library 任一部分已发生变更，就必须尝试完整回退。
             if state["phase"] != "none" and protect_dir is not None:
+                # 只要 DB 或 Library 任一部分已发生变更，就必须尝试完整回退。
                 try:
                     rollback_db = self._rollback_from_protect(
                         protect_dir, protect_summary)
@@ -362,8 +363,22 @@ class LocalSnapshotBackup:
                     self._db = rollback_db
                     if self._audit is not None:
                         self._audit._db = rollback_db
+                    recovered = True
                 except SnapshotError:
                     # 回退本身失败：保护副本保留供人工处理，不再删除。
+                    protect_retained = True
+                    raise
+            elif state["phase"] == "none":
+                # DB 尚未替换（关闭连接后、DB 替换前失败）：受控位置文件未变更，
+                # 但活动连接可能已被关闭。尝试重开当前库并核对切换前身份；
+                # 成功才重绑服务 / 审计服务，失败则保留保护副本 fail-closed。
+                try:
+                    current_db = self._reopen_untouched_current(protect_summary)
+                    self._db = current_db
+                    if self._audit is not None:
+                        self._audit._db = current_db
+                    recovered = True
+                except SnapshotError:
                     protect_retained = True
                     raise
             self._complete_audit(audit_handle, success=False,
@@ -371,12 +386,13 @@ class LocalSnapshotBackup:
                                  reason=f"{type(exc).__name__}: {exc}")
             raise
         finally:
-            # 隔离暂存目录无论成功 / 失败都清理；保护副本仅在成功或回退成功后
-            # 清理。切换前失败（state=none，受控位置未变更）保护副本是临时复制，
-            # 可安全清理；已发生变更后回退失败的保护副本保留供人工处理。
+            # 隔离暂存目录无论成功 / 失败都清理；保护副本仅在成功、回退成功或
+            # 替换前失败后重开核验成功后清理。切换前失败（state=none，受控位置
+            # 未变更）保护副本是临时复制；已发生变更后回退失败、或替换前失败后
+            # 重开失败的保护副本保留供人工处理，不在 finally 中无条件删除。
             shutil.rmtree(stage_dir, ignore_errors=True)
             if protect_dir is not None and not protect_retained:
-                if success or rollback_ok or state["phase"] == "none":
+                if success or rollback_ok or recovered:
                     shutil.rmtree(protect_dir, ignore_errors=True)
 
     def _switch_in_phase(self, restore_stage: Path, manifest: BackupManifest,
@@ -722,6 +738,42 @@ class LocalSnapshotBackup:
         if books != manifest.summary.get("books", []):
             check_db.close()
             raise RestoreVerificationError("恢复后书籍身份摘要与备份不一致")
+        return check_db
+
+    def _reopen_untouched_current(self, protect_summary: Optional[dict[str, Any]]) -> Any:
+        """DB 替换前失败（受控位置文件未变更）后重开当前库并核对切换前身份。
+
+        活动连接可能已被关闭；这里用原 ``db_path`` 新建入口，核对关键表、切换前
+        书籍摘要与 Library 逐文件清单，返回重开入口交调用方重绑。核对失败关闭
+        入口并抛 :class:`SnapshotError`，由调用方保留保护副本 fail-closed。
+        """
+        db_path = Path(self._paths.db_path)
+        self._open_key_tables(db_path)
+        from ..db.database import Database
+        check_db: Any = None
+        try:
+            check_db = Database(db_path)
+            from sqlalchemy import select
+            from ..library.orm import BookRow
+            with check_db.session() as s:
+                books = [
+                    {"book_id": b.book_id, "title": b.title, "author": b.author}
+                    for b in s.scalars(select(BookRow)).all()
+                ]
+            if protect_summary is not None:
+                books_sorted = sorted(books, key=lambda b: b["book_id"])
+                expected_books = sorted(
+                    protect_summary["books"], key=lambda b: b["book_id"])
+                if books_sorted != expected_books:
+                    raise RestoreVerificationError("重开后书籍身份与切换前摘要不一致")
+            if protect_summary is not None:
+                self._verify_library_inventory(
+                    Path(self._paths.library), protect_summary.get("library", {}))
+        except (RestoreVerificationError, sqlite3.Error, OSError) as exc:
+            if check_db is not None:
+                check_db.close()
+            raise SnapshotError(
+                f"DB 替换前失败后重开当前库失败，需人工核查: {exc}") from exc
         return check_db
 
     def _library_inventory(self, lib_root: Path) -> dict[str, dict[str, Any]]:

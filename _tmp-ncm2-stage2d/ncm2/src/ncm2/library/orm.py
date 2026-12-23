@@ -619,3 +619,255 @@ class DeleteTaskRow(Base):
         DateTime, default=lambda: datetime.now(), onupdate=lambda: datetime.now(),
     )
 
+
+# ---- E4 · 凭据 Vault：隔离条目与 plain→encrypted 迁移演练记录 ----
+
+# 凭据条目状态：active 生效；revoked 已吊销；expired 已过期；rotated 被轮换替代。
+# revoked / expired / rotated 均为终态，不得被异常重试或自动重新启用。
+CRED_STATUS_ACTIVE = "active"
+CRED_STATUS_REVOKED = "revoked"
+CRED_STATUS_EXPIRED = "expired"
+CRED_STATUS_ROTATED = "rotated"
+
+CRED_TERMINAL_STATUSES = frozenset({
+    CRED_STATUS_REVOKED,
+    CRED_STATUS_EXPIRED,
+    CRED_STATUS_ROTATED,
+})
+
+# 凭据用途（隔离维度；不参与云端准入判定，准入仍由 PolicyGate / GrantService 负责）。
+CRED_PURPOSE_READ = "read"
+CRED_PURPOSE_UPLOAD = "upload"
+CRED_PURPOSE_SYNC = "sync"
+CRED_PURPOSE_DELETE = "delete"
+
+
+class CredentialEntryRow(Base):
+    """``credential_entries`` 受控凭据条目（E4 Vault，隔离库）。
+
+    凭据按后端 + 账户 + 用途隔离，唯一约束防止同名配置互相覆盖。新条目只持久化
+    PBKDF2+Fernet 加密后的 ``encrypted_payload``；``plain_payload`` 仅保留给旧版
+    plain 条目迁移演练形态，迁移完成后清空，不允许在新条目上写入明文落库。
+
+    边界：本表不缓存解密后的明文；明文只在受控 ``read_secret`` 取用瞬间从密文
+    解密返回。条目不连接真实云盘、不使用真实凭据（隔离测试均为专门生成的假凭据）。
+    """
+
+    __tablename__ = "credential_entries"
+    __table_args__ = (
+        # 活跃唯一性由服务层保证（同后端+账户+用途至多一条 active）；唯一约束纳入
+        # version_no，使轮换 / 终态历史条目可共存，不被条件唯一约束卡住。
+        UniqueConstraint("backend", "account", "purpose", "version_no", name="uq_credential_scope"),
+    )
+
+    credential_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    backend: Mapped[str] = mapped_column(String(20), index=True)
+    account: Mapped[str] = mapped_column(String(128), index=True)
+    purpose: Mapped[str] = mapped_column(String(24), index=True)
+    scheme: Mapped[str] = mapped_column(String(20), default="token")
+    # 非敏感展示名（账户标识 / 登录名提示）；不存放密钥本身。
+    username_hint: Mapped[str] = mapped_column(String(255), default="")
+    encrypted_payload: Mapped[str] = mapped_column(Text, default="")
+    # 仅旧版 plain 迁移演练遗留；迁移后必须为空。
+    plain_payload: Mapped[str] = mapped_column(Text, default="")
+    iterations: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(
+        String(16), index=True, default=CRED_STATUS_ACTIVE,
+    )
+    version_no: Mapped[int] = mapped_column(Integer, default=1)
+    prev_credential_id: Mapped[str] = mapped_column(String(64), default="", index=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=lambda: datetime.now(), onupdate=lambda: datetime.now(),
+    )
+
+
+# 迁移演练运行状态：备份完成 → 迁移中 → 中断待恢复 / 完成 / 失败 / 已回滚。
+MIGRATION_STATUS_BACKUP = "backup_created"
+MIGRATION_STATUS_MIGRATING = "migrating"
+MIGRATION_STATUS_INTERRUPTED = "interrupted"
+MIGRATION_STATUS_COMPLETED = "completed"
+MIGRATION_STATUS_FAILED = "failed"
+MIGRATION_STATUS_ROLLED_BACK = "rolled_back"
+
+
+class CredentialMigrationRunRow(Base):
+    """``credential_migration_runs`` plain→encrypted 迁移演练留痕（E4，隔离库）。
+
+    每条运行记录备份文件路径、已处理 / 已加密计数与检查点（已迁移条目清单），
+    供中断后从检查点恢复、失败回滚与一致性核对；成功 / 失败 / 中断 / 恢复 / 回滚
+    均可追溯。
+    """
+
+    __tablename__ = "credential_migration_runs"
+
+    run_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    source_kind: Mapped[str] = mapped_column(String(16), default="plain")
+    status: Mapped[str] = mapped_column(String(20), index=True, default=MIGRATION_STATUS_BACKUP)
+    total: Mapped[int] = mapped_column(Integer, default=0)
+    processed: Mapped[int] = mapped_column(Integer, default=0)
+    encrypted_count: Mapped[int] = mapped_column(Integer, default=0)
+    backup_path: Mapped[str] = mapped_column(Text, default="")
+    checkpoint_json: Mapped[str] = mapped_column(Text, default="")
+    note: Mapped[str] = mapped_column(Text, default="")
+    started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+# ---- E4 · 远端对象身份可选关联快照（本地清洗不联网；不伪造远端身份）----
+
+
+class RemoteIdentityLinkRow(Base):
+    """``remote_identity_links`` 本地版本 ↔ 远端对象身份关联快照（E4，隔离库）。
+
+    可选关联：记录某本地版本身份在某时刻对齐的远端对象身份。``present=False``
+    对应无远端身份关联的条目；本地清洗闭环不主动联网读取，历史快照不得当作
+    当前事实——重传 / 重新核验远端后必须生成新快照并递增 ``snapshot_version``。
+    """
+
+    __tablename__ = "remote_identity_links"
+
+    link_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    book_id: Mapped[str] = mapped_column(String(32), index=True, default="")
+    file_id: Mapped[str] = mapped_column(String(32), index=True, default="")
+    version_id: Mapped[str] = mapped_column(String(64), index=True, default="")
+    backend: Mapped[str] = mapped_column(String(20), index=True, default="")
+    object_key: Mapped[str] = mapped_column(Text, default="")
+    fingerprint: Mapped[str] = mapped_column(String(64), default="")
+    fingerprint_algorithm: Mapped[str] = mapped_column(String(20), default="")
+    size: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    etag: Mapped[str] = mapped_column(String(200), default="")
+    identity_confidence: Mapped[str] = mapped_column(String(16), default="")
+    present: Mapped[bool] = mapped_column(Boolean, default=False)
+    snapshot_version: Mapped[int] = mapped_column(Integer, default=1)
+    captured_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now())
+
+# ---- E4 · A06 clean_sync 本地清洗闭环任务（隔离库；默认本地事务，不自动触发云端写）----
+
+CLEAN_TASK_QUEUED = "queued"
+CLEAN_TASK_PREVIEWED = "previewed"
+CLEAN_TASK_CLEANING = "cleaning"
+CLEAN_TASK_COMPLETED = "completed"
+CLEAN_TASK_FAILED = "failed"
+CLEAN_TASK_ABORTED = "aborted"
+CLEAN_TASK_UNKNOWN = "unknown"
+
+CLEAN_VERIFY_UNVERIFIED = "unverified"
+CLEAN_VERIFY_MATCHED = "matched"
+CLEAN_VERIFY_MISMATCH = "mismatch"
+CLEAN_VERIFY_HASH_UNAVAILABLE = "hash_unavailable"
+
+# 清洗后与原始对象的关系。
+CLEAN_REL_CLEANED = "cleaned"
+CLEAN_REL_CONFLICT = "conflict"
+
+
+class CleanTaskRow(Base):
+    """``clean_tasks`` 本地清洗闭环任务留痕（E4 A06，隔离库）。
+
+    一行对应一个本地对象的一次清洗尝试。身份不由路径单独判定：幂等键 = 后端本地
+    来源 + 原始 SHA-256 + 原始大小 + 规则版本；同身份同规则重复执行不产生新版本 /
+    重复写入。清洗默认本地事务，不自动触发云端上传 / 删除 / 覆盖；云端重传 / 备份盘
+    写入须单独经 CLOUD_* 授权、确认与审计（本轮隔离 Mock，不接真实传输）。
+
+    硬约束：不覆盖唯一原始对象；不因清洗失败删除原始对象；清洗后大小 / SHA-256 /
+    必要身份字段不一致即停止；规则版本变化不得沿用旧预览；多候选冲突不自动选择。
+    """
+
+    __tablename__ = "clean_tasks"
+    __table_args__ = (
+        UniqueConstraint("idempotency_key", name="uq_clean_idempotency"),
+    )
+
+    task_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    idempotency_key: Mapped[str] = mapped_column(String(64), index=True)
+    book_id: Mapped[str] = mapped_column(String(32), index=True, default="")
+    file_id: Mapped[str] = mapped_column(String(32), default="")
+    source_path: Mapped[str] = mapped_column(Text)
+    source_sha256: Mapped[str] = mapped_column(String(64), index=True, default="")
+    source_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    rule_version: Mapped[str] = mapped_column(String(32), default="")
+    rule_digest: Mapped[str] = mapped_column(String(64), default="")
+    cleaned_sha256: Mapped[str] = mapped_column(String(64), default="")
+    cleaned_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    before_snapshot_json: Mapped[str] = mapped_column(Text, default="")
+    after_snapshot_json: Mapped[str] = mapped_column(Text, default="")
+    relation: Mapped[str] = mapped_column(String(20), default=CLEAN_REL_CLEANED)
+    status: Mapped[str] = mapped_column(
+        String(20), index=True, default=CLEAN_TASK_QUEUED,
+    )
+    phase: Mapped[str] = mapped_column(String(20), default="")
+    verify_state: Mapped[str] = mapped_column(
+        String(20), default=CLEAN_VERIFY_UNVERIFIED,
+    )
+    conflict_detail: Mapped[str] = mapped_column(Text, default="")
+    grant_id: Mapped[str] = mapped_column(String(64), default="")
+    intent_id: Mapped[str] = mapped_column(String(64), default="")
+    fail_reason: Mapped[str] = mapped_column(Text, default="")
+    error_kind: Mapped[str] = mapped_column(String(32), default="")
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=lambda: datetime.now(), onupdate=lambda: datetime.now(),
+    )
+
+
+# ---- E4 · A07 body_review 人工复核服务层（隔离库；不接 UI，写回只走隔离 Mock Adapter）----
+
+REVIEW_PENDING = "pending"            # 候选已登记，待人工逐项勾选
+REVIEW_CHECKED = "checked"            # 已有勾选，待提交结论
+REVIEW_CONFIRMED = "confirmed"        # 人工结论：通过
+REVIEW_REJECTED = "rejected"          # 人工结论：不通过
+REVIEW_WRITTEN = "written"            # 经隔离 Adapter 写回正本
+REVIEW_ARCHIVED = "archived"          # 旧本已记入清单（默认不自动删）
+
+ITEM_PENDING = "pending"
+ITEM_APPROVED = "approved"
+ITEM_CHANGED = "changed"
+ITEM_REJECTED = "rejected"
+
+
+class ReviewTaskRow(Base):
+    """``review_tasks`` 人工复核主记录（E4 A07，隔离库）。
+
+    候选 → 待复核 → 人工逐项勾选 → 复核结论 → 隔离写回 → 旧本清单。结论落库并记录
+    操作者 / 时间 / 对象身份 / 前后快照；不自动替用户下结论，不默认自动删除旧本。
+    """
+
+    __tablename__ = "review_tasks"
+
+    review_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    book_id: Mapped[str] = mapped_column(String(32), index=True, default="")
+    file_id: Mapped[str] = mapped_column(String(32), default="")
+    source_sha256: Mapped[str] = mapped_column(String(64), default="")
+    source_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    before_snapshot_json: Mapped[str] = mapped_column(Text, default="")
+    after_snapshot_json: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(20), index=True, default=REVIEW_PENDING)
+    conclusion: Mapped[str] = mapped_column(String(20), default="")
+    actor: Mapped[str] = mapped_column(String(64), default="")
+    old_copy_list_json: Mapped[str] = mapped_column(Text, default="[]")
+    intent_id: Mapped[str] = mapped_column(String(64), default="")
+    note: Mapped[str] = mapped_column(Text, default="")
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    written_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=lambda: datetime.now(), onupdate=lambda: datetime.now(),
+    )
+
+
+class ReviewItemRow(Base):
+    """``review_items`` 复核逐项明细（一对多；逐项勾选可单独追溯）。"""
+
+    __tablename__ = "review_items"
+
+    item_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    review_id: Mapped[str] = mapped_column(String(64), index=True)
+    target_ref: Mapped[str] = mapped_column(String(255), default="")
+    decision: Mapped[str] = mapped_column(String(20), index=True, default=ITEM_PENDING)
+    note: Mapped[str] = mapped_column(Text, default="")
+    actor: Mapped[str] = mapped_column(String(64), default="")
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

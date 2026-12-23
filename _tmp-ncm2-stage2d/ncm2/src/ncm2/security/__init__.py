@@ -56,6 +56,7 @@ from .audit_service import (
     IntentHandle,
     redact,
 )
+from .redact_ext import redact_extended, redact_structure
 from .permit import OperationKind, Permit, PermitStatus
 from .policy import (
     HIGH_RISK_ACTIONS,
@@ -126,6 +127,8 @@ __all__ = [
     "IntentHandle",
     "AUDIT_EVENT_TYPES",
     "redact",
+    "redact_extended",
+    "redact_structure",
     "OperationKind",
     "Permit",
     "PermitStatus",

@@ -32,6 +32,9 @@ _SLOTS: tuple[str, ...] = (
     "cloud_read_service",  # E1 R1：受控云端只读服务门面（装配不开放入口）
     "cloud_upload_service",  # E2：受控云端上传编排服务（装配不开放入口；隔离传输）
     "cloud_delete_service",  # E3：受控云端删除编排服务（装配不开放入口；隔离传输）
+    "vault_service",      # E4：受控凭据 Vault（未解锁 fail-closed）
+    "clean_service",      # E4 A06：本地清洗闭环编排（隔离 reader/Adapter 待注入）
+    "review_service",     # E4 A07：人工复核服务层（不接 UI）
 )
 
 
@@ -280,6 +283,40 @@ class AppContext:
             transports=None,
         )
         self.attach("cloud_delete_service", service)
+        return service
+
+    def attach_vault_service(self, database=None):
+        """E4：受控装配凭据 Vault（未解锁状态挂槽；口令由受控解锁入口提供）。
+
+        Vault 装配时不解锁、不持久化派生密钥；未解锁读取 / 写入均 fail-closed。
+        本轮不使用真实凭据，不接真实云盘。
+        """
+        from .security.vault import VaultService
+        db = database if database is not None else self.get("db_session")
+        service = VaultService(db)
+        self.attach("vault_service", service)
+        return service
+
+    def attach_clean_service(self, database=None):
+        """E4 A06：受控装配本地清洗闭环编排（隔离 reader / Adapter 待注入）。
+
+        默认本地事务，不自动触发云端上传 / 删除 / 覆盖；reader 未注入时读取失败
+        fail-closed。审计复用既有 audit_service。
+        """
+        from .library.clean_service import CleanService
+        audit = self.get("audit_service")
+        db = database if database is not None else self.get("db_session")
+        service = CleanService(db, reader=None, audit=audit)
+        self.attach("clean_service", service)
+        return service
+
+    def attach_review_service(self, database=None):
+        """E4 A07：受控装配人工复核服务层（不接 UI；写回只走隔离 Adapter）。"""
+        from .library.review_service import ReviewService
+        audit = self.get("audit_service")
+        db = database if database is not None else self.get("db_session")
+        service = ReviewService(db, audit=audit)
+        self.attach("review_service", service)
         return service
 
     def attach(self, name: str, service: Any) -> None:

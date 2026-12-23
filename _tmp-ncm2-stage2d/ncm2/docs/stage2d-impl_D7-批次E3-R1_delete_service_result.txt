@@ -1,0 +1,127 @@
+# 批次: D7 批次 E3-R1（云端删除工作流 · 首轮独立复核定向修复）Linux offscreen 实测
+# 环境: Linux；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；QT_QPA_PLATFORM=offscreen
+# 修复基线: 远端 main ffa3883bf3f35d8174639a8007f1aa944e03a20b（E3 首轮台账提交；E1、D、E2 均已通过复核）
+# 取证时间: 2026-12-23 13:51:07 +0800
+# 范围: 只修复首轮独立复核指出的四项缺口，不重做 E3，不追加新功能，不进入 E4/F。
+#   ① 并发远端读取状态竞态：去实例级共享 _head_ok，每次 _safe_head 独立返回 (remote, ok)；
+#   ② SELECTED 对象明细与授权数量不一致：单对象模型下 SINGLE/SELECTED 都必须恰好 1 对象，多对象拆独立任务；
+#   ③ 执行阶段审计服务必须强制存在：audit 缺失/意图无效/启动登记失败或抛异常均阻断，不跳过审计；
+#   ④ 未知大小 None 与零字节 0 区分：未知大小不伪造为 0，授权前 fail-closed。
+# 口径: 全部远端交互经注入内存 MemoryDeleteTransport（mock transport），隔离库 / tmp_path / offscreen；
+#       不连真实小蓝云盘 / 缤纷云 / 小蓝 S4，不使用真实凭据，无真实上传 / 下载 / 删除 / 覆盖 / 移动 / 复制 /
+#       迁移；不碰约三万本正式资料；不重写 D5/D6 已验收机制；不改 E1 只读适配层；不改 ORM 既有表结构。
+# 边界: 隔离 mock 删除通过不等于真实云端删除已验证；本轮不提供真实云端删除入口，未向 MainWindow / 任务中心
+#       暴露删除按钮；E3-R1 完成不代表允许真实云端操作，E4/F 尚未开始。
+
+# ============ 0. 编译 / 导入检查 ============
+# 命令: PYTHONPATH=src python -m py_compile src/ncm2/library/orm.py src/ncm2/context.py
+#             src/ncm2/ui/app.py src/ncm2/cloud/__init__.py src/ncm2/cloud/delete_model.py
+#             src/ncm2/cloud/delete_transport.py src/ncm2/cloud/delete_service.py
+#             tests/test_d7_e3_delete_service.py
+# py_compile: OK（PYCOMPILE_OK）
+# import: OK（IMPORT_OK；ncm2.cloud 包可导入；DeleteService 可见；context 懒加载无循环导入）
+
+# ============ A. E3 删除服务层全量（既有 20 + R1 新增 20 = 40 例）============
+# 命令: QT_QPA_PLATFORM=offscreen PYTHONPATH=src python -m pytest tests/test_d7_e3_delete_service.py -q
+# 结果: 40 passed in 9.01s（0 failed）
+#
+# ---- A0. 既有 20 例（保留未删 / 未放宽断言，首轮覆盖口径不变）----
+#  1  test_home_single_delete_closed_loop            HOME 单对象闭环
+#  2  test_office_delete_denied_zero_delete          OFFICE CLOUD_DELETE 拒绝，delete 零调用
+#  3  test_office_exception_cannot_allow_delete      OFFICE 例外通道不放行删除
+#  4  test_context_unavailable_zero_delete           可信上下文不可用拒绝
+#  5  test_missing_grant_service_fails_closed        缺 GrantService fail-closed
+#  6  test_missing_confirm_service_fails_closed      缺 ConfirmService fail-closed
+#  7  test_audit_intent_not_persisted_zero_delete    缺 AuditService / 意图未持久化零调用
+#  8  test_credential_missing_rejected               未带确认凭证阻断
+#  9  test_credential_replay_rejected                一次性凭证重放拒绝
+# 10  test_object_mismatch_confirm_rejected          对象明细不符拒绝
+# 11  test_identity_changed_after_preview_aborts     指纹变化阻断
+# 12  test_size_changed_after_preview_aborts         大小变化阻断
+# 13  test_remote_read_failure_aborts                执行前读取失败阻断
+# 14  test_enqueue_idempotent_same_identity          重复入队幂等
+# 15  test_repeat_execute_no_second_delete           重复执行不二次删除
+# 16  test_timeout_uncertain_no_replay               超时 / 不确定不盲目重放
+# 17  test_verify_still_present_not_success         复核仍存在不标成功
+# 18  test_recover_gone_present_uncertain            恢复三态区分
+# 19  test_all_scope_forbidden                       ALL 范围硬拒绝
+# 20  test_delete_service_assembled_in_real_application 真实应用受控装配（Windows 被 PySide6 阻断）
+#
+# ---- A1. R1 新增 · 并发读取竞态（真交错，非顺序模拟）----
+# 21  test_r1_concurrent_head_failure_isolated       Barrier 强制交错：A head 异常、B head 成功；
+#                                                    A=(None,False) 落 uncertain 待核验、不得 COMPLETED；
+#                                                    B 读取成功且对象存在，复核 present；结论互不覆盖
+# 22  test_r1_concurrent_head_reverse_interleave    Event 编排反向交错：成功先进入、异常后进入；
+#                                                    异常任务仍 uncertain，成功任务不被牵连
+#
+# ---- A2. R1 新增 · SELECTED 数量与授权明细一致性 ----
+# 23  test_r1_selected_single_closed_loop             SELECTED + count=1：单对象闭环可通过
+# 24  test_r1_selected_multi_object_blocked_zero_delete  SELECTED + count=2：阻断(scope_forbidden)，delete 零调用
+# 25  test_r1_selected_non_positive_count_blocked[0]   count=0 阻断(invalid_object_count)
+# 26  test_r1_selected_non_positive_count_blocked[-1]  负数 -1 阻断(invalid_object_count)
+# 27  test_r1_selected_non_positive_count_blocked[-3] 负数 -3 阻断(invalid_object_count)
+# 28  test_r1_selected_non_integer_count_blocked     非整数非法数量阻断(invalid_object_count)，delete 零调用
+# 29  test_r1_cross_object_authorization_detail_blocked 把对象 A 授权明细用于对象 B：凭证拒绝消费，零删除
+# 30  test_r1_split_tasks_authorization_summary_isolated 两独立任务授权对象 book_id/hash/size 摘要互不混淆
+#
+# ---- A3. R1 新增 · 执行阶段审计强制存在（fail-closed）----
+# 31  test_r1_audit_service_missing_at_execute_zero_delete 授权确认后 audit 依赖置 None：ABORTED(audit_unavailable)，零删除
+# 32  test_r1_mark_started_false_zero_delete         mark_started 返回 False：ABORTED(audit_start_unavailable)，零删除
+# 33  test_r1_mark_started_raises_zero_delete        mark_started 抛异常：ABORTED(audit_start_unavailable)，零删除
+# 34  test_r1_invalid_intent_id_zero_delete          intent_id 空 / 无效：ABORTED(intent_missing)，零删除
+# 35  test_r1_normal_audit_path_closed_loop           正常审计路径完整闭环仍可完成（未被强制收口误拦）
+#
+# ---- A4. R1 新增 · 未知大小 None 与零字节 0 区分 ----
+# 36  test_r1_zero_byte_object_size_zero_in_grant    零字节对象：授权对象 size=0，闭环完成
+# 37  test_r1_unknown_size_not_coerced_to_zero       remote_size=None：ABORTED(size_unknown)，不伪造 0，零删除
+# 38  test_r1_sha_available_size_unknown_conservative_reject 有 SHA-256 但大小未知：保守拒绝，不进入授权/删除
+# 39  test_r1_insufficient_identity_fail_closed      哈希与大小均不足：入队即 ABORTED(identity_incomplete)
+# 40  test_r1_grant_confirm_execute_identity_summary_consistent 授权/确认/执行前复核对象身份表达逐项一致
+
+# ============ B. E1 / E2 云端既有回归（未改只读适配层 / 对账引擎 / 上传编排）============
+# 命令: QT_QPA_PLATFORM=offscreen PYTHONPATH=src python -m pytest
+#             tests/test_d7_e1_cloud_reconcile.py tests/test_d7_e1_r1_cloud_read_assembly.py
+#             tests/test_d7_e2_upload_service.py -q
+# 结果: 64 passed in 11.98s（0 failed；E1 27 + E1-R1 11 + E2 26）
+
+# ============ C. D 批次已验收机制定向回归（未重写 D5/D6）============
+# 命令: pytest tests/test_d7_batch_d_production_gate.py tests/test_d7_batch_d_r2_application_boot.py
+#             tests/test_d7_batch_d_r2_trusted_mode.py -q
+# 结果: 40 passed in 7.90s（0 failed）
+
+# ============ D. D4/D5/D6 授权 / 安全链路回归 ============
+# 命令: pytest tests/test_d4_grant_entry.py tests/test_d5_*.py tests/test_d6_*.py
+#             tests/test_grant_service.py tests/test_policy_gate.py
+#             tests/test_grant_startup_resilience.py tests/test_zzz_grant_startup_wiring.py -q
+# 结果: 357 passed in 59.59s（0 failed）
+
+# ============ E. 全量回归 ============
+# 命令: QT_QPA_PLATFORM=offscreen PYTHONPATH=src python -m pytest tests/ -q
+# 结果: 936 passed, 1 warning in 151.89s（0 真实失败）
+# 时序观察: tests/test_scheduler.py::test_failed_task_does_not_block_later_tasks 在全量串行中偶发未在
+#           3.0s 内进入 failed（调度器时序敏感）；单独重跑通过（1 passed），整套 test_scheduler.py 9 passed；
+#           与本轮 delete_service / 测试改动无关，属既有时序 flaky，非断言失败。
+# 警告: 既有 zipfile 重复名 UserWarning（test_ingest_archive.py::test_duplicate_exact_name_rejected），
+#       非本轮引入，沿用既有观察项。
+
+# ============ 四项修复如何由代码与测试保证 ============
+# 1. 竞态收口: 删除实例级 self._head_ok 与 _last_head_ok property；_safe_head 返回 (remote, ok) 不可共享
+#    结果；execute 删除后复核、_recheck_remote、recover_pending 全部只依据本次读取结果：
+#    ok=True 且 remote=None → 确认不存在；ok=True 且 remote 存在 → 仍存在；ok=False → 读取失败待核验。
+#    异常 / 超时 / 读取失败不解释成不存在；并发任务不改变另一任务读取结论。
+# 2. 数量 / 明细: object_count 先校验正整数（非 int / bool / 0 / 负 / 非整数 → invalid_object_count）；
+#    SINGLE、SELECTED 必须恰好 1 对象（scope_forbidden）；授权对象明细与 target_key / book_id / file_id /
+#    身份快照一一对应；多对象选择拆成多个独立删除任务，各自预览 / 授权 / 确认 / 审计 / 执行；
+#    不用一个 GrantObject、一个 target_key 或一张确认凭证代表多个对象。
+# 3. 审计强制: execute 阶段先判 _audit 存在，再判 intent_id 非空有效；mark_started 经 try 包裹，
+#    返回 False 或抛异常均阻断；只有启动资格可靠持久化后才进入删除传输；不允许跳过审计检查继续执行。
+# 4. None / 0: GrantObject.size 为 D5 既有 int 契约（不改写）；授权门槛保证 remote_size 非 None，
+#    未知大小在 request_authorization 即 size_unknown fail-closed；0 直接保留为合法零字节；
+#    授权 / 确认 / 执行前复核使用同一 _grant_objects 身份表达，大小、哈希、版本快照逐项一致。
+
+# ============ 未覆盖 / 挂账沿用 ============
+# - 真实 HTTP 删除传输（Cloudreve v4 / S3 删除接口）未接入，归后续批次；本轮全部 mock transport。
+# - 真实云端删除尚未在真实小蓝云盘 / 缤纷云 / 小蓝 S4 验证；隔离 mock 通过不代表真实链路可用。
+# - 既有平台限制挂账沿用不销: C1/C2 PySide6（Windows 未装，真实启动装配例阻断）、C3 audit journal 目录句柄
+#   Errno 13、C4 软链 WinError 1314；Linux 本批无新增阻断。
+# - 本批不提供真实云端删除入口；未开放 UI / 任务中心删除按钮；E3-R1 完成不代表允许真实云端操作，E4/F 尚未开始。

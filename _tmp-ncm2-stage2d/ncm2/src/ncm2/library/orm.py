@@ -642,6 +642,26 @@ CRED_PURPOSE_SYNC = "sync"
 CRED_PURPOSE_DELETE = "delete"
 
 
+class VaultMetaRow(Base):
+    """``vault_meta`` Vault 口令验证材料（单例；E4-R1）。
+
+    只存单向 PBKDF2 派生摘要（salt / it / verifier 三个 base64 字段），不存口令
+    明文、不持久化派生密钥。行不存在即表示 Vault 尚未初始化；验证材料缺失 / 损坏
+    时解锁 fail-closed，不降级为任意口令可解锁。
+    """
+
+    __tablename__ = "vault_meta"
+
+    meta_id: Mapped[str] = mapped_column(String(16), primary_key=True, default="default")
+    salt_b64: Mapped[str] = mapped_column(Text, default="")
+    iterations: Mapped[int] = mapped_column(Integer, default=0)
+    verifier_b64: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=lambda: datetime.now(), onupdate=lambda: datetime.now(),
+    )
+
+
 class CredentialEntryRow(Base):
     """``credential_entries`` 受控凭据条目（E4 Vault，隔离库）。
 

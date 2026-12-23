@@ -358,6 +358,7 @@ class AppContext:
                 try:
                     closer()
                 except Exception:  # noqa: BLE001 - 骨架关闭阶段记录后继续
-                    self.logger.exception("关闭服务 %s 失败", name)
+                    from .security.redact_ext import redact_extended
+                    self.logger.exception("关闭服务 %s 失败", redact_extended(name))
         self._services.clear()
         self._closed = True

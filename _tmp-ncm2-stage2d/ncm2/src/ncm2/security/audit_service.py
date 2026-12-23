@@ -197,12 +197,20 @@ class AuditService:
         确认）；两者均不可用时返回 ``persisted=False``，不伪造持久化记录。
         """
         intent_id = uuid.uuid4().hex
+        from .redact_ext import redact_extended, redact_structure  # 延迟导入，避免模块循环
+        summary_redacted = redact_structure(object_summary)
         object_summary_text = (
-            json.dumps(object_summary, ensure_ascii=False)
-            if not isinstance(object_summary, str)
-            else object_summary
+            json.dumps(summary_redacted, ensure_ascii=False)
+            if not isinstance(summary_redacted, str)
+            else summary_redacted
         )
-        detail_text = json.dumps(detail or {}, ensure_ascii=False)
+        detail_redacted = redact_structure(detail or {})
+        detail_text = (
+            json.dumps(detail_redacted, ensure_ascii=False)
+            if not isinstance(detail_redacted, str) else detail_redacted
+        )
+        source = redact_extended(source)
+        mode_snapshot = redact_extended(mode_snapshot)
 
         with self._lock:
             if self._db is not None:
@@ -344,34 +352,41 @@ class AuditService:
 
         敏感字段先经脱敏；审计库不可用时返回 ``("", False)``，调用方按两维分离
         标记审计状态，业务结果不被改写。
+
+        脱敏出口（E4-R1 接线）：标量字段走独立扩展层 ``redact_extended``（内部
+        先复用 D6 既有 ``redact``，再补 Authorization 头 / URL query / 补充字段）；
+        ``detail`` 结构化内容走 ``redact_structure`` 递归脱敏。D6 ``redact`` 既有
+        实现、事件结构、授权判断与审计机制均不改动。
         """
         if self._db is None:
             return "", False
         from ..library import orm as _orm
+        from .redact_ext import redact_extended, redact_structure  # 延迟导入，避免模块循环
 
         event_id = uuid.uuid4().hex
+        detail_redacted = redact_structure(detail)
         detail_text = (
-            json.dumps(detail, ensure_ascii=False)
-            if not isinstance(detail, str) else (detail or "")
+            json.dumps(detail_redacted, ensure_ascii=False)
+            if not isinstance(detail_redacted, str) else (detail_redacted or "")
         )
         try:
             with self._db.session() as s:
                 s.add(_orm.SecurityAuditEventRow(
                     event_id=event_id,
                     event_type=event_type,
-                    mode=redact(mode),
-                    actor=redact(actor),
+                    mode=redact_extended(mode),
+                    actor=redact_extended(actor),
                     grant_id=grant_id,
                     task_id=task_id,
-                    subject=redact(subject),
+                    subject=redact_extended(subject),
                     category=category,
                     action=action,
-                    target=redact(target),
-                    scope_ref=redact(scope_ref),
+                    target=redact_extended(target),
+                    scope_ref=redact_extended(scope_ref),
                     snapshot_digest=snapshot_digest,
                     result=result,
-                    reason=redact(reason),
-                    detail_json=redact(detail_text),
+                    reason=redact_extended(reason),
+                    detail_json=detail_text,
                     created_at=_utcnow(),
                 ))
             if intent_id:

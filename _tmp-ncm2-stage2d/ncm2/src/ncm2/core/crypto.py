@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import json
 import os
 import secrets
@@ -216,6 +217,55 @@ def measure_unlock_seconds(packed: str, password: str | bytes) -> UnlockMeasurem
     decrypt(packed, pw)
     elapsed = time.perf_counter() - started
     return UnlockMeasurement(iterations=iterations, elapsed_seconds=elapsed)
+
+
+def make_password_verifier(
+    password: str | bytes, *, iterations: int = DEFAULT_ITERATIONS,
+) -> dict[str, Any]:
+    """生成口令验证材料（单向，不可直接恢复口令）。
+
+    以随机 salt 做 PBKDF2-HMAC-SHA256 派生 32 字节，再取 SHA-256 摘要作为落库
+    验证值；不存口令明文，也不持久化派生密钥。返回 ``{"salt", "it", "verifier"}``
+    三个 base64 字段。派生值在函数返回前尽力清理；调用方传入的口令引用由调用方
+    负责生命周期（会话内存持有 / lock 释放）。
+    """
+    pw = _password_bytes(password)
+    salt = secrets.token_bytes(_SALT_BYTES)
+    derived = _derive(pw, salt, iterations)
+    digest = hashlib.sha256(derived).digest()
+    clear_buffer(derived)
+    return {
+        "salt": _b64e(salt),
+        "it": iterations,
+        "verifier": _b64e(digest),
+    }
+
+
+def verify_password(password: str | bytes, verifier: dict[str, Any]) -> bool:
+    """校验口令是否与验证材料匹配；材料缺失 / 损坏一律返回 ``False``。
+
+    不抛错以避免把验证材料内部细节外泄；常量时间比较避免计时侧信道。调用方按
+    fail-closed 处理 ``False``。
+    """
+    if not isinstance(verifier, dict):
+        return False
+    try:
+        salt = _b64d(verifier["salt"])
+        iterations = int(verifier["it"])
+        expected = _b64d(verifier["verifier"])
+    except (KeyError, TypeError, ValueError, CryptoCorruptError):
+        return False
+    if iterations < 1 or len(salt) != _SALT_BYTES or len(expected) != 32:
+        return False
+    try:
+        pw = _password_bytes(password)
+        derived = _derive(pw, salt, iterations)
+        digest = hashlib.sha256(derived).digest()
+        clear_buffer(derived)
+        clear_buffer(pw)
+    except CryptoError:
+        return False
+    return hmac.compare_digest(digest, expected)
 
 
 def clear_buffer(buffer: Any) -> None:

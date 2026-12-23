@@ -27,6 +27,7 @@ from ..core.hash_service import HashService
 from ..library.identity import IdentitySnapshot, verify_consistency
 from ..library.ingest.clean import clean_body, clean_summary
 from ..library.ingest.encoding import EncodingError, decode_bytes
+from ..security.redact_ext import redact_extended
 from ..library.orm import (
     CLEAN_REL_CLEANED,
     CLEAN_REL_CONFLICT,
@@ -97,6 +98,14 @@ class CleanAdapter:
 
     def write_cleaned(self, *, source_path: str, cleaned_text: str,
                        sha256: str, size: int) -> str: ...
+
+    def read_back(self, source_path: str) -> Optional[bytes]:
+        """回读隔离 Adapter 实际写入结果；不可读返回 ``None``。
+
+        写回后必须以实际写入结果回读核对 SHA-256 / 大小，不得以内存中的
+        ``cleaned_text`` 与预览一致替代实际写入核验。
+        """
+        ...
 
 
 class CleanService:
@@ -247,13 +256,26 @@ class CleanService:
         raw = self._read_source(row.source_path)
         if raw is None:
             return self._abort(row, "写回前原始对象读取失败，停止", "source_read_failed")
+
+        # 写回前重新核验**原始对象**身份：重算原始 SHA-256 / 大小，必须与入队 / 预览
+        # 保存的原始身份一致；仅清洗后指纹一致不足以放行（空白 / 换行被规则归一化的
+        # 改动会让清洗结果相同，但原始字节已变，必须拒绝）。
+        source_sha = self._hash.hash_bytes(raw)
+        source_size = len(raw)
+        if row.source_sha256 and source_sha != row.source_sha256:
+            row.verify_state = CLEAN_VERIFY_MISMATCH
+            return self._abort(row, "原始对象指纹与预览快照不一致，停止写回", "identity_changed")
+        if row.source_size is not None and source_size != row.source_size:
+            row.verify_state = CLEAN_VERIFY_MISMATCH
+            return self._abort(row, "原始对象大小与预览快照不一致，停止写回", "size_changed")
+
         decoded = decode_bytes(raw)
         cleaned_text = clean_body(decoded.text)
         cleaned_bytes = cleaned_text.encode("utf-8")
         cleaned_sha = self._hash.hash_bytes(cleaned_bytes)
         cleaned_size = len(cleaned_bytes)
 
-        # 写回前重新核验清洗后指纹 / 大小与预览一致。
+        # 同时核验清洗后指纹 / 大小与预览一致。
         if cleaned_sha != row.cleaned_sha256 or cleaned_size != row.cleaned_size:
             row.verify_state = CLEAN_VERIFY_MISMATCH
             return self._abort(row, "清洗后指纹 / 大小与预览不一致，停止", "cleaned_mismatch")
@@ -267,6 +289,17 @@ class CleanService:
             source_path=row.source_path, cleaned_text=cleaned_text,
             sha256=cleaned_sha, size=cleaned_size,
         )
+
+        # 写回后回读实际写入结果核对 SHA-256 / 大小；不以内存 cleaned_text 替代。
+        written_bytes = adapter.read_back(row.source_path)
+        if written_bytes is None:
+            row.verify_state = CLEAN_VERIFY_MISMATCH
+            return self._abort(row, "写回结果回读失败，停止待核验", "writeback_readback_failed")
+        written_sha = self._hash.hash_bytes(written_bytes)
+        written_size = len(written_bytes)
+        if written_sha != cleaned_sha or written_size != cleaned_size:
+            row.verify_state = CLEAN_VERIFY_MISMATCH
+            return self._abort(row, "写回结果指纹 / 大小与写入值不一致，停止", "writeback_mismatch")
 
         row.cleaned_sha256 = cleaned_sha
         row.cleaned_size = cleaned_size
@@ -332,7 +365,8 @@ class CleanService:
     def _abort(self, row: CleanTaskRow, reason: str, kind: str) -> CleanTaskView:
         row.status = CLEAN_TASK_ABORTED
         row.phase = "aborted"
-        row.fail_reason = reason
+        # 中止原因 / 异常消息经脱敏出口，避免凭据随错误文本进入任务详情或审计。
+        row.fail_reason = redact_extended(reason)
         row.error_kind = kind
         self._save(row)
         return _view(row)
@@ -359,7 +393,7 @@ def _view(row: CleanTaskRow) -> CleanTaskView:
         stage=row.status,
         phase=row.phase,
         verify_state=row.verify_state,
-        fail_reason=row.fail_reason,
+        fail_reason=redact_extended(row.fail_reason),
         error_kind=row.error_kind,
         attempts=row.attempts,
     )

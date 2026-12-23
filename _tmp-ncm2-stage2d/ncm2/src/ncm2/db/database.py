@@ -21,7 +21,7 @@ from sqlalchemy.pool import NullPool
 
 from .base import Base, SchemaMeta
 
-SCHEMA_VERSION = "11"  # E4：新增凭据 Vault / 迁移运行 / 远端身份关联 / 清洗任务 / 复核任务与明细表
+SCHEMA_VERSION = "12"  # E4-R1：新增 vault_meta 口令验证材料单例表
 
 
 def _sqlite_pragmas(dbapi_connection, _record) -> None:

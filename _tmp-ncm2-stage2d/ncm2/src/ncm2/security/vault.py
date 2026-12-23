@@ -32,6 +32,7 @@ from ..library.orm import (
     CRED_STATUS_ROTATED,
     CRED_TERMINAL_STATUSES,
     CredentialEntryRow,
+    VaultMetaRow,
 )
 
 
@@ -42,9 +43,15 @@ class VaultError(RuntimeError):
 
 
 class VaultLockedError(VaultError):
-    """Vault 未解锁即取用 / 写入凭据。"""
+    """Vault 未解锁即取用 / 写入凭据，或尚未初始化。"""
 
     kind = "locked"
+
+
+class VaultNotInitializedError(VaultLockedError):
+    """Vault 尚未完成初始化即尝试解锁 / 取用。"""
+
+    kind = "not_initialized"
 
 
 class VaultNotFoundError(VaultError):
@@ -108,19 +115,69 @@ class VaultService:
     def unlocked(self) -> bool:
         return self._password is not None
 
-    def unlock(self, password: str | bytes) -> crypto.UnlockMeasurement:
-        """解锁 Vault：登记内存口令会话；返回派生 / 校验耗时测量。
+    @property
+    def is_initialized(self) -> bool:
+        """Vault 是否已建立可持久化、可验证的口令验证材料。"""
+        meta = self._load_meta()
+        return bool(meta and meta.verifier_b64 and meta.salt_b64)
 
-        口令为空拒绝；重复解锁先释放旧引用再登记。不在这里持久化任何派生密钥。
+    def initialize(self, password: str | bytes) -> crypto.UnlockMeasurement:
+        """首次初始化 Vault：建立单向口令验证材料并进入解锁会话。
+
+        - 空口令拒绝；已初始化的 Vault 重复初始化拒绝（避免用错误口令覆盖既有
+          验证材料）；
+        - 验证材料只存 PBKDF2 派生摘要，不存口令明文、不持久化派生密钥；
+        - 初始化与后续解锁区分：未初始化的 Vault 不能靠 ``unlock`` 越过本流程。
         """
         pw = crypto._password_bytes(password)  # noqa: SLF001 - 复用口令归一
-        self._release_password()
-        self._password = pw
-        # 无既有密文可自检时，以一次轻量派生计时；轮次沿用条目基线。
+        if self.is_initialized:
+            crypto.clear_buffer(pw)
+            raise VaultConflictError("Vault 已初始化，禁止重复初始化覆盖验证材料")
+        verifier = crypto.make_password_verifier(pw, iterations=self._iterations)
         started = _perf_counter()
         crypto._derive(pw, _secrets.token_bytes(16), self._iterations)  # noqa: SLF001
         elapsed = _perf_counter() - started
+        with self._db.session() as s:
+            s.add(VaultMetaRow(
+                meta_id="default",
+                salt_b64=verifier["salt"],
+                iterations=int(verifier["it"]),
+                verifier_b64=verifier["verifier"],
+            ))
+        self._release_password()
+        self._password = pw
         return crypto.UnlockMeasurement(iterations=self._iterations, elapsed_seconds=elapsed)
+
+    def unlock(self, password: str | bytes) -> crypto.UnlockMeasurement:
+        """解锁 Vault：校验口令与既有验证材料匹配后才进入解锁会话。
+
+        - 空口令拒绝；未初始化拒绝；验证材料缺失 / 损坏 fail-closed；
+        - 错误口令：不登记会话口令、``unlocked`` 保持 ``False``，也不会据此新增
+          凭据；不把错误口令写入任何落库字段；
+        - 口令正确才登记内存口令会话；不在这里持久化任何派生密钥。
+        """
+        pw = crypto._password_bytes(password)  # noqa: SLF001 - 复用口令归一
+        meta = self._load_meta()
+        if meta is None or not meta.verifier_b64:
+            crypto.clear_buffer(pw)
+            raise VaultNotInitializedError("Vault 尚未初始化，拒绝解锁")
+        verifier = {
+            "salt": meta.salt_b64,
+            "it": meta.iterations,
+            "verifier": meta.verifier_b64,
+        }
+        if not crypto.verify_password(pw, verifier):
+            # 错误口令 / 验证材料损坏：释放临时口令引用，保持锁定 fail-closed。
+            crypto.clear_buffer(pw)
+            self._release_password()
+            raise VaultLockedError("解锁口令错误，Vault 保持锁定")
+
+        started = _perf_counter()
+        crypto._derive(pw, _secrets.token_bytes(16), meta.iterations)  # noqa: SLF001
+        elapsed = _perf_counter() - started
+        self._release_password()
+        self._password = pw
+        return crypto.UnlockMeasurement(iterations=meta.iterations, elapsed_seconds=elapsed)
 
     def lock(self) -> None:
         """锁定会话：释放口令引用并尽力清理；不承诺内存物理清零。"""
@@ -134,6 +191,10 @@ class VaultService:
         if self._password is None:
             raise VaultLockedError("Vault 未解锁，拒绝取用凭据")
         return self._password
+
+    def _load_meta(self) -> Optional[VaultMetaRow]:
+        with self._db.session() as s:
+            return s.get(VaultMetaRow, "default")
 
     # ------------------------------------------------------------ 条目写入
 

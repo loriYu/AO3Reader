@@ -37,6 +37,7 @@ from ..library.orm import (
     ReviewItemRow,
     ReviewTaskRow,
 )
+from ..security.redact_ext import redact_extended
 
 _VALID_DECISIONS = frozenset({ITEM_APPROVED, ITEM_CHANGED, ITEM_REJECTED})
 _VALID_CONCLUSIONS = frozenset({REVIEW_CONFIRMED, REVIEW_REJECTED})
@@ -113,7 +114,7 @@ class ReviewService:
             source_sha256=source_sha256, source_size=source_size,
             before_snapshot_json=json.dumps(before_snapshot or {}, ensure_ascii=False),
             after_snapshot_json=json.dumps(after_snapshot or {}, ensure_ascii=False),
-            status=REVIEW_PENDING, conclusion="", actor="", note=note,
+            status=REVIEW_PENDING, conclusion="", actor="", note=redact_extended(note),
         )
         with self._db.session() as s:
             s.add(row)
@@ -157,7 +158,7 @@ class ReviewService:
             if row is None or row.review_id != review_id:
                 raise KeyError(f="复核明细不存在: {item_id}")
             row.decision = decision
-            row.note = note
+            row.note = redact_extended(note)
             row.actor = actor
             row.decided_at = _now()
             self._mark_checked(s, review_id)
@@ -175,7 +176,9 @@ class ReviewService:
     ) -> ReviewView:
         """人工提交整体结论（confirmed / rejected）；结论落库并记录操作者 / 时间。
 
-        前置：至少存在一项已勾选明细；服务不自动替用户下结论。
+        前置：该复核任务的**全部明细**均已被人工逐项明确处理——零明细任务拒绝
+        提交；只要仍存在 ``ITEM_PENDING`` 明细即拒绝提交。服务不自动替用户下结论，
+        整体结论只能由人工显式提交。
         """
         if conclusion not in _VALID_CONCLUSIONS:
             raise ValueError(f"无效复核结论: {conclusion!r}")
@@ -185,18 +188,20 @@ class ReviewService:
             row = s.get(ReviewTaskRow, review_id)
             if row is None:
                 raise KeyError(f"复核任务不存在: {review_id}")
-            checked = s.scalars(
-                select(ReviewItemRow).where(
-                    ReviewItemRow.review_id == review_id,
-                    ReviewItemRow.decision != ITEM_PENDING,
+            items = list(s.scalars(
+                select(ReviewItemRow).where(ReviewItemRow.review_id == review_id)
+            ).all())
+            if not items:
+                raise ValueError("复核任务无任何逐项明细，不得提交复核结论")
+            pending = [it for it in items if it.decision == ITEM_PENDING]
+            if pending:
+                raise ValueError(
+                    f"仍有 {len(pending)} 项明细未处理，须全部逐项勾选后才可提交复核结论"
                 )
-            ).first()
-            if checked is None:
-                raise ValueError("尚无任何逐项勾选，不得提交复核结论")
             row.conclusion = conclusion
             row.status = REVIEW_CONFIRMED if conclusion == REVIEW_CONFIRMED else REVIEW_REJECTED
             row.actor = actor
-            row.note = note or row.note
+            row.note = redact_extended(note) or row.note
             row.decided_at = _now()
             return _view(row)
 
@@ -298,7 +303,7 @@ def _view(row: ReviewTaskRow) -> ReviewView:
         conclusion=row.conclusion,
         actor=row.actor,
         old_copy_list=tuple(old_list),
-        note=row.note,
+        note=redact_extended(row.note),
         decided_at=row.decided_at.isoformat() if row.decided_at else "",
         written_at=row.written_at.isoformat() if row.written_at else "",
     )
@@ -308,9 +313,9 @@ def _item_view(row: ReviewItemRow) -> ReviewItemView:
     return ReviewItemView(
         item_id=row.item_id,
         review_id=row.review_id,
-        target_ref=row.target_ref,
+        target_ref=redact_extended(row.target_ref),
         decision=row.decision,
-        note=row.note,
+        note=redact_extended(row.note),
         actor=row.actor,
         decided_at=row.decided_at.isoformat() if row.decided_at else "",
     )

@@ -1,0 +1,122 @@
+# 批次: D7 批次 D · R2（生产可信模式上下文 D-1 定向修复）Windows 隔离副本实测（本轮实际执行）
+# 目标环境: Windows AMD64（PowerShell 7.6.4 宿主）；Python 3.13.16 (MSC v.1944 64bit, AMD64)；pytest 9.2.0；SQLAlchemy 2.1.10；git 2.56.1.windows.1
+# 既有依赖状态: PySide6 未安装（ModuleNotFoundError: No module named 'PySide6'），UI / Qt 分组在 Windows 无法收集 / 运行
+# 隔离副本: %TEMP%\ncm2-win-check；HEAD a50a7da0026130c6d24f56a3c4178a9737810a2a（= origin/main，detached）；父提交 f2e94764f63cd9d495c555a5eb4a2f955b41a4a4
+# 取证时间: 2026-12-23 08:59:34 +08:00
+# 工作目录: _tmp-ncm2-stage2d\ncm2；env: PYTHONPATH=src  QT_QPA_PLATFORM=offscreen
+# 说明: 本文件为 Windows 隔离副本实际 pytest / py_compile 输出，不以 Linux 结果冒充 Windows 通过；
+#       平台限制 / 未覆盖项如实单列。本轮 R2 只改 D-1 可信模式上下文装配，未改 D5/D6 已验收机制。
+
+# ============ 0. 编译 / 导入检查 ============
+# 命令: python -m py_compile <9 个改动源码 / 测试>；PYTHONPATH=src 导入服务层模块
+# py_compile: OK（9 files）
+#   src/ncm2/context.py
+#   src/ncm2/library/orm.py
+#   src/ncm2/security/context_provider.py
+#   src/ncm2/security/mode_registry.py
+#   src/ncm2/security/mode_state_store.py
+#   src/ncm2/security/sec_context.py
+#   src/ncm2/ui/app.py
+#   tests/test_d7_batch_d_production_gate.py
+#   tests/test_d7_batch_d_r2_trusted_mode.py
+# 导入检查:
+#   服务层 6 模块（context / library.orm / context_provider / mode_registry / mode_state_store / sec_context）import: OK
+#   src/ncm2/ui/app.py 导入: 被 PySide6 阻断（ModuleNotFoundError: No module named 'PySide6'，app.py:16 `from PySide6.QtWidgets import QApplication`）
+#   口径: app.py 仅经 py_compile 编译通过；其运行期装配链在 Windows 未覆盖（同 C1/C2）。
+
+# ============ A. 定向组（R2 可信模式 + D 生产闸门 + D6 模式/版本/确认/审计 + 闸门 + 入口/写入 + 授权服务）============
+# 命令:
+#   $env:PYTHONPATH="src"; $env:QT_QPA_PLATFORM="offscreen"
+#   python -m pytest tests/test_archive_probe_c2r1.py tests/test_history_reader_c2.py tests/test_versions_c1.py \
+#     tests/test_archive_service.py tests/test_archive.py tests/test_archive_task.py \
+#     tests/test_policy_gate.py tests/test_grant_service.py tests/test_d6_entry_audit_gate.py \
+#     tests/test_d6_mode_version.py tests/test_d6_c_confirm.py tests/test_d6_c_workflow_version.py \
+#     tests/test_d6_mode_switch.py tests/test_d7_batch_d_production_gate.py \
+#     tests/test_d7_batch_d_r2_trusted_mode.py -q
+# 结果: 314 passed in 37.84s（0 failed）
+# 构成: R1 基线定向 301 例 + 本轮 R2 新增 13 例 = 314。
+# 其中本轮 R2 新增 tests/test_d7_batch_d_r2_trusted_mode.py 13 例在 Windows 全部通过（纯 Python + SQLite，无 PySide6 导入）。
+
+# ---- A-R2. R2 新增 13 例清单（名称 / 断言对象）----
+# 1 test_first_startup_missing_source_blocks_protected_write
+#    首次启动权威来源缺失: snapshot.available=False / mode="" / authorization=ro；闸门 decide 返回
+#    CONTEXT_UNAVAILABLE 拒绝；编排签发在缺可信上下文时抛 GrantTaskError，不落 ISSUED。
+# 2 test_restart_recovers_authoritative_state
+#    同一隔离库重新装配（模拟重启）: 恢复 home/rw/mode_version=1；新旧注册表实例不同但同源持久化；store.load() 一致。
+# 3 test_caller_fabricated_mode_cannot_override
+#    伪造 SecurityContext(mode=office) / 编排传入伪造 OFFICE: current()/snapshot() 与授权记录固化模式仍取注册表 HOME，伪造值被忽略。
+# 4-7 test_corrupted_state_fails_closed（参数化 4 例）
+#    (非法模式 local / 非法授权 admin / 负代际 -1 / 代际非整数 "x"): 装配抛 SecurityContextUnavailableError，不回落宽松默认。
+# 8 test_unreadable_state_fails_closed
+#    DB 不可读（session 抛错占位库）: store.load() 抛 SecurityContextUnavailableError，不构造可放行注册表。
+# 9 test_switch_persists_atomically
+#    两次切换: 内存快照与权威落盘一致，代际 1→2 连续；模式/授权/版本同源。
+# 10 test_switch_failure_keeps_old_snapshot
+#    权威落盘失败（注入失败后端）: 抛错且保持旧 office/rw/version=1，不出现新旧错配。
+# 11 test_old_grant_invalidated_after_switch
+#    切换前签发授权在切换后 verify 抛 GrantModeMismatchError，记录置 expired。
+# 12 test_all_components_share_single_authoritative_registry
+#    entry / gate / grant_tasks / entry._context 与注册表同一实例；读取同一当前快照。
+# 13 test_isolated_path_is_explicit_not_fallback
+#    生产形态未传权威来源装配抛 RuntimeError("权威模式状态来源…")；隔离内存形态须显式 isolated_test=True，不构成生产回退。
+
+# ============ B. 全量分组（排除 9 个收集期即失败的 Qt 文件）============
+# 命令: python -m pytest tests --ignore=<9 个 Qt 文件> -q -rs
+# 结果: 14 failed, 716 passed, 1 skipped, 1 warning in 78.67s (0:01:18)
+# 对比 R1 Windows 基线: 14 failed, 703 passed, 1 skipped, 1 warning。passed 净增 13（R2 新增测试），
+#       failed / skipped / warning 数量与分类与 R1 基线一致，未见本轮 R2 引入的新增回归。
+
+# ---- C. 未覆盖 / 受限项分类清单（沿用 R1 基线，本轮不销账）----
+# C1. PySide6 未安装：UI / Qt 分组未覆盖（收集期 ERROR 9，未进入运行）
+#   tests/test_d5_three_paths_chain.py
+#   tests/test_d6_d_privacy_leak_closure.py
+#   tests/test_d6_d_privacy_platform_search.py
+#   tests/test_d6_d_ui_presentation.py
+#   tests/test_ui_app.py
+#   tests/test_ui_b5.py
+#   tests/test_ui_c2_history.py
+#   tests/test_ui_c2_r2_privacy.py
+#   tests/test_ui_preview_consistency.py
+#   上述 offscreen UI / Qt 控件 / D6-D 隐私 UI 展示 / 三路径链结果以 Linux (vm) offscreen 实测为准，Windows 标注未覆盖。
+
+# C2. PySide6 未安装：main → ncm2.ui.app 链运行期失败 5 例（app.py:16 PySide6 导入）
+#   收集期模块可导入，用例运行期触发 create_application / 装配链才拉入 PySide6，抛 ModuleNotFoundError:
+#     tests/test_context.py::test_entrypoint_builds_isolated_app
+#     tests/test_grant_startup_resilience.py::test_recovery_failure_preserves_original_error_and_blocks_grant_slot
+#     tests/test_zzz_grant_startup_wiring.py::test_full_assembly_expires_unconsumed_and_keeps_terminal
+#     tests/test_zzz_grant_startup_wiring.py::test_recovery_failure_fails_closed
+#     tests/test_zzz_grant_startup_wiring.py::test_second_assembly_is_idempotent
+#   同文件内不触发应用装配的其余用例通过；本组同 C1，属 PySide6 未装导致的 UI 链未覆盖。
+
+# C3. audit journal 目录项持久化平台限制 7 例（test_d6_audit_service.py）
+#   失败用例:
+#     test_db_failure_journal_ok_is_equivalent_pre_audit
+#     test_two_dimensions_separated_success_not_downgraded_on_audit_failure
+#     test_journal_append_only_keeps_prior_snapshot_after_update
+#     test_journal_dir_fsync_on_create_and_append
+#     test_journal_multi_level_new_dir_syncs_parent_entries
+#     test_journal_recovers_prior_intent_after_corrupted_tail
+#     test_mark_started_falls_back_to_journal_when_db_unavailable
+#   现象: IntentHandle(persisted=False, intent_id='', medium='unavailable', audit_state='missing')，journal 兜底未被判定为可靠持久化。
+#   根因: Windows 上 `os.open(目录, os.O_RDONLY)` 直接 PermissionError [Errno 13]（客户端不允许打开目录句柄）；
+#         audit_service._fsync_dir 先打开目录句柄即被拒，包装 OSError 后 journal 落盘失败，begin_intent 判 medium=unavailable。
+#   口径: fail-closed 语义在 Windows 被遵守（不伪装可靠持久化成功），但 journal 落盘成功路径未在 Windows 验证通过；
+#         本轮未修改 D6 已验收的 audit_service 去规避该平台限制（挂账沿用）。
+
+# C4. 符号链接创建特权限制（WinError 1314）：2 failed + 1 skipped
+#   failed（夹具在创建软链时抛 OSError [WinError 1314] 客户端没有所需的特权）:
+#     tests/test_ingest_pipeline.py::test_symlink_file_to_outside_root_rejected
+#     tests/test_ingest_pipeline.py::test_symlink_dir_to_outside_not_recursed
+#   skipped（夹具建链失败后用例主动 skip）:
+#     tests/test_path_guard.py:81  test_symlink_outside_rejected（SKIPPED: WinError 1314 不允许创建符号链接）
+#   口径: 沿用既有基线（R-A3 / R-MIG）；Windows 需开发者模式 / 管理员权限方可创建符号链接，本轮未提权、未改夹具。
+
+# C5. 警告（既有夹具，非本轮回归）
+#   tests/test_ingest_archive.py::test_duplicate_exact_name_rejected —— zipfile UserWarning: Duplicate name: '甲.txt'
+
+# ---- 汇总口径 ----
+# 已在 Windows 实测通过: R2 可信模式 13 例；D 生产形态 18 例；既有 probe / reader / C-1 版本 / 归档 / 授权链 / 闸门 /
+#   版本代际 / 确认服务 / 模式切换等非 UI 组（定向 314 例 + 全量 716 例中的其余非 UI 用例）。
+# Windows 未覆盖 / 受限: 全部 PySide6 · UI 组（C1 + C2）；audit journal 目录项持久化（C3）；软链逃逸夹具（C4）。
+# 本轮未在 Windows 执行上传 / 下载 / 删除 / 覆盖 / 迁移；未连小蓝云盘 / S4 / 缤纷云；未触碰正式资料。
+# 未安装 PySide6 前，Windows 侧 UI · Qt 结论保持“未覆盖”；C3 / C4 为既有平台限制，沿用挂账，本轮不销账。

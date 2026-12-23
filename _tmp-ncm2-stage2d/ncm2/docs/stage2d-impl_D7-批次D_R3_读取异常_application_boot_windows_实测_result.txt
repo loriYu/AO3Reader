@@ -1,0 +1,51 @@
+# 批次: D7 批次 D · R3 定向（真实启动权威状态读取异常 fail-closed 集成测试）Windows 实测 / 未覆盖记录
+# 取证时间: 2026-12-23 09:46:57 +08:00
+# 环境: Windows AMD64；Python 3.13.16；pytest 9.2.0；SQLAlchemy 2.1.10；git 2.56.1.windows.1；PySide6 未安装
+# 副本: %TEMP%\ncm2-win-check（隔离副本，detached HEAD，副本内不提交、不改动历史）
+
+# ============ 1. 副本状态取证 ============
+# 命令: git -C <副本> rev-parse HEAD
+# 输出: a50a7da0026130c6d24f56a3c4178a9737810a2a（R2 基线提交）
+# 命令: git -C <副本> fetch origin main
+# 输出: From https://github.com/loriYu/AO3Reader
+#        * branch  main  -> FETCH_HEAD
+#          e304cf9..8e379d1  main  -> origin/main
+# 命令: git -C <副本> rev-parse origin/main
+# 输出: 8e379d116a9ce002e1921544040d4a1d71030115（远端 main，R2-补证台账笔）
+# 说明: 副本工作区仍 detached 在 a50a7da，未 checkout 本批；本批 R3 提交尚未推送远端。
+#       副本内 tests/test_d7_batch_d_r2_application_boot.py 在 a50a7da 基线不存在（Test-Path = False）。
+
+# ============ 2. 网络连通性取证 ============
+# git ls-remote https://github.com/loriYu/AO3Reader.git refs/heads/main: 成功，返回 8e379d1…（git 协议可达）。
+# Invoke-WebRequest https://raw.githubusercontent.com/.../README.md: 失败，
+#   “An error occurred while sending the request.”（raw HTTPS 443 不通，与此前取证一致）。
+
+# ============ 3. 阻断最小复现（PySide6 未装）============
+# 前置: $env:PYTHONPATH=<ncm2>\src;<ncm2>；工作目录 <ncm2>
+# 命令: python -c "import ncm2.ui.app"
+# 完整输出（尾部）:
+#     import ncm2.ui.app
+#       File "...\src\ncm2\ui\__init__.py", line 7, in <module>
+#         from .app import Ncm2Application, run
+#       File "...\src\ncm2\ui\app.py", line 16, in <module>
+#         from PySide6.QtWidgets import QApplication
+#     ModuleNotFoundError: No module named 'PySide6'
+# 退出码: 1
+
+# ============ 4. 未覆盖结论 ============
+# 本批 9 例真实应用启动集成测试（含本轮新增 test_boot_authority_state_store_read_error_fails_closed）
+# 经真实 Ncm2Application 装配链，app.py:16 导入 PySide6；Windows 副本未装 PySide6，收集 / 运行即被阻断，
+# **在 Windows 未覆盖运行**。以 Linux offscreen 实测为准，不以 Linux 结果冒充 Windows 通过。
+#
+# 沿用既有平台限制挂账（不在本轮销账）:
+#   C1/C2 · PySide6 未装: UI 组收集期 9 文件 + 运行期 5 例（既有基线）；本轮真实应用启动测试同被阻断。
+#   C3 · audit journal 目录项持久化: Windows os.open(目录, O_RDONLY) 抛 PermissionError [Errno 13]，7 例；
+#        fail-closed 语义被遵守，落盘成功路径未在 Windows 验证。
+#   C4 · 软链特权限制 WinError 1314: test_ingest_pipeline 软链 file/dir 2 failed；test_path_guard.py 主动 skip 1 例。
+#
+# Windows 补跑前提: 安装 PySide6 且 git 协议 / raw HTTPS 网络恢复后，在隔离副本 checkout 本批提交，
+# 用 QT_QPA_PLATFORM=offscreen 运行同一 tests/test_d7_batch_d_r2_application_boot.py。
+
+# ============ 5. 边界 ============
+# 未连接真实云盘、未访问正式资料、无真实上传/下载/删除/覆盖/迁移；未改 D5/D6 已验收机制；
+# 未销历史挂账；未进入 E1–E4/F。

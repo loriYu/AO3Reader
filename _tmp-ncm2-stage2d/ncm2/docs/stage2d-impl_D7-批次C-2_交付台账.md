@@ -3120,9 +3120,11 @@ F1–F5 共用同一 `Database`（隔离 SQLite）与同一 ORM 表集合；服�
 | 6 | 台账补录笔 | `c479295e312e68a5fe8112640719755afaaa7e30` | `4af9a146875d103a3193483a04a98179c5ba5ac7` | 1 文件，+1 / −1（台账） |
 | 7 | 台账链注记笔 | `7ca4d9cfed370201f8e9d123c5d3064d9084d06d` | `c479295e312e68a5fe8112640719755afaaa7e30` | 1 文件，+2 / −1（台账） |
 | 8 | 台账链尾补录笔 | `11dc8d42b26d2d9e9df3466b15133243c937055b` | `7ca4d9cfed370201f8e9d123c5d3064d9084d06d` | 1 文件，+2 / −1（台账） |
-| 9 | 台账链尾落定笔 | `582ceb185973d35e6b6df18726d6bd3149939f3b` | `11dc8d42b26d2d9e9df3466b15133243c937055b` | 1 文件，+2 / −1（台账） |
-| 10 | 台账链尾补录笔 | `02dc800b6d52eacf8a7f338cd96f60b618e4c26a` | `582ceb185973d35e6b6df18726d6bd3149939f3b` | 1 文件，+2 / −1（台账） |
-| 11 | 台账链尾对齐笔（最终 HEAD） | `2e169e9d8820febfe7ef9c36dbfe09b46c0cd7d2` | `9dd03bc44aa96645bc6eceb1d9b9e308a9b98e47` | 1 文件，+2 / −1（台账） |
+| 9 | 台账链尾补录笔 | `582ceb185973d35e6b6df18726d6bd3149939f3b` | `11dc8d42b26d2d9e9df3466b15133243c937055b` | 1 文件，+2 / −1（台账） |
+| 10 | 台账链尾落定笔 | `02dc800b6d52eacf8a7f338cd96f60b618e4c26a` | `582ceb185973d35e6b6df18726d6bd3149939f3b` | 1 文件，+2 / −1（台账） |
+| 11 | 台账链对齐笔 | `9dd03bc44aa96645bc6eceb1d9b9e308a9b98e47` | `02dc800b6d52eacf8a7f338cd96f60b618e4c26a` | 1 文件，+2 / −1（台账） |
+| 12 | 台账链尾落定笔 | `2e169e9d8820febfe7ef9c36dbfe09b46c0cd7d2` | `9dd03bc44aa96645bc6eceb1d9b9e308a9b98e47` | 1 文件，+2 / −1（台账） |
+| 13 | 台账回填最终 HEAD 笔 | `b9e09c831962b604d9e436b1f438aa8d0e5ebd26` | `2e169e9d8820febfe7ef9c36dbfe09b46c0cd7d2` | 1 文件，+1 / −1（台账） |
 
-> 上表笔 1–11 父子链与 numstat 已逐笔按 `git show --numstat` 核实，与真实父子链一致；笔 4 自身 SHA 经回填笔落定；历史提交不改写。Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；中文文件名路径段 `urllib.parse.quote(seg, safe="")` 分段编码；固定 SHA 核验以 `curl -sL` 下载字节与 SHA-256 比对为准。
+> 上表笔 1–13 父子链与 numstat 已逐笔按 `git show --numstat` 核实，与真实父子链一致；笔 4 自身 SHA 经回填笔落定；历史提交不改写。Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；中文文件名路径段 `urllib.parse.quote(seg, safe="")` 分段编码；固定 SHA 核验以 `curl -sL` 下载字节与 SHA-256 比对为准。
 

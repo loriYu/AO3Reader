@@ -379,7 +379,13 @@ class LocalSnapshotBackup:
                         self._audit._db = current_db
                     recovered = True
                 except SnapshotError:
+                    # 重开失败：受控位置 DB 文件未变更，但活动入口已关闭。保留
+                    # 保护副本，并尝试用临时独立连接在原库上完成失败意图闭环；
+                    # 不把服务 / 审计入口错绑到不可用连接。
                     protect_retained = True
+                    self._close_failed_audit_loop(
+                        audit_handle, audit_action, ref,
+                        reason=f"{type(exc).__name__}: {exc}")
                     raise
             self._complete_audit(audit_handle, success=False,
                                  action=audit_action, ref=ref,
@@ -977,6 +983,40 @@ class LocalSnapshotBackup:
             Outcome.SUCCESS if success else Outcome.FAILED,
             detail=detail, reason=reason,
         )
+
+    def _close_failed_audit_loop(self, handle: Any, action: str, ref: str,
+                                 reason: str) -> None:
+        """重开失败后兜底完成失败审计闭环。
+
+        state==none 时受控位置 DB 文件未变更；活动入口已关闭。这里新建一个
+        临时独立入口打开原库，临时复用 ``AuditService`` 既有闭环（D6 机制，
+        不绕过持久化判定，也不把内存日志当作持久化成功）：事件落库成功则
+        intent 置 FAILED / RECORDED 并落 EXEC_FAILURE；临时库不可用或写入
+        失败则不伪造成功，intent 保留 STARTED（或 D6 既有 REPAIR_PENDING）
+        待人工核对。临时入口用完即关闭；审计入口恢复为进入前对象，不错绑
+        到不可用连接。
+        """
+        if self._audit is None or handle is None:
+            return
+        saved_audit_db = self._audit._db
+        temp_db: Any = None
+        try:
+            from ..db.database import Database
+            temp_db = Database(Path(self._paths.db_path))
+            self._audit._db = temp_db
+            # 复用 D6 complete_intent：内部 record_event 成功 → recorded/FAILED；
+            # 失败 → repair_pending，不把内存状态当作持久化成功。
+            self._complete_audit(handle, success=False, action=action,
+                                 ref=ref, reason=reason)
+        except Exception:
+            # 临时库也不可用：审计无法可靠持久化；不伪造成功，保留 STARTED 与
+            # 完整保护副本供人工处理。原始失败原因已由外层 SnapshotError 保留。
+            pass
+        finally:
+            if temp_db is not None:
+                self._close_entry(temp_db)
+            # 恢复审计入口为进入前对象，不把临时 / 不可用连接留在服务上。
+            self._audit._db = saved_audit_db
 
     def _audit_event(self, *, action: str, ref: str, success: bool,
                      detail: Any = None) -> None:

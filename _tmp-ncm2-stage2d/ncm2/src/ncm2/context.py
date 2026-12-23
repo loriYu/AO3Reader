@@ -131,15 +131,33 @@ class AppContext:
         self.attach("grant_service", service)
         return service
 
-    def attach_mode_registry(self, mode="office", authorization="rw", *, available=True):
-        """D-1：装配进程内唯一可信模式 / 授权 / 代际注册表。
+    def attach_mode_registry(
+        self, mode="office", authorization="rw", *, available=True,
+        database=None, isolated_test=False,
+    ):
+        """D-1：装配唯一可信模式 / 授权 / 代际注册表。
 
-        生产上下文（执行入口、签发任务、策略闸门、安全上下文快照）一律从这同一
-        实例取当前快照；调用方不得经其他路径传入伪造模式 / 授权。
+        生产形态（``isolated_test=False``）从 ``database`` 接入本地权威持久化
+        后端（``ModeStateStore``），由 ``ModeRegistry.from_store`` 加载权威状态：
+        缺失 → 保守不可用态，损坏 / 不可读 → 装配抛错 fail-closed；生产可信状态
+        只来自权威来源，调用方传入的 ``mode`` / ``authorization`` 默认值不被采用。
+        执行入口、签发任务、策略闸门、安全上下文快照共享这同一注册表实例。
+
+        ``isolated_test=True`` 为隔离测试显式内存形态：不接权威后端，保留既有
+        初始值 / 内存切换口径，**不作为生产回退路径**。
         """
         from .security.mode_registry import ModeRegistry
+        from .security.mode_state_store import ModeStateStore
 
-        registry = ModeRegistry(mode, authorization, available=available)
+        if isolated_test:
+            registry = ModeRegistry(mode, authorization, available=available)
+        else:
+            if database is None:
+                raise RuntimeError(
+                    "生产装配：缺少数据库权威模式状态来源，拒绝装配可放行写 / 副作用的注册表"
+                )
+            store = ModeStateStore(database)
+            registry = ModeRegistry.from_store(store)
         self.attach("mode_registry", registry)
         return registry
 

@@ -464,3 +464,22 @@ class BookVersionRow(Base):
     task_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now())
 
+
+class ModeStateRow(Base):
+    """``mode_state`` 当前权威运行模式状态单行记录（D7 批次 D · D-1，隔离库）。
+
+    生产上下文的唯一本地权威来源：模式 / 授权等级 / 模式代际由本表承载，
+    启动时从此恢复；缺失 / 损坏 / 不可读时上层按保守拒绝处理，不回落
+    office/rw、home/rw 等宽松默认值。仅单行（主键固定 ``current``）。
+
+    边界：本表只承载本地单进程权威状态；跨进程 / 跨机器分布式并发定序不在本轮。
+    """
+
+    __tablename__ = "mode_state"
+
+    key: Mapped[str] = mapped_column(String(16), primary_key=True)
+    mode: Mapped[str] = mapped_column(String(16), default="")
+    authorization: Mapped[str] = mapped_column(String(8), default="")
+    mode_version: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now())
+

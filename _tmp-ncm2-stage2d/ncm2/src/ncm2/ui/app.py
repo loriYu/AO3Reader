@@ -50,9 +50,10 @@ class Ncm2Application:
         # 再开放授权入口；恢复失败向上抛出、失败关闭。先于 protected entry /
         # 读者 / 写回 / 归档 / 调度器等任何业务入口装配。
         self.context.attach_grant_service(db)
-        # D-1：可信模式注册表 → 审计服务 → 确认服务 → 准入闸门，先于执行入口装配；
-        # 执行入口 / 签发任务 / 闸门 / 安全上下文共享同一注册表当前快照。
-        self._registry = self.context.attach_mode_registry()
+        # D-1：可信模式注册表（从本地权威持久化来源加载，缺失/损坏 fail-closed）→
+        # 审计服务 → 确认服务 → 准入闸门，先于执行入口装配；执行入口 / 签发任务 /
+        # 闸门 / 安全上下文共享同一注册表当前快照。
+        self._registry = self.context.attach_mode_registry(database=db)
         self._audit = self.context.attach_audit_service(db)
         self.context.attach_confirm_service(db)
         self.context.attach_policy_gate()

@@ -1,0 +1,68 @@
+# 批次: D7 批次 F · F5 备份 / 恢复 / 发布回滚隔离演练 Linux offscreen 实测
+# 环境: Linux；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；cryptography 51.0.1；PySide6 6.12.1；QT_QPA_PLATFORM=offscreen
+# 修复基线: 06e78ba65fa69a68ec19529adb8519b373055982（F5 开工前 clean 基线）；本轮已提交笔 1 映射文档 ea0a58a9bd998c25632a2d4809da44e935b18c82
+# 取证时间: 2026-12-23 19:27:42 +0800
+# 范围: F5 本地快照备份 / 受控恢复 / 发布单元回滚演练；仅隔离库 / tmp_path / 虚构资料 / 临时发布目录，全部远端交互不涉及真实云端。
+# 口径: 断言以数据库持久化结果与文件系统最终状态为准，不只检查函数返回值；不改写 E1/E2/E3/E4/D5/D6 已验收机制；
+#       不连真实小蓝云盘 / 缤纷云 / 小蓝 S4，不持真实凭据，不操作正式资料，不做正式部署。
+# 边界: 隔离 Mock 与服务层通过不等于真实云端链路已验证；F1–F4 当前隔离范围通过不等于 F 批次整体通过；
+#       完成后停在待 ChatGPT 独立复核状态，不进入 F5 以外新功能，不新增 D8，不启动正式部署。
+
+# ============ 0. 编译 / 导入检查 ============
+# 命令: python -m py_compile
+#             src/ncm2/core/snapshot_backup.py
+#             tests/test_d7_f5_backup_restore_rollback.py
+# py_compile: OK（COMPILE_OK）
+# import: OK（无模块循环导入）
+
+# ============ 1. F5 定向组（1 文件 14 例，直查 DB 持久化 + 文件系统最终状态）============
+# 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest
+#             tests/test_d7_f5_backup_restore_rollback.py -v
+# 结果: 14 passed in 4.64s（0 failed）
+#
+# 任务书四 · 12 类用例拆分（14 个 def）:
+#   PASSED test_backup_creates_manifest_and_hashes                  正常备份：清单生成、条目大小 / SHA-256 回读、DB 快照可打开
+#   PASSED test_restore_reopens_db_and_data_consistent              正常恢复：恢复后库可打开，books 身份摘要与备份一致
+#   PASSED test_restore_rejects_corrupted_file                      备份资料文件损坏 → RestoreVerificationError，当前数据完好
+#   PASSED test_restore_rejects_missing_file                       清单条目缺失文件 → RestoreVerificationError
+#   PASSED test_restore_rejects_hash_mismatch_in_db                DB 快照哈希不符 → RestoreVerificationError
+#   PASSED test_restore_rejects_path_traversal                     清单条目含路径穿越 → RestoreVerificationError
+#   PASSED test_restore_rejects_symlink_escape                     清单条目对应文件为指向库外的符号链接 → RestoreVerificationError
+#   PASSED test_backup_interrupt_leaves_no_valid_backup            备份中途失败 / 中断：暂存清理，不留下被误认为有效的备份标记
+#   PASSED test_restore_failure_keeps_current_data                 恢复中途失败：当前有效 DB 与资料不被破坏，从保护副本回退
+#   PASSED test_backup_restore_idempotent                          备份 / 恢复重复执行幂等：不产生重复正式记录
+#   PASSED test_release_failure_then_rollback_to_previous          新版本发布失败留痕 → 回滚到上一有效发布单元
+#   PASSED test_rollback_target_missing_or_corrupted_fail_closed    回滚目标缺失 / 清单损坏 → fail-closed，不假装回滚成功
+#   PASSED test_restore_rejects_incompatible_schema               结构版本不兼容 → IncompatibleVersionError，拒绝盲目恢复
+#   PASSED test_audit_records_backup_restore_failure_rollback      审计记录反映备份 / 恢复 / 失败 / 回滚结果：成功 EXEC_SUCCESS、失败 EXEC_FAILURE
+
+# ============ 2. F1–F4 既有回归组（4 文件 26 例，本轮未返工）============
+# 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest
+#             tests/test_d7_f1_local_ingest_chain.py tests/test_d7_f2_permission_task_chain.py
+#             tests/test_d7_f3_cloud_isolation_chain.py tests/test_d7_f4_concurrency_idempotency.py -q
+# 结果: 40 passed（F5 14 + F1–F4 26）；F1/F3/F4 未返工，F2 成功路径断言保留未删未放宽。
+
+# ============ 3. D5 / D6 受影响回归组（14 文件 164 例）============
+# 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest
+#             tests/test_d5_grant_task_chain.py tests/test_d5_r2_batch_grant.py
+#             tests/test_d5_r2_empty_change.py tests/test_d5_r3_empty_change_production.py
+#             tests/test_d5_task_chain_concurrency.py tests/test_d5_three_paths_chain.py
+#             tests/test_d6_audit_chain.py tests/test_d6_audit_service.py tests/test_d6_c_confirm.py
+#             tests/test_d6_c_workflow_version.py tests/test_d6_entry_audit_gate.py
+#             tests/test_d6_mode_switch.py tests/test_d6_mode_version.py
+#             tests/test_d6_permission_denied_audit.py -q
+# 结果: 164 passed in 46.32s（0 failed）
+# 说明: F5 新增源码为独立编排类 core/snapshot_backup.py，未改动 D5 授权 / 任务 / D6 审计既有机制；回归全过。
+
+# ============ 4. 保留观察项（非本轮引入，不销账）============
+# - SADeprecationWarning: SQLAlchemy 2.1 建议 driver_connection 替代 _ConnectionFairy.connection，非阻断，待后续统一清理。
+# - 既有 zipfile 重复名 UserWarning；既有并发 flaky test_d5_three_paths_chain.py 单跑通过，沿用历史观察口径。
+# - UV-7 跨进程 / 跨机器线性化仍未验证；本轮不实现分布式锁。
+# - UV-5 备份损坏 / 恢复失败 / 恢复验证隔离证据本轮已采集，是否销账留待 ChatGPT 独立复核，本轮不自行销账。
+
+# ============ 5. 架构边界（如实记录，不伪成功）============
+# - 本应用为纯桌面 Python 库管理工具，无安装包 / 分发包 / 程序产物目录；程序文件版本由 Git 管理，应用内不存在可切换程序文件的
+#   发布单元。可安全回滚的单元 = 数据快照（DB 一致性快照 + Library 资料文件 + 配置 / 版本标识）；程序版本与数据版本分别记录。
+# - 程序文件版本回滚不在 F5 安全回滚范围，记为架构边界阻断，不用伪成功测试代替。
+# - 审计表与业务库同文件：恢复切换会把审计历史一并回退到备份时点；恢复动作结果事件在切换后重开的库上补记（action 显式透传）。
+# - 凭据 Vault 条目与业务数据同库，随 DB 快照一并保护；本轮不接触真实凭据。

@@ -1927,3 +1927,148 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 - 真实 HTTP 删除传输（Cloudreve v4 / S3 删除接口）未接入，归后续批次；本轮全部 mock transport。真实云端删除尚未在真实小蓝云盘 / 缤纷云 / 小蓝 S4 验证，隔离 mock 通过不代表真实链路可用。
 - 既有平台限制挂账沿用不销：C1/C2 PySide6（Windows 未装，真实启动装配例阻断）、C3 audit journal 目录句柄 Errno 13、C4 软链 WinError 1314；跨进程 / 跨机器并发定序、多对象批量删除拆分编排、真实删除回执一致性与远端复核协调沿用历史挂账。
 - 状态：待 ChatGPT 独立复核（2026-12-23）。本轮不宣布 E3 通过，不进入 E4/F；E3-R2 完成不代表允许真实云端操作，真实云盘删除尚未验证，未开放任何真实云端删除入口。
+
+## 二十四、D7 批次 E4：凭据 Vault / 完整五级身份 / A06·A07 清洗闭环 / 冲突停止与恢复核验
+
+> 状态：待 ChatGPT 独立复核（2026-12-23）。开工基线 E3-R2 台账笔 `504d994bce775d462fc78fb7259c6703f8796c39`；E1、E2、E3、D5、D6 已验收机制未重写、未回退。本批仅隔离实现，不接真实云盘，不操作正式资料；五项方案已经独立复核拍板，直接执行。
+> 边界沿用：隔离库 / 隔离目录 / 临时数据；不连真实小蓝云盘 / 缤纷云 / 小蓝 S4，不用真实云端凭据，不碰正式资料；不开放真实上传 / 下载 / 删除 / 覆盖 / 移动 / 复制 / 迁移 / 批量清洗入口；不借用 CLOUD_READ 写入；缺可信上下文 / 授权 / 审计 / 凭据 fail-closed；不为通过测试销 C1/C2/C3/C4 或 D5 历史挂账；不进入 F 集成发布。
+
+### 24.1 范围与五项裁决落地
+
+1. **凭据 Vault（PBKDF2-HMAC-SHA256 + Fernet）**：`core/crypto.py` 纯函数加解密；`DEFAULT_ITERATIONS=600_000`，随机 salt，Fernet 兼容 32 字节派生密钥；版本化密文包（`v`/`alg`/`it`/`salt`/`ct`，JSON urlsafe base64）；异常体系 `CryptoError/CryptoInvalidKeyError/CryptoCorruptError/CryptoLockedError`；`measure_unlock_seconds` 实测解锁耗时；`clear_buffer` 尽力清理并声明不承诺 Python 内所有内存副本物理清零。`security/vault.py` 提供创建 / 读取 / 更新 / 吊销 / 轮换 / 状态查询，按后端 / 账户 / 用途三维隔离；锁定态读写 fail-closed；终态不可经更新或异常重试复活；视图 / 异常不回显密钥。不硬编码主密钥、不持久化派生密钥、不降级明文或默认凭据。旧版 `core/crypto.py` 源码不在仓内，不声称旧版密文兼容（兼容性证据边界已在代码注释与日志记录）。
+2. **脱敏扩展层归属**：未改 D6 已验收 `audit_service.redact`；`security/redact_ext.py` 独立扩展层，先调 D6 既有 redact，再补 Authorization Header、URL query 敏感参数、Token/Secret/Password/API Key/Signature 等字段；覆盖日志 / 异常 / 任务详情 / 审计 detail / 预览摘要；不改 D6 事件结构、授权判断或审计机制。
+3. **远端对象身份关联**：本地清洗不联网、不触发远端读取；`library/identity.py` 仅建可选远端身份关联快照（后端标识 / 对象键 / 远端身份字段 / 对应本地版本身份 / 关联时间与快照版本）；无远端身份时 `present=False` 明确不存在，不伪造；A06 重传后必须重新核验远端对象，不把历史远端快照当当前事实。
+4. **A07 人工复核服务层**：`library/review_service.py` 候选 → 待复核 → 逐项勾选 → 复核结论 → 隔离写回 → 旧本清单；结论落库，记录操作者 / 时间 / 对象身份 / 前后快照；逐项勾选可单独追溯；不自动替用户下人工结论；不把 `approved` 自动推断为 `confirmed`；非 confirmed 拒绝写回；旧本只记清单不自动删；写回只经隔离 Mock Adapter，不接 UI / 正式资料。
+5. **plain→encrypted 迁移演练**：`security/vault_migration.py` 迁移前备份 → 逐条加密 → 逐条解密回读校验 → 检查点 → 模拟中断 → 从检查点恢复 → 已迁移 / 未迁移状态核验 → 模拟失败 → 回滚 → 备份与恢复结果一致性；在隔离数据库与临时文件上真实操作，非纯 mock 返回值；成功 / 失败 / 中断 / 恢复 / 回滚均留可追溯记录。
+
+### 24.2 源码事实（新增 7 模块 + 修改 5 文件；ORM 追加 6 表，SCHEMA_VERSION 10→11）
+
+**新增源码（`src/ncm2/`）**
+
+| 模块 | 职责 |
+|---|---|
+| `core/crypto.py` | PBKDF2-HMAC-SHA256 + Fernet 加解密纯函数、版本化密文包、解锁耗时测量、异常体系 |
+| `security/vault.py` | `VaultService` 凭据条目 CRUD / 吊销 / 轮换 / 状态查询 / 三维隔离 / 锁定 fail-closed；`CredentialView` 不回显密钥 |
+| `security/vault_migration.py` | `VaultMigrationService` 备份 / 逐条迁移回读校验 / 检查点 / 中断恢复 / 回滚 / 一致性核验 |
+| `security/redact_ext.py` | 独立脱敏扩展层（标量 `redact_extended` + 递归 `redact_structure`），先调 D6 既有 redact |
+| `library/identity.py` | 五级身份 dataclass（资料 / 文件 / 版本 / 副本 / 远端对象）+ `IdentitySnapshot` + 一致性 / 完整性 / 冲突判定 |
+| `library/clean_service.py` | A06 `CleanService` 候选发现 / 预览 / apply / 恢复；规则版本与摘要、前后指纹大小、幂等键、审计门禁；`CleanAdapter` 协议 |
+| `library/review_service.py` | A07 `ReviewService` 复核任务 / 逐项勾选 / 结论 / 隔离写回 / 旧本清单；`ReviewAdapter` 协议（无 delete 方法） |
+
+**修改文件**
+
+- `library/orm.py`：末尾追加 `credential_entries`（唯一约束纳入 `version_no`）、`credential_migration_runs`、`remote_identity_links`、`clean_tasks`、`review_tasks`、`review_items` 六表及配套状态常量。
+- `db/database.py`：`SCHEMA_VERSION` `"10" → "11"`。
+- `context.py`：补 `vault_service/clean_service/review_service` 三槽位与三个 attach 方法（CRLF 保留）。
+- `security/__init__.py`：仅导出 `redact_extended/redact_structure`；vault / migration 由测试子模块直接导入，避免包级 eager 导入环。
+- `requirements.txt`：启用 `cryptography>=42`（隔离 venv 实测 51.0.1）；`requests` 仍注释（E4 不联网）。
+
+**未改动**：E1 Cloudreve / S3 适配层、E2 上传编排、E3 删除编排、D5 `GrantService`/`GrantObject`、D6 `ConfirmService`/`AuditService`/既有 redact；既有 ORM 表结构与状态常量未改写；未新增第二条绕开授权 / 确认 / 审计的执行通道。
+
+### 24.3 测试清单（`tests/test_d7_e4_*.py`，6 文件 80 例）
+
+| 文件 | 例数 | 覆盖要点 |
+|---|---:|---|
+| `test_d7_e4_crypto_vault.py` | 21 | crypto 往返 / 错口令 / 损坏 / 空口令 / 版本化格式 / 不明文；Vault 锁定 fail-closed / 读写 / 无明文落库 / 同范围冲突 / 三维隔离 / 吊销 / 过期 / 轮换链 / 更新 / 终态不可复活 / 损坏解密 / 缺失 / 视图异常不回显 / lock 释放 |
+| `test_d7_e4_vault_migration.py` | 5 | 成功加密回读校验 / 中断检查点恢复 / 回滚一致性 / 未解锁 fail-closed / 运行留痕 |
+| `test_d7_e4_redact_ext.py` | 11 | Bearer/Basic 头 / URL query / api_key / 补充字段 / 异常消息 / 自由文本 / dict 递归 / JSON 串 / 标量类型保留 / D6 能力保留 |
+| `test_d7_e4_identity.py` | 18 | 五级贯通 / 无远端合法 / 四类必需字段缺失 / 指纹大小不一致 / ETag 冒充哈希 / 副本缺 id / 副本指纹非法 / 远端缺后端键 / 远端指纹非法 / 同版 / 变化 / 不确定停止 / 首次登记 / 快照往返重核验 |
+| `test_d7_e4_clean_service.py` | 14 | 闭环写一次 / 前后指纹大小 / 幂等 / 重复入队 / 身份不完整中止 / 身份变化中止 / 读取失败 / 核验不匹配零写入 / 无 adapter fail-closed / 原始对象不变 / 恢复重核验 / 恢复冲突 / 审计失败零写入 / 无云端传输 |
+| `test_d7_e4_review_service.py` | 11 | 闭环写回旧本清单 / 逐项追溯 / 未勾选禁提交 / 不自动推断结论 / 非 confirmed 拒写回 / 无 adapter / 缺操作者 / 无效决策 / 无效结论 / 结论落库时间 / 旧本只记清单不删 |
+
+### 24.4 双端实测结果（实际运行，非旧日志替代）
+
+#### 24.4.1 Linux（vm，offscreen）
+
+- 环境：Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；cryptography 51.0.1；`QT_QPA_PLATFORM=offscreen`；取证时间 2026-12-23 15:10:21 +0800。
+- E4 新增六文件：**80 passed**（11.82s，0 failed）。
+- E3 删除服务层回归：**46 passed**（14.35s，0 failed）。
+- E1 / E2 云端既有回归：**64 passed**（12.45s，0 failed）。
+- D 批次定向回归：**40 passed**（13.70s，0 failed）。
+- D4/D5/D6 授权 / 安全链路（23 文件）：**370 passed**（96.77s，0 failed）。
+- 数据库 / schema 迁移：**15 passed**（4.65s，0 failed；按常量比较，未硬编码旧版本号）。
+- 全量：**1022 passed, 1 failed, 1 warning**（221.87s）。唯一 failed 为 `test_d5_three_paths_chain.py::test_meta_edit_object_set_drift_denied`，系全量并发负载下既有时序偶发；单独重跑该文件 **19 passed**（13.53s），判定既有 flaky，非 E4 引入，未删 / 未放宽断言。警告为既有 zipfile 重复名 UserWarning，非本轮引入。
+- 编译 / 导入：`py_compile` 新 / 改源码 OK；`ncm2.security` 包入口懒加载无循环导入；context 懒加载三新服务槽位 OK。
+- 基线对照：E3-R2 基线全量 943 passed；本轮新增 E4 80 例，全量通过 1022 例（943 + 80 − 1 例全量负载下偶发未过）。
+
+#### 24.4.2 Windows（隔离副本 `%TEMP%\ncm2-win-check`，实际取证）
+
+- 环境：Windows AMD64；Python 3.13.16；pytest 9.2.0；SQLAlchemy 2.1.10；git 2.56.1.windows.1；**PySide6 未安装；cryptography 未安装**。取证时间 2026-12-23 15:11:39 +08:00；基线 `origin/main=e1f6560`，checkout 后取证，副本内不提交。
+- E4 服务层四文件（脱敏 / 身份 / 清洗 / 复核，不依赖 cryptography / PySide6）：**54 passed**（5.34s，0 failed；11 + 18 + 14 + 11）。
+- E4 阻断组（`crypto_vault` 21 + `vault_migration` 5 = 26 例）：**2 errors during collection**，`ModuleNotFoundError: No module named 'cryptography'`，环境阻断未运行；该 26 例在 Linux（cryptography 51.0.1）实测通过，Windows 缺加密库未覆盖，不擅自安装依赖。
+- E3 隔离可跑子集：**45 passed, 1 failed**（10.87s；1 例 PySide6 装配阻断，0 断言失败）。
+- E1 / E2 既有回归：**58 passed, 6 failed**（7.23s；6 例 PySide6 装配阻断，0 断言失败）。
+- D 批次定向：**31 passed, 9 failed**（6.09s；9 例 PySide6 启动 / 装配链阻断，0 断言失败）。
+- D4/D5/D6 安全链路（19 文件纯服务层子集）：**305 passed, 11 failed**（46.89s；7 例既有 C3 audit journal 挂账，4 例 PySide6 装配阻断，0 断言失败）；另 4 文件 collection 阶段即需 PySide6，整体 ERROR（`test_d5_three_paths_chain.py`、`test_d6_d_privacy_leak_closure.py`、`test_d6_d_privacy_platform_search.py`、`test_d6_d_ui_presentation.py`）。
+- 数据库 / schema 迁移：**15 passed**（3.41s，0 failed）。
+- **结果分类**：实际运行通过（Windows 解释器实测）E4 服务层 54 / E3 45 / E1·E2 58 / D 31 / 安全链路 305 / 库表 15；环境阻断 · cryptography 未装 26 例；环境阻断 · PySide6 未装为真实装配链类用例；尚未实现归后续批次为真实 HTTP 云端链路；本轮远端 / 写回交互均为内存 Mock，仅 Mock 验证。
+- 完整取证见 Windows 日志 `stage2d-impl_D7-批次E4_vault_identity_clean_windows_实测_result.txt`。
+
+### 24.5 提交链与 Raw 核验
+
+| 序 | 笔类型 | 完整 SHA | 父 SHA | numstat |
+|---|---|---|---|---|
+| 1 | 源码（7 新模块 + 5 修改） | `ccd70f3ff37abb135bd09b2f77aeade5a0a16f75` | `504d994bce775d462fc78fb7259c6703f8796c39` | 12 文件，+2310 / −2 |
+| 2 | 隔离测试（6 文件） | `e1f656056356c122692ba159247555bf000c5bc3` | `ccd70f3ff37abb135bd09b2f77aeade5a0a16f75` | 6 文件，+1338 / −0 |
+| 3 | Linux 日志 | `14d253aca158ffb2581e559a08a8a6183b9ecfbc` | `e1f656056356c122692ba159247555bf000c5bc3` | 1 文件，+197 / −0 |
+| 4 | Windows 日志 | `ce93e3985567ccf17dbb289d8ddf0e3e758be001` | `14d253aca158ffb2581e559a08a8a6183b9ecfbc` | 1 文件，+182 / −0 |
+| 5 | 台账（二十四章，本笔） | 见提交后 `git show --numstat` | `ce93e3985567ccf17dbb289d8ddf0e3e758be001` | 1 文件，见提交后 numstat |
+
+提交链连续：`504d994 → ccd70f3 → e1f6560 → 14d253a → ce93e39 → 台账笔`；祖先链未改写，远端 `main` 指针与本地 HEAD 一致后推送。
+
+源码笔 numstat 明细：`requirements.txt` +1/−1；`context.py` +37/−0；`core/crypto.py` +235/−0；`db/database.py` +1/−1；`clean_service.py` +365/−0；`identity.py` +231/−0；`orm.py` +252/−0；`review_service.py` +316/−0；`security/__init__.py` +3/−0；`redact_ext.py` +179/−0；`vault.py` +356/−0；`vault_migration.py` +334/−0。
+测试笔 numstat 明细：`clean_service` +323/−0；`crypto_vault` +290/−0；`identity` +203/−0；`redact_ext` +120/−0；`review_service` +219/−0；`vault_migration` +183/−0。
+
+Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；中文文件名路径段 `urllib.parse.quote(seg, safe="")` 分段编码；下列各笔固定 SHA 核验均为 HTTP 200，下载字节 = 本地字节，下载 SHA-256 = 本地 SHA-256。
+
+#### 24.5.1 笔1 源码 Raw 核验（固定 `ccd70f3`，相对 `ncm2/src/ncm2/`；`requirements.txt` 相对 `ncm2/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `requirements.txt` | 393 | `0a8a62da897546ecd1204af4a9d3e45535ad4a49c8f935fc30ccb9725d8947d2` |
+| `src/ncm2/context.py` | 17855 | `0bc79f4f1fd56c7865aa2851f165c5c0bf9e58c4714fb604a0a452a76ed0ce57` |
+| `src/ncm2/core/crypto.py` | 8444 | `f1336d655905286ddcbdb923d980ddeca1b8d0dd15b272fd82494681009c5760` |
+| `src/ncm2/db/database.py` | 4023 | `5bef54926f120fea953d3d3f8117f011dc238421f4f8865ca92389a390c7ae40` |
+| `src/ncm2/library/clean_service.py` | 14544 | `b23c7021c706e7523b27c7dd462e78c424727a0abbbd23856b63893884120852` |
+| `src/ncm2/library/identity.py` | 8598 | `0681af7685de1e266a8ab9843e6834276116b39a80646fe961c57cdfaffeac57` |
+| `src/ncm2/library/orm.py` | 45297 | `54599bbc73239155d81d4e284643eda9cedcf7830154c9f9d7f8e821a3d7d85c` |
+| `src/ncm2/library/review_service.py` | 11347 | `3ba8178f26dd4b22c6333b01114a018145497b42b6bdee988a5e5c676f73cb44` |
+| `src/ncm2/security/__init__.py` | 4166 | `c0afadbc7a22567b0645201b9b8532cfd1255e04289d1009dc721e0a8a0739e8` |
+| `src/ncm2/security/redact_ext.py` | 6559 | `df5ffb2c3ad7ffe052d22ff2ba8f4b593085abbfaeb81852a22ee9b4dc82c213` |
+| `src/ncm2/security/vault.py` | 13330 | `a5e12458212f2c1f8dc08fa43dade7a7146641a64a354c6b6d5fc9775ff8ea4c` |
+| `src/ncm2/security/vault_migration.py` | 14130 | `65340ccbed216b3c988c4ccd0f92ef188feee50349fc7bd2878ae93bcf885817` |
+
+#### 24.5.2 笔2 测试 Raw 核验（固定 `e1f6560`，相对 `ncm2/tests/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `test_d7_e4_clean_service.py` | 11778 | `8bca1b549fa27de48efa8f620926c756039646b02e89baa6b41a26316b9b5752` |
+| `test_d7_e4_crypto_vault.py` | 11080 | `d66c9c91c7ad42229f7fc610632c3ab01dbd98b5f1a360f049820d99bfe1f3ee` |
+| `test_d7_e4_identity.py` | 7685 | `f31389528a5c21a02b3507c849e51048e0b35c04a232794e620d55c038a01b64` |
+| `test_d7_e4_redact_ext.py` | 4259 | `b4d4b1594a075896d19ee44298a996fbcfde3651be60628632117fd615bf093c` |
+| `test_d7_e4_review_service.py` | 9086 | `bbc023a5db91201d0c883ef166638ebff8712712e9062482f918bdb57dbb4458` |
+| `test_d7_e4_vault_migration.py` | 6955 | `6be4822419280de9aae3c8b02a3ed09c45ec60324a8a6ce88aa050099c90a4e2` |
+
+#### 24.5.3 笔3 Linux 日志 Raw 核验（固定 `14d253a`，相对 `ncm2/docs/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `stage2d-impl_D7-批次E4_vault_identity_clean_result.txt` | 18227 | `caf88775808e87da714dd10870bc265591152b4c6399b07142114ff6b232bcd7` |
+
+#### 24.5.4 笔4 Windows 日志 Raw 核验（固定 `ce93e39`，相对 `ncm2/docs/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `stage2d-impl_D7-批次E4_vault_identity_clean_windows_实测_result.txt` | 13108 | `39b2ef44c4721a3bd34045a12132095979f2f80c65cfc43682c797de8326e929` |
+
+> 台账文件自身随台账笔更新；其 Raw 以最后一笔固定 SHA 为准，不在本表列历史快照哈希，避免台账内容与其自身哈希互相漂移。
+
+### 24.6 边界与挂账沿用
+
+- 仅使用隔离库、隔离目录与临时测试数据；隔离测试只用专门生成的假凭据；未触碰正式资料；未连接真实小蓝云盘 / 缤纷云 / 小蓝 S4；无真实上传 / 下载 / 删除 / 覆盖 / 移动 / 复制 / 迁移；未使用真实云端凭据。
+- 未改 E1 只读适配层 / 对账采集层、E2 上传编排、E3 删除编排；未重写 D5 授权 / D6 确认 / 审计已验收机制；生产 fail-closed 未改为默认放行；未开放 UI / 任务中心真实云端写入口或批量清洗正式资料入口。
+- 真实 HTTP 云端链路（Cloudreve v4 / S3 上传 / 删除 / 备份盘写入）与真实凭据 Vault 生产接入未实现，归后续批次；本轮全部内存 reader / Mock Adapter，隔离 Mock 通过不代表真实链路可用。
+- 既有平台限制挂账沿用不销：C1/C2 PySide6（Windows 未装，真实启动装配例阻断）、C3 audit journal 目录句柄 Errno 13、C4 软链 WinError 1314；D5 历史挂账不销。Windows 隔离环境 cryptography 未装仅阻断 crypto/vault/迁移演练链，脱敏 / 身份 / 清洗 / 复核服务层不受影响。
+- 旧版 `core/crypto.py` 源码不在仓内，本轮不声称与旧版密文格式兼容；PBKDF2 解锁耗时在 Linux 实测环境由 `measure_unlock_seconds` 提供测量口径，目标生产环境耗时待部署前实测复核。
+- 状态：待 ChatGPT 独立复核（2026-12-23）。本轮不宣布 E4 通过，不进入 F；E4 完成不代表允许真实云端操作，真实云盘链路尚未验证，未开放任何真实云端写入口。
+

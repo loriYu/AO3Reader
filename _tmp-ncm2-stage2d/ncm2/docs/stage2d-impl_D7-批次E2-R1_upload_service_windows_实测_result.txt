@@ -1,0 +1,97 @@
+# 批次: D7 批次 E2 · R1（零字节大小核验 + 版本身份贯通）Windows 隔离副本实测 / 未覆盖记录
+# 取证时间: 2026-12-23 12:31:10 +08:00
+# 环境: Windows AMD64；Python 3.13.16；pytest 9.2.0；SQLAlchemy 2.1.10；git 2.56.1.windows.1；PySide6 未安装
+# 副本: %TEMP%\ncm2-win-check（隔离副本，副本内不提交、不改动历史）
+# 基线: 远端 main d346366881c92714a3fe6971948834df75d6ee94（E2-R1 源码 + 测试 + Linux 日志三笔已推送）
+
+# ============ 1. 副本状态取证 ============
+# 命令: git -C <副本> fetch origin main
+# 输出: From https://github.com/loriYu/AO3Reader
+#        * branch  main  -> FETCH_HEAD
+#          bdddde5..d346366  main  -> origin/main
+# 命令: git -C <副本> rev-parse origin/main
+# 输出: d346366881c92714a3fe6971948834df75d6ee94（远端 main）
+# 命令: git -C <副本> checkout d346366881c92714a3fe6971948834df75d6ee94
+# 说明: checkout 后工作区干净（除 __pycache__ 临时物）；副本内不产生提交。
+#       R1 源码 src/ncm2/cloud/upload_service.py（零字节 is not None 判断 + 版本身份贯通），
+#       测试 tests/test_d7_e2_upload_service.py（20 既有 + 6 新增 R1 定向）均就位。
+
+# ============ 2. E2 隔离可跑子集（Windows 实测，不经真实应用启动装配链）============
+# 前置: $env:PYTHONPATH=<ncm2>\src；$env:QT_QPA_PLATFORM=offscreen；工作目录 <ncm2>
+# 命令: python -m pytest tests/test_d7_e2_upload_service.py -q
+# 结果: 25 passed, 1 failed in 5.25s（0 断言失败；1 例失败为 PySide6 阻断，见第 3 节）
+# Windows 实际运行通过的 25 例（纯服务层 / DB / 内存 mock，不导入 ui/app.py）:
+#   既有 E2 主体 19 例（服务层子集，同 E2 主体 Windows 口径）:
+#   1 test_upload_success_matched —— HOME 正向上传 + 远端 SHA/大小核验 MATCHED。
+#   2 test_upload_remote_mismatch_not_completed —— 远端指纹矛盾 → MISMATCH，授权撤销，不报完成。
+#   3 test_upload_etag_only_is_hash_unavailable —— 仅 ETag → HASH_UNAVAILABLE，ETag 不当 SHA-256。
+#   4 test_upload_size_mismatch_without_hash —— 无哈希但大小矛盾 → MISMATCH。
+#   5 test_recover_remote_present_matched —— 中断后远端匹配 → recovered_verified 归位 COMPLETED。
+#   6 test_recover_remote_absent_keeps_failed —— 远端不存在 → FAILED 待重试，不盲目重放。
+#   7 test_recover_remote_conflict_aborts_without_overwrite —— 远端身份冲突 → ABORTED，不覆盖。
+#   8 test_enqueue_idempotent_same_identity —— 同身份重复入队幂等，库内仅一行。
+#   9 test_enqueue_same_path_different_identity_is_new_task —— 同路径不同身份新建任务。
+#  10 test_source_changed_after_prepare_aborts —— 预览后源变化 → ABORTED(source_changed)，传输零调用。
+#  11 test_office_upload_denied_zero_transport —— OFFICE 拒绝，transport.puts/heads == []。
+#  12 test_context_unavailable_zero_transport —— 上下文不可用拒绝，传输零调用。
+#  13 test_missing_gate_or_registry_fails_closed —— 缺 gate/registry 构造期 fail-closed。
+#  14 test_execute_without_grant_blocked —— 未授权执行 → ABORTED(grant_missing)，不触达传输。
+#  15 test_audit_unavailable_aborts_zero_transport —— 审计不可用 → ABORTED，传输零调用。
+#  16 test_zero_byte_size_zero_preserved —— 零字节 size=0 保留（非 None），不误判缺失。
+#  17 test_size_unknown_is_none_not_zero —— 大小未知 None 与零字节 0 区分。
+#  18 test_classify_split_by_reconcile_status —— 七档对账分流，仅两档入队，排除项带依据。
+#  19 test_read_failure_not_misclassified_missing —— 读取失败不误判缺失，不入队。
+#   R1 新增 6 例（服务层，不经装配链）:
+#  20 test_zero_byte_grown_to_nonzero_aborts —— 快照 0→实际非零 → source_changed 阻断。
+#  21 test_version_snapshot_bound_from_book_versions —— 唯一命中真实 version_id，任务留痕与授权对象绑定。
+#  22 test_version_unresolved_zero_records_aborts_before_grant —— 零条版本记录授权前 fail-closed，传输零调用。
+#  23 test_version_changed_before_execution_aborts —— 执行前版本变化 → version_changed 阻断，传输零调用。
+#  24 test_distinct_version_ids_are_distinct_grant_objects —— 不同 version_id 不视为同一授权对象。
+#  25 test_resolve_version_id_multiple_and_missing_fail_closed —— 零条/多条/缺失/未知 fail-closed。
+# 复核: 命令 `pytest -k "zero_byte_grown or version_snapshot_bound or version_unresolved or
+#       version_changed or distinct_version or resolve_version" -q` → 6 passed, 20 deselected in 1.82s。
+# 说明: E2-R1 服务层为纯 Python 标准库 + SQLAlchemy + 既有安全服务，不经 ui/app.py 装配链，
+#       不依赖 PySide6；在未装 PySide6 的 Windows 副本可实际运行。25 例与 Linux 同一文件、
+#       同一隔离口径（内存 mock 传输、隔离库 / tmp_path）。
+
+# ============ 3. E2-R1 真实装配子集（Windows 未覆盖，不以 Linux 结果冒充）============
+# 阻断最小复现:
+#   命令: python -c "import ncm2.ui.app"
+#   输出（尾部）:
+#     File "...\src\ncm2\ui\app.py", line 16, in <module>
+#       from PySide6.QtWidgets import QApplication
+#     ModuleNotFoundError: No module named 'PySide6'
+# 1 例经 main.create_application 真实实例化 Ncm2Application，导入链触发 app.py:16 的 PySide6，
+#   Windows 副本未装 PySide6，运行即被阻断，**在 Windows 未覆盖运行**:
+#   F1 test_upload_service_assembled_in_real_application
+#       （真实启动装配、复用同一 gate/registry、生产 _transports 为空、不暴露窗口 / 任务中心入口）
+# 该例以 Linux offscreen 实测为准（Linux E2-R1 26 passed，含真实装配例）；Windows 仅覆盖不经
+# 装配链的 25 例服务层隔离子集。
+
+# ============ 4. E1 既有回归（Windows 实测）============
+# 命令: python -m pytest tests/test_d7_e1_cloud_reconcile.py -q
+# 结果: 27 passed in 2.16s（0 failed）
+# 命令: python -m pytest tests/test_d7_e1_r1_cloud_read_assembly.py -q
+#         -k "not real_application and not exposed_to_ui and not home_allows and not office_denies and not unavailable_context"
+# 结果: 6 passed, 5 deselected in 1.20s（R1 真实装配 5 例沿用既有 PySide6 阻断记录，不在本批重复）
+
+# ============ 5. D 批次非启动类定向子集（Windows 实测）============
+# 命令: python -m pytest tests/test_d7_batch_d_production_gate.py
+#                          tests/test_d7_batch_d_r2_trusted_mode.py tests/test_policy_gate.py -q
+# 结果: 74 passed in 4.32s（0 failed）
+# 说明: 仅运行不经真实应用启动装配链的闸门 / 可信模式 / 策略测试；未纳入 UI 与真实启动文件。
+
+# ============ 6. 沿用既有平台限制挂账（不在本轮销账）============
+#   C1/C2 · PySide6 未装: UI 组收集期文件 + 运行期真实装配例；本轮 E2-R1 真实装配 1 例同被阻断。
+#   C3 · audit journal 目录项持久化: Windows os.open(目录, O_RDONLY) 抛 PermissionError [Errno 13]；
+#        fail-closed 语义被遵守，落盘成功路径未在 Windows 验证。
+#   C4 · 软链特权限制 WinError 1314: ingest 软链 2 failed；path_guard 主动 skip 1 例。
+#
+# Windows 补跑前提: 安装 PySide6 且 git 协议 / raw HTTPS 网络恢复后，在隔离副本 checkout 本批提交，
+# 用 QT_QPA_PLATFORM=offscreen 运行 E2-R1 真实装配例与 D 批次真实启动测试文件。
+
+# ============ 7. 边界 ============
+# 未连接真实小蓝云盘 / 缤纷云 / 小蓝 S4，未使用真实凭据；无真实上传 / 下载 / 删除 / 覆盖 / 移动 /
+# 复制 / 迁移；未改约三万本正式资料；未改 D5/D6 已验收机制；未改 E1 / ORM 表结构；未销历史挂账；
+# 未进入 E3/E4/F。
+# 隔离 mock 上传通过不代表真实云端上传链路已验证；本批不提供真实云端访问入口，E3 尚未开始。

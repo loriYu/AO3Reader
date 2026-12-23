@@ -2553,3 +2553,105 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 - 远端身份关联三态：(a) 本地清洗前后身份核验已实现；(b) Mock 重传 / 写回后的远端身份关联快照 R1.2 隔离演练补齐，R1.3 收口当前版本权威重读与远端指纹 / 版本 ID 强校验；此为隔离演练，不代表真实云端重传 / 对账链路已验证；(c) 真实云端适配仍未接入。
 - 既有平台限制挂账沿用不销：C1/C2 PySide6（Windows 未装，真实启动装配例阻断）、C3 audit journal 目录句柄 Errno 13、C4 软链 WinError 1314；D5 历史挂账不销；全量并发下 `test_d5_three_paths_chain.py::test_meta_edit_object_set_drift_denied` 偶发 flaky，单独重跑通过，非本轮引入。
 - 状态：待 ChatGPT 独立复核（2026-12-23）。本轮不宣布 E4 通过，不进入 F；E4-R1.3 为 R1.2 复核定点修复，不新增开发阶段；隔离 Mock 通过不代表真实云端操作被允许，真实云盘链路尚未验证，未开放任何真实云端写入口。
+
+## 二十九、D7 批次 E4-R1.3.1：版本替换反例测试覆盖缺口修正（R1.3 复核定点）
+
+> 状态：待 ChatGPT 独立复核（2026-12-23）。修复基线 E4-R1.3 台账笔 `ccdd5c0fb5adef940c618a364e6f72346a786874`；E1、E2、E3、D5、D6、E4 既有 80 例、R1 29 例、R1.1 7 例、R1.2 12 例、R1.3 11 例断言未删、未放宽、未改写。本轮只修测试覆盖缺口，不改动已通过复核的三处源码修复，不重做其他 E4 功能，不扩大到其他批次。
+> 边界沿用：隔离库 / 隔离目录 / 临时数据；不连真实小蓝云盘 / 缤纷云 / 小蓝 S4，不用真实云端凭据，不碰正式资料；不执行正式资料重传 / 覆盖 / 删除 / 迁移；不改写 D5/D6 已验收机制；不把 Mock 验证描述成真实云端验证；不进入 F 集成发布。
+
+### 29.1 测试缺口修正落地
+
+`test_local_version_changed_after_enqueue_rejected` 原夹具只播种了替换后的 v2，未保留并转态原始 v1，未真正覆盖“`_current_version()` 成功读取唯一当前版本后，比较当前版本 SHA 与任务原始 SHA”的分支。本轮改为真正模拟唯一 current 版本被替换：
+
+1. 按现有流程完成入队、预览、隔离 Mock 写回；
+2. 先播种原始版本 v1（current），与任务入队原始身份一致；
+3. v1 状态改为非 current（`historical`），新增 v2 成为唯一一条 current；
+4. v2 的 SHA-256 与原任务 `source_sha256` 不同，大小设置为符合新版本身份的值；
+5. Mock 远端身份明确返回 `local_version_id=v2`（避免仅因远端版本 ID 不匹配触发拒绝），远端指纹仍使用旧任务清洗产物指纹；
+6. 调用 `reverify_remote_link()`，断言结果为 mismatch，数据库实际持久化的最新关联状态也是 mismatch，不产生 matched 快照；
+7. 断言库内只有一条 `status=current` 版本记录（v2），v1 已转 historical。
+
+`test_multiple_current_versions_fail_closed` 独立保留，继续单独验证多 current 拒绝；两个测试未合并。
+
+### 29.2 源码事实（本轮未改源码）
+
+| 文件 | 本轮改动 |
+|---|---|
+| `tests/test_d7_e4r1_3_remote_version_authority.py` | 版本替换夹具改为唯一 current 推进（v1→historical、v2→current）；补 `select`、`VERSION_STATUS_HISTORICAL`、`REL_CHANGED` 导入；新增库内 current 唯一性断言 |
+
+**未改动**：R1.3 三处源码修复（`library/clean_service.py` 当前版本权威重读、远端指纹 / 算法 / 版本 ID 强校验、远端版本 ID 不回退本地值）；E1/E2/E3/D5/D6 已验收机制；表结构与既有状态常量。
+
+### 29.3 测试清单（`tests/`，沿用 R1.3 11 例）
+
+| 文件 | 例数 | 覆盖要点（断言 DB 实际持久化快照与状态） |
+|---|---:|---|
+| `test_d7_e4r1_3_remote_version_authority.py` | 11 | 唯一 current 被 v2 替换后拒绝旧版本；无 current / 多 current fail-closed；远端 fingerprint 缺键 / 空值 / 非法拒绝；algorithm 缺键 / 不支持拒绝；远端 `local_version_id` 缺键 / 空值拒绝；完整合法一致 matched |
+
+隔离样本：远端指纹 / 大小取自闭环清洗后产物；`OTHER_SHA` = SHA-256("other-remote-body")；无真实凭据、无真实云盘地址。
+
+### 29.4 双端实测结果
+
+#### 29.4.1 Linux（vm，offscreen）
+
+- 环境：Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；cryptography 51.0.1；`QT_QPA_PLATFORM=offscreen`；取证时间 2026-12-23 17:44:48 +0800。
+- R1.3 定向文件：**11 passed**（4.50s，0 failed）；版本替换与多 current 两场景分别通过。
+- E4 组回归（80 + R1 29 + R1.1 7 + R1.2 12 + R1.3 11）：**139 passed**（21.00s，0 failed）。
+- D5/D6/E4 关键分组（`-k "test_d5 or test_d6 or test_d7_e4"`）：**338 passed, 744 deselected**（75.02s，0 failed）。
+- 全量：**1082 passed, 1 warning**（183.78s，0 failed）。警告为既有 zipfile 重复名 UserWarning，非本轮引入。
+- 编译 / 导入：`py_compile` 改动测试文件 OK；本轮未改源码。
+
+#### 29.4.2 Windows（隔离副本；本轮客户端未接入，未运行，不冒充通过）
+
+- 本轮取证时段仅 Linux 云主机在线，Windows 客户端环境未接入（无 Windows 解释器 / 隔离副本目录 / 桌面通道）；R1.3.1 11 例未在 Windows 实跑，不计 Windows 通过数。
+- 预判：测试导入链顶层无 cryptography / PySide6（已逐文件核对 import 段），仅依赖 Python 标准库 + hashlib + SQLAlchemy，理论可运行；待 Windows 在线后按既有隔离副本口径补跑。
+- 既有 E4 / R1 / R1.1 / R1.2 / R1.3 Windows 记录属于历史提交记录，不沿用作本轮 R1.3.1 的 Windows 通过证据。
+- 完整取证见 Windows 日志 `stage2d-impl_D7-批次E4R1_3_1_版本替换测试修正_windows_实测_result.txt`。
+
+### 29.5 提交链与 Raw 核验
+
+| 序 | 笔类型 | 完整 SHA | 父 SHA | numstat |
+|---|---|---|---|---|
+| 1 | 测试修正（1 文件） | `423909d81f219fa096ec940f3ac2546aa2324a7d` | `ccdd5c0fb5adef940c618a364e6f72346a786874` | 1 文件，+28 / −3 |
+| 2 | Linux 日志 | `ea110c6a6dc41cb96bca2f1ac52e8ac7bb3318fb` | `423909d81f219fa096ec940f3ac2546aa2324a7d` | 1 文件，+77 / −0 |
+| 3 | Windows 日志 | `69ffc411cf43f54533959f6309454fdea305c6e8` | `ea110c6a6dc41cb96bca2f1ac52e8ac7bb3318fb` | 1 文件，+53 / −0 |
+| 4 | 台账（二十九章，本笔） | 见提交后 `git show --numstat` | `69ffc411cf43f54533959f6309454fdea305c6e8` | 1 文件，见提交后 numstat |
+
+提交链连续：`ccdd5c0 → 423909d8 → ea110c6a → 69ffc411 → 台账笔`；祖先链未改写，远端 `main` 指针与本地 HEAD 一致后推送。
+
+Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；中文文件名路径段 `urllib.parse.quote(seg, safe="")` 分段编码；下列各笔固定 SHA 核验均为 HTTP 200（匿名无凭证），下载字节 = 本地字节，下载 SHA-256 = 本地 SHA-256。
+
+#### 29.5.1 笔1 测试修正 Raw 核验（固定 `423909d8`，相对 `ncm2/tests/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `test_d7_e4r1_3_remote_version_authority.py` | 13972 | `1923380d72339ad1f3ae52a1af51bb860ac8c3daa4227968e29d42c627541bfb` |
+
+#### 29.5.2 笔2 Linux 日志 Raw 核验（固定 `ea110c6a`，相对 `ncm2/docs/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `stage2d-impl_D7-批次E4R1_3_1_版本替换测试修正_result.txt` | 7216 | `eb12c729b23051941d767917a54334812958359b1da52c42514f504a500c762b` |
+
+#### 29.5.3 笔3 Windows 日志 Raw 核验（固定 `69ffc411`，相对 `ncm2/docs/`）
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| `stage2d-impl_D7-批次E4R1_3_1_版本替换测试修正_windows_实测_result.txt` | 4595 | `fe1b82822cec33df8d78eaf3e381594008ac2417c4ca7f0881d965e3dd0e7837` |
+
+> 台账文件自身随台账笔更新；其 Raw 以最后一笔固定 SHA 为准，不在本表列历史快照哈希，避免台账内容与其自身哈希互相漂移。
+
+### 29.6 关键实现定位（供独立复核按图索骥）
+
+| 项 | 源码文件 | 类 / 函数 | 关键调用入口 |
+|---|---|---|---|
+| 唯一 current 版本替换夹具 | `tests/test_d7_e4r1_3_remote_version_authority.py` | `test_local_version_changed_after_enqueue_rejected` | v1 转 historical、v2 唯一 current；断言库内 current 唯一且最新关联 mismatch |
+| 本地当前版本权威重读 | `library/clean_service.py` | `CleanService._current_version` | 会话内按 `book_id` + `status=current` 查 `BookVersionRow`；唯一行且标识 / 指纹 / 大小可信才返回；否则 `None` fail-closed（R1.3 收口，本轮未改） |
+| 远端指纹 / 算法 / 版本 ID 强校验 | `library/clean_service.py` | `CleanService.reverify_remote_link` | 算法必须 `sha256`；指纹非空 + 合法 SHA-256 + 等于清洗产物；远端 `local_version_id` 显式非空且等于当前版本 ID（R1.3 收口，本轮未改） |
+
+### 29.7 边界与挂账沿用
+
+- 仅使用隔离库、隔离目录与临时测试数据；隔离测试只用专门生成的假凭据；未触碰正式资料；未连接真实小蓝云盘 / 缤纷云 / 小蓝 S4；无真实上传 / 下载 / 删除 / 覆盖 / 移动 / 复制 / 迁移；未使用真实云端凭据。
+- 未改 E1 只读适配层 / 对账采集层、E2 上传编排、E3 删除编排；未重写 D5 授权 / D6 确认 / 审计已验收机制；生产 fail-closed 未改为默认放行；未开放 UI / 任务中心真实云端写入口或批量清洗正式资料入口。
+- 远端身份关联三态：(a) 本地清洗前后身份核验已实现；(b) Mock 重传 / 写回后的远端身份关联快照 R1.2 隔离补齐，R1.3 收口当前版本权威重读与远端指纹 / 版本 ID 强校验，R1.3.1 修正版本替换场景夹具；此为隔离演练，不代表真实云端重传 / 对账链路已验证；(c) 真实云端适配仍未接入。
+- 既有平台限制挂账沿用不销：C1/C2 PySide6（Windows 未装，真实启动装配例阻断）、C3 audit journal 目录句柄 Errno 13、C4 软链 WinError 1314；D5 历史挂账不销；全量并发下 `test_d5_three_paths_chain.py::test_meta_edit_object_set_drift_denied` 偶发 flaky，单独重跑通过，非本轮引入。
+- 状态：待 ChatGPT 独立复核（2026-12-23）。本轮不宣布 E4 通过，不进入 F；E4-R1.3.1 为 R1.3 复核定点测试修正，不新增开发阶段；隔离 Mock 通过不代表真实云端操作被允许，真实云盘链路尚未验证，未开放任何真实云端写入口。

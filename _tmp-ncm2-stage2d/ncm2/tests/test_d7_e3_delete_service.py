@@ -1213,3 +1213,151 @@ def test_r1_grant_confirm_execute_identity_summary_consistent(tmp_path: Path) ->
     assert granted.version_snapshot == "v-9"
     db.close()
 
+
+# ------------------------------------------------- E3-R2：执行前未知大小身份复核
+
+
+def _remote_size_none(key: str, *, etag: str = "etag-1", confidence: str = "high") -> RemoteObject:
+    """执行前重读时大小未知（None）的远端对象；None 不折算为 0。"""
+    return RemoteObject(
+        backend="cloudreve", key=key, normalized_path=key, name=key.rsplit("/", 1)[-1],
+        size=None, last_modified=datetime.now(timezone.utc),
+        fingerprint="", fingerprint_algorithm="", etag=etag, identity_confidence=confidence,
+    )
+
+
+def test_r2_preview_size_known_remote_size_none_no_sha_blocked(tmp_path: Path) -> None:
+    """预览大小已知、执行前远端大小变 None、无 SHA：身份证据不足，阻断删除零调用。"""
+    transport = MemoryDeleteTransport()
+    transport.objects["novel/a.txt"] = _remote(
+        "novel/a.txt", size=10, fingerprint="", algorithm="", etag="etag-1",
+    )
+    db, svc, _, confirm, _ = _make(tmp_path, _home_registry(), transports={"cloudreve": transport})
+
+    cand = _candidate(_snapshot("novel/a.txt", fingerprint="", algorithm="", size=10, etag="etag-1"))
+    view = svc.enqueue(cand)
+    view = svc.preview(view.task_id)
+    assert view.stage == "previewed"
+    view = _authorize_and_confirm(svc, view.task_id)
+    credential = confirm.get(view.credential_id)
+
+    # 执行前重读：远端大小退化为 None（无 SHA 可比对）。
+    transport.objects["novel/a.txt"] = _remote_size_none("novel/a.txt", etag="etag-1")
+    view = svc.execute(view.task_id, credential)
+    assert view.stage == "aborted"
+    assert view.error_kind == "identity_changed"
+    assert transport.deletes == []
+    db.close()
+
+
+def test_r2_same_etag_high_confidence_size_none_still_blocked(tmp_path: Path) -> None:
+    """远端大小缺失时，相同对象键 / ETag / high 置信度不得放行，阻断删除零调用。"""
+    etag = "etag-same"
+    transport = MemoryDeleteTransport()
+    transport.objects["novel/a.txt"] = _remote(
+        "novel/a.txt", size=10, fingerprint="", algorithm="", etag=etag, confidence="high",
+    )
+    db, svc, _, confirm, _ = _make(tmp_path, _home_registry(), transports={"cloudreve": transport})
+
+    cand = _candidate(_snapshot("novel/a.txt", fingerprint="", algorithm="", size=10, etag=etag))
+    view = svc.enqueue(cand)
+    view = svc.preview(view.task_id)
+    assert view.stage == "previewed"
+    view = _authorize_and_confirm(svc, view.task_id)
+    credential = confirm.get(view.credential_id)
+
+    stale = _remote_size_none("novel/a.txt", etag=etag, confidence="high")
+    assert stale.etag == etag  # ETag 与快照一致，仍因大小证据不足拒绝。
+    transport.objects["novel/a.txt"] = stale
+    view = svc.execute(view.task_id, credential)
+    assert view.stage == "aborted"
+    assert view.error_kind == "identity_changed"
+    assert transport.deletes == []
+    db.close()
+
+
+def test_r2_sha_and_size_match_normal_execution(tmp_path: Path) -> None:
+    """执行前远端大小与 SHA 均满足既有身份核验：按身份一致性正常完成闭环。"""
+    sha = HashService.hash_bytes(b"r2-match")
+    transport = MemoryDeleteTransport()
+    _seed_remote(transport, "novel/a.txt", sha=sha, size=10)
+    db, svc, _, confirm, _ = _make(tmp_path, _home_registry(), transports={"cloudreve": transport})
+
+    cand = _candidate(_snapshot("novel/a.txt", fingerprint=sha, size=10))
+    view = svc.enqueue(cand)
+    view = svc.preview(view.task_id)
+    view = _authorize_and_confirm(svc, view.task_id)
+    credential = confirm.get(view.credential_id)
+
+    view = svc.execute(view.task_id, credential)
+    assert view.stage == "completed"
+    assert view.verify_state == "gone"
+    assert len(transport.deletes) == 1
+    db.close()
+
+
+def test_r2_zero_byte_snapshot_zero_byte_remote_match(tmp_path: Path) -> None:
+    """合法零字节：快照 0、远端 0 正常匹配并删除，删除记录大小保留为 0。"""
+    sha = HashService.hash_bytes(b"r2-zero-byte")
+    transport = MemoryDeleteTransport()
+    _seed_remote(transport, "novel/empty.txt", sha=sha, size=0)
+    db, svc, _, confirm, _ = _make(tmp_path, _home_registry(), transports={"cloudreve": transport})
+
+    cand = _candidate(_snapshot("novel/empty.txt", fingerprint=sha, size=0))
+    view = svc.enqueue(cand)
+    view = svc.preview(view.task_id)
+    view = _authorize_and_confirm(svc, view.task_id)
+    credential = confirm.get(view.credential_id)
+
+    view = svc.execute(view.task_id, credential)
+    assert view.stage == "completed"
+    assert len(transport.deletes) == 1
+    assert transport.deletes[0]["size"] == 0
+    db.close()
+
+
+def test_r2_zero_byte_snapshot_remote_size_none_blocked(tmp_path: Path) -> None:
+    """快照 0、执行前远端大小变 None：零字节与未知大小不得混淆，阻断删除零调用。"""
+    sha = HashService.hash_bytes(b"r2-zero-none")
+    transport = MemoryDeleteTransport()
+    _seed_remote(transport, "novel/empty.txt", sha=sha, size=0)
+    db, svc, _, confirm, _ = _make(tmp_path, _home_registry(), transports={"cloudreve": transport})
+
+    cand = _candidate(_snapshot("novel/empty.txt", fingerprint=sha, size=0))
+    view = svc.enqueue(cand)
+    view = svc.preview(view.task_id)
+    view = _authorize_and_confirm(svc, view.task_id)
+    credential = confirm.get(view.credential_id)
+
+    transport.objects["novel/empty.txt"] = _remote_size_none("novel/empty.txt")
+    view = svc.execute(view.task_id, credential)
+    assert view.stage == "aborted"
+    assert view.error_kind == "identity_changed"
+    assert transport.deletes == []
+    db.close()
+
+
+def test_r2_execute_head_read_failure_still_fail_closed(tmp_path: Path) -> None:
+    """执行前读取异常仍 fail-closed：判读取失败，不误判对象不存在，删除零调用。"""
+    sha = HashService.hash_bytes(b"r2-execute-read-fail")
+    transport = MemoryDeleteTransport()
+    _seed_remote(transport, "novel/a.txt", sha=sha, size=10)
+
+    def _raise(_key: str) -> RemoteObject:
+        raise OSError("execute head timeout")
+
+    db, svc, _, confirm, _ = _make(tmp_path, _home_registry(), transports={"cloudreve": transport})
+
+    cand = _candidate(_snapshot("novel/a.txt", fingerprint=sha, size=10))
+    view = svc.enqueue(cand)
+    view = svc.preview(view.task_id)
+    view = _authorize_and_confirm(svc, view.task_id)
+    credential = confirm.get(view.credential_id)
+
+    transport.head_override = _raise
+    view = svc.execute(view.task_id, credential)
+    assert view.stage == "aborted"
+    assert view.error_kind == "remote_read_failed"
+    assert transport.deletes == []
+    db.close()
+

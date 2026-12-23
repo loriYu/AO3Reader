@@ -3121,6 +3121,7 @@ F1–F5 共用同一 `Database`（隔离 SQLite）与同一 ORM 表集合；服�
 | 7 | 台账链注记笔 | `7ca4d9cfed370201f8e9d123c5d3064d9084d06d` | `c479295e312e68a5fe8112640719755afaaa7e30` | 1 文件，+2 / −1（台账） |
 | 8 | 台账链尾补录笔 | `11dc8d42b26d2d9e9df3466b15133243c937055b` | `7ca4d9cfed370201f8e9d123c5d3064d9084d06d` | 1 文件，+2 / −1（台账） |
 | 9 | 台账链尾落定笔 | `582ceb185973d35e6b6df18726d6bd3149939f3b` | `11dc8d42b26d2d9e9df3466b15133243c937055b` | 1 文件，+2 / −1（台账） |
+| 10 | 台账链尾补录笔 | `02dc800b6d52eacf8a7f338cd96f60b618e4c26a` | `582ceb185973d35e6b6df18726d6bd3149939f3b` | 1 文件，+2 / −1（台账） |
 
-> 上表笔 1–9 父子链与 numstat 已逐笔按 `git show --numstat` 核实，与真实父子链一致；笔 4 自身 SHA 经回填笔落定；历史提交不改写。Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；中文文件名路径段 `urllib.parse.quote(seg, safe="")` 分段编码；固定 SHA 核验以 `curl -sL` 下载字节与 SHA-256 比对为准。
+> 上表笔 1–10 父子链与 numstat 已逐笔按 `git show --numstat` 核实，与真实父子链一致；笔 4 自身 SHA 经回填笔落定；历史提交不改写。Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；中文文件名路径段 `urllib.parse.quote(seg, safe="")` 分段编码；固定 SHA 核验以 `curl -sL` 下载字节与 SHA-256 比对为准。
 

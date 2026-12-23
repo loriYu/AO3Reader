@@ -2685,7 +2685,7 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 | `docs/stage2d-impl_D7-批次F_集成验收_windows_实测_result.txt` | 日志 | Windows 环境未接入状态记录（不冒充通过） |
 | `docs/stage2d-impl_D7-批次F5_备份恢复回滚_占位登记.txt` | 登记 | F5 开工前占位事实、逐项阻断状态与未执行动作记录（历史快照，本轮实现以 §30.10 为准） |
 | `src/ncm2/core/snapshot_backup.py` | 源码（§30.10） | 本地快照备份 / 受控恢复 / 发布单元回滚编排；独立新增类，未删既有 Placeholder |
-| `tests/test_d7_f5_backup_restore_rollback.py` | 测试（§30.10） | F5 备份 / 恢复 / 回滚 22 例隔离集成测试 |
+| `tests/test_d7_f5_backup_restore_rollback.py` | 测试（§30.10） | F5 备份 / 恢复 / 回滚 24 例隔离集成测试 |
 | `docs/stage2d-impl_D7-F5_备份恢复回滚_实现映射.md` | 文档（§30.10） | F5 只读盘点、已有 / 缺失 / 拟新增文件 / 数据范围 / 恢复边界 / 架构阻断结论 |
 | `docs/stage2d-impl_D7-批次F5_备份恢复回滚_Linux_result.txt` | 日志（§30.10） | Linux offscreen F5 定向 + F1–F4 / D5D6 回归实测记录 |
 | `docs/stage2d-impl_D7-批次F5_备份恢复回滚_windows_未运行记录.txt` | 日志（§30.10） | Windows 环境未接入状态记录（不冒充通过） |

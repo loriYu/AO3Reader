@@ -1,0 +1,135 @@
+# 批次: D7 批次 E2（云端上传 / 补缺编排：任务模型 / 状态机 / 传输抽象 / 核验 / 恢复幂等）Linux offscreen 实测
+# 环境: Linux；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；QT_QPA_PLATFORM=offscreen
+# 基线: 远端 main 8d91de6eb9467fc25f7cc2b767e59a9afcc3dfce（E1/R1 归档修正笔；E1/R1 已独立复核通过）
+# 范围: 基于 E1 只读对账结果建立可测试、可恢复、可核验的隔离上传 / 补缺工作流——
+#   ① 上传任务模型 / 状态机 / 本地身份快照 / 幂等键；
+#   ② 上传传输抽象（Protocol + 回执 + 分块纯函数），真实 HTTP 分片归后续批次；
+#   ③ 编排服务：入队幂等 → 前置本地核验 → 受控例外授权 → 二次确认 → 上传 → 远端完整性核验 → 占用 / 闭环；
+#   ④ 补缺候选分流（仅 REMOTE_MISSING / IDENTITY_MISMATCH 入队，其余五档排除并记依据）；
+#   ⑤ 崩溃 / 中断恢复：先 head 远端现状再定，不盲目重放或覆盖；
+#   ⑥ 复用既有 CLOUD_UPLOAD 授权 / 审计 / 闸门 / 注册表，不重写 D5/D6 已验收机制。
+# 改动: 新增 cloud/upload_model.py、cloud/upload_transport.py、cloud/upload_service.py；
+#       library/orm.py 新增 upload_tasks 表与上传状态 / 核验结论常量；
+#       context.py 新增 cloud_upload_service 槽与受控装配；ui/app.py 接线（不开放入口）；
+#       cloud/__init__.py 导出 E2 符号；新增 tests/test_d7_e2_upload_service.py。
+# 口径: 全部远端交互经注入内存 MemoryUploadTransport（mock transport），隔离库 / tmp_path / offscreen；
+#       不连真实小蓝云盘 / 缤纷云 / 小蓝 S4，不使用真实凭据，无真实上传 / 下载 / 删除 / 覆盖 / 移动 /
+#       复制 / 迁移；不改约三万本正式资料；不重写 D5/D6 已验收权限机制；不进入 E3/E4/F；不销既有历史挂账。
+# 边界: 隔离 mock 上传通过不等于真实云端上传已验证；本轮不提供真实云端访问入口，E2 完成不代表允许真实
+#       云端操作，E3 尚未开始。
+
+# ============ 0. 编译 / 导入检查 ============
+# 命令: PYTHONPATH=src python -m py_compile src/ncm2/library/orm.py src/ncm2/context.py
+#             src/ncm2/ui/app.py src/ncm2/cloud/__init__.py src/ncm2/cloud/upload_model.py
+#             src/ncm2/cloud/upload_transport.py src/ncm2/cloud/upload_service.py
+#             tests/test_d7_e2_upload_service.py
+# py_compile: OK
+# import: OK（ncm2.cloud 包可导入；UploadService / UploadCandidate / UploadPlan / VerifyState /
+#         UploadTransport / UploadResult 可见；context 懒加载 upload_service 无循环导入）
+
+# ============ A. 正向上传与远端完整性核验 ============
+# 命令: QT_QPA_PLATFORM=offscreen PYTHONPATH=src python -m pytest tests/test_d7_e2_upload_service.py -q
+# 结果: 20 passed in 3.91s（0 failed）
+#
+# 1 test_upload_success_matched
+#    HOME：REMOTE_MISSING 候选 → 入队 → 前置核验 → 授权 → 确认 → 上传 → 远端 SHA-256 + 大小核验
+#    MATCHED，任务 completed；审计意图落库并闭环 SUCCESS；put / head 各一次。
+# 2 test_upload_remote_mismatch_not_completed
+#    远端指纹与本地不一致 → 核验 MISMATCH，任务 failed、授权撤销，不报完成。
+# 3 test_upload_etag_only_is_hash_unavailable
+#    远端仅回 ETag（非 SHA-256）：不当作哈希；大小一致 → HASH_UNAVAILABLE，completed 但明确
+#    "无法内容级验证"；ETag 不回填为 SHA-256 指纹。
+# 4 test_upload_size_mismatch_without_hash
+#    远端无哈希但大小与本地矛盾 → 判 MISMATCH，不报完成。
+
+# ============ B. 崩溃 / 中断恢复（recover_pending，先远端核验现状再定）============
+# 5 test_recover_remote_present_matched
+#    中断后远端已存在且指纹 / 大小匹配 → recovered_verified 归位 COMPLETED。
+# 6 test_recover_remote_absent_keeps_failed
+#    中断后远端不存在 → FAILED（retry_pending）待重试，不盲目重放或覆盖。
+# 7 test_recover_remote_conflict_aborts_without_overwrite
+#    远端存在但身份不确定 / 矛盾 → ABORTED（identity_uncertain），不自动覆盖。
+
+# ============ C. 幂等与预览后源变化 ============
+# 8 test_enqueue_idempotent_same_identity
+#    同后端 + 同路径 + 同身份指纹重复入队 → 返回既有任务，库内仅一行，不重复上传。
+# 9 test_enqueue_same_path_different_identity_is_new_task
+#    路径相同但哈希 / 大小不同 → 不算同一任务，允许新建（身份不由路径单独判定）。
+# 10 test_source_changed_after_prepare_aborts
+#    prepare 固化快照后、execute 前源文件变化 → ABORTED(source_changed)，不使用过期快照上传，
+#    transport.puts / heads 均为空。
+
+# ============ D. 权限 / 上下文 fail-closed，拒绝路径传输零调用 ============
+# 11 test_office_upload_denied_zero_transport
+#    OFFICE 模式 CLOUD_UPLOAD 默认 DENIED：闸门在触达传输前阻断，transport.puts / heads == []。
+# 12 test_context_unavailable_zero_transport
+#    权威上下文 available=False：保守拒绝，transport.puts / heads == []。
+# 13 test_missing_gate_or_registry_fails_closed
+#    生产缺 gate / registry：构造 UploadService 即抛错，不留可放行编排实例。
+# 14 test_execute_without_grant_blocked
+#    未授权（无 grant_id）直接执行 → ABORTED(grant_missing)，不触达传输。
+# 15 test_audit_unavailable_aborts_zero_transport
+#    审计意图无法持久化（未装配审计服务）→ ABORTED(audit_unavailable)，不进入执行，传输零调用。
+
+# ============ E. 本地元数据口径 ============
+# 16 test_zero_byte_size_zero_preserved
+#    零字节文件 size=0 是有效值：入队 local_size == 0（非 None），前置核验通过，不误判大小缺失。
+# 17 test_size_unknown_is_none_not_zero
+#    大小未知（None）与零字节（0）区分：None 不被压成 0。
+
+# ============ F. 对账分流（六类以上，各带判定依据）============
+# 18 test_classify_split_by_reconcile_status
+#    仅 REMOTE_MISSING / IDENTITY_MISMATCH 入队；IDENTITY_MISMATCH 标 needs_overwrite（覆盖式补传，
+#    须授权 + 二次确认）；MATCHED / LOCAL_MISSING / INCOMPLETE_METADATA / IDENTITY_CONFLICT /
+#    REMOTE_READ_FAILED 排除并记依据；排除项均带 basis，不静默丢弃。
+# 19 test_read_failure_not_misclassified_missing
+#    远端读取失败不得误判为远端缺失：不入队，排除项 source_status == remote_read_failed。
+
+# ============ G. 真实应用装配（经 main.create_application 真实实例化 Ncm2Application）============
+# 20 test_upload_service_assembled_in_real_application
+#    真实启动后 app.cloud_upload_service 已装配，context 槽同一实例；复用既有 policy_gate /
+#    可信注册表（不另造宽松上下文）；生产形态 _transports == {}、_reader is None；窗口 / 任务中心
+#    不接收上传服务作为写入口；既有 cloud_read_service 仍在位、互不替换。
+
+# ============ H. E1 既有回归（未改只读适配层 / 对账引擎）============
+# 命令: QT_QPA_PLATFORM=offscreen PYTHONPATH=src python -m pytest
+#             tests/test_d7_e1_cloud_reconcile.py tests/test_d7_e1_r1_cloud_read_assembly.py -q
+# 结果: 38 passed in 3.41s（0 failed）
+
+# ============ I. D 批次已验收机制定向回归（未重写 D5/D6）============
+# 命令: pytest tests/test_d7_batch_d_production_gate.py tests/test_d7_batch_d_r2_application_boot.py
+#             tests/test_d7_batch_d_r2_trusted_mode.py -q
+# 结果: 40 passed in 6.58s（0 failed）
+
+# ============ J. 全量回归 ============
+# 命令: QT_QPA_PLATFORM=offscreen PYTHONPATH=src python -m pytest -q
+# 结果: 891 passed, 1 warning in 110.22s（0 failed；既有 871 + E2 20）
+# 警告: 既有 zipfile 重复名 UserWarning（test_ingest_archive.py::test_duplicate_exact_name_rejected），
+#       非本轮引入，沿用既有观察项。
+
+# ============ 上传 / 只读约束如何由代码与测试保证 ============
+# 1. 动作固定: 授权动作固定 CLOUD_UPLOAD（不借 CLOUD_READ）；范围固定 SINGLE、单对象绑定；模式 /
+#    授权只取自注册表快照，无参数可伪造当前模式。
+# 2. 闸门前置: 授权请求前经 PolicyGate.decide(CLOUD_UPLOAD, Category.CLOUD, SINGLE)；OFFICE /
+#    上下文不可用在触达传输前拒绝（用例 11/12 断言 transport 零调用）。
+# 3. 授权闭环: 复用既有 GrantService submit_request → finalize_preview → confirm → verify →
+#    consume；执行前只读核验绑定对象 / 操作 / 范围 / 目标路径 / 参数与预览摘要 / 模式代际，
+#    verify 不占用、consume 原子占用；绑定漂移 / 撤销 / 缺记录阻断执行（用例 2/14）。
+# 4. 审计前置: 执行前 AuditService.begin_intent 可靠持久化；未持久化即 abort 并撤销授权草稿，
+#    不进入执行（用例 15）；完成 / 失败 / 拒绝 / 恢复均经既有审计闭环。
+# 5. 传输隔离: 本轮上传 / 读取全部经注入内存 mock；生产装配 _transports 为空，命中未注册后端即
+#    阻断；无真实 HTTP 客户端、无凭据字段、无真实 endpoint（占位仅 example.test 保留域）。
+# 6. 核验口径: 远端有 SHA-256 才比指纹 + 大小；远端无哈希（ETag / 空）→ HASH_UNAVAILABLE，
+#    ETag 不当 SHA-256；大小矛盾 → MISMATCH；上传成功但核验失败不报完成（用例 2/3/4）。
+# 7. 幂等 / 恢复: 幂等键 = 后端 + 规范化目标路径 + 本地身份指纹；崩溃后 unknown/uploading/failed
+#    任务先 head 远端现状再定，匹配归位、缺失待重试、冲突中止不覆盖（用例 5/6/7/8/9）。
+# 8. 本地安全: 前置核验复读本地源，预览后源变化即中止；隔离库 / tmp_path 临时数据，不写正式库。
+# 9. S4 暂停: 暂停后端经 require_not_paused 构造期拦截，不发起任何请求。
+# 10. 装配边界: 上传服务挂 context 槽，不传入 MainWindow / 任务中心；不装配真实传输 / 凭据。
+
+# ============ 未覆盖 / 挂账沿用 ============
+# - 真实 HTTP 上传传输（Cloudreve v4 分片 / S3 Multipart）未接入，归后续批次；本轮全部 mock transport。
+# - 真实云端上传 / 核验尚未在真实小蓝云盘 / 缤纷云验证；隔离 mock 通过不代表真实链路可用。
+# - 既有平台限制挂账沿用不销: C1/C2 PySide6（Windows 未装，真实启动装配测试阻断）、C3 audit journal
+#   目录句柄 Errno 13、C4 软链 WinError 1314；Linux 本批无新增阻断。
+# - 本批不提供真实云端访问入口；E2 完成不代表允许真实云端操作，E3 尚未开始。

@@ -3008,8 +3008,10 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 | 23 | 第三轮 · 台账回填笔 | `91e5496a014bed7dc8f66c77ec612a3a645bbd10` | `64ea826d99cf4fdcb188ef0f52331b6a04a4afd6` | 1 文件，+1 / −1（台账） |
 | 24 | 第三轮 · 台账链表补录 | `522a5778f847d1b179880430673cd2a4d9c75b4c` | `91e5496a014bed7dc8f66c77ec612a3a645bbd10` | 1 文件，+2 / −1（台账） |
 | 25 | 第三轮 · 台账链表补录 | `acf05b523378e1864e20d826a5c8c8261afa971d` | `522a5778f847d1b179880430673cd2a4d9c75b4c` | 1 文件，+2 / −1（台账） |
+| 26 | 第三轮 · 台账链表补录 | `7c80d9db4287630f5b431a36b26df6980327f832` | `acf05b523378e1864e20d826a5c8c8261afa971d` | 1 文件，+2 / −1（台账） |
+| 27 | 第三轮 · 台账口径收口 | `31b40d9c2e537e90c0ec97715bb928f9c95b5601` | `7c80d9db4287630f5b431a36b26df6980327f832` | 1 文件，+3 / −3（台账） |
 
-> 上表笔 1–25 父子链与 numstat 已逐笔按 `git show --numstat` 核实，与真实父子链一致；笔 22 自身 SHA 经回填笔落定；历史提交不改写。Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；中文文件名路径段 `urllib.parse.quote(seg, safe="")` 分段编码；固定 SHA 核验以 `curl -sL` 下载字节与 SHA-256 比对为准。
+> 上表笔 1–27 父子链与 numstat 已逐笔按 `git show --numstat` 核实，与真实父子链一致；笔 22 自身 SHA 经回填笔落定；历史提交不改写。Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；中文文件名路径段 `urllib.parse.quote(seg, safe="")` 分段编码；固定 SHA 核验以 `curl -sL` 下载字节与 SHA-256 比对为准。
 
 #### 30.10.8 保留阻断项（不销账）
 

@@ -313,7 +313,7 @@
 | 9 | 台账 §5 补充（仅文档） | `3f7c33bd75060a45a8520daa85d1087284c25445` | `f7c3e79fa1a8ed8c5ecdd8d9a03fd013df11fca2` | 1 文件，+3 / −0 | 补 D5-2 阻断行与生产写路径 fail-closed 总声明 |
 | 10 | 第三轮源码（D5-6 空版本身份 fail-closed + D5-10 早退留痕） | `ef9509447220dc59e8f47bbce81409164699f53e` | `aaa98737784ed6f0df8673d47faa2d61d087acca` | 3 文件，+37 / −19（delete_model.py 5/1；delete_service.py 20/14；writer.py 12/4） | Raw 见 §6.2 第三轮源码链接 |
 | 11 | 第三轮测试（D5-6 反例 + D5-9 三分支 + D5-10 四查） | `ba0b91a96fb3021249d198db699ed1f5fd6bc9be` | `ef9509447220dc59e8f47bbce81409164699f53e` | 5 文件，+344 / −10（d7_e3 6/4；d7_f3 2/1；d5_10 45/2；d5_6 87/3；d5_9_grant_only 204/0） | Raw 见 §6.2 第三轮测试链接 |
-| 12 | 第三轮台账 + 证据文件（仅文档） | 待回填 | `ba0b91a96fb3021249d198db699ed1f5fd6bc9be` | 3 文件，待回填 | 回填笔 12 SHA / numstat / Raw 双匹配值 |
+| 12 | 第三轮台账 + 证据文件（仅文档） | `d4411656073ba1843e8495f6b1f3a3198fe4a8e3` | `ba0b91a96fb3021249d198db699ed1f5fd6bc9be` | 3 文件，+717 / −0（diff 606/0；result 40/0；台账 71/0） | Raw 见 §6.3 笔 12 链接 |
 
 - 第二笔相对基线 `c2b796c`：源码仅上述 4 文件、测试仅上述 3 个新增文件；无既有测试断言改动；证据文件 2 个随台账笔入库。
 - **下一笔候选（待本笔复核后推进，隔离内；受 2.1 可信链前置约束）**：
@@ -376,11 +376,11 @@
 | `tests/test_g0_d5_6_delete_identity_recheck.py` | 15529 | `83f7a3ca1f59869fc18716d956cc183a3d91413f281f9a2368402567abac4990` | `…/ba0b91a96fb3021249d198db699ed1f5fd6bc9be/tests/test_g0_d5_6_delete_identity_recheck.py` |
 | `tests/test_g0_d5_9_grant_only_deny_audit.py` | 7439 | `3709564f3f60fe397d34c956bf8dcea1dfaa7992caeaa956565b326d55bb83a9` | `…/ba0b91a96fb3021249d198db699ed1f5fd6bc9be/tests/test_g0_d5_9_grant_only_deny_audit.py` |
 
-**笔 12 台账 + 证据（待回填 SHA / 双匹配值）**
+**笔 12 台账 + 证据（`d441165`）**
 
 | 文件 | 本地字节 | 本地 sha256 | Raw |
 |---|---|---|---|
-| `docs/G0_third_fix_full.diff` | 28802 | `31b4bd22e0be291293bc8b7f83243226c6191551bc47839c5522ad895c2f3ad9` | 待回填 |
-| `docs/G0_third_pytest_result.txt` | 2155 | `0804025468b09a170b91b7ca51be93253fd9ee0aca1dea2ec937a50ae8913cfb` | 待回填 |
-| 本台账（笔 12 版本） | 待回填 | 待回填 | 待回填 |
+| `docs/G0_third_fix_full.diff` | 28802 | `31b4bd22e0be291293bc8b7f83243226c6191551bc47839c5522ad895c2f3ad9` | `…/d4411656073ba1843e8495f6b1f3a3198fe4a8e3/docs/G0_third_fix_full.diff` |
+| `docs/G0_third_pytest_result.txt` | 2155 | `0804025468b09a170b91b7ca51be93253fd9ee0aca1dea2ec937a50ae8913cfb` | `…/d4411656073ba1843e8495f6b1f3a3198fe4a8e3/docs/G0_third_pytest_result.txt` |
+| 本台账（笔 12 版本） | 51370 | `c4ea6b06a638a5610cb1769a456d183479a9cb56a92bdf489cb70983dcbcf227` | `…/d4411656073ba1843e8495f6b1f3a3198fe4a8e3/docs/stage2d-impl_G0-%E9%9A%94%E7%A6%BB%E6%94%B6%E5%8F%A3_%E7%8E%B0%E7%8A%B6%E6%A0%B8%E6%9F%A5%E4%B8%8E%E7%BC%BA%E5%8F%A3%E6%A0%B8%E5%AE%9A.md` |
 

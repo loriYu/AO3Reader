@@ -1,0 +1,127 @@
+# 批次: D7 批次 E2 · R1（定向修复：零字节大小核验 + 版本身份贯通）Linux offscreen 实测
+# 环境: Linux；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；QT_QPA_PLATFORM=offscreen
+# 基线: 远端 main 5a72b121339b51f268911d04ff93f6050cc05833（E2 主体台账笔；E2 主体停待独立复核）
+# 取证时间: 2026-12-23 12:24:28 +0800
+# 范围: 只修复 E2 复核确认的两个缺口，不重做 E2，不重写 UploadService / 状态机 / ORM / 权限服务。
+# 缺口一: prepare() 用 `row.local_size and size != row.local_size` 真值判断，合法零字节
+#         local_size=0 被短路、跳过大小比较；改为 `row.local_size is not None`，仅 None 表大小未知，
+#         0 作为有效值保留；哈希核验要求不变。
+# 缺口二: 版本快照未贯通。采用方案 1（上传编排层补查，不改 E1 LocalItem / 对账采集层）：
+#         候选进入授权前，按 book_id + sha256 + size 到 book_versions 唯一命中真实 version_id，
+#         贯通 UploadTask.version_snapshot → GrantObject → 授权预览 → 执行前复核。
+# 版本身份硬约束:
+#   - 只使用库内真实存在的 version_id，禁止路径 / 哈希 / 自造编号冒充版本 ID；
+#   - 查询必须唯一命中，零条 / 多条 / 字段缺失 / 大小未知 / 版本号为空 → None，fail-closed，不猜测、不任选；
+#   - 授权对象绑定具体版本身份，两个不同 version_id 不被视为同一授权对象；
+#   - 授权后、实际执行前重新核对版本身份，变化即阻断并要求重新授权；
+#   - 查询失败 / 字段缺失 / 版本身份不确定时，不继续授权或上传。
+# 口径: 全部远端交互经注入内存 MemoryUploadTransport（mock transport），隔离库 / tmp_path / offscreen；
+#       不连真实小蓝云盘 / 缤纷云 / 小蓝 S4，不使用真实凭据，无真实上传 / 下载 / 删除 / 覆盖 / 移动 /
+#       复制 / 迁移；不改约三万本正式资料；不重写 D5/D6 已验收权限机制；不改 ORM 表结构；不进入 E3/E4/F；
+#       不销既有历史挂账。
+# 边界: 隔离 mock 上传通过不等于真实云端上传已验证；本轮不提供真实云端访问入口，E2 完成不代表允许真实
+#       云端操作，E3 尚未开始。
+
+# ============ 0. 编译 / 导入检查 ============
+# 命令: PYTHONPATH=src python -m py_compile src/ncm2/library/orm.py src/ncm2/context.py
+#             src/ncm2/ui/app.py src/ncm2/cloud/__init__.py src/ncm2/cloud/upload_model.py
+#             src/ncm2/cloud/upload_transport.py src/ncm2/cloud/upload_service.py
+#             tests/test_d7_e2_upload_service.py
+# py_compile: OK（PYCOMPILE_OK）
+# import: OK（IMPORT_OK；ncm2.cloud 包可导入；UploadService / UploadCandidate / UploadPlan /
+#         VerifyState / UploadTransport / UploadResult 可见；context 懒加载无循环导入）
+
+# ============ A. E2 服务层全量（20 例主体 + 6 例 R1 定向）============
+# 命令: QT_QPA_PLATFORM=offscreen PYTHONPATH=src python -m pytest tests/test_d7_e2_upload_service.py -q
+# 结果: 26 passed in 4.38s（0 failed）
+#
+# ---- A1. 既有 E2 主体 20 例（保留并全部通过，未改写其断言口径）----
+# 1  test_upload_success_matched                    正向上传 + 远端 SHA-256 / 大小核验 MATCHED
+# 2  test_upload_remote_mismatch_not_completed     远端指纹不一致 → MISMATCH，failed、撤销授权
+# 3  test_upload_etag_only_is_hash_unavailable     仅 ETag → HASH_UNAVAILABLE，ETag 不当 SHA-256
+# 4  test_upload_size_mismatch_without_hash        无哈希但大小矛盾 → MISMATCH
+# 5  test_recover_remote_present_matched           中断后远端匹配 → recovered_verified 归位 COMPLETED
+# 6  test_recover_remote_absent_keeps_failed       远端缺失 → FAILED 待重试，不盲目重放
+# 7  test_recover_remote_conflict_aborts_without_overwrite 身份不确定 / 矛盾 → ABORTED，不覆盖
+# 8  test_enqueue_idempotent_same_identity         同身份重复入队 → 既有任务，不重复上传
+# 9  test_enqueue_same_path_different_identity_is_new_task 路径同、身份异 → 新建任务
+# 10 test_source_changed_after_prepare_aborts      预览后源变化 → ABORTED(source_changed)，传输零调用
+# 11 test_office_upload_denied_zero_transport       OFFICE CLOUD_UPLOAD 拒绝，transport 零调用
+# 12 test_context_unavailable_zero_transport        上下文不可用，保守拒绝，传输零调用
+# 13 test_missing_gate_or_registry_fails_closed    生产缺 gate / registry → 构造即抛错
+# 14 test_execute_without_grant_blocked             未授权执行 → ABORTED(grant_missing)
+# 15 test_audit_unavailable_aborts_zero_transport  审计意图未持久化 → ABORTED(audit_unavailable)
+# 16 test_zero_byte_size_zero_preserved            零字节 size=0 入队保留，不误判缺失（缺口一既有例）
+# 17 test_size_unknown_is_none_not_zero             None 未知大小不被压成 0
+# 18 test_classify_split_by_reconcile_status       补缺分流六档，排除项带 basis
+# 19 test_read_failure_not_misclassified_missing    远端读取失败不误判缺失
+# 20 test_upload_service_assembled_in_real_application 真实 create_application 装配，不开放入口
+#
+# ---- A2. R1 新增定向 6 例 ----
+# 缺口一（零字节大小核验）:
+# 21 test_zero_byte_grown_to_nonzero_aborts
+#    快照 size=0、实际源已变为非零字节 → prepare 阻断 source_changed；快照 0 未被压成未知。
+#    覆盖 0→非零；0→0 由例 16 覆盖；None 未知大小按既有 metadata_incomplete 规则，由例 17 覆盖。
+# 缺口二（版本身份贯通）:
+# 22 test_version_snapshot_bound_from_book_versions
+#    book_versions 唯一命中 version_id=v-abc123：任务视图 version_snapshot 回填真实 version_id，
+#    GrantService 授权记录 objects[0].version_snapshot 携带同一版本身份（授权预览绑定版本）。
+# 23 test_version_unresolved_zero_records_aborts_before_grant
+#    无匹配版本记录（零条）→ 授权前 ABORTED(version_unresolved)，不提交授权请求（grant_id 为空），
+#    transport.puts / heads 均为空（拒绝路径传输零调用）。
+# 24 test_version_changed_before_execution_aborts
+#    授权后、执行前版本记录被替换为另一 version_id → ABORTED(version_changed)，需重新授权，
+#    transport.puts / heads 均为空（执行前版本重核阻断，不触达传输）。
+# 25 test_distinct_version_ids_are_distinct_grant_objects
+#    同书同哈希同大小、仅 version_snapshot 不同 → GrantService._objects_equal 为 False；
+#    同版本则相等；不同 version_id 不被视为同一授权对象。
+# 26 test_resolve_version_id_multiple_and_missing_fail_closed
+#    版本解析器：零条、book_id / 哈希缺失、大小 None、多条命中、版本号为空 → 均返回 None，
+#    fail-closed，不猜测、不任选一条。
+
+# ============ B. E1 既有回归（未改只读适配层 / 对账引擎）============
+# 命令: QT_QPA_PLATFORM=offscreen PYTHONPATH=src python -m pytest
+#             tests/test_d7_e1_cloud_reconcile.py tests/test_d7_e1_r1_cloud_read_assembly.py -q
+# 结果: 38 passed in 3.46s（0 failed）
+
+# ============ C. D 批次已验收机制定向回归（未重写 D5/D6）============
+# 命令: pytest tests/test_d7_batch_d_production_gate.py tests/test_d7_batch_d_r2_application_boot.py
+#             tests/test_d7_batch_d_r2_trusted_mode.py -q
+# 结果: 40 passed in 5.41s（0 failed）
+
+# ============ D. D4/D5/D6 授权 / 安全链路回归 ============
+# 命令: pytest tests/test_d4_grant_entry.py tests/test_d5_*.py tests/test_d6_*.py
+#             tests/test_grant_service.py tests/test_policy_gate.py
+#             tests/test_grant_startup_resilience.py tests/test_zzz_grant_startup_wiring.py -q
+# 结果: 357 passed in 37.31s（0 failed）
+
+# ============ E. 全量回归 ============
+# 命令: QT_QPA_PLATFORM=offscreen PYTHONPATH=src python -m pytest -q
+# 结果: 897 passed, 1 warning in 76.43s（0 failed；既有 891 + E2-R1 新增 6）
+# 警告: 既有 zipfile 重复名 UserWarning（test_ingest_archive.py::test_duplicate_exact_name_rejected），
+#       非本轮引入，沿用既有观察项。
+
+# ============ 版本身份 / 零字节如何由代码与测试保证 ============
+# 1. 唯一命中解析: _resolve_version_id(session, book_id, sha256, size) 按 book_id+sha256+size 查
+#    book_versions；book_id / sha256 空或 size is None → None；查询异常 → None；结果数 != 1 → None；
+#    version_id 去空白后为空 → None。仅返回库内真实 version_id（upload_service.py:524–548）。
+# 2. 授权前绑定: request_authorization 闸门通过、grant 可用后先解析版本；None 即 _abort(version_unresolved)，
+#    不提交授权请求；命中后 row.version_snapshot = 真实 version_id，再构造授权对象并 finalize_preview
+#    （snapshot_json=version_snapshot）（upload_service.py:221–254）。
+# 3. 执行前重核: execute 在源复读、授权记录存在性核验之后、verify 之前，重查当前版本身份；
+#    None 或与 row.version_snapshot 不符 → _abort(version_changed)，不触达传输（upload_service.py:306–314）。
+# 4. 对象绑定指纹: GrantObject 指纹纳入 version_snapshot；不同 version_id 产生不同对象签名 / 摘要，
+#    授权绑定对齐自然拒绝跨版本对象（例 25 直接断言 _objects_equal 区分）。
+# 5. 零字节核验: prepare 大小判断 `row.local_size is not None and size != row.local_size`；
+#    0 参与比较，仅 None 视为大小未知；前置证据判断保留 None → metadata_incomplete；哈希核验分支不变。
+# 6. fail-closed 顺序: 版本解析失败不进入授权；执行前版本变化不进入 verify / 传输；拒绝路径 mock
+#    transport 调用次数为零（例 23/24 断言 puts == [] 且 heads == []）。
+# 7. 边界: 未改 E1 LocalItem / 对账采集层；未改 ORM 表结构；版本身份来自编排层对 book_versions 的
+#    补查，不来自路径 / 哈希 / 自造编号；isolated_test 测试标记不影响生产路径。
+
+# ============ 未覆盖 / 挂账沿用 ============
+# - 真实 HTTP 上传传输（Cloudreve v4 分片 / S3 Multipart）未接入，归后续批次；本轮全部 mock transport。
+# - 真实云端上传 / 核验尚未在真实小蓝云盘 / 缤纷云验证；隔离 mock 通过不代表真实链路可用。
+# - 既有平台限制挂账沿用不销: C1/C2 PySide6（Windows 未装，真实启动装配测试阻断）、C3 audit journal
+#   目录句柄 Errno 13、C4 软链 WinError 1314；Linux 本批无新增阻断。
+# - 本批不提供真实云端访问入口；E2 完成不代表允许真实云端操作，E3 尚未开始。

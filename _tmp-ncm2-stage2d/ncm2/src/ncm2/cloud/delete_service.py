@@ -643,14 +643,21 @@ def _snapshot_from_row(row: DeleteTaskRow) -> RemoteTargetSnapshot:
 def _compare_remote(
     snapshot: RemoteTargetSnapshot, remote: base.RemoteObject,
 ) -> tuple[bool, str]:
-    """预览 / 复核身份比对：哈希（仅可用 SHA-256）与大小逐项一致；ETag 不冒充哈希。"""
+    """预览 / 复核身份比对：哈希（仅可用 SHA-256）与大小逐项一致；ETag 不冒充哈希。
+
+    快照大小已知时，远端大小缺失（None）视为身份证据不足、拒绝匹配；
+    None 不折算为 0，合法零字节 0↔0 仍可正常匹配。
+    """
     if snapshot.has_sha256() and remote.has_sha256():
         if snapshot.fingerprint.lower() != (remote.fingerprint or "").lower():
             return False, "指纹不一致"
     elif snapshot.has_sha256() and not remote.has_sha256():
         return False, "远端缺少可比对 SHA-256"
-    if snapshot.size is not None and remote.size is not None and snapshot.size != remote.size:
-        return False, "大小不一致"
+    if snapshot.size is not None:
+        if remote.size is None:
+            return False, "远端大小缺失，身份证据不足"
+        if snapshot.size != remote.size:
+            return False, "大小不一致"
     return True, ""
 
 

@@ -1,0 +1,119 @@
+# 批次: D7 批次 E3（云端删除工作流 · 高风险操作 · 隔离实现）Linux offscreen 实测
+# 环境: Linux；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；QT_QPA_PLATFORM=offscreen
+# 基线: 远端 main 94d727b5e33e1cd2a0704d873b4a4b82c8e91bc6（E2/R1 最终提交；E1、D、E2 均已通过 ChatGPT 独立复核）
+# 取证时间: 2026-12-23 12:57:52 +0800
+# 范围: 实现删除任务模型 / 状态机 / 预览 / 授权 / 二次确认 / 执行前复核 / 删除传输抽象 / 审计 / 中断恢复；
+#       只在隔离数据库、临时数据与内存 Mock Transport 中验证。不开放真实云端删除，不触碰正式资料，不进入 E4/F。
+# 复用既有（不重写）: Action.CLOUD_DELETE / Category.CLOUD / Scope.SINGLE·SELECTED·ALL；PolicyGate 与可信
+#       ModeRegistry；D5 GrantService 对象绑定 / 授权预览 / 一次性授权 / 原子占用 / 失效；D6 ConfirmService
+#       高风险一次性确认凭证；D6 AuditService 意图 / 启动资格 / 结果记录 / 恢复补写；E1 只读适配器与远端对象模型；
+#       E2 任务状态 / 幂等 / 快照 / 恢复设计经验。未建立绕开既有授权、确认、审计机制的第二条执行通道。
+# 口径: 全部远端交互经注入内存 MemoryDeleteTransport（mock transport），隔离库 / tmp_path / offscreen；
+#       不连真实小蓝云盘 / 缤纷云 / 小蓝 S4，不使用真实凭据，无真实上传 / 下载 / 删除 / 覆盖 / 移动 / 复制 /
+#       迁移；不改约三万本正式资料；不重写 D5/D6 已验收权限机制；不改 E1 只读适配层；不改 ORM 既有表结构。
+# 边界: 隔离 mock 删除通过不等于真实云端删除已验证；本轮不提供真实云端删除入口，未向 MainWindow / 任务中心
+#       暴露删除按钮；E3 完成不代表允许真实云端操作，E4/F 尚未开始。
+
+# ============ 0. 编译 / 导入检查 ============
+# 命令: PYTHONPATH=src python -m py_compile src/ncm2/library/orm.py src/ncm2/context.py
+#             src/ncm2/ui/app.py src/ncm2/cloud/__init__.py src/ncm2/cloud/delete_model.py
+#             src/ncm2/cloud/delete_transport.py src/ncm2/cloud/delete_service.py
+#             tests/test_d7_e3_delete_service.py
+# py_compile: OK（PYCOMPILE_OK）
+# import: OK（IMPORT_OK；ncm2.cloud 包可导入；DeleteService / DeleteCandidate / DeleteTransport /
+#         RemoteTargetSnapshot 可见；context 懒加载无循环导入）
+
+# ============ A. E3 删除服务层全量（20 例）============
+# 命令: QT_QPA_PLATFORM=offscreen PYTHONPATH=src python -m pytest tests/test_d7_e3_delete_service.py -q
+# 结果: 20 passed in 4.28s（0 failed）
+#
+# ---- A1. 权限 / 模式 / 服务可用性 ----
+# 1  test_home_single_delete_closed_loop           HOME 单对象删除闭环：预览→授权→一次性确认→执行前复核
+#                                                  →删除→head 复核 gone→COMPLETED，授权占用、审计 SUCCESS
+# 2  test_office_delete_denied_zero_delete          OFFICE CLOUD_DELETE 拒绝，触达传输前阻断，mock delete 调用零
+# 3  test_office_exception_cannot_allow_delete    OFFICE 例外白名单不含 CLOUD_DELETE，例外不放行删除
+# 4  test_context_unavailable_zero_delete          可信上下文不可用（registry available=False）拒绝，delete 零调用
+# 5  test_missing_grant_service_fails_closed       缺 GrantService → ABORTED(grant_unavailable)，fail-closed
+# 6  test_missing_confirm_service_fails_closed     缺 ConfirmService → ABORTED(confirm_unavailable)，fail-closed
+# 7  test_audit_intent_not_persisted_zero_delete   缺 AuditService / 意图未持久化 → ABORTED(audit_unavailable)，delete 零调用
+#
+# ---- A2. 授权 / 确认凭证核验 ----
+# 8  test_credential_missing_rejected              未带确认凭证 → 阻断（grant_missing / confirm_rejected），delete 零调用
+# 9  test_credential_replay_rejected              一次性凭证重放（已消费）→ verify_and_consume 拒绝，二次执行不触达传输
+# 10 test_object_mismatch_confirm_rejected         授权对象明细与确认绑定不一致 → 拒绝，不删除
+#
+# ---- A3. 执行前远端复核 ----
+# 11 test_identity_changed_after_preview_aborts    预览后对象身份（指纹）变化 → 阻断，需重新核验 / 授权，delete 零调用
+# 12 test_size_changed_after_preview_aborts        预览后大小变化 → 阻断，delete 零调用
+# 13 test_remote_read_failure_aborts                执行前远端 head 读取失败 → 阻断，不删除
+#
+# ---- A4. 幂等 / 不重复删除 / 不确定不重放 ----
+# 14 test_enqueue_idempotent_same_identity         同对象同操作同范围重复入队 → 既有任务，幂等不新建
+# 15 test_repeat_execute_no_second_delete          重复执行不造成二次删除（授权已占用 / 凭证已消费）
+# 16 test_timeout_uncertain_no_replay              超时 / 回执不确定 → UNKNOWN(uncertain)，不自动重复删除，不伪装成功
+# 17 test_verify_still_present_not_success         删除回执成功但复核对象仍存在 → FAILED(verify_present)，不标成功
+#
+# ---- A5. 重启恢复 ----
+# 18 test_recover_gone_present_uncertain           恢复三态：远端 gone → COMPLETED；仍存在 → FAILED(present)；
+#                                                  身份不确定 → ABORTED(identity_uncertain)；读取失败保持 uncertain
+#
+# ---- A6. 范围约束 / 真实装配 ----
+# 19 test_all_scope_forbidden                       Scope.ALL 在编排层硬拒绝（scope_forbidden），全库 / 目录 / 分类
+#                                                  隐式扩展不得作为删除入口；SINGLE 必须恰好 1 个对象
+# 20 test_delete_service_assembled_in_real_application 经 main.create_application 真实启动装配 cloud_delete_service，
+#                                                  生产 transports=None，UI / 任务中心不持删除入口（Windows 被
+#                                                  PySide6 阻断，见 Windows 日志未覆盖项）
+
+# ============ B. E1 / E2 云端既有回归（未改只读适配层 / 对账引擎 / 上传编排）============
+# 命令: QT_QPA_PLATFORM=offscreen PYTHONPATH=src python -m pytest
+#             tests/test_d7_e1_cloud_reconcile.py tests/test_d7_e1_r1_cloud_read_assembly.py
+#             tests/test_d7_e2_upload_service.py -q
+# 结果: 64 passed in 5.70s（0 failed；E1 27 + E1-R1 11 + E2 26）
+
+# ============ C. D 批次已验收机制定向回归（未重写 D5/D6）============
+# 命令: pytest tests/test_d7_batch_d_production_gate.py tests/test_d7_batch_d_r2_application_boot.py
+#             tests/test_d7_batch_d_r2_trusted_mode.py -q
+# 结果: 40 passed in 4.99s（0 failed）
+
+# ============ D. D4/D5/D6 授权 / 安全链路回归 ============
+# 命令: pytest tests/test_d4_grant_entry.py tests/test_d5_*.py tests/test_d6_*.py
+#             tests/test_grant_service.py tests/test_policy_gate.py
+#             tests/test_grant_startup_resilience.py tests/test_zzz_grant_startup_wiring.py -q
+# 结果: 296 passed in 24.65s（0 failed）
+
+# ============ E. 全量回归 ============
+# 命令: QT_QPA_PLATFORM=offscreen PYTHONPATH=src python -m pytest -q
+# 结果: 917 passed, 1 warning in 80.31s（0 failed；既有 897 + E3 新增 20）
+# 警告: 既有 zipfile 重复名 UserWarning（test_ingest_archive.py::test_duplicate_exact_name_rejected），
+#       非本轮引入，沿用既有观察项。
+
+# ============ 权限 / 确认 / 审计如何由代码与测试保证 ============
+# 1. 动作固定: 删除动作全程 Action.CLOUD_DELETE（不借 CLOUD_UPLOAD / CLOUD_READ）；category=Category.CLOUD。
+# 2. 闸门口径: _gate_check 经 PolicyGate.decide(action, category, scope, source, object_count)；模式 / 授权等级
+#    只取自注入 Provider（ModeRegistry）快照，decide 不接收模式参数，调用方无法伪造当前模式。DENIED 一律拒绝；
+#    RESTRICTED（HOME 受控高风险）不被当作无条件允许，进入授权 + 二次确认通道，未照搬上传的 allowed 二值判断。
+# 3. 服务可用性 fail-closed: 缺 GrantService / ConfirmService / AuditService 即在编排层阻断；审计意图无法持久化
+#    时撤销授权草稿、不进入执行；生产装配缺 registry / gate 即抛错，不留可放行的删除编排。
+# 4. 授权绑定: 复用 GrantService.submit_request → finalize_preview → confirm；GrantObject 绑定 book_id / file_id /
+#    object_hash / size / version_snapshot；对象签名 / 摘要纳入身份指纹；不同对象身份不能共用同一授权。
+# 5. 一次性确认: 复用 ConfirmService.issue 绑定 grant_id / task_id / action / scope / objects / preview_digest /
+#    target_drive / target_path；execute 经 verify_and_consume 条件更新一次性消费，rowcount≠1 判并发 / 已消费；
+#    缺失 / 错误 / 过期 / 重放 / 绑定不符均拒绝。不以按钮点击 / 布尔值 / 自定义确认字段代替凭证。
+# 6. 执行前复核: execute 先重读远端现状与预览快照逐项比较（身份 / 大小 / 指纹 / 读取成功）；对象不存在、身份变化、
+#    大小变化、指纹矛盾、远端读取失败、授权变化、模式变化、凭证失效均阻断；不因预览时存在即认定执行时仍是同一对象。
+# 7. 回执 ≠ 核实: 删除回执成功不等于已核实；head 复核对象不存在（gone）才 COMPLETED；仍存在 → FAILED(verify_present)；
+#    身份不确定 → 停止待核验；超时 / 不确定 / 复核读取失败 → UNKNOWN(uncertain)，不自动重删，不伪装成功。
+# 8. 恢复: recover_pending 扫描中断 / 不确定任务，先远端核验现状再定；gone → COMPLETED；present → FAILED 待核验；
+#    uncertain / 读取失败保持待核验；身份不确定 → ABORTED(identity_uncertain)；不盲目重放或重复删除。
+# 9. 范围约束: ALL 在编排层硬拒绝；SINGLE 必须恰好 1 对象；SELECTED 绑定明确对象明细；空集合 / 目录通配 / 隐式
+#    全量不构成合法授权；不做目录递归删除 / 通配符删除 / 隐式扩展范围。
+# 10. 身份纪律: 不以路径 / 文件名 / ETag 冒充 SHA-256；候选身份不完整 / 依据不明入队即 ABORTED(identity_incomplete)。
+# 11. 隔离装配: 生产 attach_cloud_delete_service(db) 时 transports=None；未注册后端执行即阻断（transport_unavailable）；
+#     服务仅挂 context 槽位，未传入 MainWindow / 任务中心；构造无 isolated_test 参数，测试标记不影响生产路径。
+
+# ============ 未覆盖 / 挂账沿用 ============
+# - 真实 HTTP 删除传输（Cloudreve v4 / S3 删除接口）未接入，归后续批次；本轮全部 mock transport。
+# - 真实云端删除尚未在真实小蓝云盘 / 缤纷云 / 小蓝 S4 验证；隔离 mock 通过不代表真实链路可用。
+# - 既有平台限制挂账沿用不销: C1/C2 PySide6（Windows 未装，真实启动装配例阻断）、C3 audit journal 目录句柄
+#   Errno 13、C4 软链 WinError 1314；Linux 本批无新增阻断。
+# - 本批不提供真实云端删除入口；未开放 UI / 任务中心删除按钮；E3 完成不代表允许真实云端操作，E4/F 尚未开始。

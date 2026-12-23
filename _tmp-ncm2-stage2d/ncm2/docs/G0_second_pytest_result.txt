@@ -1,0 +1,38 @@
+G0 隔离收口第二笔 · Linux 定向 + 全量回归取证
+基线 HEAD: c2b796c1660b8f58342d753ada464f976abf46c6
+Python: Python 3.12.11
+时间: 2026-12-24 06:30:02 +0800
+
+=== 1. 定向三文件（D5-6 / D5-9 / D5-10） ===
+命令: pytest tests/test_g0_d5_6_delete_identity_recheck.py tests/test_g0_d5_9_empty_change_audit_events.py tests/test_g0_d5_10_write_bypass_four_check.py -v
+结果: 13 passed in 1.76s
+
+--- 用例清单 ---
+test_version_identity_changed_after_preview_aborts PASSED
+test_etag_only_change_not_treated_as_identity_change PASSED
+test_bound_version_unavailable_on_recheck_fail_closed PASSED
+test_stale_preview_digest_not_silently_accepted PASSED
+test_valid_binding_empty_change_no_success_event PASSED
+test_missing_binding_empty_change_no_success_event PASSED
+test_revoked_binding_empty_change_denied_audited PASSED
+test_expired_binding_empty_change_denied_audited PASSED
+test_audit_unavailable_listing_returns_empty_without_inference PASSED
+test_path1_single_write_missing_binding_four_check PASSED
+test_path2_batch_write_missing_binding_four_check PASSED
+test_path5_gateway_not_assembled_bypassed_denied PASSED
+test_path1_forged_binding_four_check PASSED
+
+=== 2. 相关链定向回归 ===
+命令: pytest 上述三文件 + test_d5_r3_empty_change_production.py + test_d7_e3_delete_service.py + test_d7_e2_upload_service.py + test_writer_metadata.py
+结果: 110 passed in 11.69s
+
+=== 3. 全量回归 ===
+命令: pytest -q tests/
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+1154 passed, 57 warnings in 96.79s (0:01:36)
+EXIT=0
+
+=== 备注 ===
+57 warnings 与基线一致；test_duplicate_exact_name_rejected zipfile 重复名 UserWarning、snapshot_backup SADeprecationWarning 为既有观察项，保留不处理。
+隔离环境；未连云盘/缤纷云/小蓝 S4；未用真实凭据；未接触正式书库；未解除 fail-closed。

@@ -37,7 +37,7 @@ from ..library.orm import (
     ReviewItemRow,
     ReviewTaskRow,
 )
-from ..security.redact_ext import redact_extended
+from ..security.redact_ext import redact_extended, redact_structure
 
 _VALID_DECISIONS = frozenset({ITEM_APPROVED, ITEM_CHANGED, ITEM_REJECTED})
 _VALID_CONCLUSIONS = frozenset({REVIEW_CONFIRMED, REVIEW_REJECTED})
@@ -107,13 +107,18 @@ class ReviewService:
         after_snapshot: Optional[dict[str, Any]] = None,
         note: str = "",
     ) -> ReviewView:
-        """登记待复核候选；状态 ``pending``，等待人工逐项勾选。"""
+        """登记待复核候选；状态 ``pending``，等待人工逐项勾选。
+
+        前后快照在持久化前经 ``redact_structure`` 递归脱敏，不只在视图返回时处理。
+        """
         review_id = uuid.uuid4().hex
+        before_clean = redact_structure(before_snapshot or {})
+        after_clean = redact_structure(after_snapshot or {})
         row = ReviewTaskRow(
             review_id=review_id, book_id=book_id, file_id=file_id,
             source_sha256=source_sha256, source_size=source_size,
-            before_snapshot_json=json.dumps(before_snapshot or {}, ensure_ascii=False),
-            after_snapshot_json=json.dumps(after_snapshot or {}, ensure_ascii=False),
+            before_snapshot_json=json.dumps(before_clean, ensure_ascii=False),
+            after_snapshot_json=json.dumps(after_clean, ensure_ascii=False),
             status=REVIEW_PENDING, conclusion="", actor="", note=redact_extended(note),
         )
         with self._db.session() as s:
@@ -122,11 +127,15 @@ class ReviewService:
             return _view(row)
 
     def add_item(self, review_id: str, target_ref: str, *, note: str = "") -> ReviewItemView:
-        """登记一个待勾选项（片段 / 对象标识）；初始决策 ``pending``。"""
+        """登记一个待勾选项（片段 / 对象标识）；初始决策 ``pending``。
+
+        ``target_ref`` / ``note`` 在写库前经扩展层脱敏；视图返回时继续保留脱敏处理。
+        """
         self._require(review_id)
         item = ReviewItemRow(
-            item_id=uuid.uuid4().hex, review_id=review_id, target_ref=target_ref,
-            decision=ITEM_PENDING, note=note,
+            item_id=uuid.uuid4().hex, review_id=review_id,
+            target_ref=redact_extended(target_ref),
+            decision=ITEM_PENDING, note=redact_extended(note),
         )
         with self._db.session() as s:
             s.add(item)
@@ -246,16 +255,18 @@ class ReviewService:
                 review_id=review_id, book_id=row.book_id, file_id=row.file_id,
                 cleaned_text=cleaned_text, sha256=sha256, size=size,
             )
-            old_refs = list(old_copy_refs or [])
-            for ref in old_refs:
+            # 旧本清单与写回引用在持久化前逐条脱敏；非敏感对象标识 / 正常引用保留。
+            old_refs_clean = [redact_extended(ref) for ref in (old_copy_refs or [])]
+            written_ref_clean = redact_extended(written_ref)
+            for ref in old_refs_clean:
                 adapter.record_old_copy(
                     review_id=review_id, book_id=row.book_id, file_id=row.file_id, ref=ref,
                 )
-            row.old_copy_list_json = json.dumps(old_refs, ensure_ascii=False)
+            row.old_copy_list_json = json.dumps(old_refs_clean, ensure_ascii=False)
             row.status = REVIEW_WRITTEN
             row.actor = actor
             row.written_at = _now()
-            row.note = (row.note + f"; 写回引用 {written_ref}").strip("; ")
+            row.note = (row.note + f"; 写回引用 {written_ref_clean}").strip("; ")
             return _view(row)
 
     # ------------------------------------------------------------ 只读查询

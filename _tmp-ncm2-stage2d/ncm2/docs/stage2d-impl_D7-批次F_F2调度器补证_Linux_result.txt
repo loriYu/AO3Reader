@@ -1,0 +1,52 @@
+# 批次: D7 批次 F · F2 审计失败路径定向补证（真实调度器执行链）Linux offscreen 实测
+# 环境: Linux；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；cryptography 51.0.1；PySide6 6.12.1；QT_QPA_PLATFORM=offscreen
+# 修复基线: c03b8142b3136eb79c984a0ea192070d7389b4ed
+# 取证时间: 2026-12-23 19:09:13 +0800
+# 复核结论: F1 ZIP 入库链通过；F3 put/head 异常收敛通过；F4 并发/幂等范围通过（UV-7 保留）；
+#           F2 成功执行路径通过；审计失败路径原用例直接调 writer.apply_edit 绕过 TaskScheduler，本轮补为真实调度器执行链。
+# 范围: 仅补 F2 审计失败路径缺口；不改 F1/F3/F4 已通过测试与机制；不重写 D5/D6；本轮无源码改动。
+# 口径: 隔离库 / 临时目录 / 内存 Mock；断言以数据库实际持久化的任务终态、授权记录、意图 / 事件、目标资料为准；
+#       不连真实小蓝云盘 / 缤纷云 / 小蓝 S4，不用真实凭据，不碰正式资料。
+
+# ============ 0. 编译 / 导入检查 ============
+# 命令: python -m py_compile tests/test_d7_f2_permission_task_chain.py
+# py_compile: OK（COMPILE_OK）；本轮未改 src/ncm2/ 源码。
+
+# ============ 1. F2 定向测试（11 例）============
+# 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest
+#             tests/test_d7_f2_permission_task_chain.py -q
+# 结果: 11 passed in 3.14s（0 failed）
+#
+# 成功路径（保留未删未放宽）:
+#   PASSED test_f2_authorized_task_full_execution_persists_audit    登记→确认入队→调度执行→授权 CONSUMED / 任务 SUCCEEDED /
+#                                                                   目标写回 / EXEC_SUCCESS 落库 / 意图闭环
+# 审计失败路径（本轮改造为真实调度器执行链）:
+#   PASSED test_f2_audit_persist_failure_fail_closed_via_scheduler  register_request→confirm_and_enqueue→
+#                                                                   注入 mark_started=False→启动真实 TaskScheduler 由注册的
+#                                                                   meta-edit handler 实际执行→等待明确终态 FAILED
+#
+# 该用例 DB 持久化断言（据实记录，非内存返回值）:
+#   - 任务最终 status=failed（终态），不残留 queued / running 等非终态；error=PermissionError，RESULT outcome=failed。
+#   - 目标资料未被改写（标题保持 seed 原值，未写“阻断标题”）。
+#   - 授权按现有 ONCE 契约终态 consumed、uses_remaining=0、consumed_at 已写、绑定 task_id；不可复用，不残留 issued；
+#     占用与业务执行结果分离（占用成功不代表副作用落定）；STARTED 失败不回滚 ONCE 单次契约，留待受控核查。
+#   - 审计意图 outcome=failed（status=recorded、audit_state=recorded）；只落 EXEC_FAILURE/failed，无 EXEC_SUCCESS。
+#   - 不直接调用 writer.apply_edit 代替调度器执行；handler 内经 resolve_binding 重建绑定后走 entry.execute。
+
+# ============ 2. 受影响分组回归 ============
+# 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest
+#             tests/test_d5_grant_task_chain.py tests/test_d6_audit_chain.py
+#             tests/test_d7_f1_local_ingest_chain.py tests/test_d7_f3_cloud_isolation_chain.py
+#             tests/test_d7_f4_concurrency_idempotency.py -q
+# 结果: 32 passed in 9.77s（0 failed）
+# 覆盖: D5 授权登记 / 确认入队 / 绑定重建 / 消费原子性；D6 审计生命周期 / 失败 fail-closed / 意图闭环；
+#       F1 入库链、F3 云端隔离异常收敛、F4 并发幂等（F1/F3/F4 未返工，回归通过）。
+
+# ============ 3. 本轮未跑范围 ============
+# 未重复 Linux 全量 1102；未重跑 E4 Vault / 迁移 / 脱敏 / 身份 / 清洗 / 复核分组（本轮无源码改动，不触碰 E4 模块）。
+
+# ============ 4. 保留阻断项（不销账）============
+# F5 备份 / 恢复 / 发布回滚: 占位实现，未演练；UV-5 保持未验证。
+# 挂账①（生产统一上下文提供者未接线，UV-10）: 生产可信路径继续 fail-closed，不绕过、不放开生产写入口。
+# UV-7（跨进程 / 跨机器并发线性化）: 未实现分布式锁，保持未验证。
+# C1/C2/C3/C4、D5 十项、D3 OI、UV-1～10 沿用台账 30.5 登记，本轮不自动销账。

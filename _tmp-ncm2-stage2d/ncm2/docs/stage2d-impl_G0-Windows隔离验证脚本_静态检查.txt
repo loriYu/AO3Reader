@@ -1,4 +1,4 @@
-生成时间: 2026-12-24T13:54:47+08:00
+生成时间: 2026-12-24T14:03:23+08:00
 环境: Linux 6.6.95.bck.4-rc6-amd64 x86_64 GNU/Linux / python Python 3.12.11 / pwsh PowerShell 7.4.6
 说明: Linux 隔离环境静态规则 + AST 解析 + 行为回归；非 Windows 实测，不冒充 Windows 结果。
 ======================================================================
@@ -66,10 +66,11 @@ pwsh: /home/user/.doubao/agent_mode/workspace/.sessions/38456270411317762/agents
 [PASS] 回归对不可枚举目录环境不可靠时标 SKIP，不伪造通过 — Linux 不可可靠模拟时保留 Windows 专用验证项
 [PASS] 模块状态枚举仅允许 passed/failed/blocked — 未知 status 记入错误并阻断
 [PASS] 模块 exit_code 必须为整数类型，拒绝字符串/其他类型 — 字符串/浮点/空值等非整数退出码记入错误
-[PASS] 模块校验状态与退出码一致性（passed=0/failed 非零/blocked=-1） — 状态与退出码矛盾记入错误并阻断
+[PASS] 模块校验状态与退出码严格规则（passed=0/failed 正整数>0/blocked=-1） — 状态与退出码不重叠，矛盾/非法记入错误并阻断
+[PASS] 模块退出码先判安全整数范围再收窄，越界明确报错不抛转换异常 — 越界 long/int 不触发 OverflowException 中断汇总
 [PASS] 模块返回有效结果中的 failed/blocked 标记 — 合法 failed/blocked 保留在 Results，同时供汇总复核阻断
 [PASS] 主脚本复核有效结果 failed/blocked，不只依赖内存 OverallFailed — 结果文件中的 failed/blocked 纳入汇总阻断判定
-[PASS] 回归覆盖状态/退出码九类用例 — 合法/矛盾/未知/类型非法/缺失/保留结果集用例走真实 Read-RoundResults
+[PASS] 回归覆盖 R1d/R1e 状态与退出码用例（含不重叠与越界阻断） — 合法/矛盾/未知/类型非法/缺失/不重叠/越界/保留结果集用例走真实 Read-RoundResults
 [PASS] pytest 输出以追加方式写入日志 — 不覆盖命令/开始时间
 [PASS] 日志记录开始/结束时间与退出码 — 起止时间 + 退出码落盘
 [PASS] 存在阻断退出码 exit 2 — exit 2
@@ -134,8 +135,8 @@ pwsh: /home/user/.doubao/agent_mode/workspace/.sessions/38456270411317762/agents
 [PASS] passed + 非零退出码 Ok=false（矛盾阻断）
 [PASS] passed 非零矛盾记入明确错误
 [PASS] 矛盾文件不混入有效结果集
-[PASS] failed + 0 退出码 Ok=false（矛盾阻断）
-[PASS] failed/0 矛盾记入明确错误
+[PASS] failed + 0 退出码 Ok=false（非法阻断）
+[PASS] failed/0 记入明确错误（必须正整数）
 [PASS] 未知 status Ok=false（阻断）
 [PASS] 未知状态记入明确错误
 [PASS] exit_code 字符串 Ok=false（类型非法阻断）
@@ -143,6 +144,19 @@ pwsh: /home/user/.doubao/agent_mode/workspace/.sessions/38456270411317762/agents
 [PASS] 缺少 exit_code Ok=false（字段缺失阻断）
 [PASS] 缺 exit_code 记入明确错误
 [PASS] failed/blocked 结果纳入汇总阻断判定（保留结果但整体不通过）
+
+=== R1e 退出码不重叠与越界阻断（真实 Read-RoundResults）===
+[PASS] failed + 2 退出码合法: 
+[PASS] failed/2 合法但计入 HasFailedOrBlocked（整体失败）
+[PASS] failed/2 合法结果保留在结果集
+[PASS] failed + -1 退出码 Ok=false（与 blocked 重叠，阻断）
+[PASS] failed/-1 记入明确错误（必须正整数 >0）
+[PASS] failed/-1 非法文件不混入有效结果集
+[PASS] blocked + 1 退出码 Ok=false（阻断）
+[PASS] blocked/1 记入明确错误（必须 -1）
+[PASS] 越界整数退出码 Ok=false（安全范围阻断）
+[PASS] 越界退出码记入明确错误（int 安全范围）
+[PASS] 越界用例函数正常返回结果对象，未因转换异常中断汇总
 
 === R2 工作区完整性 ===
 [PASS] 脏仓库 git status --porcelain 非空（1 条），应拒绝运行
@@ -171,12 +185,12 @@ pwsh: /home/user/.doubao/agent_mode/workspace/.sessions/38456270411317762/agents
 [PASS] 非专用、非 TEMP 目录被安全根规则拒绝
 
 === C1 合法根保留现场（retained）===
-[PASS] 合法根校验通过: 校验通过；按安全策略保留现场，隔离根与日志需用户手动处理: /tmp/ncm2-win-verify-c1-52b57cdf
+[PASS] 合法根校验通过: 校验通过；按安全策略保留现场，隔离根与日志需用户手动处理: /tmp/ncm2-win-verify-c1-b516906a
 [PASS] 状态记为 retained，cleaned=false，retained=true
 [PASS] 合法根目录与日志保留，未被自动删除
 
 === C2 根自身链接拒绝 ===
-[PASS] 根为符号链接被拒绝: 根为链接/SymbolicLink，拒绝处置: /tmp/ncm2-win-verify-c2-1c18746e
+[PASS] 根为符号链接被拒绝: 根为链接/SymbolicLink，拒绝处置: /tmp/ncm2-win-verify-c2-1dd414f5
 [PASS] 根链接拒绝动作记为 rejected，未报成功
 [PASS] 外部目标内容完整保留
 
@@ -193,8 +207,8 @@ pwsh: /home/user/.doubao/agent_mode/workspace/.sessions/38456270411317762/agents
 
 === C6 根身份不符拒绝 ===
 [PASS] 缺专用标记被拒绝: 缺少专用标记文件
-[PASS] RootId 不匹配被拒绝: 根身份不一致: 标记=root-3c2bb721cc014e98abea07dc879701b8，当前=root-5dd905dd
-[PASS] 标记路径不匹配被拒绝: 标记路径不一致: 标记=/tmp/ncm2-win-verify-other-bfe055ae，当前=/tmp/ncm2-win-verify-c6c-ef53c8f1
+[PASS] RootId 不匹配被拒绝: 根身份不一致: 标记=root-c24bf1c841bb4079aeca3309385234db，当前=root-fea8379f
+[PASS] 标记路径不匹配被拒绝: 标记路径不一致: 标记=/tmp/ncm2-win-verify-other-713e45cd，当前=/tmp/ncm2-win-verify-c6c-269d6c77
 
 === C7 结构不符拒绝 ===
 [PASS] 缺少期望子目录被拒绝: 缺少期望子目录: data
@@ -206,7 +220,7 @@ pwsh: /home/user/.doubao/agent_mode/workspace/.sessions/38456270411317762/agents
 === C9 处置前竞态复核 ===
 [SKIP] 处置前复核在单次调用内完成全后代重扫，外部无法在检查→处置窗口间替换；TOCTOU 仅被缩小未被消除，竞态拒绝分支由代码审查 + C2/C4/C5 覆盖
 
-回归结果: PASS=87 FAIL=0 SKIP=4
+回归结果: PASS=98 FAIL=0 SKIP=4
 回归退出码: 0
 
 分组测试文件数: 87；实际 tests/test_*.py: 87

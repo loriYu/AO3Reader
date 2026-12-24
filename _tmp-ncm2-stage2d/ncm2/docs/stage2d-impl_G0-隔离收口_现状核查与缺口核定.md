@@ -559,6 +559,17 @@
 - **仍未覆盖（环境阻断 / 未验证，不计通过）**：Windows 实跑全部分组与路径/盘符/Unicode、文件锁/占用/原子替换/DB 关闭、权限与真实 Junction/Symlink 行为、SQLite 并发、PySide6 启动信号关闭、临时目录残留、检查→处置窗口间外部竞态替换等兼容性，均无实测证据；Linux 侧静态/AST/模拟回归不冒充 Windows 实测。Junction（Windows 专有）、不可枚举/类型未知、处置前窗口竞态替换、目录不可枚举四类用例标 SKIP，由静态规则与代码审查覆盖，不伪造通过。
 - **边界确认**：未连云盘 / 未用真实凭据 / 未触正式书库 / 未执行上传下载删除覆盖迁移 / 未解除 fail-closed / 未改 D5/D6 规则 / 未放宽测试 / 未新增 D8 / 未部署；未恢复自动递归删除。UV-10 / D5-2 / UV-7 / C1–C4 等既有挂账继续保留。停在待 ChatGPT 独立复核状态；复核通过前不让用户运行有待复核的脚本，不宣布 G0 通过，不进入 G1/G2/G3。
 
+### 6.0n Windows 验证脚本第八轮整改：封闭 failed 与 blocked 退出码重叠 + 越界整数安全阻断（基线 `709ebd1`，仅改验证脚本与检查工具，不改业务源码/测试）
+
+- **本轮定位**：ChatGPT 独立复核第七轮部分通过——自动删除取消、JSON 错误阻断、目录与分组完整性、状态/退出码语义已过；但 `Read-RoundResults` 旧规则允许 `status=failed` 配 `exit_code=-1`，与 `blocked` 专用退出码 -1 重叠；且未约束退出码安全整数范围，超大整数收窄到 `int` 存在 OverflowException 中断汇总的风险。本轮只修这一个点，`src/ncm2/`、`tests/` 零改动。整改通过仍只代表验证工具准备完成，不代表 Windows 实测通过，不代表 G0 通过。
+- **本轮源码/测试改动**：`src/ncm2/` 零改动；`tests/` 零新增、零放宽、零改写；既有断言与 D5/D6 安全规则未动；第七轮目录/分组/RunId/重复/未知/旧结果隔离、第五轮取消自动递归清理策略原样保留，未恢复任何自动删除。主脚本汇总复核段（第七轮接入的 `HasFailedOrBlocked`）本轮未改动。
+- **整改 · 状态与退出码严格不重叠**：
+  1. `passed` 退出码必须为整数 0；`failed` 退出码必须为正整数(>0)；`blocked` 退出码必须为整数 -1；其余组合（含 `failed/-1`、`failed/0`、`blocked/非-1`）一律记入明确错误，结果完整性检查失败，整体不得通过。
+  2. 退出码先判 int 安全范围（`[int]::MinValue`..`[int]::MaxValue`）再收窄到 `int`；越界整数明确记入"超出安全整数范围"错误并阻断，不触发类型转换 OverflowException，汇总流程不因此意外中断；字符串/浮点/空值仍记类型非法。
+- **回归与静态检查**：回归脚本保留第七轮 R1d 及 R1/R1b/R1c 全部状态、类型、结果集、分组完整性用例；新增 R1e 用例——`passed/0`、`failed/1`、`failed/2` 合法（failed/blocked 计入 `HasFailedOrBlocked` 整体失败）；`failed/-1`、`failed/0`、`blocked/1`、越界整数 `9999999999` 均 `Ok=false` 阻断，越界用例函数正常返回结果对象。静态检查 py 断言更新为严格规则文案，并新增安全整数范围/越界阻断、R1e 不重叠与越界用例覆盖断言。AST 对主脚本、公共模块、回归脚本三文件解析，0 parse errors；行为回归 PASS=98 / FAIL=0 / SKIP=4（EXIT=0）。原始输出见 `docs/stage2d-impl_G0-Windows隔离验证脚本_静态检查.txt`。
+- **仍未覆盖（环境阻断 / 未验证，不计通过）**：Windows 实跑全部分组与路径/盘符/Unicode、文件锁/占用/原子替换/DB 关闭、权限与真实 Junction/Symlink 行为、SQLite 并发、PySide6 启动信号关闭、临时目录残留、检查→处置窗口间外部竞态替换等兼容性，均无实测证据；Linux 侧静态/AST/模拟回归不冒充 Windows 实测。Junction（Windows 专有）、不可枚举/类型未知、处置前窗口竞态替换、目录不可枚举四类用例标 SKIP，由静态规则与代码审查覆盖，不伪造通过。
+- **边界确认**：未连云盘 / 未用真实凭据 / 未触正式书库 / 未执行上传下载删除覆盖迁移 / 未解除 fail-closed / 未改 D5/D6 规则 / 未放宽测试 / 未新增 D8 / 未部署；未恢复自动递归删除。UV-10 / D5-2 / UV-7 / C1–C4 等既有挂账继续保留。停在待 ChatGPT 独立复核状态；复核通过前不让用户运行有待复核的脚本，不宣布 G0 通过，不进入 G1/G2/G3。
+
 ### 6.1 提交链与 Raw 核验（连续父子，未改写历史）
 
 | 笔 | 类型 | 完整 SHA | 父 SHA | numstat | Raw 核验 |
@@ -599,6 +610,10 @@
 | 38 | 第七轮台账回填笔（笔 37 SHA/numstat/Raw 双匹配值，仅文档） | `31e1ec31b10061d8434c0140873802c2874a90f2` | `3f631cbe03d688421b3d7367f06cadb76e740fc3` | 1 文件，+13 / −13 | 回填笔 37 SHA / numstat / Raw；台账自身哈希不回填 |
 | 39 | 第七轮台账补登笔（补登回填链，仅文档） | `19c12148386cac64f67290e6418903ade9d7269d` | `31e1ec31b10061d8434c0140873802c2874a90f2` | 1 文件，+2 / −2 | 补登笔 38 行；落库笔自身哈希不回填 |
 | 40 | 第七轮台账收尾补登笔（落库补登笔 39 自身 SHA/numstat，仅文档） | `f7cdcf0d01b31c1dfb468ac5d762725a3a016437` | `19c12148386cac64f67290e6418903ade9d7269d` | 1 文件，+2 / −2 | 落库笔 39 自身哈希不回填 |
+| 41 | G0 Windows 脚本第八轮整改（failed/blocked 退出码严格不重叠 + 越界整数安全阻断 + R1e 回归 + 静态检查/说明/台账 6.0n；不改源码/测试） | 待回填 | `709ebd180b8a6a395397a73966213fa73d203a87` | 待回填 | Raw 见 §6.14；AST 三文件 0 错误、回归 PASS=98/FAIL=0/SKIP=4，未冒充 Windows 实测 |
+| 42 | 第八轮台账回填笔（笔 41 SHA/numstat/Raw 双匹配值，仅文档） | 待回填 | 待回填 | 待回填 | 回填笔 41 SHA / numstat / Raw；台账自身哈希不回填 |
+| 43 | 第八轮台账补登笔（补登回填链，仅文档） | 待回填 | 待回填 | 待回填 | 补登笔 42 行；落库笔自身哈希不回填 |
+| 44 | 第八轮台账收尾补登笔（落库补登笔 43 自身 SHA/numstat，仅文档） | 待回填 | 待回填 | 待回填 | 落库笔 43 自身哈希不回填 |
 
 - 第二笔相对基线 `c2b796c`：源码仅上述 4 文件、测试仅上述 3 个新增文件；无既有测试断言改动；证据文件 2 个随台账笔入库。
 - **下一笔候选（待本笔复核后推进，隔离内；受 2.1 可信链前置约束）**：
@@ -847,5 +862,24 @@
 | 本台账（笔 37 版本） | 131463 | `5869c41c11dae52793ee5a46d8948436ccc5ea1ec85b365988a22c3aa29f6bc3` | `https://raw.githubusercontent.com/loriYu/AO3Reader/3f631cbe03d688421b3d7367f06cadb76e740fc3/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_G0-%E9%9A%94%E7%A6%BB%E6%94%B6%E5%8F%A3_%E7%8E%B0%E7%8A%B6%E6%A0%B8%E6%9F%A5%E4%B8%8E%E7%BC%BA%E5%8F%A3%E6%A0%B8%E5%AE%9A.md` |
 
 > 核验：七文件远端 HTTP 均为 200，远端字节数与 SHA-256 与本地逐字节匹配（MATCH=YES）；台账自身哈希以笔 37 版本为准，回填笔不再回填自身哈希。
+
+### 6.14 G0 Windows 脚本第八轮整改 · Raw 链接与本地双匹配值（推送后远端核验）
+
+> 本轮无业务源码 / 测试改动；failed/blocked 退出码严格不重叠（passed=0、failed=正整数>0、blocked=-1）、越界整数安全范围阻断、R1e 回归，更新静态检查与使用说明、台账 6.0n 节；AST 三文件 0 错误、行为回归 PASS=98/FAIL=0/SKIP=4，Linux 静态/AST/模拟回归不冒充 Windows 实测。
+
+基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<笔41 SHA>/_tmp-ncm2-stage2d/ncm2/`
+
+**笔 41 第八轮整改（父 `709ebd180b8a6a395397a73966213fa73d203a87`）**
+
+| 文件 | 本地字节 | 本地 sha256 | Raw |
+|---|---|---|---|
+| `scripts/verify_common.ps1` | 22075 | `6cd49fae258d8c3a7fb107cccc6232164d84070a89906b6cd9814b3db6be1d54` | 待回填 |
+| `scripts/test_windows_verify_isolation.ps1` | 44937 | `9c3037edfa089e3f8ff74156980ad33f10ef6c42733ed22b402f7dfe5675830d` | 待回填 |
+| `scripts/check_windows_script_static.py` | 21444 | `242446fc369bfae42bb3265dbadde890cfa3f5e54eb282b73cc5c784a9018e39` | 待回填 |
+| `docs/stage2d-impl_G0-Windows隔离验证脚本_使用说明.md` | 18525 | `266e88cbcd2e103d0cf2c5ad149c5d0b1dd8e9f83654f95b01727545f3d83bd4` | 待回填 |
+| `docs/stage2d-impl_G0-Windows隔离验证脚本_静态检查.txt` | 15583 | `1c4e52a7a8b0072f2efcb8c7dcb5fd11338d6a92ad9d716720e01d877caddfcc` | 待回填 |
+| 本台账（笔 41 版本） | 待回填 | 待回填 | 待回填 |
+
+> 核验：待推送后比对六文件远端 HTTP 状态、字节数与 SHA-256，逐字节匹配（MATCH=YES）；台账自身哈希以笔 41 版本为准，回填笔不再回填自身哈希。
 
 

@@ -203,8 +203,9 @@ function Read-RoundResults {
     #   目录层：目录不存在 / 不是目录 / 无法读取 / 无法枚举，一律 Ok=false 并记入 Errors（不静默吞异常）；
     #   文件层：逐文件核对 run_id 与本轮 RunId 一致、必要字段齐全；JSON 损坏 / 缺 run_id /
     #           run_id 不匹配 / 字段缺失记入 Errors，不静默丢弃；
-    #   状态层：status 仅允许 passed/failed/blocked；exit_code 必须为整数类型；
-    #           状态与退出码符合主脚本规则（passed=0；failed 非零；blocked=-1），矛盾/未知/类型非法记入错误；
+    #   状态层：status 仅允许 passed/failed/blocked；exit_code 必须为整数类型且落在安全 int 范围；
+    #           状态与退出码严格不重叠：passed=0；failed=正整数(>0)；blocked=-1；
+    #           未知状态/类型非法/越界/矛盾记入错误；越界先判范围再收窄，不因转换异常中断汇总；
     #           合法的 failed/blocked 结果保留在 Results，只阻断整体通过，不当作损坏丢弃；
     #   分组层：-ExpectedGroups 为本轮实际已执行分组清单；每个已执行分组必须有且只有一份有效结果；
     #           缺失结果、同组重复、清单外未知分组均阻断；未执行分组不在清单内，不要求结果文件。
@@ -288,27 +289,39 @@ function Read-RoundResults {
             }
         }
 
-        # 状态枚举与退出码类型校验（字段缺失时已记错误，不再做类型/一致性判定）。
+        # 状态枚举与退出码类型/范围/一致性校验（字段缺失时已记错误，不再做类型/一致性判定）。
         $status = [string]$obj.status
         $codeInt = $null
+        $codeIsInt = $false
         if ($fileErrors.Count -eq 0) {
             if ($validStatus -notcontains $status) {
                 $fileErrors += "未知 status: $status（允许: $($validStatus -join '/')）"
             }
 
             $codeRaw = $obj.exit_code
-            if ($codeRaw -is [int] -or $codeRaw -is [long] -or $codeRaw -is [int64]) {
+            $intMin = [int]::MinValue
+            $intMax = [int]::MaxValue
+            if ($codeRaw -is [int]) {
                 $codeInt = [int]$codeRaw
+                $codeIsInt = $true
+            } elseif ($codeRaw -is [long] -or $codeRaw -is [int64]) {
+                # 先判安全整数范围再收窄到 int，避免类型转换 OverflowException 中断汇总。
+                if ($codeRaw -ge $intMin -and $codeRaw -le $intMax) {
+                    $codeInt = [int]$codeRaw
+                    $codeIsInt = $true
+                } else {
+                    $fileErrors += "exit_code 超出安全整数范围: $codeRaw（允许范围 $intMin..$intMax）"
+                }
             } else {
                 $typeName = if ($null -eq $codeRaw) { '<null>' } else { $codeRaw.GetType().Name }
                 $fileErrors += "exit_code 类型非法: 必须为整数，实测类型=$typeName，值=$codeRaw"
             }
 
-            if ($null -ne $codeInt) {
+            if ($codeIsInt) {
                 switch ($status) {
                     'passed'  { if ($codeInt -ne 0) { $fileErrors += "status=passed 但退出码非零: $codeInt" } }
-                    'failed'  { if ($codeInt -eq 0) { $fileErrors += 'status=failed 但退出码为 0，状态与退出码矛盾' } }
-                    'blocked' { if ($codeInt -ne -1) { $fileErrors += "status=blocked 退出码应为 -1，实测 $codeInt" } }
+                    'failed'  { if ($codeInt -le 0) { $fileErrors += "status=failed 退出码必须为正整数(>0)，实测 $codeInt" } }
+                    'blocked' { if ($codeInt -ne -1) { $fileErrors += "status=blocked 退出码必须为 -1，实测 $codeInt" } }
                 }
             }
         }

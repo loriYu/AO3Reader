@@ -8,7 +8,7 @@
 
     覆盖：隔离根安全校验、根身份（RootId）标记读写与核验、后代重解析点
     （符号链接 / Junction / 其他 ReparsePoint）递归扫描（不跟随链接）、
-    本轮结果收集与未执行分组推导、安全清理编排。
+    本轮结果收集与完整性校验、安全清理编排（只校验与记录，不自动递归删除）。
 
     身份模型：隔离根使用稳定 RootId（跨多轮复用保持不变）；单轮运行使用独立
     RunId（每轮不同，仅记录最近轮次）。复用核对 RootId / 路径 / 基线 / 结构，
@@ -17,10 +17,11 @@
     本模块不执行 pytest、不连接云盘、不接触正式书库；所有判定均围绕临时隔离根。
 
 .NOTES
-    竞态边界：二次复核只能缩小“检查 → 删除”之间的 TOCTOU 窗口，不能完全消除竞态。
-    Remove-Item -Recurse 对已识别的 reparse point 是删除链接本身而非跟随目标；
-    一旦复核无法完成、出现链接、属性未知或结构变化，即拒绝自动递归清理，保留现场
-    交由人工处理，不做“保证绝对安全”的承诺。
+    清理边界：当前实现无法提供“不跟随 ReparsePoint、不会删除外部目标”的可靠
+    递归删除保证，因此**取消自动递归清理**：校验通过也只保留现场（retained），
+    提示用户手动处理。两次链接扫描只能缩小 TOCTOU 窗口，不能完全消除竞态；
+    根/后代出现链接、无法枚举、属性未知、身份或结构变化时一律 fail-closed 拒绝，
+    不删除、不覆盖用户已有文件。
 #>
 
 # 期望子目录结构（与主脚本保持一致）。
@@ -198,16 +199,55 @@ function Find-ReparseLinks {
 function Read-RoundResults {
     # 收集本轮 results 目录内的分组 JSON（排除 summary/cleanup 汇总文件）。
     # 只读传入目录本身，不向上或跨目录读取其他轮次结果。
-    param([string]$ResultDir)
+    # 完整性校验：逐个核对 run_id 与本轮 RunId 一致、必要字段齐全；
+    # JSON 损坏 / 缺 run_id / run_id 不匹配 / 字段缺失一律记入 Errors，不静默丢弃。
+    # 返回 @{ Ok=[bool]; Results=[object[]]; Errors=[string[]] }。
+    param([string]$ResultDir, [string]$RunId)
+
     $results = @()
-    if (-not (Test-Path -LiteralPath $ResultDir)) { return $results }
-    $exclude = @('summary.json', 'cleanup.json')
-    Get-ChildItem -LiteralPath $ResultDir -Filter '*.json' -ErrorAction SilentlyContinue |
-        Where-Object { $exclude -notcontains $_.Name } |
-        ForEach-Object {
-            try { $results += (Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json) } catch { }
+    $errors  = @()
+    if (-not (Test-Path -LiteralPath $ResultDir)) {
+        return @{ Ok = $true; Results = $results; Errors = $errors }
+    }
+
+    $exclude  = @('summary.json', 'cleanup.json')
+    $required = @('run_id', 'group', 'status', 'exit_code', 'log')
+
+    $files = @(Get-ChildItem -LiteralPath $ResultDir -Filter '*.json' -ErrorAction SilentlyContinue |
+        Where-Object { $exclude -notcontains $_.Name })
+
+    foreach ($file in $files) {
+        $obj = $null
+        try {
+            $obj = Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json
+        } catch {
+            $errors += "JSON 解析失败: $($file.Name) :: $($_.Exception.Message)"
+            continue
         }
-    return $results
+
+        $fileErrors = @()
+        $fileRunId = [string]$obj.run_id
+        if ([string]::IsNullOrWhiteSpace($fileRunId)) {
+            $fileErrors += '缺少 run_id 字段'
+        } elseif ($fileRunId -ne [string]$RunId) {
+            $fileErrors += "run_id 不匹配: 文件=$fileRunId，本轮=$RunId"
+        }
+
+        foreach ($req in $required) {
+            $val = $obj.$req
+            if ($null -eq $val -or [string]::IsNullOrWhiteSpace([string]$val)) {
+                $fileErrors += "缺少必要字段: $req"
+            }
+        }
+
+        if ($fileErrors.Count -gt 0) {
+            $errors += "$($file.Name): " + ($fileErrors -join '；')
+            continue
+        }
+        $results += $obj
+    }
+
+    return @{ Ok = ($errors.Count -eq 0); Results = $results; Errors = $errors }
 }
 
 function Get-NotRunGroups {
@@ -222,7 +262,11 @@ function Get-NotRunGroups {
 }
 
 function Remove-VerifyWorkRootSafe {
-    # 安全清理编排。返回 @{ Ok=[bool]; Action=[string]; Reason=[string]; Cleaned=[bool] }
+    # 现场处置编排（**不执行自动递归删除**）。
+    # 返回 @{ Ok=[bool]; Action=[string]; Reason=[string]; Cleaned=[bool]; Retained=[bool] }
+    # Action：absent=根不存在；rejected=fail-closed 拒绝（保留现场）；
+    #         retained=校验通过但保留现场待人工处理；failed=处置异常（保留现场）。
+    # 因无法保证不跟随 ReparsePoint 删除外部目标，本轮不产出 cleaned 动作。
     param(
         [string]$WorkRoot,
         [string]$RootId,
@@ -232,72 +276,81 @@ function Remove-VerifyWorkRootSafe {
     )
 
     $norm = Get-NormPath $WorkRoot
-    if ([string]::IsNullOrWhiteSpace($norm)) { return @{ Ok = $false; Action = 'rejected'; Reason = '路径为空'; Cleaned = $false } }
-    if (-not (Test-Path -LiteralPath $norm)) { return @{ Ok = $true; Action = 'absent'; Reason = '隔离根不存在，无需清理'; Cleaned = $false } }
+    if ([string]::IsNullOrWhiteSpace($norm)) {
+        return @{ Ok = $false; Action = 'rejected'; Reason = '路径为空'; Cleaned = $false; Retained = $true }
+    }
+    if (-not (Test-Path -LiteralPath $norm)) {
+        return @{ Ok = $true; Action = 'absent'; Reason = '隔离根不存在，无需处理'; Cleaned = $false; Retained = $false }
+    }
 
     # 1. 根自身链接类型检查。
     try {
         $rootItem = Get-Item -LiteralPath $norm -Force
         $rootProbe = Test-ReparseEntry -Entry $rootItem
         if ($rootProbe.IsLink) {
-            return @{ Ok = $false; Action = 'rejected'; Reason = "根为链接/$($rootProbe.LinkType)，拒绝清理: $norm"; Cleaned = $false }
+            return @{ Ok = $false; Action = 'rejected'; Reason = "根为链接/$($rootProbe.LinkType)，拒绝处置: $norm"; Cleaned = $false; Retained = $true }
         }
     } catch {
-        return @{ Ok = $false; Action = 'rejected'; Reason = "无法读取根属性: $($_.Exception.Message)"; Cleaned = $false }
+        return @{ Ok = $false; Action = 'rejected'; Reason = "无法读取根属性: $($_.Exception.Message)"; Cleaned = $false; Retained = $true }
     }
 
     # 2. 安全根校验（禁根目录/用户目录/工程目录/非专用目录）。
     $guard = Test-AllowedWorkRoot -FullPath $norm -SourceProjRoot $SourceProjRoot
-    if (-not $guard.Ok) { return @{ Ok = $false; Action = 'rejected'; Reason = $guard.Reason; Cleaned = $false } }
+    if (-not $guard.Ok) {
+        return @{ Ok = $false; Action = 'rejected'; Reason = $guard.Reason; Cleaned = $false; Retained = $true }
+    }
 
     # 3. 根身份与结构核验（RootId / 路径 / 基线 / 结构；不比对 run_id）。
     $markerCheck = Test-RootIdentity -WorkRoot $norm -RootId $RootId -BaselineSha $BaselineSha -ExpectedDirs $ExpectedDirs
-    if (-not $markerCheck.Ok) { return @{ Ok = $false; Action = 'rejected'; Reason = $markerCheck.Reason; Cleaned = $false } }
+    if (-not $markerCheck.Ok) {
+        return @{ Ok = $false; Action = 'rejected'; Reason = $markerCheck.Reason; Cleaned = $false; Retained = $true }
+    }
 
     # 4. 后代链接递归扫描（不跟随）。
     $scan = Find-ReparseLinks -Root $norm
-    if (-not $scan.Ok) { return @{ Ok = $false; Action = 'rejected'; Reason = $scan.Reason; Cleaned = $false } }
+    if (-not $scan.Ok) {
+        return @{ Ok = $false; Action = 'rejected'; Reason = $scan.Reason; Cleaned = $false; Retained = $true }
+    }
 
-    # 5. 删除前二次复核：重读标记身份/路径/基线/结构，并对全部后代做第二次完整链接扫描。
-    #    仅缩小 TOCTOU 窗口，不承诺完全消除竞态；任一变化、链接、属性未知或异常即拒绝。
+    # 5. 处置前复核：重读标记身份/路径/基线/结构，并对全部后代再做一次完整链接扫描。
+    #    两次扫描只能缩小 TOCTOU 窗口，不能完全消除竞态；任一变化、链接、属性未知
+    #    或异常即 fail-closed 拒绝，保留现场交人工处理。
     try {
         $reMarker = Read-VerifyMarker -WorkRoot $norm
         if ($null -eq $reMarker) {
-            return @{ Ok = $false; Action = 'rejected'; Reason = '删除前复核标记已丢失'; Cleaned = $false }
+            return @{ Ok = $false; Action = 'rejected'; Reason = '处置前复核标记已丢失'; Cleaned = $false; Retained = $true }
         }
         if ([string]$reMarker.root_id -ne $RootId) {
-            return @{ Ok = $false; Action = 'rejected'; Reason = '删除前复核 root_id 已变更'; Cleaned = $false }
+            return @{ Ok = $false; Action = 'rejected'; Reason = '处置前复核 root_id 已变更'; Cleaned = $false; Retained = $true }
         }
         if ((Get-NormPath $reMarker.work_root) -ne $norm) {
-            return @{ Ok = $false; Action = 'rejected'; Reason = '删除前复核路径已变更'; Cleaned = $false }
+            return @{ Ok = $false; Action = 'rejected'; Reason = '处置前复核路径已变更'; Cleaned = $false; Retained = $true }
         }
         if ([string]$reMarker.baseline_sha -ne $BaselineSha) {
-            return @{ Ok = $false; Action = 'rejected'; Reason = '删除前复核基线已变更'; Cleaned = $false }
+            return @{ Ok = $false; Action = 'rejected'; Reason = '处置前复核基线已变更'; Cleaned = $false; Retained = $true }
         }
         if ($null -ne $ExpectedDirs) {
             foreach ($d in $ExpectedDirs) {
                 $child = Join-Path $norm $d
                 if (-not (Test-Path -LiteralPath $child) -or -not (Test-Path -LiteralPath $child -PathType Container)) {
-                    return @{ Ok = $false; Action = 'rejected'; Reason = "删除前复核结构变化: $d"; Cleaned = $false }
+                    return @{ Ok = $false; Action = 'rejected'; Reason = "处置前复核结构变化: $d"; Cleaned = $false; Retained = $true }
                 }
             }
         }
         $reScan = Find-ReparseLinks -Root $norm
         if (-not $reScan.Ok) {
-            return @{ Ok = $false; Action = 'rejected'; Reason = "删除前复核发现链接/不可判定: " + $reScan.Reason; Cleaned = $false }
+            return @{ Ok = $false; Action = 'rejected'; Reason = "处置前复核发现链接/不可判定: " + $reScan.Reason; Cleaned = $false; Retained = $true }
         }
     } catch {
-        return @{ Ok = $false; Action = 'rejected'; Reason = "删除前复核异常: $($_.Exception.Message)；保留现场，不做自动递归清理"; Cleaned = $false }
+        return @{ Ok = $false; Action = 'failed'; Reason = "处置前复核异常: $($_.Exception.Message)；保留现场，交人工处理"; Cleaned = $false; Retained = $true }
     }
 
-    # 6. 执行删除并验证结果，失败不静默吞掉。
-    try {
-        Remove-Item -LiteralPath $norm -Recurse -Force -ErrorAction Stop
-        if (Test-Path -LiteralPath $norm) {
-            return @{ Ok = $false; Action = 'failed'; Reason = '删除后路径仍存在，清理未完成'; Cleaned = $false }
-        }
-        return @{ Ok = $true; Action = 'cleaned'; Reason = '校验通过，隔离根已清理'; Cleaned = $true }
-    } catch {
-        return @{ Ok = $false; Action = 'failed'; Reason = "删除异常: $($_.Exception.Message)；保留现场，交由人工处理"; Cleaned = $false }
+    # 6. 不做自动递归删除：校验通过也保留隔离根与日志，提示用户手动处理。
+    return @{
+        Ok      = $true
+        Action  = 'retained'
+        Reason  = '校验通过；按安全策略保留现场，隔离根与日志需用户手动处理: ' + $norm
+        Cleaned = $false
+        Retained = $true
     }
 }

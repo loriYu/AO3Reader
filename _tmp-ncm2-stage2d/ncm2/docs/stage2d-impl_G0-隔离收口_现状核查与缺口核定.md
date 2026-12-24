@@ -515,6 +515,21 @@
 - **仍未覆盖（环境阻断 / 未验证，不计通过）**：Windows 实跑全部分组与路径/盘符/Unicode、文件锁/占用/原子替换/DB 关闭、权限与真实 Junction/Symlink 行为、SQLite 并发、PySide6 启动信号关闭、临时目录残留、检查→删除窗口间外部竞态替换等兼容性，均无实测证据；Linux 侧静态/AST/模拟回归不冒充 Windows 实测。Junction（Windows 专有）、不可枚举/类型未知、删除前竞态替换三类用例标 SKIP，由静态规则与代码审查覆盖，不伪造通过。
 - **边界确认**：未连云盘 / 未用真实凭据 / 未触正式书库 / 未执行上传下载删除覆盖迁移 / 未解除 fail-closed / 未改 D5/D6 规则 / 未放宽测试 / 未新增 D8 / 未部署。UV-10 / D5-2 / UV-7 / C1–C4 等既有挂账继续保留。停在待 ChatGPT 独立复核状态；复核通过前不让用户运行有待复核的脚本，不宣布 G0 通过，不进入 G1/G2/G3。
 
+### 6.0k Windows 验证脚本第五轮整改：取消自动递归清理（保留现场）+ 结果读取完整性阻断（基线 `d27c206`，复核对象第四轮主提交 `94a6df2`，仅改验证脚本与检查工具，不改业务源码/测试）
+
+- **本轮定位**：ChatGPT 独立复核部分通过、暂不批准用户运行。本轮只修两个当前问题——① `Remove-VerifyWorkRootSafe` 两次递归链接扫描完成后仍直接 `Remove-Item -Recurse`，检查与删除之间仍有 TOCTOU 风险；② `Read-RoundResults` 对 JSON 解析失败用空 catch 静默丢弃，且不核对结果文件 `run_id`。本轮只改 `scripts/` 下验证脚本、公共模块、回归脚本与检查工具，`src/ncm2/`、`tests/` 零改动。整改通过仍只代表验证工具准备完成，不代表 Windows 实测通过，不代表 G0 通过。
+- **本轮源码/测试改动**：`src/ncm2/` 零改动；`tests/` 零新增、零放宽、零改写；既有断言与 D5/D6 安全规则未动。
+- **整改一 · 取消自动递归清理，改为保留现场人工处理**：
+  1. 模块 `Remove-VerifyWorkRootSafe` 保留全部 fail-closed 校验：根自身链接 → 安全根 → 根身份（RootId/路径/基线/结构）→ 后代链接递归扫描（不跟随）→ 处置前复核（重读标记身份/路径/基线/结构 + 第二次全后代链接扫描）；任一链接、无法枚举、属性未知、身份或结构变化、复核异常即拒绝（`rejected`/`failed`），保留现场。
+  2. 因无法提供“不跟随 ReparsePoint、不删除外部目标”的可靠删除实现，本轮**取消自动递归删除**：模块内不再出现任何 `Remove-Item`；校验通过也返回 `Action=retained`、`Cleaned=$false`、`Retained=$true`，隔离根与日志保留待用户手动处理。`Action` 枚举为 `absent`/`rejected`/`retained`/`failed`（另 `not-requested`/`pending`），不再产出 `cleaned` 动作。
+  3. 两次链接扫描只能缩小 TOCTOU 窗口，**不能完全消除竞态**；说明与注释均不承诺彻底消除，`-CleanupOnSuccess` 不降低安全要求、不触发删除；处置结果结构化记录 `cleaned`（恒 false）/`retained`/`reason`，拒绝或失败不静默吞掉、不报告处置成功。
+- **整改二 · 结果读取完整性校验与阻断**：
+  1. 公共模块 `Read-RoundResults` 增加当前 `RunId` 参数，返回 `@{ Ok=[bool]; Results=[object[]]; Errors=[string[]] }`；逐文件先 try 解析，JSON 损坏记入错误并继续；再核对 `run_id` 非空且等于本轮 RunId；再逐个核对必要字段 `run_id/group/status/exit_code/log`；排除 `summary.json`/`cleanup.json`，只读传入目录本身。
+  2. 主脚本接入：`Read-RoundResults -ResultDir <本轮目录> -RunId <本轮 RunId>`，完整性不通过置 `OverallFailed`；`overall_passed = (-not OverallFailed) -and resultsIntegrityOk`；summary 落 `result_read_errors` 错误清单；任一完整性异常都不生成 `overall_passed=true`；旧轮次文件不混入当前汇总。
+- **回归与静态检查**：回归脚本保留第四轮已通过的根链接/后代 Junction/SymbolicLink/嵌套链接/缺标记/RootId 不符/路径不符/结构缺失或替换等用例；C1 合法根断言由“清理成功/路径不存在”改为 `retained`/`cleaned=false`/目录仍保留；新增 R1b 结果完整性五类用例（旧轮次结果放入当前目录、缺 `run_id`、`run_id` 不匹配、JSON 损坏、必要字段缺失），断言 `Ok=false`、错误非空、合法本轮结果保留、磁盘异常文件不删、旧轮次独立目录文件原样保留。静态检查 py 接入：模块/主脚本不含递归删除、`retained` 语义、`Read-RoundResults` 带 RunId 与完整性阻断、summary `result_read_errors`、回归不复刻汇总/安全判定等断言；AST 对主脚本、公共模块、回归脚本三文件解析，0 parse errors；行为回归 PASS=52 / FAIL=0 / SKIP=3（EXIT=0）。原始输出见 `docs/stage2d-impl_G0-Windows隔离验证脚本_静态检查.txt`。
+- **仍未覆盖（环境阻断 / 未验证，不计通过）**：Windows 实跑全部分组与路径/盘符/Unicode、文件锁/占用/原子替换/DB 关闭、权限与真实 Junction/Symlink 行为、SQLite 并发、PySide6 启动信号关闭、临时目录残留、检查→处置窗口间外部竞态替换等兼容性，均无实测证据；Linux 侧静态/AST/模拟回归不冒充 Windows 实测。Junction（Windows 专有）、不可枚举/类型未知、处置前窗口竞态替换三类用例标 SKIP，由静态规则与代码审查覆盖，不伪造通过。
+- **边界确认**：未连云盘 / 未用真实凭据 / 未触正式书库 / 未执行上传下载删除覆盖迁移 / 未解除 fail-closed / 未改 D5/D6 规则 / 未放宽测试 / 未新增 D8 / 未部署。UV-10 / D5-2 / UV-7 / C1–C4 等既有挂账继续保留。停在待 ChatGPT 独立复核状态；复核通过前不让用户运行有待复核的脚本，不宣布 G0 通过，不进入 G1/G2/G3。
+
 ### 6.1 提交链与 Raw 核验（连续父子，未改写历史）
 
 | 笔 | 类型 | 完整 SHA | 父 SHA | numstat | Raw 核验 |
@@ -543,6 +558,9 @@
 | 24 | G0 Windows 脚本第二轮整改（隔离/完整性/清理边界 + 回归脚本 + 静态检查更新 + 台账 6.0h；不改源码/测试） | `61a4c279e262395dc850fc8555bcbbf4b0e02964` | `b4612fc7e50c357f77d94f96c55d5845f379e76d` | 6 文件，+690 / −170（说明 74/35；静态检查 27/6；台账 27/0；ps1 262/79；check py 140/50；回归 ps1 160/0） | Raw 见 §6.8；AST 0 错误、行为回归通过，未冒充 Windows 实测 |
 | 26 | G0 Windows 脚本第三轮整改（公共模块 + 递归链接防护 + 真实函数回归 + 静态检查/说明/台账 6.0i；不改源码/测试） | `b89bd6eeefef395c278ef593c5af3a2a93390018` | `017db0f9ace7a641e4164d2a2388916db0ae0d0f` | 7 文件，+630 / −218（说明 17/10；静态检查 79/6；台账 38/0；ps1 31/119；check py 40/8；回归 ps1 240/85；公共模块 222/0） | Raw 见 §6.9；AST 三文件 0 错误、回归 PASS=29/FAIL=0/SKIP=3，未冒充 Windows 实测 |
 | 28 | G0 Windows 脚本第四轮整改（全后代二次复核 + RootId/RunId 分离 + 公共汇总函数真实回归 + 静态检查/说明/台账 6.0j；不改源码/测试） | `94a6df240b1da9cc622aa101c3f3c8781e80441d` | `f949ab389e91c1f1540495c59030e59e2e42a50b` | 7 文件，+360 / −125（说明 25/13；静态检查 39/16；台账 35/0；ps1 24/21；check py 33/11；回归 ps1 103/44；公共模块 101/20） | Raw 见 §6.10；AST 三文件 0 错误、回归 PASS=42/FAIL=0/SKIP=3，未冒充 Windows 实测 |
+| 29 | 第四轮台账回填笔（笔 28 SHA/numstat/Raw 双匹配值，仅文档） | `d27c206eb970b7e41fca1a2f7b4456c691ce21e5` | `94a6df240b1da9cc622aa101c3f3c8781e80441d` | 1 文件，+11 / −11 | 回填笔 28 SHA / numstat / Raw；台账自身哈希不回填 |
+| 30 | G0 Windows 脚本第五轮整改（取消自动递归清理保留现场 + 结果读取完整性阻断 + 静态检查/说明/台账 6.0k；不改源码/测试） | `<待回填>` | `d27c206eb970b7e41fca1a2f7b4456c691ce21e5` | `<待回填>` | Raw 见 §6.11；AST 三文件 0 错误、回归 PASS=52/FAIL=0/SKIP=3，未冒充 Windows 实测 |
+| 31 | 第五轮台账回填笔（笔 30 SHA/numstat/Raw 双匹配值，仅文档） | `<待回填>` | `<待回填>` | `<待回填>` | 回填笔 30 SHA / numstat / Raw；台账自身哈希不回填 |
 
 - 第二笔相对基线 `c2b796c`：源码仅上述 4 文件、测试仅上述 3 个新增文件；无既有测试断言改动；证据文件 2 个随台账笔入库。
 - **下一笔候选（待本笔复核后推进，隔离内；受 2.1 可信链前置约束）**：
@@ -731,4 +749,25 @@
 | 本台账（笔 28 版本） | 104833 | `ee6efa10a6d9611c09ff5d59fc63b16d5a7b2c4115162743bf0697f37a6e4f7b` | `https://raw.githubusercontent.com/loriYu/AO3Reader/94a6df240b1da9cc622aa101c3f3c8781e80441d/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_G0-%E9%9A%94%E7%A6%BB%E6%94%B6%E5%8F%A3_%E7%8E%B0%E7%8A%B6%E6%A0%B8%E6%9F%A5%E4%B8%8E%E7%BC%BA%E5%8F%A3%E6%A0%B8%E5%AE%9A.md` |
 
 > 核验：七文件远端 HTTP 均为 200，远端字节数与 SHA-256 与本地逐字节匹配（MATCH=YES）。台账自身哈希以笔 28 版本为准，回填笔不再回填自身哈希。
+
+### 6.11 G0 Windows 脚本第五轮整改 · Raw 链接与本地双匹配值（推送后远端核验）
+
+> 本轮无业务源码 / 测试改动；取消自动递归清理（保留现场）、结果读取完整性阻断、更新静态检查与使用说明、台账 6.0k 节；AST 三文件 0 错误、行为回归 PASS=52/FAIL=0/SKIP=3，Linux 静态/AST/模拟回归不冒充 Windows 实测。
+
+基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/`
+
+**笔 30 第五轮整改（`<待回填>`，父 `d27c206eb970b7e41fca1a2f7b4456c691ce21e5`）**
+
+| 文件 | 本地字节 | 本地 sha256 | Raw |
+|---|---|---|---|
+| `scripts/Run-WindowsVerify.ps1` | `<待回填>` | `<待回填>` | `<待回填>` |
+| `scripts/verify_common.ps1` | `<待回填>` | `<待回填>` | `<待回填>` |
+| `scripts/test_windows_verify_isolation.ps1` | `<待回填>` | `<待回填>` | `<待回填>` |
+| `scripts/check_windows_script_static.py` | `<待回填>` | `<待回填>` | `<待回填>` |
+| `docs/stage2d-impl_G0-Windows隔离验证脚本_使用说明.md` | `<待回填>` | `<待回填>` | `<待回填>` |
+| `docs/stage2d-impl_G0-Windows隔离验证脚本_静态检查.txt` | `<待回填>` | `<待回填>` | `<待回填>` |
+| 本台账（笔 30 版本） | `<待回填>` | `<待回填>` | `<待回填>` |
+
+> 核验：推送后逐文件记录远端 HTTP 状态、字节数、SHA-256 与本地逐字节匹配结果（MATCH=YES/NO）；台账自身哈希以笔 30 版本为准，回填笔不再回填自身哈希。
+
 

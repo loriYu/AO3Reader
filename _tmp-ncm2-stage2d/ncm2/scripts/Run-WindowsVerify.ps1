@@ -518,9 +518,17 @@ $notRunGroups = @(Get-NotRunGroups -Executed $script:ExecutedGroups -AllNames @(
 $summaryPath = Join-Path $RunResultDir 'summary.json'
 $summaryTxt  = Join-Path $RunResultDir 'summary.txt'
 
-$cleanupResult = @{ action = 'pending'; reason = '汇总前未进入清理阶段'; cleaned = $false }
+$cleanupResult = @{ action = 'pending'; reason = '汇总前未进入清理阶段'; cleaned = $false; retained = $true }
 
-$allResults = @(Read-RoundResults -ResultDir $RunResultDir)
+# 公共函数收集本轮结果并做完整性校验（run_id 一致 / 必要字段齐全）；
+# 任何解析失败、run_id 不符或字段缺失都记入错误，阻断最终汇总通过，不静默丢弃。
+$readResult = Read-RoundResults -ResultDir $RunResultDir -RunId $RunId
+$allResults = @($readResult.Results)
+$resultReadErrors = @($readResult.Errors)
+$resultsIntegrityOk = $readResult.Ok
+if (-not $resultsIntegrityOk) {
+    $script:OverallFailed = $true
+}
 
 $summary = [ordered]@{
     run_id          = $RunId
@@ -529,10 +537,11 @@ $summary = [ordered]@{
     head_sha        = $headSha
     work_root       = $WorkRoot
     finished_at     = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')
-    overall_passed  = (-not $script:OverallFailed)
+    overall_passed  = ((-not $script:OverallFailed) -and $resultsIntegrityOk)
     stopped_early   = $stoppedEarly
     executed_groups = @($allResults)
     not_run_groups  = $notRunGroups
+    result_read_errors = $resultReadErrors
     cleanup         = $cleanupResult
 }
 $summary | ConvertTo-Json -Depth 5 | Out-File -FilePath $summaryPath -Encoding UTF8
@@ -541,10 +550,16 @@ $summary | ConvertTo-Json -Depth 5 | Out-File -FilePath $summaryPath -Encoding U
 "RunId: $RunId" | Out-File -FilePath $summaryTxt -Append -Encoding UTF8
 "基线: $BaselineSha" | Out-File -FilePath $summaryTxt -Append -Encoding UTF8
 "HEAD: $headSha" | Out-File -FilePath $summaryTxt -Append -Encoding UTF8
-"整体通过: $(-not $script:OverallFailed)" | Out-File -FilePath $summaryTxt -Append -Encoding UTF8
+"整体通过: $($summary.overall_passed)" | Out-File -FilePath $summaryTxt -Append -Encoding UTF8
 foreach ($r in $allResults) {
     $line = ("{0}: status={1} exit={2} passed={3} failed={4} skipped={5} errors={6}" -f $r.group, $r.status, $r.exit_code, $r.passed, $r.failed, $r.skipped, $r.errors)
     $line | Out-File -FilePath $summaryTxt -Append -Encoding UTF8
+}
+if ($resultReadErrors.Count -gt 0) {
+    "结果完整性错误（阻断通过）:" | Out-File -FilePath $summaryTxt -Append -Encoding UTF8
+    foreach ($re in $resultReadErrors) {
+        "  - $re" | Out-File -FilePath $summaryTxt -Append -Encoding UTF8
+    }
 }
 if ($notRunGroups.Count -gt 0) {
     "未执行分组: " + ($notRunGroups -join ', ') | Out-File -FilePath $summaryTxt -Append -Encoding UTF8
@@ -552,31 +567,36 @@ if ($notRunGroups.Count -gt 0) {
 Get-Content -LiteralPath $summaryTxt | ForEach-Object { Write-Host $_ }
 
 # ---------------------------------------------------------------------------
-# 9. 清理 / 现场保留：公共模块安全清理，结构化记录清理状态（拒绝/失败不报告成功）
+# 9. 现场处置：公共模块只做 fail-closed 校验与结构化记录，不执行自动递归删除。
+#    无法保证不跟随 ReparsePoint 删除外部目标，故校验通过也保留隔离根与日志，
+#    提示用户手动处理；-CleanupOnSuccess 不降低安全要求、不触发删除。
 # ---------------------------------------------------------------------------
-$cleanupResult = @{ action = 'not-requested'; reason = '未请求清理'; cleaned = $false }
+$cleanupResult = @{ action = 'not-requested'; reason = '未请求处置'; cleaned = $false; retained = $true }
 
 if ($script:OverallFailed) {
     if (-not $KeepOnFailure) {
-        Write-Warn2 "存在失败，现场保留在: $WorkRoot（日志: $RunLogDir；结果: $RunResultDir）"
+        Write-Warn2 "存在失败，现场保留在: $WorkRoot（日志: $RunLogDir；结果: $RunResultDir），需手动处理"
     } else {
-        Write-Warn2 "存在失败，按 -KeepOnFailure 保留现场: $WorkRoot"
-    }
-} elseif ($CleanupOnSuccess) {
-    $cleanupResult = Remove-VerifyWorkRootSafe -WorkRoot $WorkRoot -RootId $RootId -BaselineSha $BaselineSha `
-        -SourceProjRoot $SourceProjectRoot -ExpectedDirs $ExpectedSubDirs
-    if ($cleanupResult.Ok) {
-        Write-Info ("隔离根清理完成: {0}" -f $cleanupResult.Reason)
-    } else {
-        Write-Warn2 ("隔离根未清理（{0}）: {1}" -f $cleanupResult.Action, $cleanupResult.Reason)
+        Write-Warn2 "存在失败，按 -KeepOnFailure 保留现场: $WorkRoot，需手动处理"
     }
 } else {
-    Write-Info "成功；隔离根保留在: $WorkRoot（加 -CleanupOnSuccess 可自动清理）"
+    if ($CleanupOnSuccess) {
+        # 开关仅触发安全校验与结构化记录；不删除任何目录/文件。
+        $cleanupResult = Remove-VerifyWorkRootSafe -WorkRoot $WorkRoot -RootId $RootId -BaselineSha $BaselineSha `
+            -SourceProjRoot $SourceProjectRoot -ExpectedDirs $ExpectedSubDirs
+        if ($cleanupResult.Action -eq 'retained') {
+            Write-Info ("校验通过，隔离根与日志保留待手动处理: {0}" -f $cleanupResult.Reason)
+        } else {
+            Write-Warn2 ("隔离根未通过处置校验（{0}）: {1}" -f $cleanupResult.Action, $cleanupResult.Reason)
+        }
+    } else {
+        Write-Info "成功；隔离根与日志保留在: $WorkRoot，需手动处理（不做自动递归清理）"
+    }
 }
 
-# 清理状态落盘：拒绝/失败原因与退出状态单独记录，不静默吞掉。
+# 处置状态落盘：rejected/failed/retained/absent 原因与保留标记单独记录，不静默吞掉。
 $cleanupResult | ConvertTo-Json -Depth 4 | Out-File -FilePath (Join-Path $RunResultDir 'cleanup.json') -Encoding UTF8
-"清理状态: {0} ({1}) cleaned={2}" -f $cleanupResult.Action, $cleanupResult.Reason, $cleanupResult.Cleaned |
+"处置状态: {0} ({1}) cleaned={2} retained={3}" -f $cleanupResult.Action, $cleanupResult.Reason, $cleanupResult.Cleaned, $cleanupResult.Retained |
     Out-File -FilePath $summaryTxt -Append -Encoding UTF8
 $summary.cleanup = $cleanupResult
 $summary | ConvertTo-Json -Depth 5 | Out-File -FilePath $summaryPath -Encoding UTF8

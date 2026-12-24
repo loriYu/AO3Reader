@@ -1,4 +1,4 @@
-生成时间: 2026-12-24T12:13:43+08:00
+生成时间: 2026-12-24T12:23:22+08:00
 环境: Linux 6.6.95.bck.4-rc6-amd64 x86_64 GNU/Linux / python Python 3.12.11 / pwsh PowerShell 7.4.6
 说明: Linux 隔离环境静态规则 + AST 解析 + 行为回归；非 Windows 实测，不冒充 Windows 结果。
 ======================================================================
@@ -41,12 +41,21 @@ pwsh: /home/user/.doubao/agent_mode/workspace/.sessions/38456270411317762/agents
 [PASS] 公共模块含标记读写与根身份核验 — RootId 稳定身份 + 单轮 RunId，核验 root_id/路径/基线/结构
 [PASS] 公共模块递归扫描后代重解析点 — 遍历全部后代，查 ReparsePoint 属性与 LinkType
 [PASS] 后代链接不跟随进入目标 — 命中链接/重解析点不入栈，不跟随
-[PASS] 公共模块安全清理编排 — 规范化→安全根→根身份→后代扫描→二次复核→删除并验证
-[PASS] 清理状态结构化记录（成功/拒绝/失败原因） — 拒绝/失败不静默吞掉，不报告清理成功
-[PASS] 删除前二次复核重扫全部后代链接 — 二次复核重读身份并对全部后代第二次完整链接扫描，不只查根+标记
+[PASS] 公共模块安全处置编排（只校验与记录，不自动递归删除） — 规范化→安全根→根身份→后代扫描→处置前复核→保留现场
+[PASS] 处置状态结构化记录（rejected/failed/retained/absent + 原因/保留标记） — 拒绝/失败/保留不静默吞掉，不报告清理成功
+[PASS] 处置前复核重扫全部后代链接 — 复核重读身份并对全部后代第二次完整链接扫描，不只查根+标记
 [PASS] 竞态口径为缩小窗口而非承诺消除 — 不得声称彻底消除竞态；无法保证安全即保留现场人工处理
-[PASS] 递归删除仅在公共安全清理函数内 — 主流程不直接删 WorkRoot
+[PASS] 公共模块不执行任何自动递归删除 — 无法保证不跟随 ReparsePoint，故取消自动递归清理，只保留现场
+[PASS] 主脚本不对隔离根执行递归删除 — 主流程不直接删 WorkRoot；-CleanupOnSuccess 不触发删除
+[PASS] 模块处置结果为 retained（cleaned 恒 false，Retained=true） — 校验通过也保留现场，不产出 cleaned 动作
 [PASS] 清理前复核期望子目录为容器 — 缺目录/被替换为文件均拒绝
+[PASS] 模块 Read-RoundResults 接收本轮 RunId 并核对 — 逐文件核对 run_id 与本轮一致，不匹配记入错误
+[PASS] 模块结果必要字段齐全校验 — run_id/group/status/exit_code/log 缺一即记错误
+[PASS] 模块解析失败/缺字段不静默丢弃 — 损坏/异常文件记入 Errors 并阻断汇总通过
+[PASS] 主脚本按 RunId 调用真实读取并接入完整性阻断 — 完整性不通过置 OverallFailed，不生成 overall_passed=true
+[PASS] summary 落盘结果读取错误清单 — 完整性错误随 summary 结构化记录，不静默吞掉
+[PASS] 回归覆盖五类结果完整性异常 — 旧轮次/缺 run_id/不匹配/损坏/缺字段均有对应用例
+[PASS] 回归断言异常 Ok=false 且合法本轮结果保留 — 完整性异常阻断通过，磁盘异常文件不删
 [PASS] pytest 输出以追加方式写入日志 — 不覆盖命令/开始时间
 [PASS] 日志记录开始/结束时间与退出码 — 起止时间 + 退出码落盘
 [PASS] 存在阻断退出码 exit 2 — exit 2
@@ -59,13 +68,9 @@ pwsh: /home/user/.doubao/agent_mode/workspace/.sessions/38456270411317762/agents
 [PASS] 回归脚本 AST 解析 — 0 parse errors
 [PASS] 隔离/完整性/清理边界行为回归 — 全部通过
 
-分组测试文件数: 87；实际 tests/test_*.py: 87
-结论: 静态检查/AST/回归未发现阻断项（仍需 Windows 本机实跑验证）
-
-======================================================================
-=== 行为回归原始日志（test_windows_verify_isolation.ps1，真实公共函数）===
-
+--- 行为回归原始输出 ---
 === R1 结果隔离（真实 Read-RoundResults）===
+[PASS] 本轮结果完整性校验通过，无错误: 
 [PASS] summary 未混入旧轮次组: G1_d7_a_to_f
 [PASS] summary 未混入旧轮次组: G2_production_gate
 [PASS] summary 未混入旧轮次组: G3_g0_new
@@ -75,6 +80,16 @@ pwsh: /home/user/.doubao/agent_mode/workspace/.sessions/38456270411317762/agents
 [PASS] 分组 JSON 记录本轮 run_id
 [PASS] 旧轮次结果文件保留未被清理
 
+=== R1b 结果完整性校验（真实 Read-RoundResults）===
+[PASS] 完整性异常被识别：整体校验 Ok=false（阻断通过）
+[PASS] 错误条数 >=5（实测 5），覆盖五类异常
+[PASS] 合法本轮结果仍被收集
+[PASS] 旧轮次(不匹配)结果未混入
+[PASS] 缺 run_id 结果未混入
+[PASS] run_id 不匹配结果未混入
+[PASS] 缺字段结果未混入
+[PASS] 异常结果文件保留在磁盘（6 个），未被静默删除
+
 === R2 工作区完整性 ===
 [PASS] 脏仓库 git status --porcelain 非空（1 条），应拒绝运行
 [PASS] 未跟踪文件以 ?? 出现（1 条），纳入完整性检查
@@ -83,6 +98,7 @@ pwsh: /home/user/.doubao/agent_mode/workspace/.sessions/38456270411317762/agents
 [PASS] 两轮复用 RootId 保持不变
 [PASS] 第二轮标记 run_id 已刷新为本轮 RunId
 [PASS] 两轮 RunId 不同
+[PASS] 第二轮结果完整性校验通过，无错误: 
 [PASS] 第二轮 summary 含本轮失败组
 [PASS] 第二轮 summary 未混入第一轮 G1 结果
 [PASS] 第一轮结果文件保留，未被第二轮并入或删除
@@ -100,13 +116,13 @@ pwsh: /home/user/.doubao/agent_mode/workspace/.sessions/38456270411317762/agents
 [PASS] 工程目录被安全根规则拒绝
 [PASS] 非专用、非 TEMP 目录被安全根规则拒绝
 
-=== C1 合法根清理成功 ===
-[PASS] 合法根清理返回 Ok: 校验通过，隔离根已清理
-[PASS] 成功状态明确记录: Action=cleaned Cleaned=True
-[PASS] 合法根清理后路径不存在
+=== C1 合法根保留现场（retained）===
+[PASS] 合法根校验通过: 校验通过；按安全策略保留现场，隔离根与日志需用户手动处理: /tmp/ncm2-win-verify-c1-3006915c
+[PASS] 状态记为 retained，cleaned=false，retained=true
+[PASS] 合法根目录与日志保留，未被自动删除
 
 === C2 根自身链接拒绝 ===
-[PASS] 根为符号链接被拒绝: 根为链接/SymbolicLink，拒绝清理: /tmp/ncm2-win-verify-c2-4ab9c104
+[PASS] 根为符号链接被拒绝: 根为链接/SymbolicLink，拒绝处置: /tmp/ncm2-win-verify-c2-9c3bb4d3
 [PASS] 根链接拒绝动作记为 rejected，未报成功
 [PASS] 外部目标内容完整保留
 
@@ -123,8 +139,8 @@ pwsh: /home/user/.doubao/agent_mode/workspace/.sessions/38456270411317762/agents
 
 === C6 根身份不符拒绝 ===
 [PASS] 缺专用标记被拒绝: 缺少专用标记文件
-[PASS] RootId 不匹配被拒绝: 根身份不一致: 标记=root-d23ed68672274b2d803a107c2d24b3e8，当前=root-3bf3f547
-[PASS] 标记路径不匹配被拒绝: 标记路径不一致: 标记=/tmp/ncm2-win-verify-other-b90c18e5，当前=/tmp/ncm2-win-verify-c6c-670b63ca
+[PASS] RootId 不匹配被拒绝: 根身份不一致: 标记=root-f4def1bfd9e044a7aaec288a59145b4f，当前=root-aaad16c3
+[PASS] 标记路径不匹配被拒绝: 标记路径不一致: 标记=/tmp/ncm2-win-verify-other-a4b0bb07，当前=/tmp/ncm2-win-verify-c6c-b9281996
 
 === C7 结构不符拒绝 ===
 [PASS] 缺少期望子目录被拒绝: 缺少期望子目录: data
@@ -133,8 +149,11 @@ pwsh: /home/user/.doubao/agent_mode/workspace/.sessions/38456270411317762/agents
 === C8 不可枚举/类型未知 ===
 [SKIP] 当前 Linux 环境无法稳定构造不可枚举目录或无法读取属性的条目；该拒绝分支由静态检查与代码审查覆盖
 
-=== C9 删除前竞态复核 ===
-[SKIP] 二次复核在单次调用内完成全后代重扫，外部无法在检查→删除窗口间替换；TOCTOU 仅被缩小未被消除，竞态拒绝分支由代码审查 + C2/C4/C5 覆盖
+=== C9 处置前竞态复核 ===
+[SKIP] 处置前复核在单次调用内完成全后代重扫，外部无法在检查→处置窗口间替换；TOCTOU 仅被缩小未被消除，竞态拒绝分支由代码审查 + C2/C4/C5 覆盖
 
-回归结果: PASS=42 FAIL=0 SKIP=3
+回归结果: PASS=52 FAIL=0 SKIP=3
 回归退出码: 0
+
+分组测试文件数: 87；实际 tests/test_*.py: 87
+结论: 静态检查/AST/回归未发现阻断项（仍需 Windows 本机实跑验证）

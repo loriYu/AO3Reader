@@ -10,19 +10,21 @@
 
     覆盖：
       R1 结果隔离：旧轮次六组结果不得混入本轮 summary（真实 Read-RoundResults）；旧文件保留。
+      R1b 结果完整性：旧 run_id 入目录 / 缺 run_id / run_id 不符 / JSON 损坏 / 字段缺失
+         记入错误并阻断，合法本轮结果保留，磁盘异常文件不删。
       R2 工作区完整性：脏仓库（含未跟踪文件）git status --porcelain 非空，必须拒绝。
       R3 连续两轮复用：同一 RootId 两轮不同 RunId，结果互不混入；RootId 不变、RunId 不同；
          未执行组由真实 Get-NotRunGroups 推导。
       C0 安全根校验：危险路径拒绝，合法根允许。
-      C1 合法隔离根（RootId/结构完整）允许清理，并明确记录成功状态。
-      C2 根自身为链接：拒绝清理，外部目标内容完整保留。
-      C3 repo 子目录为 Junction：拒绝清理（环境不支持创建 Junction 时标 SKIP，不伪造通过）。
-      C4 data 子目录为 SymbolicLink：拒绝清理，外部目标内容完整保留。
-      C5 logs/results 内部嵌套链接：拒绝清理。
-      C6 缺标记 / RootId 不符 / 路径不符：拒绝清理。
-      C7 期望子目录缺失或被替换为非目录：拒绝清理。
+      C1 合法隔离根：校验通过但保留现场（retained），不做自动递归删除。
+      C2 根自身为链接：拒绝处置，外部目标内容完整保留。
+      C3 repo 子目录为 Junction：拒绝处置（环境不支持创建 Junction 时标 SKIP，不伪造通过）。
+      C4 data 子目录为 SymbolicLink：拒绝处置，外部目标内容完整保留。
+      C5 logs/results 内部嵌套链接：拒绝处置。
+      C6 缺标记 / RootId 不符 / 路径不符：拒绝处置。
+      C7 期望子目录缺失或被替换为非目录：拒绝处置。
       C8 无法枚举 / 无法判断链接类型：环境不能可靠构造时标 SKIP，由静态规则覆盖。
-      C9 删除前窗口替换：二次复核重扫全后代；环境不可在检查→删除窗口间外部触发时标 SKIP。
+      C9 处置前窗口替换：复核重扫全后代；环境不可在检查→处置窗口间外部触发时标 SKIP。
 
     退出码：0=全部回归通过（含 SKIP 项）；1=存在失败断言。
 #>
@@ -89,8 +91,10 @@ $newObj = [ordered]@{ run_id = $newRun; group = 'G0_d5_d6_security'; status = 'f
     passed = 3; failed = 2; skipped = 0; errors = 0; log = (Join-Path $newDir 'G0_d5_d6_security.log') }
 ($newObj | ConvertTo-Json -Depth 4) | Out-File -FilePath (Join-Path $newDir 'G0_d5_d6_security.json') -Encoding UTF8
 
-# 调用公共模块真实汇总收集函数，不自行复刻筛选。
-$newResults = @(Read-RoundResults -ResultDir $newDir)
+# 调用公共模块真实汇总收集函数（带 RunId 完整性校验），不自行复刻筛选。
+$newRead = Read-RoundResults -ResultDir $newDir -RunId $newRun
+$newResults = @($newRead.Results)
+Assert-That $newRead.Ok ('本轮结果完整性校验通过，无错误: ' + ($newRead.Errors -join '; '))
 $summaryGroups = @($newResults | ForEach-Object { $_.group })
 foreach ($g in @('G1_d7_a_to_f','G2_production_gate','G3_g0_new','G4_qt_ui','G5_full_suite')) {
     Assert-That (-not ($summaryGroups -contains $g)) ("summary 未混入旧轮次组: $g")
@@ -98,6 +102,55 @@ foreach ($g in @('G1_d7_a_to_f','G2_production_gate','G3_g0_new','G4_qt_ui','G5_
 Assert-That ($summaryGroups -contains 'G0_d5_d6_security') 'summary 包含本轮失败组（失败结果保留）'
 Assert-That ($newResults[0].run_id -eq $newRun) '分组 JSON 记录本轮 run_id'
 Assert-That ((Get-ChildItem -LiteralPath $oldDir -Filter '*.json').Count -eq 6) '旧轮次结果文件保留未被清理'
+
+# ---------------------------------------------------------------------------
+# R1b 结果完整性：旧 run_id 入目录 / 缺 run_id / run_id 不符 / JSON 损坏 / 字段缺失
+#     必须记入错误并阻断，不静默丢弃；合法本轮结果保留；磁盘旧文件不删。
+# ---------------------------------------------------------------------------
+Write-Host "`n=== R1b 结果完整性校验（真实 Read-RoundResults）==="
+$resBad = Join-Path $regressRoot ("results\{0}" -f 'bad-run-3333')
+New-Item -ItemType Directory -Path $resBad -Force | Out-Null
+$curRun = 'cur-run-4444'
+
+# 1) 合法本轮结果
+$okObj = [ordered]@{ run_id = $curRun; group = 'G0_d5_d6_security'; status = 'passed'; exit_code = 0;
+    passed = 4; failed = 0; skipped = 0; errors = 0; log = (Join-Path $resBad 'ok.log') }
+($okObj | ConvertTo-Json -Depth 4) | Out-File -FilePath (Join-Path $resBad 'ok.json') -Encoding UTF8
+
+# 2) 旧轮次结果放入当前目录（run_id 不匹配）
+$staleObj = [ordered]@{ run_id = 'stale-run-9999'; group = 'G1_d7_a_to_f'; status = 'passed'; exit_code = 0;
+    passed = 1; failed = 0; skipped = 0; errors = 0; log = (Join-Path $resBad 'stale.log') }
+($staleObj | ConvertTo-Json -Depth 4) | Out-File -FilePath (Join-Path $resBad 'stale.json') -Encoding UTF8
+
+# 3) 缺少 run_id
+$noRun = [ordered]@{ group = 'G2_production_gate'; status = 'passed'; exit_code = 0;
+    passed = 1; failed = 0; skipped = 0; errors = 0; log = (Join-Path $resBad 'norun.log') }
+($noRun | ConvertTo-Json -Depth 4) | Out-File -FilePath (Join-Path $resBad 'norun.json') -Encoding UTF8
+
+# 4) run_id 不匹配（显式写成别的值）
+$mismatch = [ordered]@{ run_id = 'other-run-0000'; group = 'G3_g0_new'; status = 'passed'; exit_code = 0;
+    passed = 1; failed = 0; skipped = 0; errors = 0; log = (Join-Path $resBad 'mismatch.log') }
+($mismatch | ConvertTo-Json -Depth 4) | Out-File -FilePath (Join-Path $resBad 'mismatch.json') -Encoding UTF8
+
+# 5) JSON 格式损坏
+'{ this is : not valid json ,,, ' | Out-File -FilePath (Join-Path $resBad 'broken.json') -Encoding UTF8
+
+# 6) 必要字段缺失（缺 log）
+$noField = [ordered]@{ run_id = $curRun; group = 'G4_qt_ui'; status = 'passed'; exit_code = 0;
+    passed = 1; failed = 0; skipped = 0; errors = 0 }
+($noField | ConvertTo-Json -Depth 4) | Out-File -FilePath (Join-Path $resBad 'nofield.json') -Encoding UTF8
+
+$badRead = Read-RoundResults -ResultDir $resBad -RunId $curRun
+Assert-That (-not $badRead.Ok) '完整性异常被识别：整体校验 Ok=false（阻断通过）'
+Assert-That ($badRead.Errors.Count -ge 5) ("错误条数 >=5（实测 $($badRead.Errors.Count)），覆盖五类异常")
+$badGroups = @($badRead.Results | ForEach-Object { $_.group })
+Assert-That ($badGroups -contains 'G0_d5_d6_security') '合法本轮结果仍被收集'
+Assert-That (-not ($badGroups -contains 'G1_d7_a_to_f')) '旧轮次(不匹配)结果未混入'
+Assert-That (-not ($badGroups -contains 'G2_production_gate')) '缺 run_id 结果未混入'
+Assert-That (-not ($badGroups -contains 'G3_g0_new')) 'run_id 不匹配结果未混入'
+Assert-That (-not ($badGroups -contains 'G4_qt_ui')) '缺字段结果未混入'
+$diskCount = (Get-ChildItem -LiteralPath $resBad -Filter '*.json').Count
+Assert-That ($diskCount -eq 6) "异常结果文件保留在磁盘（$diskCount 个），未被静默删除"
 
 # ---------------------------------------------------------------------------
 # R2 工作区完整性：脏仓库（含未跟踪文件）必须被拒绝
@@ -135,7 +188,7 @@ $rootIdA = $sc.RootId
 $resA = Join-Path $reuseRoot 'results\run-A'
 New-Item -ItemType Directory -Path $resA -Force | Out-Null
 foreach ($g in @('G0_d5_d6_security', 'G1_d7_a_to_f')) {
-    $o = [ordered]@{ run_id = 'run-A'; group = $g; status = 'passed'; exit_code = 0; passed = 5; failed = 0; skipped = 0; errors = 0 }
+    $o = [ordered]@{ run_id = 'run-A'; group = $g; status = 'passed'; exit_code = 0; passed = 5; failed = 0; skipped = 0; errors = 0; log = (Join-Path $resA "$g.log") }
     ($o | ConvertTo-Json -Depth 4) | Out-File -FilePath (Join-Path $resA "$g.json") -Encoding UTF8
 }
 
@@ -149,11 +202,13 @@ Assert-That ($markerB.run_id -ne 'run-A') '两轮 RunId 不同'
 
 $resB = Join-Path $reuseRoot 'results\run-B'
 New-Item -ItemType Directory -Path $resB -Force | Out-Null
-$ob = [ordered]@{ run_id = $runB; group = 'G0_d5_d6_security'; status = 'failed'; exit_code = 1; passed = 1; failed = 1; skipped = 0; errors = 0 }
+$ob = [ordered]@{ run_id = $runB; group = 'G0_d5_d6_security'; status = 'failed'; exit_code = 1; passed = 1; failed = 1; skipped = 0; errors = 0; log = (Join-Path $resB 'G0_d5_d6_security.log') }
 ($ob | ConvertTo-Json -Depth 4) | Out-File -FilePath (Join-Path $resB 'G0_d5_d6_security.json') -Encoding UTF8
 
-# 第二轮汇总只读 run-B 目录，不含 run-A 组。
-$bResults = @(Read-RoundResults -ResultDir $resB)
+# 第二轮汇总只读 run-B 目录，不含 run-A 组（带 RunId 完整性校验）。
+$bRead = Read-RoundResults -ResultDir $resB -RunId $runB
+$bResults = @($bRead.Results)
+Assert-That $bRead.Ok ('第二轮结果完整性校验通过，无错误: ' + ($bRead.Errors -join '; '))
 $bGroups = @($bResults | ForEach-Object { $_.group })
 Assert-That ($bGroups -contains 'G0_d5_d6_security') '第二轮 summary 含本轮失败组'
 Assert-That (-not ($bGroups -contains 'G1_d7_a_to_f')) '第二轮 summary 未混入第一轮 G1 结果'
@@ -214,16 +269,16 @@ try {
 }
 
 # ---------------------------------------------------------------------------
-# C1 合法隔离根：允许清理，并明确记录成功状态
+# C1 合法隔离根：校验通过但保留现场（retained），不做自动递归删除
 # ---------------------------------------------------------------------------
-Write-Host "`n=== C1 合法根清理成功 ==="
+Write-Host "`n=== C1 合法根保留现场（retained）==="
 $c1 = Join-Path $script:TempBase ("ncm2-win-verify-c1-{0}" -f (New-Guid).ToString('N').Substring(0, 8))
 $s1 = New-Scaffold -Root $c1 -RunId 'run-c1'
 $r1 = Remove-VerifyWorkRootSafe -WorkRoot $c1 -RootId $s1.RootId -BaselineSha 'regress-baseline' `
     -SourceProjRoot $script:SourceProjRoot -ExpectedDirs $script:ExpectedDirs
-Assert-That $r1.Ok ("合法根清理返回 Ok: " + $r1.Reason)
-Assert-That ($r1.Action -eq 'cleaned' -and $r1.Cleaned -eq $true) "成功状态明确记录: Action=$($r1.Action) Cleaned=$($r1.Cleaned)"
-Assert-That (-not (Test-Path -LiteralPath $c1)) '合法根清理后路径不存在'
+Assert-That $r1.Ok ("合法根校验通过: " + $r1.Reason)
+Assert-That ($r1.Action -eq 'retained' -and $r1.Cleaned -eq $false -and $r1.Retained -eq $true) "状态记为 retained，cleaned=false，retained=true"
+Assert-That (Test-Path -LiteralPath $c1) '合法根目录与日志保留，未被自动删除'
 
 # ---------------------------------------------------------------------------
 # C2 根自身为链接：拒绝清理，外部目标完整保留
@@ -355,15 +410,15 @@ Write-Host "`n=== C8 不可枚举/类型未知 ==="
 Assert-Skip '当前 Linux 环境无法稳定构造不可枚举目录或无法读取属性的条目；该拒绝分支由静态检查与代码审查覆盖'
 
 # ---------------------------------------------------------------------------
-# C9 删除前窗口替换（二次复核重扫全后代；环境不可在检查→删除窗口外部触发，标 SKIP）
+# C9 处置前窗口替换（复核重扫全后代；环境不可在检查→处置窗口外部触发，标 SKIP）
 # ---------------------------------------------------------------------------
-Write-Host "`n=== C9 删除前竞态复核 ==="
-Assert-Skip '二次复核在单次调用内完成全后代重扫，外部无法在检查→删除窗口间替换；TOCTOU 仅被缩小未被消除，竞态拒绝分支由代码审查 + C2/C4/C5 覆盖'
+Write-Host "`n=== C9 处置前竞态复核 ==="
+Assert-Skip '处置前复核在单次调用内完成全后代重扫，外部无法在检查→处置窗口间替换；TOCTOU 仅被缩小未被消除，竞态拒绝分支由代码审查 + C2/C4/C5 覆盖'
 
 # ---------------------------------------------------------------------------
 # 收尾：清理回归自建临时目录（脚本自有隔离样例，非用户数据）
 # ---------------------------------------------------------------------------
-$cleanupCandidates = @($reuseRoot, $c6a, $c6b, $c6c, $c7a, $c7b, $c4, $c5, $c3, $c2, $c3Target, $c4Target, $c5Target, $c2Target, $regressRoot)
+$cleanupCandidates = @($reuseRoot, $c1, $c6a, $c6b, $c6c, $c7a, $c7b, $c4, $c5, $c3, $c2, $c3Target, $c4Target, $c5Target, $c2Target, $regressRoot)
 foreach ($p in $cleanupCandidates) {
     if ($p -and (Test-Path -LiteralPath $p)) {
         Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue

@@ -66,14 +66,14 @@ def ast_parse(pwsh: str, path: pathlib.Path):
 
 def run_regress(pwsh: str):
     if not pwsh:
-        return None, "无 pwsh，行为回归未执行"
+        return None, "无 pwsh，行为回归未执行", None
     try:
         p = subprocess.run([pwsh, "-NoProfile", "-File", str(REGRESS)],
                           capture_output=True, text=True, timeout=120)
         out = (p.stdout or "") + (p.stderr or "")
-        return (p.returncode == 0), out.strip()
+        return (p.returncode == 0), out.strip(), p.returncode
     except Exception as e:  # noqa: BLE001
-        return None, f"回归调用异常: {e}"
+        return None, f"回归调用异常: {e}", None
 
 
 def main() -> int:
@@ -190,23 +190,53 @@ def main() -> int:
     check("后代链接不跟随进入目标",
           "continue" in common_text and "$entry.PSIsContainer" in common_text,
           "命中链接/重解析点不入栈，不跟随")
-    check("公共模块安全清理编排",
+    check("公共模块安全处置编排（只校验与记录，不自动递归删除）",
           "function Remove-VerifyWorkRootSafe" in common_text,
-          "规范化→安全根→根身份→后代扫描→二次复核→删除并验证")
-    check("清理状态结构化记录（成功/拒绝/失败原因）",
-          all(k in text for k in ("cleanup.json", "$cleanupResult", "Action", "Reason", "Cleaned")),
-          "拒绝/失败不静默吞掉，不报告清理成功")
-    check("删除前二次复核重扫全部后代链接",
-          all(k in common_text for k in ("删除前复核", "Read-VerifyMarker", "Find-ReparseLinks", "reScan")),
-          "二次复核重读身份并对全部后代第二次完整链接扫描，不只查根+标记")
+          "规范化→安全根→根身份→后代扫描→处置前复核→保留现场")
+    check("处置状态结构化记录（rejected/failed/retained/absent + 原因/保留标记）",
+          all(k in text for k in ("cleanup.json", "$cleanupResult", "Action", "Reason", "Cleaned", "Retained")),
+          "拒绝/失败/保留不静默吞掉，不报告清理成功")
+    check("处置前复核重扫全部后代链接",
+          all(k in common_text for k in ("处置前复核", "Read-VerifyMarker", "Find-ReparseLinks", "reScan")),
+          "复核重读身份并对全部后代第二次完整链接扫描，不只查根+标记")
     check("竞态口径为缩小窗口而非承诺消除",
           "彻底消除" not in common_text and "TOCTOU" in common_text and "缩小" in common_text,
           "不得声称彻底消除竞态；无法保证安全即保留现场人工处理")
-    check("递归删除仅在公共安全清理函数内",
-          "Remove-Item -LiteralPath $norm" in common_text,
-          "主流程不直接删 WorkRoot")
+    check("公共模块不执行任何自动递归删除",
+          "Remove-Item" not in common_text and "Remove-Item -Recurse" not in common_text,
+          "无法保证不跟随 ReparsePoint，故取消自动递归清理，只保留现场")
+    check("主脚本不对隔离根执行递归删除",
+          "Remove-Item -Recurse" not in text and "Remove-Item -LiteralPath $norm" not in text,
+          "主流程不直接删 WorkRoot；-CleanupOnSuccess 不触发删除")
+    check("模块处置结果为 retained（cleaned 恒 false，Retained=true）",
+          all(k in common_text for k in ("Action", "'retained'", "Cleaned = $false", "Retained = $true")),
+          "校验通过也保留现场，不产出 cleaned 动作")
     check("清理前复核期望子目录为容器",
           "PathType Container" in common_text, "缺目录/被替换为文件均拒绝")
+
+    # B3b. 结果读取完整性（公共模块 + 主脚本阻断 + 回归覆盖）
+    check("模块 Read-RoundResults 接收本轮 RunId 并核对",
+          all(k in common_text for k in ("function Read-RoundResults", "[string]$RunId", "run_id 不匹配", "缺少 run_id")),
+          "逐文件核对 run_id 与本轮一致，不匹配记入错误")
+    check("模块结果必要字段齐全校验",
+          "缺少必要字段" in common_text and "'log'" in common_text,
+          "run_id/group/status/exit_code/log 缺一即记错误")
+    check("模块解析失败/缺字段不静默丢弃",
+          all(k in common_text for k in ("JSON 解析失败", "Errors", "continue")),
+          "损坏/异常文件记入 Errors 并阻断汇总通过")
+    check("主脚本按 RunId 调用真实读取并接入完整性阻断",
+          all(k in text for k in ("Read-RoundResults -ResultDir $RunResultDir -RunId $RunId",
+                                   "$readResult.Ok", "$readResult.Errors", "$resultsIntegrityOk")),
+          "完整性不通过置 OverallFailed，不生成 overall_passed=true")
+    check("summary 落盘结果读取错误清单",
+          "result_read_errors" in text and "$resultReadErrors" in text,
+          "完整性错误随 summary 结构化记录，不静默吞掉")
+    check("回归覆盖五类结果完整性异常",
+          all(k in reg_text for k in ("stale.json", "norun.json", "mismatch.json", "broken.json", "nofield.json")),
+          "旧轮次/缺 run_id/不匹配/损坏/缺字段均有对应用例")
+    check("回归断言异常 Ok=false 且合法本轮结果保留",
+          all(k in reg_text for k in ("-not $badRead.Ok", "合法本轮结果仍被收集", "异常结果文件保留在磁盘")),
+          "完整性异常阻断通过，磁盘异常文件不删")
 
     # B4. 日志完整性
     check("pytest 输出以追加方式写入日志", "Tee-Object -FilePath $logPath -Append" in text,
@@ -231,7 +261,7 @@ def main() -> int:
           "0 parse errors" if ast_reg is True else "; ".join(ast_reg_err))
 
     # D. 行为回归
-    reg_ok, reg_out = run_regress(pwsh)
+    reg_ok, reg_out, reg_rc = run_regress(pwsh)
     check("隔离/完整性/清理边界行为回归", reg_ok is True,
           "全部通过" if reg_ok is True else reg_out)
 
@@ -253,9 +283,10 @@ def main() -> int:
             tag = "FAIL"; failed = True
         print(f"[{tag}] {name} — {detail}")
 
-    if reg_ok is False:
-        print("\n--- 回归原始输出 ---")
-        print(reg_out)
+    print("\n--- 行为回归原始输出 ---")
+    print(reg_out if reg_out else "(无输出)")
+    if reg_rc is not None:
+        print(f"回归退出码: {reg_rc}")
 
     print()
     print(f"分组测试文件数: {len(listed)}；实际 tests/test_*.py: {len(actual)}")

@@ -624,7 +624,7 @@
 | 42 | 第八轮台账回填笔（笔 41 SHA/numstat/Raw 双匹配值，仅文档） | `b7a79066bafc878c99c27c2ee296c444830e32d3` | `156bdffb2c260262b1d237b70bd8f93630f7567e` | 1 文件，+12 / −12 | 回填笔 41 SHA / numstat / Raw；台账自身哈希不回填 |
 | 43 | 第八轮台账补登笔（补登回填链，仅文档） | `c8fd7846f86d9275f567932c8cb6e5644a0e36d2` | `b7a79066bafc878c99c27c2ee296c444830e32d3` | 1 文件，+2 / −2 | 补登笔 42 行；落库笔自身哈希不回填 |
 | 44 | 第八轮台账收尾补登笔（落库补登笔 43 自身 SHA/numstat，仅文档） | `5084e0e44284af46595dc256c7157e5698f0f63e` | `c8fd7846f86d9275f567932c8cb6e5644a0e36d2` | 1 文件，+2 / −2 | 落库笔 43 自身哈希不回填 |
-| 45 | G0 Windows 实测准备交付（7 份交付文档 + 附件包 ZIP + 台账 6.0o；不改脚本/源码/测试） | 待回填 | `9cd33bb3f2fdb989e1cc7c7018622b980a5ef90c` | 待回填 | Raw 见 §6.15；文档/附件本地字节/SHA-256 固定，远端 HTTP 与逐字节匹配回填；AST 三文件 0 错误、回归 PASS=98/FAIL=0/SKIP=4，未冒充 Windows 实测 |
+| 45 | G0 Windows 实测准备交付（7 份交付文档 + 附件包 ZIP + 台账 6.0o；不改脚本/源码/测试） | `1b499241aa88dac5cf937ed4cfa4baf9fb290d22` | `9cd33bb3f2fdb989e1cc7c7018622b980a5ef90c` | 8 文件，文本 +641 / −0（台账 34/0；操作说明 207/0；回传说明 54/0；异常停止 111/0；检查清单 55/0；安全边界 50/0；文件清单 69/0；交付报告 125/0）+ 1 二进制 ZIP | Raw 见 §6.15；十二文件远端 HTTP 200、字节/SHA-256 逐字节 MATCH；AST 三文件 0 错误、回归 PASS=98/FAIL=0/SKIP=4，未冒充 Windows 实测 |
 
 - 第二笔相对基线 `c2b796c`：源码仅上述 4 文件、测试仅上述 3 个新增文件；无既有测试断言改动；证据文件 2 个随台账笔入库。
 - **下一笔候选（待本笔复核后推进，隔离内；受 2.1 可信链前置约束）**：
@@ -897,23 +897,23 @@
 
 > 本轮无业务源码 / 测试改动；`scripts/` 四脚本未改动（哈希同 §6.14 第八轮版本）；新增 `docs/windows-verify-delivery/` 7 份交付文档与附件包 ZIP。AST 三文件 0 错误、行为回归 PASS=98/FAIL=0/SKIP=4，Linux 静态/AST/模拟回归不冒充 Windows 实测。
 
-基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<主提交SHA>/_tmp-ncm2-stage2d/ncm2/`
+基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/1b499241aa88dac5cf937ed4cfa4baf9fb290d22/_tmp-ncm2-stage2d/ncm2/`
 
-**笔 45 第九轮准备交付（`<主提交SHA>`，父 `9cd33bb3f2fdb989e1cc7c7018622b980a5ef90c`）**
+**笔 45 第九轮准备交付（`1b499241aa88dac5cf937ed4cfa4baf9fb290d22`，父 `9cd33bb3f2fdb989e1cc7c7018622b980a5ef90c`）**
 
 | 文件 | 本地字节 | 本地 sha256 | Raw |
 |---|---|---|---|
-| `docs/windows-verify-delivery/Windows 实测操作说明.md` | 11041 | `09930fd53b56108b4c2420a9cd59ecfc4564005bc7afc8ef0f718dc9f84d72a9` | 待回填 |
-| `docs/windows-verify-delivery/Windows 运行前检查清单.md` | 3027 | `e9f7db70201deb864b126106d4f1135d1d8b832f3812fdad648987cf00cf7f45` | 待回填 |
-| `docs/windows-verify-delivery/Windows 异常停止与现场保留说明.md` | 8271 | `adf7bc565aaa55fc438226a815680ab87a97bcd030d8250e55444ebb2cb413d2` | 待回填 |
-| `docs/windows-verify-delivery/Windows 隔离验证安全边界.md` | 5571 | `edd7f949ff264d22d0852e2935b04b549d65caca1fa5a68b4e8288febeb4ceee` | 待回填 |
-| `docs/windows-verify-delivery/Windows 验证工具文件清单.txt` | 4238 | `7a0ce24ec9f8ceef5ee49608264791f19800de1133bc3acd6976223cb6e9e2c1` | 待回填 |
-| `docs/windows-verify-delivery/Windows 实测结果回传说明.md` | 3618 | `c7f486956bb6d8fd9eca57c70c220dfc720ecd5c9581aa8bb60d8e3b2c6260a7` | 待回填 |
-| `docs/windows-verify-delivery/本轮交付报告.md` | 待回填 | 待回填 | 待回填 |
-| `docs/windows-verify-delivery/完整附件包.zip` | 52909 | `04193822f215b027385dcf28fb198db0cbef4321a9f7aca7bb7aaf84bc1a3e38` | 待回填 |
+| `docs/windows-verify-delivery/Windows 实测操作说明.md` | 11041 | `09930fd53b56108b4c2420a9cd59ecfc4564005bc7afc8ef0f718dc9f84d72a9` | `https://raw.githubusercontent.com/loriYu/AO3Reader/1b499241aa88dac5cf937ed4cfa4baf9fb290d22/_tmp-ncm2-stage2d/ncm2/docs/windows-verify-delivery/Windows%20%E5%AE%9E%E6%B5%8B%E6%93%8D%E4%BD%9C%E8%AF%B4%E6%98%8E.md` |
+| `docs/windows-verify-delivery/Windows 运行前检查清单.md` | 3027 | `e9f7db70201deb864b126106d4f1135d1d8b832f3812fdad648987cf00cf7f45` | `https://raw.githubusercontent.com/loriYu/AO3Reader/1b499241aa88dac5cf937ed4cfa4baf9fb290d22/_tmp-ncm2-stage2d/ncm2/docs/windows-verify-delivery/Windows%20%E8%BF%90%E8%A1%8C%E5%89%8D%E6%A3%80%E6%9F%A5%E6%B8%85%E5%8D%95.md` |
+| `docs/windows-verify-delivery/Windows 异常停止与现场保留说明.md` | 8271 | `adf7bc565aaa55fc438226a815680ab87a97bcd030d8250e55444ebb2cb413d2` | `https://raw.githubusercontent.com/loriYu/AO3Reader/1b499241aa88dac5cf937ed4cfa4baf9fb290d22/_tmp-ncm2-stage2d/ncm2/docs/windows-verify-delivery/Windows%20%E5%BC%82%E5%B8%B8%E5%81%9C%E6%AD%A2%E4%B8%8E%E7%8E%B0%E5%9C%BA%E4%BF%9D%E7%95%99%E8%AF%B4%E6%98%8E.md` |
+| `docs/windows-verify-delivery/Windows 隔离验证安全边界.md` | 5571 | `edd7f949ff264d22d0852e2935b04b549d65caca1fa5a68b4e8288febeb4ceee` | `https://raw.githubusercontent.com/loriYu/AO3Reader/1b499241aa88dac5cf937ed4cfa4baf9fb290d22/_tmp-ncm2-stage2d/ncm2/docs/windows-verify-delivery/Windows%20%E9%9A%94%E7%A6%BB%E9%AA%8C%E8%AF%81%E5%AE%89%E5%85%A8%E8%BE%B9%E7%95%8C.md` |
+| `docs/windows-verify-delivery/Windows 验证工具文件清单.txt` | 4238 | `7a0ce24ec9f8ceef5ee49608264791f19800de1133bc3acd6976223cb6e9e2c1` | `https://raw.githubusercontent.com/loriYu/AO3Reader/1b499241aa88dac5cf937ed4cfa4baf9fb290d22/_tmp-ncm2-stage2d/ncm2/docs/windows-verify-delivery/Windows%20%E9%AA%8C%E8%AF%81%E5%B7%A5%E5%85%B7%E6%96%87%E4%BB%B6%E6%B8%85%E5%8D%95.txt` |
+| `docs/windows-verify-delivery/Windows 实测结果回传说明.md` | 3618 | `c7f486956bb6d8fd9eca57c70c220dfc720ecd5c9581aa8bb60d8e3b2c6260a7` | `https://raw.githubusercontent.com/loriYu/AO3Reader/1b499241aa88dac5cf937ed4cfa4baf9fb290d22/_tmp-ncm2-stage2d/ncm2/docs/windows-verify-delivery/Windows%20%E5%AE%9E%E6%B5%8B%E7%BB%93%E6%9E%9C%E5%9B%9E%E4%BC%A0%E8%AF%B4%E6%98%8E.md` |
+| `docs/windows-verify-delivery/本轮交付报告.md` | 10715 | `8e7e197a5c2c0fdfc77206eb47bbf183ec073de00df749b0c0f3d174ab96b3c3` | `https://raw.githubusercontent.com/loriYu/AO3Reader/1b499241aa88dac5cf937ed4cfa4baf9fb290d22/_tmp-ncm2-stage2d/ncm2/docs/windows-verify-delivery/%E6%9C%AC%E8%BD%AE%E4%BA%A4%E4%BB%98%E6%8A%A5%E5%91%8A.md` |
+| `docs/windows-verify-delivery/完整附件包.zip` | 52909 | `04193822f215b027385dcf28fb198db0cbef4321a9f7aca7bb7aaf84bc1a3e38` | `https://raw.githubusercontent.com/loriYu/AO3Reader/1b499241aa88dac5cf937ed4cfa4baf9fb290d22/_tmp-ncm2-stage2d/ncm2/docs/windows-verify-delivery/%E5%AE%8C%E6%95%B4%E9%99%84%E4%BB%B6%E5%8C%85.zip` |
 | 四脚本（未改动，哈希同 §6.14） | — | 见 §6.14 | `https://raw.githubusercontent.com/loriYu/AO3Reader/156bdffb2c260262b1d237b70bd8f93630f7567e/_tmp-ncm2-stage2d/ncm2/scripts/` |
-| 本台账（笔 45 版本） | 待回填 | 待回填 | 待回填 |
+| 本台账（笔 45 版本） | 146711 | `0fdbfdbcda8f95ca6e9ab019b492b509d06ebb642ed0dbf86643827c1aa815b5` | `https://raw.githubusercontent.com/loriYu/AO3Reader/1b499241aa88dac5cf937ed4cfa4baf9fb290d22/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_G0-%E9%9A%94%E7%A6%BB%E6%94%B6%E5%8F%A3_%E7%8E%B0%E7%8A%B6%E6%A0%B8%E6%9F%A5%E4%B8%8E%E7%BC%BA%E5%8F%A3%E6%A0%B8%E5%AE%9A.md` |
 
-> 核验：交付文档与 ZIP 远端 HTTP 状态、字节数、SHA-256 与本地逐字节匹配结果在推送后回填（MATCH=YES/NO）；台账自身哈希以笔 45 版本为准，回填笔不再回填自身哈希。
+> 核验：八个交付文件 + 四脚本共十二文件，远端 HTTP 均为 200，远端字节数与 SHA-256 与本地逐字节匹配（MATCH=YES）；台账自身哈希以笔 45 版本为准，回填笔不再回填自身哈希。
 
 

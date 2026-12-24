@@ -31,6 +31,8 @@
       C7 期望子目录缺失或被替换为非目录：拒绝处置。
       C8 无法枚举 / 无法判断链接类型：环境不能可靠构造时标 SKIP，由静态规则覆盖。
       C9 处置前窗口替换：复核重扫全后代；环境不可在检查→处置窗口间外部触发时标 SKIP。
+      C10 祖先路径链链接与身份四态：存在可读祖先允许；确认不存在仅允许出现在待创建叶子段；
+         访问被拒绝、属性不可读、身份/类型不可确认一律拒绝；Windows 权限/专有场景 Linux 不可靠模拟标 SKIP。
 
     退出码：0=全部回归通过（含 SKIP 项）；1=存在失败断言。
 #>
@@ -700,6 +702,7 @@ try {
         $oAnc = Test-AncestorPathLinks -WorkRoot $oRoot
         Assert-That (-not $oAnc.Ok) ("TEMP 本身为符号链接被拒绝: " + $oAnc.Reason)
         Assert-That (Test-Path -LiteralPath (Join-Path $oTarget 'keeper.txt')) '符号链接外部目标内容完整保留'
+        Assert-That (-not (Test-Path -LiteralPath $oRoot)) '拒绝后未创建隔离根目录'
     } catch {
         Assert-Skip ("当前环境无法创建符号链接: " + $_.Exception.Message)
     }
@@ -734,6 +737,7 @@ try {
         $qAnc = Test-AncestorPathLinks -WorkRoot $qRoot
         Assert-That (-not $qAnc.Ok) ("TMP 本身为符号链接被拒绝: " + $qAnc.Reason)
         Assert-That (Test-Path -LiteralPath (Join-Path $qTarget 'keeper.txt')) 'TMP 链接外部目标完整保留'
+        Assert-That (-not (Test-Path -LiteralPath $qRoot)) '拒绝后未创建隔离根目录'
     } catch {
         Assert-Skip ("当前环境无法创建符号链接: " + $_.Exception.Message)
     }
@@ -751,12 +755,27 @@ try {
         $rAnc = Test-AncestorPathLinks -WorkRoot $rRoot
         Assert-That (-not $rAnc.Ok) ("WorkRoot 父级为链接被拒绝: " + $rAnc.Reason)
         Assert-That (Test-Path -LiteralPath (Join-Path $rTarget 'keeper.txt')) '父级链接外部目标完整保留'
+        Assert-That (-not (Test-Path -LiteralPath $rRoot)) '拒绝后未创建隔离根目录'
     } catch {
         Assert-Skip ("当前环境无法创建符号链接: " + $_.Exception.Message)
     }
 
-    # 场景 S：祖先目录属性不可读 / 身份不可判 → fail-closed（Linux 不可靠模拟，SKIP）
-    Assert-Skip '祖先目录属性不可读/身份不可判：Linux 环境无法可靠模拟，由静态规则与 Windows 本机回归覆盖'
+    # 场景 T：WorkRoot 与其直接父级均尚未创建（连续缺失叶子段），TEMP 已存在 → 允许
+    $tTemp = Join-Path $ancBase ('ttemp-' + (New-Guid).ToString('N').Substring(0, 6))
+    New-Item -ItemType Directory -Path $tTemp -Force | Out-Null
+    $env:TEMP = $tTemp; $env:TMP = $tTemp
+    $tParent = Join-Path $tTemp ('missing-parent-' + (New-Guid).ToString('N').Substring(0, 6))
+    $tRoot = Join-Path $tParent ('ncm2-win-verify-t1-' + (New-Guid).ToString('N').Substring(0, 6))
+    $tAnc = Test-AncestorPathLinks -WorkRoot $tRoot
+    Assert-That $tAnc.Ok ('待创建叶子段连续缺失，祖先链允许: ' + $tAnc.Reason)
+    Assert-That (-not (Test-Path -LiteralPath $tRoot)) '祖先链检查未创建隔离根目录'
+
+    # 场景 S：访问被拒绝 / 属性读取抛异常 / 身份不可确认 / TEMP-TMP 上级路径异常 → fail-closed。
+    # 上述均为 Windows 权限/专有场景，Linux 普通用户无法可靠构造对应异常，标 SKIP，不伪报 PASS；
+    # 对应拒绝分支由静态规则、Test-ReparseEntry 异常处理与 Windows 本机回归覆盖。
+    Assert-Skip '祖先目录存在但无权读取（访问被拒绝）：Linux 无法可靠模拟，由静态规则与 Windows 本机回归覆盖'
+    Assert-Skip '祖先目录属性读取抛出异常 / 目录类型或身份不可确认：Linux 不可靠模拟，由 Test-ReparseEntry 异常分支与静态规则覆盖'
+    Assert-Skip 'TEMP/TMP 上级路径访问异常：Linux 不可靠模拟，由 Windows 本机回归覆盖'
 
     # ---- TEMP/TMP 重叠四类（Test-AllowedWorkRoot）----
     # S1 二者相同：一层专用目录允许

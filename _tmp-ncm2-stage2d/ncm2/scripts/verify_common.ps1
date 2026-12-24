@@ -252,12 +252,35 @@ function Find-ReparseLinks {
     return @{ Ok = $true; Links = @(); Reason = '无后代链接/重解析点' }
 }
 
+function Test-AncestorPathPresence {
+    # 对单一路径做四态身份判定，避免把“不存在”与“不可访问 / 判断异常”混为一谈直接放行。
+    # 返回 @{ State='Present'|'Missing'|'Inaccessible'|'Indeterminate'; Item=$item; Reason=[string] }
+    param([string]$Path)
+    $item = $null
+    try {
+        $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+    } catch {
+        $ex = $_.Exception
+        if ($null -ne $ex -and ($ex -is [System.Management.Automation.ItemNotFoundException])) {
+            return @{ State = 'Missing'; Item = $null; Reason = '确认不存在' }
+        }
+        $exType = if ($null -ne $ex) { $ex.GetType().FullName } else { '<unknown>' }
+        $exMsg  = if ($null -ne $ex) { $ex.Message } else { '<unknown>' }
+        return @{ State = 'Inaccessible'; Item = $null; Reason = "访问被拒绝或无法读取: $exType :: $exMsg" }
+    }
+    if ($null -eq $item) {
+        return @{ State = 'Indeterminate'; Item = $null; Reason = 'Get-Item 未返回对象且未抛错，路径身份不可确认' }
+    }
+    return @{ State = 'Present'; Item = $item; Reason = '' }
+}
+
 function Test-AncestorPathLinks {
     # 在任何隔离根写操作（创建目录 / 写标记）之前调用：检查磁盘根到 WorkRoot 的
     # 完整现存父级路径链，以及 TEMP/TMP 本身及其父级链，是否存在 Junction /
     # SymbolicLink / 其他 ReparsePoint。
-    # 无法读取属性、链接类型未知、无法枚举或路径身份不可判，一律 fail-closed。
-    # 只检查现存目录；待创建的 WorkRoot 本身不在此检查（新建场景由根自身/后代扫描覆盖）。
+    # 路径身份四态：Present（存在且可读）/ Missing（确认不存在）/ Inaccessible（拒绝或不可读）/
+    # Indeterminate（身份不可确认）。后两者一律 fail-closed；Missing 仅允许出现在待创建的
+    # 叶子段，已存在祖先之后不得再出现缺失层级（避免遮蔽上层链接检查）。
     # 不跟随链接目标。本检查与后续创建之间仍存在 TOCTOU 窗口，只能缩小、不能消除。
     param([string]$WorkRoot)
 
@@ -267,36 +290,48 @@ function Test-AncestorPathLinks {
         if (-not [string]::IsNullOrWhiteSpace($v)) { $starts.Add((Get-NormPath $v)) }
     }
 
-    $chain = New-Object System.Collections.Generic.List[string]
+    $links = @()
+    $visited = New-Object System.Collections.Generic.List[string]
+
     foreach ($s in $starts) {
         $cur = $s
+        $seenPresent = $false
         while (-not [string]::IsNullOrWhiteSpace($cur)) {
             $already = $false
-            foreach ($c in $chain) {
+            foreach ($c in $visited) {
                 if ([string]::Equals($c, $cur, [System.StringComparison]::OrdinalIgnoreCase)) { $already = $true; break }
             }
             if ($already) { break }
-            $chain.Add($cur)
+
+            $presence = Test-AncestorPathPresence -Path $cur
+            switch ($presence.State) {
+                'Present' {
+                    $visited.Add($cur)
+                    $seenPresent = $true
+                    $probe = Test-ReparseEntry -Entry $presence.Item
+                    if ($probe.IsLink) {
+                        $links += [pscustomobject]@{ Path = $cur; LinkType = $probe.LinkType; Stage = 'ancestor' }
+                    }
+                }
+                'Missing' {
+                    if ($seenPresent) {
+                        return @{ Ok = $false; Links = $links; Reason = "祖先链中间出现不存在目录: $cur（已存在祖先之后不得再出现缺失层级，避免遮蔽上层已存在祖先的链接检查）" }
+                    }
+                    # 待创建叶子段：确认不存在，不计入已核验集合，继续上溯检查其上层祖先。
+                }
+                'Inaccessible' {
+                    return @{ Ok = $false; Links = $links; Reason = "祖先路径访问被拒绝或不可读: $cur :: $($presence.Reason)" }
+                }
+                default {
+                    return @{ Ok = $false; Links = $links; Reason = "祖先路径身份无法确认: $cur :: $($presence.Reason)" }
+                }
+            }
+
             $root = [System.IO.Path]::GetPathRoot($cur)
             if ($cur -eq $root) { break }
             $parent = Split-Path -Parent $cur
             if ([string]::IsNullOrWhiteSpace($parent)) { break }
             $cur = $parent
-        }
-    }
-
-    $links = @()
-    foreach ($dir in $chain) {
-        if (-not (Test-Path -LiteralPath $dir)) { continue }
-        $item = $null
-        try {
-            $item = Get-Item -LiteralPath $dir -Force -ErrorAction Stop
-        } catch {
-            return @{ Ok = $false; Links = $links; Reason = "祖先路径无法读取属性: $dir :: $($_.Exception.Message)" }
-        }
-        $probe = Test-ReparseEntry -Entry $item
-        if ($probe.IsLink) {
-            $links += [pscustomobject]@{ Path = $dir; LinkType = $probe.LinkType; Stage = 'ancestor' }
         }
     }
 

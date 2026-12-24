@@ -37,32 +37,61 @@ function Test-AllowedWorkRoot {
     param([string]$FullPath, [string]$SourceProjRoot)
     if ([string]::IsNullOrWhiteSpace($FullPath)) { return @{ Ok = $false; Reason = '路径为空' } }
 
-    $root = [System.IO.Path]::GetPathRoot($FullPath)
-    if ($FullPath -eq $root) { return @{ Ok = $false; Reason = "拒绝磁盘根目录: $FullPath" } }
+    $norm = Get-NormPath $FullPath
 
-    $denyPrefixes = @($env:USERPROFILE, $env:HOME, $env:LOCALAPPDATA,
-                      ${env:ProgramFiles}, ${env:ProgramFiles(x86)}, $SourceProjRoot) |
-        Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
-        ForEach-Object { Get-NormPath $_ }
-
-    foreach ($dp in $denyPrefixes) {
-        if ([string]::IsNullOrWhiteSpace($dp)) { continue }
-        if ($FullPath -eq $dp -or $FullPath.StartsWith($dp + '\', [System.StringComparison]::OrdinalIgnoreCase)) {
-            return @{ Ok = $false; Reason = "拒绝位于受保护目录: $FullPath（前缀 $dp）" }
-        }
+    # 磁盘根目录拒绝
+    $root = [System.IO.Path]::GetPathRoot($norm)
+    if ([string]::IsNullOrWhiteSpace($root) -or $norm -eq $root) {
+        return @{ Ok = $false; Reason = "拒绝磁盘根目录: $norm" }
     }
 
+    # 规范化允许的临时根（TEMP / TMP）。常见 Windows 默认 TEMP 位于
+    # %USERPROFILE%\AppData\Local\Temp 或 %LOCALAPPDATA%\Temp，二者都在受保护
+    # 锚点之下，因此受保护规则必须按“是否落在允许临时根内”做边界判断，不能
+    # 仅按前缀把锚点下的全部子级拒绝。
     $tempRoots = @($env:TEMP, $env:TMP) |
         Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
         ForEach-Object { Get-NormPath $_ } | Select-Object -Unique
-    $inTemp = $false
-    foreach ($tp in $tempRoots) {
-        if ($FullPath -eq $tp -or $FullPath.StartsWith($tp + '\', [System.StringComparison]::OrdinalIgnoreCase)) { $inTemp = $true }
+
+    function Test-PathUnder {
+        param([string]$Path, [string]$Base)
+        if ([string]::IsNullOrWhiteSpace($Base)) { return $false }
+        return $Path -eq $Base -or $Path.StartsWith($Base + '\', [System.StringComparison]::OrdinalIgnoreCase)
     }
-    $leaf = [System.IO.Path]::GetFileName($FullPath)
+
+    $inTemp = $false
+    foreach ($tp in $tempRoots) { if (Test-PathUnder $norm $tp) { $inTemp = $true; break } }
+
+    # 工程目录本身及其任意子级一律拒绝（即使落在 TEMP 下也不豁免）。
+    if (-not [string]::IsNullOrWhiteSpace($SourceProjRoot)) {
+        $proj = Get-NormPath $SourceProjRoot
+        if (Test-PathUnder $norm $proj) {
+            return @{ Ok = $false; Reason = "拒绝工程目录及其子级: $norm" }
+        }
+    }
+
+    # 受保护锚点：锚点本身拒绝；锚点之下默认拒绝，唯一例外是同时落在允许
+    # 临时根（TEMP/TMP）内的专用隔离目录。
+    $protected = @($env:USERPROFILE, $env:HOME, $env:LOCALAPPDATA,
+                   ${env:ProgramFiles}, ${env:ProgramFiles(x86)}) |
+        Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
+        ForEach-Object { Get-NormPath $_ } | Select-Object -Unique
+
+    foreach ($dp in $protected) {
+        if ([string]::IsNullOrWhiteSpace($dp)) { continue }
+        if (-not (Test-PathUnder $norm $dp)) { continue }
+        if ($norm -eq $dp) {
+            return @{ Ok = $false; Reason = "拒绝受保护目录本身: $norm（锚点 $dp）" }
+        }
+        if (-not $inTemp) {
+            return @{ Ok = $false; Reason = "拒绝位于受保护目录: $norm（前缀 $dp）" }
+        }
+    }
+
+    $leaf = [System.IO.Path]::GetFileName($norm)
     $专用 = $leaf.StartsWith('ncm2-win-verify-', [System.StringComparison]::OrdinalIgnoreCase)
     if (-not ($inTemp -or $专用)) {
-        return @{ Ok = $false; Reason = "拒绝非专用隔离目录: $FullPath（须在 TEMP 下或使用 ncm2-win-verify- 前缀）" }
+        return @{ Ok = $false; Reason = "拒绝非专用隔离目录: $norm（须在 TEMP 下或使用 ncm2-win-verify- 前缀）" }
     }
     return @{ Ok = $true; Reason = '允许' }
 }

@@ -471,6 +471,50 @@ $nonSpecific = Join-Path ([System.IO.Path]::GetDirectoryName($script:TempBase)) 
 $gOther = Test-AllowedWorkRoot -FullPath (Get-NormPath $nonSpecific) -SourceProjRoot $script:SourceProjRoot
 Assert-That (-not $gOther.Ok) '非专用、非 TEMP 目录被安全根规则拒绝'
 
+# C0.1 临时变量快照（场景用例模拟 Windows 默认 TEMP 层级，结束后还原宿主环境）
+$savedEnv = @{}
+foreach ($v in 'TEMP', 'TMP', 'USERPROFILE', 'LOCALAPPDATA', 'HOME') {
+    $savedEnv[$v] = [Environment]::GetEnvironmentVariable($v)
+}
+try {
+    # 场景 A：TEMP 位于用户主目录（%USERPROFILE%\AppData\Local\Temp）之下，专用隔离根允许
+    $env:USERPROFILE = Join-Path $script:TempBase 'u'
+    $env:LOCALAPPDATA = Join-Path $env:USERPROFILE 'AppData\Local'
+    $env:TEMP = Join-Path $env:LOCALAPPDATA 'Temp'
+    $env:TMP = $env:TEMP
+    $aRoot = Join-Path $env:TEMP ('ncm2-win-verify-a1-' + (New-Guid).ToString('N').Substring(0, 6))
+    $a1 = Test-AllowedWorkRoot -FullPath (Get-NormPath $aRoot) -SourceProjRoot $script:SourceProjRoot
+    Assert-That $a1.Ok ('TEMP 位于 USERPROFILE 下时专用隔离根通过: ' + $a1.Reason)
+
+    # 场景 B：TEMP 位于 LOCALAPPDATA（与 USERPROFILE 分离）之下，专用隔离根允许
+    $env:USERPROFILE = Join-Path $script:TempBase 'u2'
+    $env:LOCALAPPDATA = Join-Path $script:TempBase 'l2\AppData\Local'
+    $env:TEMP = Join-Path $env:LOCALAPPDATA 'Temp'
+    $env:TMP = $env:TEMP
+    $bRoot = Join-Path $env:TEMP ('ncm2-win-verify-b1-' + (New-Guid).ToString('N').Substring(0, 6))
+    $b1 = Test-AllowedWorkRoot -FullPath (Get-NormPath $bRoot) -SourceProjRoot $script:SourceProjRoot
+    Assert-That $b1.Ok ('TEMP 位于 LOCALAPPDATA 下时专用隔离根通过: ' + $b1.Reason)
+
+    # 场景 C：用户主目录本身拒绝（即使其下存在 TEMP 子目录）
+    $cHome = Test-AllowedWorkRoot -FullPath (Get-NormPath $env:USERPROFILE) -SourceProjRoot $script:SourceProjRoot
+    Assert-That (-not $cHome.Ok) '用户主目录本身被拒绝'
+
+    # 场景 D：LOCALAPPDATA 本身拒绝
+    $cLocal = Test-AllowedWorkRoot -FullPath (Get-NormPath $env:LOCALAPPDATA) -SourceProjRoot $script:SourceProjRoot
+    Assert-That (-not $cLocal.Ok) 'LOCALAPPDATA 本身被拒绝'
+
+    # 场景 E：LOCALAPPDATA 下非 TEMP 子目录拒绝（不得借锚点前缀放行）
+    $eOther = Join-Path $env:LOCALAPPDATA ('ncm2-app-' + (New-Guid).ToString('N').Substring(0, 6))
+    $e1 = Test-AllowedWorkRoot -FullPath (Get-NormPath $eOther) -SourceProjRoot $script:SourceProjRoot
+    Assert-That (-not $e1.Ok) 'LOCALAPPDATA 下非 TEMP 子目录被拒绝'
+}
+finally {
+    foreach ($v in 'TEMP', 'TMP', 'USERPROFILE', 'LOCALAPPDATA', 'HOME') {
+        if ($null -eq $savedEnv[$v]) { [Environment]::SetEnvironmentVariable($v, $null) }
+        else { [Environment]::SetEnvironmentVariable($v, $savedEnv[$v]) }
+    }
+}
+
 # 探测环境是否支持创建 Junction（Windows 专有；Linux 不可用）。
 $script:JunctionSupported = $false
 try {

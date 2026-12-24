@@ -215,10 +215,11 @@ function Invoke-W1ProductionFlow {
 # 生产三态分流 + 清理结果记账（生产 Windows 块与回归共用同一套归类逻辑，不另写近似复刻）。
 # 按 Flow.Status 定三态票；清理失败单独记一条清理问题 FAIL；不可清理仅记 INFO 不计票。
 # 清理成功确认只写日志、不累加三态计数，避免把“已清理”误计为 PASS。
-# RecordGlobal 开关：生产块默认写全局 $script:Pass/Skip/Fail；回归注入场景传 -RecordGlobal:$false，
-# 只算增量归类、不把故意注入的失败票计入全局汇总。返回 dPass/dSkip/dFail 增量。
+# RecordGlobal 开关：默认开启（生产记账），生产块显式传入即写全局 $script:Pass/Skip/Fail；
+# 回归注入场景必须显式传 -RecordGlobal:$false，只算增量归类、不把故意注入的失败票计入全局汇总。
+# 返回 dPass/dSkip/dFail 仅为归类增量，生产不再把返回增量手动叠加到全局（避免重复记账）。
 function Invoke-W1ProductionTally {
-    param($Flow, $Reason, [string]$Target, [switch]$RecordGlobal)
+    param($Flow, $Reason, [string]$Target, [switch]$RecordGlobal = $true)
     $pass = 0; $skip = 0; $fail = 0
     switch ($Flow.Status) {
         'Pass' { $pass = 1; if ($RecordGlobal) { Assert-Pass ("W1 Windows ACL 拒绝读取被真实函数判定为不可访问，原始 ACL 已完整恢复: " + $Reason) } }
@@ -1203,7 +1204,8 @@ try {
         # 三态分流 + 清理决策 + 清理动作统一走 Invoke-W1ProductionFlow（与回归同一生产分支）；
         # 三态记账与清理结果记录统一走 Invoke-W1ProductionTally（生产与回归共用，不另写近似统计）。
         $flow = Invoke-W1ProductionFlow -Result $w -Target $wTarget
-        $null = Invoke-W1ProductionTally -Flow $flow -Reason $w.Reason -Target $wTarget
+        # 生产记账模式：显式开启 RecordGlobal，结果进入全局 PASS/SKIP/FAIL；返回增量不重复叠加。
+        $null = Invoke-W1ProductionTally -Flow $flow -Reason $w.Reason -Target $wTarget -RecordGlobal
     } else {
         # Linux：尝试 chmod 000 触发真实 Get-Item；若仍返回 Present，说明本平台无法模拟该拒绝。
         $chmodRestoreFailed = $false
@@ -1469,6 +1471,59 @@ try {
     Assert-That (Test-Path -LiteralPath $f5Target) 'W1 F5 目录复查仍存在并保留'
     Assert-That ($f5Tally.dPass -eq 0 -and $f5Tally.dSkip -eq 1 -and $f5Tally.dFail -eq 1) 'W1 F5 计数：PASS=0 / SKIP=1 / FAIL=1（清理失败）'
     Invoke-W1TargetCleanup -Target $f5Target | Out-Null
+
+    # ---- W1 记账双模式回归：生产模式（RecordGlobal 开）真实累加全局，回归模式（:false）不污染全局 ----
+    # 计数差值直接读 $script:Pass/Skip/Fail 前后差，不依赖函数返回值；生产与回归共用 Invoke-W1ProductionTally。
+    # T1 生产模式 · Pass 清理成功：全局只增加 PASS。
+    $t1Target = New-ExternalTarget 'w1t1'
+    $t1Flow = Invoke-W1ProductionFlow -Result ([pscustomobject]@{ Classified='Pass'; OriginalSaved=$true; Attempted=$true; RestoreOk=$true; Reason='拒绝被识别' }) -Target $t1Target
+    $bp=$script:Pass; $bs=$script:Skip; $bf=$script:Fail
+    $t1 = Invoke-W1ProductionTally -Flow $t1Flow -Reason '拒绝被识别' -Target $t1Target   # 生产模式（默认 RecordGlobal 开）
+    Assert-That ($script:Pass-$bp -eq 1 -and $script:Skip-$bs -eq 0 -and $script:Fail-$bf -eq 0) 'W1 T1 生产模式 Pass：全局只 +1 PASS'
+    Assert-That ($t1.dPass -eq 1 -and $t1.dSkip -eq 0 -and $t1.dFail -eq 0) 'W1 T1 返回增量与全局一致'
+    $script:Pass=$bp; $script:Skip=$bs; $script:Fail=$bf   # 回滚测试票，不污染最终汇总
+
+    # T2 生产模式 · Skip 未触碰清理成功：全局只增加 SKIP。
+    $t2Target = New-ExternalTarget 'w1t2'
+    $t2Flow = Invoke-W1ProductionFlow -Result ([pscustomobject]@{ Classified='Skip'; OriginalSaved=$false; Attempted=$false; RestoreOk=$false; Reason='构造失败' }) -Target $t2Target
+    $bp=$script:Pass; $bs=$script:Skip; $bf=$script:Fail
+    $t2 = Invoke-W1ProductionTally -Flow $t2Flow -Reason '构造失败' -Target $t2Target
+    Assert-That ($script:Pass-$bp -eq 0 -and $script:Skip-$bs -eq 1 -and $script:Fail-$bf -eq 0) 'W1 T2 生产模式 Skip：全局只 +1 SKIP'
+    Assert-That ($t2.dPass -eq 0 -and $t2.dSkip -eq 1 -and $t2.dFail -eq 0) 'W1 T2 返回增量与全局一致'
+    $script:Pass=$bp; $script:Skip=$bs; $script:Fail=$bf   # 回滚测试票，不污染最终汇总
+
+    # T3 生产模式 · Fail 已尝试恢复失败：全局只增加 1 条 FAIL，不重复计数。
+    $t3Target = New-ExternalTarget 'w1t3'
+    $t3Remover = { param($Path) throw 'T3 不应调用 Remover' }
+    $t3Flow = Invoke-W1ProductionFlow -Result ([pscustomobject]@{ Classified='Fail'; OriginalSaved=$true; Attempted=$true; RestoreOk=$false; Reason='恢复失败' }) -Target $t3Target -Remover $t3Remover
+    $bp=$script:Pass; $bs=$script:Skip; $bf=$script:Fail
+    $t3 = Invoke-W1ProductionTally -Flow $t3Flow -Reason '恢复失败' -Target $t3Target
+    Assert-That ($script:Pass-$bp -eq 0 -and $script:Skip-$bs -eq 0 -and $script:Fail-$bf -eq 1) 'W1 T3 生产模式 Fail：全局只 +1 FAIL（不重复）'
+    Assert-That ($t3.dPass -eq 0 -and $t3.dSkip -eq 0 -and $t3.dFail -eq 1) 'W1 T3 返回增量与全局一致'
+    $script:Pass=$bp; $script:Skip=$bs; $script:Fail=$bf   # 回滚测试票，不污染最终汇总
+    Invoke-W1TargetCleanup -Target $t3Target | Out-Null
+
+    # T4 生产模式 · Skip + 清理失败：全局 SKIP+1、FAIL+1，失败属清理问题而非恢复失败。
+    $t4Target = New-ExternalTarget 'w1t4'
+    $t4Remover = { param($Path) throw '模拟删除失败（清理故障注入）' }
+    $t4Flow = Invoke-W1ProductionFlow -Result ([pscustomobject]@{ Classified='Skip'; OriginalSaved=$false; Attempted=$false; RestoreOk=$false; Reason='构造失败' }) -Target $t4Target -Remover $t4Remover
+    $bp=$script:Pass; $bs=$script:Skip; $bf=$script:Fail
+    $t4 = Invoke-W1ProductionTally -Flow $t4Flow -Reason '构造失败' -Target $t4Target
+    Assert-That ($script:Pass-$bp -eq 0 -and $script:Skip-$bs -eq 1 -and $script:Fail-$bf -eq 1) 'W1 T4 生产模式 Skip+清理失败：SKIP+1 / FAIL+1'
+    Assert-That $t4Flow.CleanupFailure 'W1 T4 失败归类为清理问题'
+    Assert-That (-not $t4Flow.RestoreFailure) 'W1 T4 不是恢复失败'
+    Assert-That ($t4.dPass -eq 0 -and $t4.dSkip -eq 1 -and $t4.dFail -eq 1) 'W1 T4 返回增量与全局一致'
+    $script:Pass=$bp; $script:Skip=$bs; $script:Fail=$bf   # 回滚测试票，不污染最终汇总
+    Invoke-W1TargetCleanup -Target $t4Target | Out-Null
+
+    # T5 回归模式 · RecordGlobal=false：全局三计数完全不变，仅返回正确归类增量。
+    $t5Target = New-ExternalTarget 'w1t5'
+    $t5Flow = Invoke-W1ProductionFlow -Result ([pscustomobject]@{ Classified='Pass'; OriginalSaved=$true; Attempted=$true; RestoreOk=$true; Reason='拒绝被识别' }) -Target $t5Target
+    $bp=$script:Pass; $bs=$script:Skip; $bf=$script:Fail
+    $t5 = Invoke-W1ProductionTally -Flow $t5Flow -Reason '拒绝被识别' -Target $t5Target -RecordGlobal:$false
+    Assert-That ($script:Pass-$bp -eq 0 -and $script:Skip-$bs -eq 0 -and $script:Fail-$bf -eq 0) 'W1 T5 RecordGlobal=false：全局计数完全不变'
+    Assert-That ($t5.dPass -eq 1 -and $t5.dSkip -eq 0 -and $t5.dFail -eq 0) 'W1 T5 回归模式仍返回正确增量'
+    Invoke-W1TargetCleanup -Target $t5Target | Out-Null
 
 
 

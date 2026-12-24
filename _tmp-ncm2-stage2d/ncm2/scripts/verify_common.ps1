@@ -6,10 +6,21 @@
     被 Run-WindowsVerify.ps1 与 test_windows_verify_isolation.ps1 共同 dot-source，
     主脚本与行为回归调用同一份实现，不各自复刻近似逻辑。
 
-    覆盖：隔离根安全校验、专用身份标记读写与核验、后代重解析点（符号链接 /
-    Junction / 其他 ReparsePoint）递归扫描（不跟随链接）、安全清理编排。
+    覆盖：隔离根安全校验、根身份（RootId）标记读写与核验、后代重解析点
+    （符号链接 / Junction / 其他 ReparsePoint）递归扫描（不跟随链接）、
+    本轮结果收集与未执行分组推导、安全清理编排。
+
+    身份模型：隔离根使用稳定 RootId（跨多轮复用保持不变）；单轮运行使用独立
+    RunId（每轮不同，仅记录最近轮次）。复用核对 RootId / 路径 / 基线 / 结构，
+    不要求标记中的 run_id 等于本轮 RunId。
 
     本模块不执行 pytest、不连接云盘、不接触正式书库；所有判定均围绕临时隔离根。
+
+.NOTES
+    竞态边界：二次复核只能缩小“检查 → 删除”之间的 TOCTOU 窗口，不能完全消除竞态。
+    Remove-Item -Recurse 对已识别的 reparse point 是删除链接本身而非跟随目标；
+    一旦复核无法完成、出现链接、属性未知或结构变化，即拒绝自动递归清理，保留现场
+    交由人工处理，不做“保证绝对安全”的承诺。
 #>
 
 # 期望子目录结构（与主脚本保持一致）。
@@ -55,19 +66,37 @@ function Test-AllowedWorkRoot {
     return @{ Ok = $true; Reason = '允许' }
 }
 
+# 生成稳定根身份标识（新建隔离根时生成一次，复用时沿用）。
+function New-RootId {
+    return 'root-' + (New-Guid).ToString('N')
+}
+
 function Write-VerifyMarker {
-    param([string]$WorkRoot, [string]$RunId, [string]$BaselineSha, [string[]]$ExpectedDirs)
+    param([string]$WorkRoot, [string]$RootId, [string]$RunId, [string]$BaselineSha, [string[]]$ExpectedDirs)
     if (-not (Test-Path -LiteralPath $WorkRoot)) { New-Item -ItemType Directory -Path $WorkRoot -Force | Out-Null }
     $marker = [ordered]@{
         tool          = 'ncm2-win-verify'
+        root_id       = $RootId
         run_id        = $RunId
         work_root     = $WorkRoot
         baseline_sha  = $BaselineSha
         created_at    = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')
+        last_run_at   = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')
         expected_dirs = $ExpectedDirs
     }
     $markerPath = Join-Path $WorkRoot '.ncm2-verify-marker'
     $marker | ConvertTo-Json -Depth 4 | Out-File -FilePath $markerPath -Encoding UTF8
+}
+
+# 复用既有隔离根：仅刷新最近轮次 RunId 与时间戳，不改动 root_id / 路径 / 基线 / 结构。
+function Update-VerifyMarkerRun {
+    param([string]$WorkRoot, [string]$RunId)
+    $marker = Read-VerifyMarker -WorkRoot $WorkRoot
+    if ($null -eq $marker) { return $false }
+    $marker.run_id = $RunId
+    $marker.last_run_at = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')
+    $marker | ConvertTo-Json -Depth 4 | Out-File -FilePath (Join-Path $WorkRoot '.ncm2-verify-marker') -Encoding UTF8
+    return $true
 }
 
 function Read-VerifyMarker {
@@ -77,19 +106,27 @@ function Read-VerifyMarker {
     try { return (Get-Content -LiteralPath $markerPath -Raw | ConvertFrom-Json) } catch { return $null }
 }
 
-function Test-MarkerIdentity {
-    param([string]$WorkRoot, [string]$RunId, [string[]]$ExpectedDirs)
+function Test-RootIdentity {
+    # 核验隔离根身份：root_id / 路径 / 基线 / 目录结构；不比对 run_id（复用允许跨轮）。
+    param([string]$WorkRoot, [string]$RootId, [string]$BaselineSha, [string[]]$ExpectedDirs)
 
     $marker = Read-VerifyMarker -WorkRoot $WorkRoot
     if ($null -eq $marker) { return @{ Ok = $false; Reason = '缺少专用标记文件'; Marker = $null } }
+
+    if ([string]::IsNullOrWhiteSpace([string]$marker.root_id)) {
+        return @{ Ok = $false; Reason = '标记缺少 root_id（旧格式，拒绝复用，不自动迁移）'; Marker = $marker }
+    }
+    if ([string]$marker.root_id -ne $RootId) {
+        return @{ Ok = $false; Reason = "根身份不一致: 标记=$($marker.root_id)，当前=$RootId"; Marker = $marker }
+    }
 
     $markerRoot = Get-NormPath $marker.work_root
     $normRoot = Get-NormPath $WorkRoot
     if ($markerRoot -ne $normRoot) {
         return @{ Ok = $false; Reason = "标记路径不一致: 标记=$markerRoot，当前=$normRoot"; Marker = $marker }
     }
-    if ([string]$marker.run_id -ne $RunId) {
-        return @{ Ok = $false; Reason = "标记 RunId 不一致: 标记=$($marker.run_id)，当前=$RunId"; Marker = $marker }
+    if ([string]$marker.baseline_sha -ne $BaselineSha) {
+        return @{ Ok = $false; Reason = "标记基线不一致: 标记=$($marker.baseline_sha)，当前=$BaselineSha"; Marker = $marker }
     }
     if ($null -ne $ExpectedDirs) {
         foreach ($d in $ExpectedDirs) {
@@ -102,7 +139,7 @@ function Test-MarkerIdentity {
             }
         }
     }
-    return @{ Ok = $true; Reason = '标记身份一致'; Marker = $marker }
+    return @{ Ok = $true; Reason = '根身份一致'; Marker = $marker }
 }
 
 function Test-ReparseEntry {
@@ -158,11 +195,37 @@ function Find-ReparseLinks {
     return @{ Ok = $true; Links = @(); Reason = '无后代链接/重解析点' }
 }
 
+function Read-RoundResults {
+    # 收集本轮 results 目录内的分组 JSON（排除 summary/cleanup 汇总文件）。
+    # 只读传入目录本身，不向上或跨目录读取其他轮次结果。
+    param([string]$ResultDir)
+    $results = @()
+    if (-not (Test-Path -LiteralPath $ResultDir)) { return $results }
+    $exclude = @('summary.json', 'cleanup.json')
+    Get-ChildItem -LiteralPath $ResultDir -Filter '*.json' -ErrorAction SilentlyContinue |
+        Where-Object { $exclude -notcontains $_.Name } |
+        ForEach-Object {
+            try { $results += (Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json) } catch { }
+        }
+    return $results
+}
+
+function Get-NotRunGroups {
+    # 依据本轮已执行分组集合推导未执行分组；不读取旧轮次结果。
+    param($Executed, [string[]]$AllNames, [bool]$FullSuiteRan)
+    $not = @()
+    foreach ($n in $AllNames) {
+        if (-not $Executed.Contains($n)) { $not += $n }
+    }
+    if (-not $FullSuiteRan) { $not += 'G5_full_suite' }
+    return $not
+}
+
 function Remove-VerifyWorkRootSafe {
     # 安全清理编排。返回 @{ Ok=[bool]; Action=[string]; Reason=[string]; Cleaned=[bool] }
     param(
         [string]$WorkRoot,
-        [string]$RunId,
+        [string]$RootId,
         [string]$BaselineSha,
         [string]$SourceProjRoot,
         [string[]]$ExpectedDirs
@@ -187,26 +250,44 @@ function Remove-VerifyWorkRootSafe {
     $guard = Test-AllowedWorkRoot -FullPath $norm -SourceProjRoot $SourceProjRoot
     if (-not $guard.Ok) { return @{ Ok = $false; Action = 'rejected'; Reason = $guard.Reason; Cleaned = $false } }
 
-    # 3. 标记身份与结构核验。
-    $markerCheck = Test-MarkerIdentity -WorkRoot $norm -RunId $RunId -ExpectedDirs $ExpectedDirs
+    # 3. 根身份与结构核验（RootId / 路径 / 基线 / 结构；不比对 run_id）。
+    $markerCheck = Test-RootIdentity -WorkRoot $norm -RootId $RootId -BaselineSha $BaselineSha -ExpectedDirs $ExpectedDirs
     if (-not $markerCheck.Ok) { return @{ Ok = $false; Action = 'rejected'; Reason = $markerCheck.Reason; Cleaned = $false } }
 
     # 4. 后代链接递归扫描（不跟随）。
     $scan = Find-ReparseLinks -Root $norm
     if (-not $scan.Ok) { return @{ Ok = $false; Action = 'rejected'; Reason = $scan.Reason; Cleaned = $false } }
 
-    # 5. 删除前二次轻量复核，缩小检查→删除竞态窗口：根仍存在、仍非链接、标记仍在。
+    # 5. 删除前二次复核：重读标记身份/路径/基线/结构，并对全部后代做第二次完整链接扫描。
+    #    仅缩小 TOCTOU 窗口，不承诺完全消除竞态；任一变化、链接、属性未知或异常即拒绝。
     try {
-        $recheck = Get-Item -LiteralPath $norm -Force
-        if ((Test-ReparseEntry -Entry $recheck).IsLink) {
-            return @{ Ok = $false; Action = 'rejected'; Reason = '删除前复核发现根已被替换为链接'; Cleaned = $false }
-        }
         $reMarker = Read-VerifyMarker -WorkRoot $norm
-        if ($null -eq $reMarker -or [string]$reMarker.run_id -ne $RunId) {
-            return @{ Ok = $false; Action = 'rejected'; Reason = '删除前复核标记已变更或丢失'; Cleaned = $false }
+        if ($null -eq $reMarker) {
+            return @{ Ok = $false; Action = 'rejected'; Reason = '删除前复核标记已丢失'; Cleaned = $false }
+        }
+        if ([string]$reMarker.root_id -ne $RootId) {
+            return @{ Ok = $false; Action = 'rejected'; Reason = '删除前复核 root_id 已变更'; Cleaned = $false }
+        }
+        if ((Get-NormPath $reMarker.work_root) -ne $norm) {
+            return @{ Ok = $false; Action = 'rejected'; Reason = '删除前复核路径已变更'; Cleaned = $false }
+        }
+        if ([string]$reMarker.baseline_sha -ne $BaselineSha) {
+            return @{ Ok = $false; Action = 'rejected'; Reason = '删除前复核基线已变更'; Cleaned = $false }
+        }
+        if ($null -ne $ExpectedDirs) {
+            foreach ($d in $ExpectedDirs) {
+                $child = Join-Path $norm $d
+                if (-not (Test-Path -LiteralPath $child) -or -not (Test-Path -LiteralPath $child -PathType Container)) {
+                    return @{ Ok = $false; Action = 'rejected'; Reason = "删除前复核结构变化: $d"; Cleaned = $false }
+                }
+            }
+        }
+        $reScan = Find-ReparseLinks -Root $norm
+        if (-not $reScan.Ok) {
+            return @{ Ok = $false; Action = 'rejected'; Reason = "删除前复核发现链接/不可判定: " + $reScan.Reason; Cleaned = $false }
         }
     } catch {
-        return @{ Ok = $false; Action = 'rejected'; Reason = "删除前复核异常: $($_.Exception.Message)"; Cleaned = $false }
+        return @{ Ok = $false; Action = 'rejected'; Reason = "删除前复核异常: $($_.Exception.Message)；保留现场，不做自动递归清理"; Cleaned = $false }
     }
 
     # 6. 执行删除并验证结果，失败不静默吞掉。
@@ -217,6 +298,6 @@ function Remove-VerifyWorkRootSafe {
         }
         return @{ Ok = $true; Action = 'cleaned'; Reason = '校验通过，隔离根已清理'; Cleaned = $true }
     } catch {
-        return @{ Ok = $false; Action = 'failed'; Reason = "删除异常: $($_.Exception.Message)"; Cleaned = $false }
+        return @{ Ok = $false; Action = 'failed'; Reason = "删除异常: $($_.Exception.Message)；保留现场，交由人工处理"; Cleaned = $false }
     }
 }

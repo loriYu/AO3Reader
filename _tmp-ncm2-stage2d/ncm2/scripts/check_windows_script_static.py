@@ -127,17 +127,25 @@ def main() -> int:
         check(f"设置 {label} ({var})", f"$env:{var}" in text, f"含 {var}")
     check("显式清除云端凭据环境变量", 'Remove-Item "Env:' in text, "清除残留 token/secret 变量")
 
-    # B1. 结果隔离
-    check("生成唯一 RunId", "$RunId" in text and "New-Guid" in text, "时间戳 + GUID 后缀")
+    # B1. 结果隔离 / 身份分离
+    check("生成唯一本轮 RunId", "$RunId" in text and "New-Guid" in text, "时间戳 + GUID 后缀")
+    check("隔离根使用稳定 RootId（与 RunId 分离）",
+          all(k in text for k in ("$RootId", "New-RootId", "root_id")),
+          "RootId 跨轮复用稳定，RunId 每轮独立")
     check("日志落在 RunId 专属子目录", "$RunLogDir" in text and "Join-Path" in text, "logs/<RunId>")
     check("结果落在 RunId 专属子目录", "$RunResultDir" in text, "results/<RunId>")
-    check("汇总只读本轮结果目录", "Get-ChildItem -LiteralPath $RunResultDir" in text,
-          "不读取其他轮次 results 目录")
+    check("汇总收集调用公共 Read-RoundResults", "Read-RoundResults" in text,
+          "主脚本不自行复刻 JSON 筛选，只读本轮结果目录")
+    check("未执行组调用公共 Get-NotRunGroups", "Get-NotRunGroups" in text,
+          "未执行组由公共函数按已执行集合推导，不读旧轮次")
     check("分组 JSON 记录 run_id/起止时间/退出码/日志路径",
           all(k in text for k in ("run_id", "started_at", "finished_at", "exit_code", "log =")),
           "分组元数据齐全")
     check("未执行分组单列 not-run", "not_run_groups" in text and "stopped_early" in text,
           "中断时未执行组标记 not-run，不继承旧结论")
+    check("复用核对 RootId/路径/基线/结构而非 run_id",
+          all(k in text for k in ("Test-RootIdentity", "Update-VerifyMarkerRun")),
+          "复用时不要求标记 run_id 等于本轮 RunId")
 
     # B2. 工作区完整性
     check("checkout 后执行 git status --porcelain", "git status --porcelain" in text, "tracked+untracked 同检")
@@ -161,10 +169,21 @@ def main() -> int:
     check("回归脚本不复刻安全根判定",
           "function Test-AllowedRoot" not in reg_text and "function Test-AllowedWorkRoot" not in reg_text,
           "回归直接调用 Test-AllowedWorkRoot")
+    check("回归脚本不复刻结果筛选/汇总",
+          "function Read-RoundResults" not in reg_text and "function Get-NotRunGroups" not in reg_text,
+          "回归直接调用公共汇总函数，不另写近似筛选")
+    check("回归调用真实汇总函数",
+          all(k in reg_text for k in ("Read-RoundResults", "Get-NotRunGroups")),
+          "旧轮次不混入/未执行组推导均走公共实现")
+    check("回归覆盖连续两轮复用",
+          all(k in reg_text for k in ("run-A", "run-B", "root_id", "run_id")),
+          "两轮 RootId 不变、RunId 不同、结果互不混入")
     check("公共模块含安全根校验", "function Test-AllowedWorkRoot" in common_text, "拒绝根/用户/工程/非专用目录")
-    check("公共模块含标记读写与身份核验",
-          all(k in common_text for k in ("function Write-VerifyMarker", "function Read-VerifyMarker", "function Test-MarkerIdentity")),
-          "标记记录 RunId/路径/结构并核验")
+    check("公共模块含标记读写与根身份核验",
+          all(k in common_text for k in ("function Write-VerifyMarker", "function Read-VerifyMarker",
+                                         "function Test-RootIdentity", "function New-RootId",
+                                         "function Update-VerifyMarkerRun")),
+          "RootId 稳定身份 + 单轮 RunId，核验 root_id/路径/基线/结构")
     check("公共模块递归扫描后代重解析点",
           all(k in common_text for k in ("function Find-ReparseLinks", "ReparsePoint", "LinkType", "Stack")),
           "遍历全部后代，查 ReparsePoint 属性与 LinkType")
@@ -173,13 +192,16 @@ def main() -> int:
           "命中链接/重解析点不入栈，不跟随")
     check("公共模块安全清理编排",
           "function Remove-VerifyWorkRootSafe" in common_text,
-          "规范化→安全根→标记→后代扫描→二次复核→删除并验证")
+          "规范化→安全根→根身份→后代扫描→二次复核→删除并验证")
     check("清理状态结构化记录（成功/拒绝/失败原因）",
           all(k in text for k in ("cleanup.json", "$cleanupResult", "Action", "Reason", "Cleaned")),
           "拒绝/失败不静默吞掉，不报告清理成功")
-    check("删除前二次复核缩竞态窗口",
-          all(k in common_text for k in ("删除前复核", "Read-VerifyMarker", "Test-ReparseEntry")),
-          "根仍非链接、标记未变才删除")
+    check("删除前二次复核重扫全部后代链接",
+          all(k in common_text for k in ("删除前复核", "Read-VerifyMarker", "Find-ReparseLinks", "reScan")),
+          "二次复核重读身份并对全部后代第二次完整链接扫描，不只查根+标记")
+    check("竞态口径为缩小窗口而非承诺消除",
+          "彻底消除" not in common_text and "TOCTOU" in common_text and "缩小" in common_text,
+          "不得声称彻底消除竞态；无法保证安全即保留现场人工处理")
     check("递归删除仅在公共安全清理函数内",
           "Remove-Item -LiteralPath $norm" in common_text,
           "主流程不直接删 WorkRoot")

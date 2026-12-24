@@ -4,21 +4,25 @@
 
 .DESCRIPTION
     本脚本 dot-source 与主脚本同一份 verify_common.ps1，直接调用真实实现
-    （Test-AllowedWorkRoot / Write-VerifyMarker / Test-MarkerIdentity /
-     Find-ReparseLinks / Remove-VerifyWorkRootSafe），不复刻近似逻辑。
+    （Test-AllowedWorkRoot / New-RootId / Write-VerifyMarker / Test-RootIdentity /
+     Read-RoundResults / Get-NotRunGroups / Find-ReparseLinks / Remove-VerifyWorkRootSafe），
+    不复刻近似逻辑。
 
     覆盖：
-      R1 结果隔离：上一轮六组结果不得混入本轮 summary；旧轮次文件保留。
+      R1 结果隔离：旧轮次六组结果不得混入本轮 summary（真实 Read-RoundResults）；旧文件保留。
       R2 工作区完整性：脏仓库（含未跟踪文件）git status --porcelain 非空，必须拒绝。
-      C1 合法隔离根（标记/结构完整）允许清理，并明确记录成功状态。
+      R3 连续两轮复用：同一 RootId 两轮不同 RunId，结果互不混入；RootId 不变、RunId 不同；
+         未执行组由真实 Get-NotRunGroups 推导。
+      C0 安全根校验：危险路径拒绝，合法根允许。
+      C1 合法隔离根（RootId/结构完整）允许清理，并明确记录成功状态。
       C2 根自身为链接：拒绝清理，外部目标内容完整保留。
       C3 repo 子目录为 Junction：拒绝清理（环境不支持创建 Junction 时标 SKIP，不伪造通过）。
       C4 data 子目录为 SymbolicLink：拒绝清理，外部目标内容完整保留。
       C5 logs/results 内部嵌套链接：拒绝清理。
-      C6 缺标记 / RunId 不符 / 路径不符：拒绝清理。
+      C6 缺标记 / RootId 不符 / 路径不符：拒绝清理。
       C7 期望子目录缺失或被替换为非目录：拒绝清理。
       C8 无法枚举 / 无法判断链接类型：环境不能可靠构造时标 SKIP，由静态规则覆盖。
-      C9 删除前根被替换为链接：竞态二次复核由代码审查 + C2 覆盖；环境不可外部触发时标 SKIP。
+      C9 删除前窗口替换：二次复核重扫全后代；环境不可在检查→删除窗口间外部触发时标 SKIP。
 
     退出码：0=全部回归通过（含 SKIP 项）；1=存在失败断言。
 #>
@@ -42,11 +46,16 @@ function Assert-Fail([string]$Msg) { $script:Fail++; Write-Host ("[FAIL] {0}" -f
 function Assert-Skip([string]$Msg) { $script:Skip++; Write-Host ("[SKIP] {0}" -f $Msg) }
 function Assert-That([bool]$Cond, [string]$Msg) { if ($Cond) { Assert-Pass $Msg } else { Assert-Fail $Msg } }
 
-function New-Scaffold([string]$Root, [string]$RunId) {
+function New-Scaffold {
+    # 建隔离根目录结构并写根身份标记；返回 Root 路径与 RootId。
+    param([string]$Root, [string]$RunId)
+    $rootId = New-RootId
     foreach ($d in $script:ExpectedDirs) {
         New-Item -ItemType Directory -Path (Join-Path $Root $d) -Force | Out-Null
     }
-    Write-VerifyMarker -WorkRoot $Root -RunId $RunId -BaselineSha 'regress-baseline' -ExpectedDirs $script:ExpectedDirs
+    Write-VerifyMarker -WorkRoot $Root -RootId $rootId -RunId $RunId `
+        -BaselineSha 'regress-baseline' -ExpectedDirs $script:ExpectedDirs
+    return @{ Root = $Root; RootId = $rootId }
 }
 
 function New-ExternalTarget([string]$Tag) {
@@ -57,9 +66,9 @@ function New-ExternalTarget([string]$Tag) {
 }
 
 # ---------------------------------------------------------------------------
-# R1 结果隔离：旧轮次六组结果不得混入本轮 summary
+# R1 结果隔离：旧轮次六组结果不得混入本轮 summary（真实 Read-RoundResults）
 # ---------------------------------------------------------------------------
-Write-Host "`n=== R1 结果隔离 ==="
+Write-Host "`n=== R1 结果隔离（真实 Read-RoundResults）==="
 $regressRoot = Join-Path $script:TempBase ("ncm2-iso-regress-{0}" -f (New-Guid).ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Path $regressRoot -Force | Out-Null
 
@@ -70,7 +79,7 @@ $newDir = Join-Path $regressRoot ("results\{0}" -f $newRun)
 New-Item -ItemType Directory -Path $oldDir -Force | Out-Null
 New-Item -ItemType Directory -Path $newDir -Force | Out-Null
 
-$oldGroups = @('G0_d5_d6_security','G1_d7_a_to_f','G2_production_gate','G3_g0_new','G4_qt_ui','G5_full_suite')
+$oldGroups = @('G1_d7_a_to_f','G2_production_gate','G3_g0_new','G4_qt_ui','G5_full_suite','G0_d5_d6_security')
 foreach ($g in $oldGroups) {
     $obj = [ordered]@{ run_id = $oldRun; group = $g; status = 'passed'; exit_code = 0;
         passed = 10; failed = 0; skipped = 0; errors = 0; log = (Join-Path $oldDir "$g.log") }
@@ -80,14 +89,13 @@ $newObj = [ordered]@{ run_id = $newRun; group = 'G0_d5_d6_security'; status = 'f
     passed = 3; failed = 2; skipped = 0; errors = 0; log = (Join-Path $newDir 'G0_d5_d6_security.log') }
 ($newObj | ConvertTo-Json -Depth 4) | Out-File -FilePath (Join-Path $newDir 'G0_d5_d6_security.json') -Encoding UTF8
 
-$newResults = @(Get-ChildItem -LiteralPath $newDir -Filter '*.json' |
-    ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json })
+# 调用公共模块真实汇总收集函数，不自行复刻筛选。
+$newResults = @(Read-RoundResults -ResultDir $newDir)
 $summaryGroups = @($newResults | ForEach-Object { $_.group })
-foreach ($g in $oldGroups) {
-    if ($g -eq 'G0_d5_d6_security') { continue }
+foreach ($g in @('G1_d7_a_to_f','G2_production_gate','G3_g0_new','G4_qt_ui','G5_full_suite')) {
     Assert-That (-not ($summaryGroups -contains $g)) ("summary 未混入旧轮次组: $g")
 }
-Assert-That ($summaryGroups -contains 'G0_d5_d6_security') 'summary 包含本轮失败组'
+Assert-That ($summaryGroups -contains 'G0_d5_d6_security') 'summary 包含本轮失败组（失败结果保留）'
 Assert-That ($newResults[0].run_id -eq $newRun) '分组 JSON 记录本轮 run_id'
 Assert-That ((Get-ChildItem -LiteralPath $oldDir -Filter '*.json').Count -eq 6) '旧轮次结果文件保留未被清理'
 
@@ -116,6 +124,56 @@ try {
 }
 
 # ---------------------------------------------------------------------------
+# R3 连续两轮复用：同一 RootId，不同 RunId；结果互不混入；未执行组真实推导
+# ---------------------------------------------------------------------------
+Write-Host "`n=== R3 连续两轮复用（RootId 稳定 / RunId 独立 / 结果隔离）==="
+$reuseRoot = Join-Path $script:TempBase ("ncm2-win-verify-reuse-{0}" -f (New-Guid).ToString('N').Substring(0, 8))
+$sc = New-Scaffold -Root $reuseRoot -RunId 'run-A'
+$rootIdA = $sc.RootId
+
+# 第一轮结果：run-A 目录两组 passed。
+$resA = Join-Path $reuseRoot 'results\run-A'
+New-Item -ItemType Directory -Path $resA -Force | Out-Null
+foreach ($g in @('G0_d5_d6_security', 'G1_d7_a_to_f')) {
+    $o = [ordered]@{ run_id = 'run-A'; group = $g; status = 'passed'; exit_code = 0; passed = 5; failed = 0; skipped = 0; errors = 0 }
+    ($o | ConvertTo-Json -Depth 4) | Out-File -FilePath (Join-Path $resA "$g.json") -Encoding UTF8
+}
+
+# 第二轮：新 RunId，复用同一 RootId；刷新标记 run_id，建 run-B 目录与一组失败结果。
+$runB = 'run-B'
+$null = Update-VerifyMarkerRun -WorkRoot $reuseRoot -RunId $runB
+$markerB = Read-VerifyMarker -WorkRoot $reuseRoot
+Assert-That ($markerB.root_id -eq $rootIdA) '两轮复用 RootId 保持不变'
+Assert-That ($markerB.run_id -eq $runB) '第二轮标记 run_id 已刷新为本轮 RunId'
+Assert-That ($markerB.run_id -ne 'run-A') '两轮 RunId 不同'
+
+$resB = Join-Path $reuseRoot 'results\run-B'
+New-Item -ItemType Directory -Path $resB -Force | Out-Null
+$ob = [ordered]@{ run_id = $runB; group = 'G0_d5_d6_security'; status = 'failed'; exit_code = 1; passed = 1; failed = 1; skipped = 0; errors = 0 }
+($ob | ConvertTo-Json -Depth 4) | Out-File -FilePath (Join-Path $resB 'G0_d5_d6_security.json') -Encoding UTF8
+
+# 第二轮汇总只读 run-B 目录，不含 run-A 组。
+$bResults = @(Read-RoundResults -ResultDir $resB)
+$bGroups = @($bResults | ForEach-Object { $_.group })
+Assert-That ($bGroups -contains 'G0_d5_d6_security') '第二轮 summary 含本轮失败组'
+Assert-That (-not ($bGroups -contains 'G1_d7_a_to_f')) '第二轮 summary 未混入第一轮 G1 结果'
+Assert-That ((Get-ChildItem -LiteralPath $resA -Filter '*.json').Count -eq 2) '第一轮结果文件保留，未被第二轮并入或删除'
+
+# 未执行组真实推导：已执行仅 G0，全量未跑 → 未执行含 G1..G4 + G5。
+$executed = [ordered]@{ 'G0_d5_d6_security' = $ob }
+$allNames = @('G0_d5_d6_security','G1_d7_a_to_f','G2_production_gate','G3_g0_new','G4_qt_ui')
+$notRun = @(Get-NotRunGroups -Executed $executed -AllNames $allNames -FullSuiteRan $false)
+foreach ($g in @('G1_d7_a_to_f','G2_production_gate','G3_g0_new','G4_qt_ui','G5_full_suite')) {
+    Assert-That ($notRun -contains $g) "未执行组标记 not-run: $g"
+}
+Assert-That (-not ($notRun -contains 'G0_d5_d6_security')) '已执行组不进未执行清单'
+
+# RootId 不符必须被根身份核验拒绝。
+$badId = Test-RootIdentity -WorkRoot $reuseRoot -RootId ('root-' + (New-Guid).ToString('N').Substring(0, 8)) `
+    -BaselineSha 'regress-baseline' -ExpectedDirs $script:ExpectedDirs
+Assert-That (-not $badId.Ok) 'RootId 不符被根身份核验拒绝'
+
+# ---------------------------------------------------------------------------
 # C0 安全根校验（真实 Test-AllowedWorkRoot）：危险路径拒绝，合法根允许
 # ---------------------------------------------------------------------------
 Write-Host "`n=== C0 安全根真实校验 ==="
@@ -134,7 +192,6 @@ if ($env:USERPROFILE) {
 $gProj = Test-AllowedWorkRoot -FullPath (Get-NormPath $script:SourceProjRoot) -SourceProjRoot $script:SourceProjRoot
 Assert-That (-not $gProj.Ok) '工程目录被安全根规则拒绝'
 
-# 非专用、非 TEMP 的普通目录（取 TempBase 的父目录下普通叶子名）应被拒绝。
 $nonSpecific = Join-Path ([System.IO.Path]::GetDirectoryName($script:TempBase)) ('ncm2-other-' + (New-Guid).ToString('N').Substring(0, 6))
 $gOther = Test-AllowedWorkRoot -FullPath (Get-NormPath $nonSpecific) -SourceProjRoot $script:SourceProjRoot
 Assert-That (-not $gOther.Ok) '非专用、非 TEMP 目录被安全根规则拒绝'
@@ -157,12 +214,12 @@ try {
 }
 
 # ---------------------------------------------------------------------------
-# C1 合法隔离根：允许清理，并明确记录成功状态（含 C10 成功状态字段）
+# C1 合法隔离根：允许清理，并明确记录成功状态
 # ---------------------------------------------------------------------------
 Write-Host "`n=== C1 合法根清理成功 ==="
 $c1 = Join-Path $script:TempBase ("ncm2-win-verify-c1-{0}" -f (New-Guid).ToString('N').Substring(0, 8))
-New-Scaffold $c1 'run-c1'
-$r1 = Remove-VerifyWorkRootSafe -WorkRoot $c1 -RunId 'run-c1' -BaselineSha 'regress-baseline' `
+$s1 = New-Scaffold -Root $c1 -RunId 'run-c1'
+$r1 = Remove-VerifyWorkRootSafe -WorkRoot $c1 -RootId $s1.RootId -BaselineSha 'regress-baseline' `
     -SourceProjRoot $script:SourceProjRoot -ExpectedDirs $script:ExpectedDirs
 Assert-That $r1.Ok ("合法根清理返回 Ok: " + $r1.Reason)
 Assert-That ($r1.Action -eq 'cleaned' -and $r1.Cleaned -eq $true) "成功状态明确记录: Action=$($r1.Action) Cleaned=$($r1.Cleaned)"
@@ -176,7 +233,8 @@ $c2Target = New-ExternalTarget 'c2'
 $c2 = Join-Path $script:TempBase ("ncm2-win-verify-c2-{0}" -f (New-Guid).ToString('N').Substring(0, 8))
 try {
     New-Item -ItemType SymbolicLink -Path $c2 -Target $c2Target -ErrorAction Stop | Out-Null
-    $r2 = Remove-VerifyWorkRootSafe -WorkRoot $c2 -RunId 'run-c2' -BaselineSha 'regress-baseline' `
+    $s2 = New-Scaffold -Root $c2Target -RunId 'run-c2'  # 仅用于取 RootId；根本身是链接
+    $r2 = Remove-VerifyWorkRootSafe -WorkRoot $c2 -RootId $s2.RootId -BaselineSha 'regress-baseline' `
         -SourceProjRoot $script:SourceProjRoot -ExpectedDirs $script:ExpectedDirs
     Assert-That (-not $r2.Ok) ("根为符号链接被拒绝: " + $r2.Reason)
     Assert-That ($r2.Action -eq 'rejected') "根链接拒绝动作记为 rejected，未报成功"
@@ -192,10 +250,10 @@ Write-Host "`n=== C3 repo 子目录 Junction 拒绝 ==="
 if ($script:JunctionSupported) {
     $c3Target = New-ExternalTarget 'c3'
     $c3 = Join-Path $script:TempBase ("ncm2-win-verify-c3-{0}" -f (New-Guid).ToString('N').Substring(0, 8))
-    New-Scaffold $c3 'run-c3'
+    $s3 = New-Scaffold -Root $c3 -RunId 'run-c3'
     Remove-Item -LiteralPath (Join-Path $c3 'repo') -Recurse -Force
     New-Item -ItemType Junction -Path (Join-Path $c3 'repo') -Target $c3Target -ErrorAction Stop | Out-Null
-    $r3 = Remove-VerifyWorkRootSafe -WorkRoot $c3 -RunId 'run-c3' -BaselineSha 'regress-baseline' `
+    $r3 = Remove-VerifyWorkRootSafe -WorkRoot $c3 -RootId $s3.RootId -BaselineSha 'regress-baseline' `
         -SourceProjRoot $script:SourceProjRoot -ExpectedDirs $script:ExpectedDirs
     Assert-That (-not $r3.Ok) ("repo 为 Junction 被拒绝: " + $r3.Reason)
     Assert-That (Test-Path -LiteralPath (Join-Path $c3Target 'keeper.txt')) 'Junction 外部目标完整保留'
@@ -209,11 +267,11 @@ if ($script:JunctionSupported) {
 Write-Host "`n=== C4 data 子目录 SymbolicLink 拒绝 ==="
 $c4Target = New-ExternalTarget 'c4'
 $c4 = Join-Path $script:TempBase ("ncm2-win-verify-c4-{0}" -f (New-Guid).ToString('N').Substring(0, 8))
-New-Scaffold $c4 'run-c4'
+$s4 = New-Scaffold -Root $c4 -RunId 'run-c4'
 Remove-Item -LiteralPath (Join-Path $c4 'data') -Recurse -Force
 try {
     New-Item -ItemType SymbolicLink -Path (Join-Path $c4 'data') -Target $c4Target -ErrorAction Stop | Out-Null
-    $r4 = Remove-VerifyWorkRootSafe -WorkRoot $c4 -RunId 'run-c4' -BaselineSha 'regress-baseline' `
+    $r4 = Remove-VerifyWorkRootSafe -WorkRoot $c4 -RootId $s4.RootId -BaselineSha 'regress-baseline' `
         -SourceProjRoot $script:SourceProjRoot -ExpectedDirs $script:ExpectedDirs
     Assert-That (-not $r4.Ok) ("data 为符号链接被拒绝: " + $r4.Reason)
     Assert-That (Test-Path -LiteralPath (Join-Path $c4Target 'keeper.txt')) '符号链接外部目标完整保留'
@@ -227,11 +285,11 @@ try {
 Write-Host "`n=== C5 内部嵌套链接拒绝 ==="
 $c5Target = New-ExternalTarget 'c5'
 $c5 = Join-Path $script:TempBase ("ncm2-win-verify-c5-{0}" -f (New-Guid).ToString('N').Substring(0, 8))
-New-Scaffold $c5 'run-c5'
+$s5 = New-Scaffold -Root $c5 -RunId 'run-c5'
 $nested = Join-Path $c5 'logs' 'nested-link'
 try {
     New-Item -ItemType SymbolicLink -Path $nested -Target $c5Target -ErrorAction Stop | Out-Null
-    $r5 = Remove-VerifyWorkRootSafe -WorkRoot $c5 -RunId 'run-c5' -BaselineSha 'regress-baseline' `
+    $r5 = Remove-VerifyWorkRootSafe -WorkRoot $c5 -RootId $s5.RootId -BaselineSha 'regress-baseline' `
         -SourceProjRoot $script:SourceProjRoot -ExpectedDirs $script:ExpectedDirs
     Assert-That (-not $r5.Ok) ("logs 内部嵌套链接被拒绝: " + $r5.Reason)
     Assert-That (Test-Path -LiteralPath (Join-Path $c5Target 'keeper.txt')) '嵌套链接外部目标完整保留'
@@ -240,31 +298,31 @@ try {
 }
 
 # ---------------------------------------------------------------------------
-# C6 缺标记 / RunId 不符 / 路径不符：拒绝清理
+# C6 缺标记 / RootId 不符 / 路径不符：拒绝清理
 # ---------------------------------------------------------------------------
-Write-Host "`n=== C6 标记身份不符拒绝 ==="
+Write-Host "`n=== C6 根身份不符拒绝 ==="
 # C6-a 缺标记
 $c6a = Join-Path $script:TempBase ("ncm2-win-verify-c6a-{0}" -f (New-Guid).ToString('N').Substring(0, 8))
 foreach ($d in $script:ExpectedDirs) { New-Item -ItemType Directory -Path (Join-Path $c6a $d) -Force | Out-Null }
-$r6a = Remove-VerifyWorkRootSafe -WorkRoot $c6a -RunId 'run-c6a' -BaselineSha 'regress-baseline' `
+$r6a = Remove-VerifyWorkRootSafe -WorkRoot $c6a -RootId 'root-missing' -BaselineSha 'regress-baseline' `
     -SourceProjRoot $script:SourceProjRoot -ExpectedDirs $script:ExpectedDirs
 Assert-That (-not $r6a.Ok) ("缺专用标记被拒绝: " + $r6a.Reason)
 
-# C6-b RunId 不符
+# C6-b RootId 不符
 $c6b = Join-Path $script:TempBase ("ncm2-win-verify-c6b-{0}" -f (New-Guid).ToString('N').Substring(0, 8))
-New-Scaffold $c6b 'run-wrong'
-$r6b = Remove-VerifyWorkRootSafe -WorkRoot $c6b -RunId 'run-actual' -BaselineSha 'regress-baseline' `
-    -SourceProjRoot $script:SourceProjRoot -ExpectedDirs $script:ExpectedDirs
-Assert-That (-not $r6b.Ok) ("RunId 不匹配被拒绝: " + $r6b.Reason)
+$s6b = New-Scaffold -Root $c6b -RunId 'run-c6b'
+$r6b = Remove-VerifyWorkRootSafe -WorkRoot $c6b -RootId ('root-' + (New-Guid).ToString('N').Substring(0, 8)) `
+    -BaselineSha 'regress-baseline' -SourceProjRoot $script:SourceProjRoot -ExpectedDirs $script:ExpectedDirs
+Assert-That (-not $r6b.Ok) ("RootId 不匹配被拒绝: " + $r6b.Reason)
 
 # C6-c 路径不符（标记内 work_root 指向另一路径）
 $c6c = Join-Path $script:TempBase ("ncm2-win-verify-c6c-{0}" -f (New-Guid).ToString('N').Substring(0, 8))
-New-Scaffold $c6c 'run-c6c'
+$s6c = New-Scaffold -Root $c6c -RunId 'run-c6c'
 $otherRoot = Join-Path $script:TempBase ("ncm2-win-verify-other-{0}" -f (New-Guid).ToString('N').Substring(0, 8))
 $marker = Read-VerifyMarker -WorkRoot $c6c
 $marker.work_root = $otherRoot
 $marker | ConvertTo-Json -Depth 4 | Out-File -FilePath (Join-Path $c6c '.ncm2-verify-marker') -Encoding UTF8
-$r6c = Remove-VerifyWorkRootSafe -WorkRoot $c6c -RunId 'run-c6c' -BaselineSha 'regress-baseline' `
+$r6c = Remove-VerifyWorkRootSafe -WorkRoot $c6c -RootId $s6c.RootId -BaselineSha 'regress-baseline' `
     -SourceProjRoot $script:SourceProjRoot -ExpectedDirs $script:ExpectedDirs
 Assert-That (-not $r6c.Ok) ("标记路径不匹配被拒绝: " + $r6c.Reason)
 
@@ -275,17 +333,18 @@ Write-Host "`n=== C7 结构不符拒绝 ==="
 # C7-a 缺少 data 目录
 $c7a = Join-Path $script:TempBase ("ncm2-win-verify-c7a-{0}" -f (New-Guid).ToString('N').Substring(0, 8))
 foreach ($d in @('repo', '.venv', 'logs', 'results')) { New-Item -ItemType Directory -Path (Join-Path $c7a $d) -Force | Out-Null }
-Write-VerifyMarker -WorkRoot $c7a -RunId 'run-c7a' -BaselineSha 'regress-baseline' -ExpectedDirs $script:ExpectedDirs
-$r7a = Remove-VerifyWorkRootSafe -WorkRoot $c7a -RunId 'run-c7a' -BaselineSha 'regress-baseline' `
+$rootId7a = New-RootId
+Write-VerifyMarker -WorkRoot $c7a -RootId $rootId7a -RunId 'run-c7a' -BaselineSha 'regress-baseline' -ExpectedDirs $script:ExpectedDirs
+$r7a = Remove-VerifyWorkRootSafe -WorkRoot $c7a -RootId $rootId7a -BaselineSha 'regress-baseline' `
     -SourceProjRoot $script:SourceProjRoot -ExpectedDirs $script:ExpectedDirs
 Assert-That (-not $r7a.Ok) ("缺少期望子目录被拒绝: " + $r7a.Reason)
 
 # C7-b repo 被替换为普通文件
 $c7b = Join-Path $script:TempBase ("ncm2-win-verify-c7b-{0}" -f (New-Guid).ToString('N').Substring(0, 8))
-New-Scaffold $c7b 'run-c7b'
+$s7b = New-Scaffold -Root $c7b -RunId 'run-c7b'
 Remove-Item -LiteralPath (Join-Path $c7b 'repo') -Recurse -Force
 'not-a-dir' | Out-File -FilePath (Join-Path $c7b 'repo') -Encoding UTF8
-$r7b = Remove-VerifyWorkRootSafe -WorkRoot $c7b -RunId 'run-c7b' -BaselineSha 'regress-baseline' `
+$r7b = Remove-VerifyWorkRootSafe -WorkRoot $c7b -RootId $s7b.RootId -BaselineSha 'regress-baseline' `
     -SourceProjRoot $script:SourceProjRoot -ExpectedDirs $script:ExpectedDirs
 Assert-That (-not $r7b.Ok) ("子目录被替换为非目录被拒绝: " + $r7b.Reason)
 
@@ -296,15 +355,15 @@ Write-Host "`n=== C8 不可枚举/类型未知 ==="
 Assert-Skip '当前 Linux 环境无法稳定构造不可枚举目录或无法读取属性的条目；该拒绝分支由静态检查与代码审查覆盖'
 
 # ---------------------------------------------------------------------------
-# C9 删除前根被替换为链接（竞态二次复核；环境不可外部触发，标 SKIP）
+# C9 删除前窗口替换（二次复核重扫全后代；环境不可在检查→删除窗口外部触发，标 SKIP）
 # ---------------------------------------------------------------------------
 Write-Host "`n=== C9 删除前竞态复核 ==="
-Assert-Skip '二次复核在单次调用内完成，外部无法在检查→删除窗口间替换；竞态拒绝分支由代码审查 + C2（根链接拒绝）覆盖'
+Assert-Skip '二次复核在单次调用内完成全后代重扫，外部无法在检查→删除窗口间替换；TOCTOU 仅被缩小未被消除，竞态拒绝分支由代码审查 + C2/C4/C5 覆盖'
 
 # ---------------------------------------------------------------------------
 # 收尾：清理回归自建临时目录（脚本自有隔离样例，非用户数据）
 # ---------------------------------------------------------------------------
-$cleanupCandidates = @($c6a, $c6b, $c6c, $c7a, $c7b, $c4, $c5, $c3, $c2, $c3Target, $c4Target, $c5Target, $c2Target, $regressRoot)
+$cleanupCandidates = @($reuseRoot, $c6a, $c6b, $c6c, $c7a, $c7b, $c4, $c5, $c3, $c2, $c3Target, $c4Target, $c5Target, $c2Target, $regressRoot)
 foreach ($p in $cleanupCandidates) {
     if ($p -and (Test-Path -LiteralPath $p)) {
         Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue

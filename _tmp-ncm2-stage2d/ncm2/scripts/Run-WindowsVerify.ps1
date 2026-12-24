@@ -57,12 +57,11 @@ try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
 # 公共安全函数模块：主脚本与行为回归共用同一份实现（安全根 / 标记 / 链接扫描 / 安全清理）。
 . (Join-Path $PSScriptRoot 'verify_common.ps1')
 
-# ---------------------------------------------------------------------------
-# 0. 唯一 RunId 与隔离根身份常量
-# ---------------------------------------------------------------------------
+# 单轮 RunId（每轮独立）；隔离根 RootId（跨轮复用保持不变），下面按根是否存在确定。
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $short = (New-Guid).ToString('N').Substring(0, 8)
 $RunId = "{0}-{1}" -f $stamp, $short
+$RootId = ''
 
 # 来源工程目录（脚本自身所在仓库的 ncm2 工程根），作为禁止复用/清理的工程目录边界。
 $SourceProjectRoot = Split-Path -Parent $PSScriptRoot
@@ -102,20 +101,29 @@ $script:OverallFailed = $false
 $script:EnvironmentOk = $true
 $script:ExecutedGroups = [ordered]@{}
 
-# 专用身份标记：记录隔离根身份、RunId、基线、期望子目录结构（公共模块读写）。
+# 专用身份标记：RootId（隔离根稳定身份）+ 本轮 RunId（单轮独立）+ 基线 + 结构。
 $ExpectedSubDirs = @('repo', '.venv', 'data', 'logs', 'results')
 
-# 复用已有隔离根时：校验身份标记一致，缺失/不一致则拒绝复用（不删除、不覆盖）。
+# 复用已有隔离根：核对 RootId / 路径 / 基线 / 结构，不要求标记 run_id 等于本轮 RunId；
+# 缺失、旧格式、身份/路径/基线/结构不一致均拒绝复用，不删除、不覆盖既有目录。
 if (Test-Path -LiteralPath $WorkRoot) {
-    $reuseCheck = Test-MarkerIdentity -WorkRoot $WorkRoot -RunId $RunId -ExpectedDirs $ExpectedSubDirs
+    $existingMarker = Read-VerifyMarker -WorkRoot $WorkRoot
+    if ($null -eq $existingMarker) {
+        Write-Warn2 "隔离根已存在但缺少专用标记文件。拒绝复用，不删除、不覆盖；退出码 6。"
+        exit 6
+    }
+    $RootId = [string]$existingMarker.root_id
+    $reuseCheck = Test-RootIdentity -WorkRoot $WorkRoot -RootId $RootId -BaselineSha $BaselineSha -ExpectedDirs $ExpectedSubDirs
     if (-not $reuseCheck.Ok) {
         Write-Warn2 ("隔离根复用被拒绝: {0}" -f $reuseCheck.Reason)
         Write-Warn2 "不删除、不覆盖既有目录；请手动确认后另选隔离根，退出码 6。"
         exit 6
     }
-    Write-Info "复用隔离根（身份标记校验通过）: $WorkRoot"
+    $null = Update-VerifyMarkerRun -WorkRoot $WorkRoot -RunId $RunId
+    Write-Info "复用隔离根（RootId 身份校验通过）: $WorkRoot"
 } else {
-    Write-VerifyMarker -WorkRoot $WorkRoot -RunId $RunId -BaselineSha $BaselineSha -ExpectedDirs $ExpectedSubDirs
+    $RootId = New-RootId
+    Write-VerifyMarker -WorkRoot $WorkRoot -RootId $RootId -RunId $RunId -BaselineSha $BaselineSha -ExpectedDirs $ExpectedSubDirs
 }
 
 # ---------------------------------------------------------------------------
@@ -130,13 +138,14 @@ $arch   = $env:PROCESSOR_ARCHITECTURE
 $psVer  = $PSVersionTable.PSVersion.ToString()
 
 "=== NCM 2.0 Windows 隔离验证环境信息 ===" | Out-File -FilePath $envLog -Encoding UTF8
-"RunId: $RunId" | Out-File -FilePath $envLog -Append -Encoding UTF8
 "时间(本地): $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')" | Out-File -FilePath $envLog -Append -Encoding UTF8
 "OS: $osVer" | Out-File -FilePath $envLog -Append -Encoding UTF8
 "Platform: $osPlat" | Out-File -FilePath $envLog -Append -Encoding UTF8
 "Arch: $arch" | Out-File -FilePath $envLog -Append -Encoding UTF8
 "PowerShell: $psVer" | Out-File -FilePath $envLog -Append -Encoding UTF8
 "基线 SHA(期望): $BaselineSha" | Out-File -FilePath $envLog -Append -Encoding UTF8
+"RootId: $RootId" | Out-File -FilePath $envLog -Append -Encoding UTF8
+"RunId: $RunId" | Out-File -FilePath $envLog -Append -Encoding UTF8
 "WorkRoot: $WorkRoot" | Out-File -FilePath $envLog -Append -Encoding UTF8
 
 function Get-ExternalVersion([string]$Command, [string]$VersionArg) {
@@ -500,28 +509,22 @@ if (-not ($stoppedEarly)) {
     $fullSuiteRan = $true
 }
 
-# 未执行分组清单（StopOnFirstFailure 中断时存在），写入 summary 但不计通过、不读旧结果。
-$notRunGroups = @()
-foreach ($name in $Groups.Keys) {
-    if (-not $script:ExecutedGroups.Contains($name)) { $notRunGroups += $name }
-}
-if (-not $fullSuiteRan) { $notRunGroups += 'G5_full_suite' }
+# 未执行分组清单（公共函数推导；不读取旧轮次结果）。
+$notRunGroups = @(Get-NotRunGroups -Executed $script:ExecutedGroups -AllNames @($Groups.Keys) -FullSuiteRan $fullSuiteRan)
 
 # ---------------------------------------------------------------------------
-# 8. 汇总：只读本轮 RunResultDir 内的 JSON，不读取其他轮次 results 目录
+# 8. 汇总：公共函数只读本轮 RunResultDir 内的 JSON，不读取其他轮次 results 目录
 # ---------------------------------------------------------------------------
 $summaryPath = Join-Path $RunResultDir 'summary.json'
 $summaryTxt  = Join-Path $RunResultDir 'summary.txt'
 
 $cleanupResult = @{ action = 'pending'; reason = '汇总前未进入清理阶段'; cleaned = $false }
 
-$allResults = @()
-Get-ChildItem -LiteralPath $RunResultDir -Filter '*.json' |
-    Where-Object { $_.Name -ne 'summary.json' } |
-    ForEach-Object { $allResults += (Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json) }
+$allResults = @(Read-RoundResults -ResultDir $RunResultDir)
 
 $summary = [ordered]@{
     run_id          = $RunId
+    root_id         = $RootId
     baseline_sha    = $BaselineSha
     head_sha        = $headSha
     work_root       = $WorkRoot
@@ -560,7 +563,7 @@ if ($script:OverallFailed) {
         Write-Warn2 "存在失败，按 -KeepOnFailure 保留现场: $WorkRoot"
     }
 } elseif ($CleanupOnSuccess) {
-    $cleanupResult = Remove-VerifyWorkRootSafe -WorkRoot $WorkRoot -RunId $RunId -BaselineSha $BaselineSha `
+    $cleanupResult = Remove-VerifyWorkRootSafe -WorkRoot $WorkRoot -RootId $RootId -BaselineSha $BaselineSha `
         -SourceProjRoot $SourceProjectRoot -ExpectedDirs $ExpectedSubDirs
     if ($cleanupResult.Ok) {
         Write-Info ("隔离根清理完成: {0}" -f $cleanupResult.Reason)

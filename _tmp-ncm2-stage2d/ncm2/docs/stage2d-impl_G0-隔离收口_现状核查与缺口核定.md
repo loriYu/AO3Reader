@@ -943,24 +943,25 @@
 | 台账回填（笔 51，历史中间版本） | `dd1bc6fa2fb0255350e3128d0b620df13c44e7e9` |
 | 报告 Raw 落 HEAD（笔 52，历史中间版本） | `1f7cd63a85332ed07b6b91709c0f1e4041b507c9` |
 | 上传清单回填（笔 53，历史中间版本） | `50a498cc0ce9c9ab6eec17c9ec2f14b8330f3af0` |
-| **当前最终 HEAD（笔 54）** | **`2e547716c2647ae5dbc840ff37fd62d92d6ea234`** |
+| 台账收尾（笔 54，历史中间版本） | `2e547716c2647ae5dbc840ff37fd62d92d6ea234` |
+| **当前最终 HEAD（笔 55，报告入库提交）** | **`18d0b50064c2a8f3c9565a4f859f2f309c1555b4`** |
 
-**版本口径**：6 份操作文档与 ZIP 自笔 45 后未变，Raw 固定主交付提交 `1b499241…`（主交付文件版本，非最终 HEAD）；四脚本固定第八轮工具主提交 `156bdffb…`；报告自身最新版本 Raw 指向当前最终 HEAD `2e547716…`。报告自身字节/SHA-256 记入本节，不在报告内自引用。
+**版本口径**：6 份操作文档与 ZIP 自笔 45 后未变，Raw 固定主交付提交 `1b499241…`（主交付文件版本，非最终 HEAD）；四脚本固定第八轮工具主提交 `156bdffb…`；报告自身最新版本 Raw 指向报告入库提交 `18d0b500…`（当前最终 HEAD）。报告自身字节/SHA-256 记入本节，不在报告内自引用。
 
 | 文件 | 本地字节 | 本地 sha256 | Raw |
 |---|---|---|---|
-| `docs/windows-verify-delivery/本轮交付报告.md`（最新版本，当前最终 HEAD） | 15779 | `80f4d2a5a9ae3b12050c65ff0dfe10fc9076797e57537c54e08b8e5d51124ec4` | 待回填（当前最终 HEAD 固定 SHA Raw） |
+| `docs/windows-verify-delivery/本轮交付报告.md`（最新版本，报告入库提交） | 15949 | `1dd39daf752437074860259530b2dacdb1378079adfa4af6c2db0b2ed1fdd780` | 待回填（报告入库提交固定 SHA Raw） |
 | 6 份操作文档 + ZIP（主交付文件版本，笔 45） | 见 §6.15 | 见 §6.15 | `https://raw.githubusercontent.com/loriYu/AO3Reader/1b499241aa88dac5cf937ed4cfa4baf9fb290d22/_tmp-ncm2-stage2d/ncm2/docs/windows-verify-delivery/` |
 | 四脚本（第八轮工具主提交） | 见 §6.14 | 见 §6.14 | `https://raw.githubusercontent.com/loriYu/AO3Reader/156bdffb2c260262b1d237b70bd8f93630f7567e/_tmp-ncm2-stage2d/ncm2/scripts/` |
 
-> 核验：报告最新版本远端 HTTP 200，字节数 15779、SHA-256 `80f4d2a5…` 与本地逐字节匹配（MATCH=YES）；其余主交付文件与脚本沿用 §6.14/§6.15 已核验值，本轮复核十二附件 HTTP 均 200、逐字节 MATCH。
+> 核验：报告最新版本远端 HTTP 200，字节数 15949、SHA-256 `1dd39daf…` 与本地逐字节匹配（MATCH=YES）；其余主交付文件与脚本沿用 §6.14/§6.15 已核验值，本轮复核十二附件 HTTP 均 200、逐字节 MATCH。
 
 **本轮 12 项附件上传对话清单**（上传前已逐个核对本地字节/SHA-256 与固定 SHA Raw 一致；ZIP 内 10 条目逐一 MATCH；CDN 链接为临时上传地址）：
 
 | 附件 | 字节 | SHA-256（前 12 位） | 对话上传链接 |
 |---|---|---|---|
 | 完整附件包.zip | 52909 | `04193822f215b0` | https://aka.doubaocdn.com/s/dznmi4kJb7 |
-| 本轮交付报告.md | 15779 | `80f4d2a5a9ae3b` | 本轮重新上传（链接回填） |
+| 本轮交付报告.md | 15949 | `1dd39daf752437` | 本轮重新上传（链接回填） |
 | Windows 实测操作说明.md | 11041 | `09930fd53b5610` | https://my.feishu.cn/file/M5iDbXz2SoMIt6xd67FcBzHU6Ub |
 | Windows 运行前检查清单.md | 3027 | `e9f7db70201deb` | https://my.feishu.cn/file/DLb8bSKP7oQmtJxFaDqc9waX6Qb |
 | Windows 异常停止与现场保留说明.md | 8271 | `adf7bc565aaa55` | https://my.feishu.cn/file/NAp6b1S4poZyD2xCLk1cS6pd6ad |

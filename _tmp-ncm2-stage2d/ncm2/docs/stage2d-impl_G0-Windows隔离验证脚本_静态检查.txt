@@ -1,7 +1,8 @@
-=== NCM 2.0 Windows 验证脚本 · Linux 静态检查 ===
-脚本: /home/user/Doubao/chats/38457041479142402/AO3Mirror-repo/_tmp-ncm2-stage2d/ncm2/scripts/Run-WindowsVerify.ps1
+=== NCM 2.0 Windows 验证脚本 · 静态检查 + AST + 回归 ===
+主脚本: /home/user/Doubao/chats/38457041479142402/AO3Mirror-repo/_tmp-ncm2-stage2d/ncm2/scripts/Run-WindowsVerify.ps1
+回归脚本: /home/user/Doubao/chats/38457041479142402/AO3Mirror-repo/_tmp-ncm2-stage2d/ncm2/scripts/test_windows_verify_isolation.ps1
 基线: 1be266b65994f04c499dcf83f216d40d58144ac5
-PowerShell 解析器: 无（未做语法/AST 解析，不冒充 Windows 实测）
+pwsh: /home/user/.doubao/agent_mode/workspace/.sessions/38456270411317762/agents/m_0cwGpgWoZAT/pwsh-portable/pwsh
 
 [PASS] 默认基线 SHA 等于任务书固定值 — 期望 1be266b65994f04c499dcf83f216d40d58144ac5；实测 1be266b65994f04c499dcf83f216d40d58144ac5
 [PASS] 分组清单覆盖全部实际测试文件 — 缺失 []
@@ -13,11 +14,31 @@ PowerShell 解析器: 无（未做语法/AST 解析，不冒充 Windows 实测�
 [PASS] 设置 Qt 离屏 (QT_QPA_PLATFORM) — 含 QT_QPA_PLATFORM
 [PASS] 设置 src 路径注入 (PYTHONPATH) — 含 PYTHONPATH
 [PASS] 显式清除云端凭据环境变量 — 清除残留 token/secret 变量
-[PASS] 临时目录使用 Join-Path 拼接 — WorkRoot 落在用户 TEMP
+[PASS] 生成唯一 RunId — 时间戳 + GUID 后缀
+[PASS] 日志落在 RunId 专属子目录 — logs/<RunId>
+[PASS] 结果落在 RunId 专属子目录 — results/<RunId>
+[PASS] 汇总只读本轮结果目录 — 不读取其他轮次 results 目录
+[PASS] 分组 JSON 记录 run_id/起止时间/退出码/日志路径 — 分组元数据齐全
+[PASS] 未执行分组单列 not-run — 中断时未执行组标记 not-run，不继承旧结论
+[PASS] checkout 后执行 git status --porcelain — tracked+untracked 同检
+[PASS] 工作区脏即阻断退出码 5 — 完整性阻断
+[PASS] 不静默 reset/clean/强制覆盖仓库 — 禁止操作命中 []
+[PASS] 隔离根经安全校验函数 — 拒绝根/用户/工程/非专用目录
+[PASS] 写专用身份标记文件 — 标记记录 RunId/路径/结构
+[PASS] 清理前重读标记并比对身份 — 标记/RunId 不一致拒绝清理
+[PASS] 拒绝 Junction/SymbolicLink 绕过 — 链接类型校验
+[PASS] 递归删除仅在安全清理函数内 — 主流程不直接删 WorkRoot
+[PASS] 清理前复核期望子目录结构 — 结构不符拒绝清理
+[PASS] pytest 输出以追加方式写入日志 — 不覆盖命令/开始时间
+[PASS] 日志记录开始/结束时间与退出码 — 起止时间 + 退出码落盘
 [PASS] 存在阻断退出码 exit 2 — exit 2
 [PASS] 存在阻断退出码 exit 3 — exit 3
 [PASS] 存在阻断退出码 exit 4 — exit 4
-[PASS] 环境内是否有 PowerShell 解析器（仅记录限制） — 无 pwsh/powershell，未做 AST 语法解析
+[PASS] 存在阻断退出码 exit 5 — exit 5
+[PASS] 存在阻断退出码 exit 6 — exit 6
+[PASS] 主脚本 AST 解析 — 0 parse errors
+[PASS] 回归脚本 AST 解析 — 0 parse errors
+[PASS] 隔离/完整性/清理边界行为回归 — 全部通过
 
 分组测试文件数: 87；实际 tests/test_*.py: 87
-结论: 静态检查未发现阻断项（仍需 Windows 本机实跑验证）
+结论: 静态检查/AST/回归未发现阻断项（仍需 Windows 本机实跑验证）

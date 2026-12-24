@@ -120,11 +120,11 @@ function Assert-KeeperUnchanged {
     }
 }
 
-# 完整比对两份 ACL 的 Access 规则集合（身份/权限/类型/继承/传播标志），不只看 Deny 数量。
+# 完整比对两份 ACL 的 Access 规则集合（身份/权限/类型/继承/传播标志/是否继承而来），不只看 Deny 数量。
 function Compare-AclRules {
     param($A, $B)
     $pick = { param($Acl) @($Acl.Access | ForEach-Object {
-        "$($_.IdentityReference)|$($_.FileSystemRights)|$($_.AccessControlType)|$($_.InheritanceFlags)|$($_.PropagationFlags)"
+        "$($_.IdentityReference)|$($_.FileSystemRights)|$($_.AccessControlType)|$($_.InheritanceFlags)|$($_.PropagationFlags)|$($_.IsInherited)"
     } | Sort-Object) }
     $a = & $pick $A
     $b = & $pick $B
@@ -140,6 +140,41 @@ function New-AclSham {
         param($rule) $this.Access.Add($rule) | Out-Null
     }
     return $o
+}
+
+# W1 临时目录处置决策：清理口径与 W1 验证/恢复状态分别记录，避免同一问题重复计数。
+# 输入编排结果，返回 CanClean（是否可安全删除）、Retain（是否保留现场）、Note（口径说明）。
+#   - RestoreOk=true：原始 ACL 已完整恢复并核验成功，可清理；
+#   - 合法 Skip 且从未尝试修改（OriginalSaved=false 或 Attempted=false）：未发生修改，无需恢复，可清理；
+#   - 其余未恢复成功：保留现场。恢复失败已由三态分流记 Fail，此处不再重复记第二次恢复 FAIL。
+function Get-W1CleanupDecision {
+    param($Result)
+    $neverTouched = (-not $Result.OriginalSaved) -or (-not $Result.Attempted)
+    if ($Result.RestoreOk) {
+        return [pscustomobject]@{ CanClean = $true; Retain = $false; Note = '原始 ACL 已完整恢复并核验成功' }
+    }
+    if ($Result.Classified -eq 'Skip' -and $neverTouched) {
+        return [pscustomobject]@{ CanClean = $true; Retain = $false; Note = '合法 Skip：从未尝试修改、未发生 ACL 修改，无需恢复' }
+    }
+    return [pscustomobject]@{ CanClean = $false; Retain = $true; Note = '原始 ACL 未完整恢复，保留现场（恢复失败不重复计数）' }
+}
+
+# W1 临时目录清理动作（Remover 可注入，便于回归构造删除失败）。返回 Removed/Error；
+# 清理失败属于清理问题，不归类为 ACL 恢复失败。只删除本轮创建的 Target。
+function Invoke-W1TargetCleanup {
+    param([string]$Target, [scriptblock]$Remover = { param($Path) Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction Stop })
+    if (-not (Test-Path -LiteralPath $Target)) {
+        return [pscustomobject]@{ Removed = $true; Error = '' }
+    }
+    try {
+        & $Remover $Target
+        if (Test-Path -LiteralPath $Target) {
+            return [pscustomobject]@{ Removed = $false; Error = '删除后复查目录仍存在' }
+        }
+        return [pscustomobject]@{ Removed = $true; Error = '' }
+    } catch {
+        return [pscustomobject]@{ Removed = $false; Error = $_.Exception.Message }
+    }
 }
 
 # W1 受控 ACL 夹具构造 → 真实拒绝验证 → 原始 ACL 恢复 的可注入编排。
@@ -1111,16 +1146,19 @@ try {
             default { Assert-Fail ("W1 Windows 夹具/验证/恢复未通过: " + $w.Reason) }
         }
 
-        # 临时目录处置：仅在原始 ACL 恢复并核验成功后安全删除；恢复失败保留现场，不强行删除掩盖。
-        if ($w.RestoreOk) {
-            try {
-                Remove-Item -LiteralPath $wTarget -Recurse -Force -ErrorAction Stop
-                Assert-That (-not (Test-Path -LiteralPath $wTarget)) "W1 测试目录及测试文件已清理"
-            } catch {
-                Assert-Fail ("W1 测试目录删除失败（现场保留）: " + $wTarget + " : " + $_.Exception.Message)
+        # 临时目录处置：决策结合 Classified/OriginalSaved/Attempted/RestoreOk，清理成败与
+        # 验证/恢复状态分别记录。合法 Skip 且从未尝试修改时 RestoreOk=false 属正常，不得据此追加
+        # 恢复失败 FAIL；恢复失败已由上面三态分流记 Fail，此处保留现场不重复计数。清理失败单独记 FAIL。
+        $dec = Get-W1CleanupDecision -Result $w
+        if ($dec.CanClean) {
+            $clean = Invoke-W1TargetCleanup -Target $wTarget
+            if (-not $clean.Removed) {
+                Assert-Fail ("W1 测试目录删除失败（现场保留，清理失败非恢复失败）: " + $wTarget + " : " + $clean.Error)
+            } else {
+                Assert-That $true "W1 测试目录及测试文件已清理"
             }
         } else {
-            Assert-Fail ("W1 原始 ACL 未完整恢复，保留现场: " + $wTarget)
+            Write-Host ("[INFO] W1 保留现场: " + $wTarget + " :: " + $dec.Note)
         }
     } else {
         # Linux：尝试 chmod 000 触发真实 Get-Item；若仍返回 Present，说明本平台无法模拟该拒绝。
@@ -1280,6 +1318,45 @@ try {
             }
         }
     }
+
+    # ---- Compare-AclRules 规则字段：IsInherited 纳入比对 ----
+    $mkShamRule = {
+        param($IsInherited)
+        [pscustomobject]@{
+            IdentityReference = 'W1-COMPARE-ME'; FileSystemRights = 'Read'
+            AccessControlType = 'Deny'; InheritanceFlags = 'None'; PropagationFlags = 'None'
+            IsInherited = $IsInherited
+        }
+    }
+    $cmpA = New-AclSham; $cmpA.AddAccessRule((& $mkShamRule $false))
+    $cmpB = New-AclSham; $cmpB.AddAccessRule((& $mkShamRule $true))
+    $cmpC = New-AclSham; $cmpC.AddAccessRule((& $mkShamRule $false))
+    Assert-That (-not (Compare-AclRules -A $cmpA -B $cmpB)) 'ACL 规则仅 IsInherited 不同时判定为不相同'
+    Assert-That (Compare-AclRules -A $cmpA -B $cmpC) 'ACL 规则全部字段一致时判定为相同'
+
+    # ---- W1 清理决策回归：四情形分别断言，验证/恢复与清理成败不重复计数 ----
+    # A) 合法 Skip + 未尝试修改 + RestoreOk=false：可清理，不记恢复失败。
+    $decA = Get-W1CleanupDecision -Result ([pscustomobject]@{ Classified='Skip'; OriginalSaved=$false; Attempted=$false; RestoreOk=$false })
+    Assert-That $decA.CanClean 'W1 合法 Skip 且从未触碰：按无需恢复路径可清理'
+    Assert-That (-not $decA.Retain) 'W1 合法 Skip 且从未触碰：不要求保留现场'
+    # B) Fail + 已尝试修改 + RestoreOk=false：保留现场，恢复失败不在清理分支重复计数。
+    $decB = Get-W1CleanupDecision -Result ([pscustomobject]@{ Classified='Fail'; OriginalSaved=$true; Attempted=$true; RestoreOk=$false })
+    Assert-That (-not $decB.CanClean) 'W1 已尝试且恢复失败：不得按可清理路径删除'
+    Assert-That $decB.Retain 'W1 已尝试且恢复失败：保留现场'
+    # C) Pass + RestoreOk=true：可清理。
+    $decC = Get-W1CleanupDecision -Result ([pscustomobject]@{ Classified='Pass'; OriginalSaved=$true; Attempted=$true; RestoreOk=$true })
+    Assert-That $decC.CanClean 'W1 Pass 且恢复成功：可清理'
+    # D) 合法 Skip 且从未触碰，但清理动作失败：决策仍为可清理；清理失败独立记为清理问题，不是恢复失败。
+    $decD = Get-W1CleanupDecision -Result ([pscustomobject]@{ Classified='Skip'; OriginalSaved=$false; Attempted=$false; RestoreOk=$false })
+    Assert-That $decD.CanClean 'W1 清理失败情形：决策口径为可清理（失败来源为清理而非恢复）'
+    $w1dCleanTarget = New-ExternalTarget 'w1clean'
+    $failRemover = { param($Path) throw '模拟删除失败（清理故障注入）' }
+    $cleanD = Invoke-W1TargetCleanup -Target $w1dCleanTarget -Remover $failRemover
+    Assert-That (-not $cleanD.Removed) 'W1 清理失败时 Removed=false，不冒充清理成功'
+    Assert-That (-not [string]::IsNullOrWhiteSpace($cleanD.Error)) 'W1 清理失败保留明确错误原因'
+    # 注入失败后用真实 Remover 清理本轮目录，避免残留。
+    $cleanDReal = Invoke-W1TargetCleanup -Target $w1dCleanTarget
+    Assert-That $cleanDReal.Removed 'W1 清理故障注入目录已用真实 Remover 清理'
 
 
     # ---- TEMP/TMP 重叠四类（Test-AllowedWorkRoot）----

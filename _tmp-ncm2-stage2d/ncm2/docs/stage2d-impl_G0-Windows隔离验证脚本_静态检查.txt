@@ -1,5 +1,5 @@
-生成时间: 2026-12-24T14:03:23+08:00
-环境: Linux 6.6.95.bck.4-rc6-amd64 x86_64 GNU/Linux / python Python 3.12.11 / pwsh PowerShell 7.4.6
+生成时间: 2026-12-24T15:59:37+0800
+环境: Linux x86_64 GNU/Linux / python Python 3.12.11 / pwsh PowerShell 7.4.6
 说明: Linux 隔离环境静态规则 + AST 解析 + 行为回归；非 Windows 实测，不冒充 Windows 结果。
 ======================================================================
 === NCM 2.0 Windows 验证脚本 · 静态检查 + AST + 回归 ===
@@ -183,14 +183,27 @@ pwsh: /home/user/.doubao/agent_mode/workspace/.sessions/38456270411317762/agents
 [PASS] 磁盘根目录被安全根规则拒绝
 [PASS] 工程目录被安全根规则拒绝
 [PASS] 非专用、非 TEMP 目录被安全根规则拒绝
+[PASS] TEMP 位于 USERPROFILE 下时专用隔离根通过: 允许
+[PASS] TEMP 位于 LOCALAPPDATA 下时专用隔离根通过: 允许
+[PASS] 用户主目录本身被拒绝
+[PASS] LOCALAPPDATA 本身被拒绝
+[PASS] LOCALAPPDATA 下非 TEMP 子目录被拒绝
+[PASS] TEMP 临时根目录本身被拒绝
+[PASS] TEMP 下普通目录被拒绝
+[PASS] TEMP 下普通目录的子目录被拒绝
+[PASS] TEMP 下专用隔离目录通过: 允许
+[PASS] 专用隔离目录的内部子目录被拒绝
+[PASS] TMP 下普通目录被拒绝（不因 TEMP 允许而豁免）
+[PASS] TMP 下专用隔离目录通过: 允许
+[PASS] 锚点下非临时根的前缀目录被拒绝（前缀不绕过锚点保护）
 
 === C1 合法根保留现场（retained）===
-[PASS] 合法根校验通过: 校验通过；按安全策略保留现场，隔离根与日志需用户手动处理: /tmp/ncm2-win-verify-c1-b516906a
+[PASS] 合法根校验通过: 校验通过；按安全策略保留现场，隔离根与日志需用户手动处理: /tmp/ncm2-win-verify-c1-4722dc62
 [PASS] 状态记为 retained，cleaned=false，retained=true
 [PASS] 合法根目录与日志保留，未被自动删除
 
 === C2 根自身链接拒绝 ===
-[PASS] 根为符号链接被拒绝: 根为链接/SymbolicLink，拒绝处置: /tmp/ncm2-win-verify-c2-1dd414f5
+[PASS] 根为符号链接被拒绝: 根为链接/SymbolicLink，拒绝处置: /tmp/ncm2-win-verify-c2-5f2ff53e
 [PASS] 根链接拒绝动作记为 rejected，未报成功
 [PASS] 外部目标内容完整保留
 
@@ -205,10 +218,25 @@ pwsh: /home/user/.doubao/agent_mode/workspace/.sessions/38456270411317762/agents
 [PASS] logs 内部嵌套链接被拒绝: 发现 1 个链接/重解析点，拒绝清理
 [PASS] 嵌套链接外部目标完整保留
 
+=== C10 祖先路径链链接与 TEMP/TMP 重叠 ===
+[PASS] 正常 TEMP 路径祖先链无链接: 祖先路径链无链接/重解析点
+[PASS] TEMP 本身为符号链接被拒绝: 祖先路径链发现 1 个链接/重解析点，拒绝隔离根: /tmp/ncm2-anc-d318a6b7/temp-link-458894（LinkType=SymbolicLink）
+[PASS] 符号链接外部目标内容完整保留
+[SKIP] TEMP 上级为 Junction：当前环境（Linux）不支持创建 Junction（Windows 专有）
+[PASS] TMP 本身为符号链接被拒绝: 祖先路径链发现 1 个链接/重解析点，拒绝隔离根: /tmp/ncm2-anc-d318a6b7/tmp-link-4a1080（LinkType=SymbolicLink）
+[PASS] TMP 链接外部目标完整保留
+[PASS] WorkRoot 父级为链接被拒绝: 祖先路径链发现 1 个链接/重解析点，拒绝隔离根: /tmp/ncm2-anc-d318a6b7/rtemp-cf00f1/parent-link-e5a57c（LinkType=SymbolicLink）
+[PASS] 父级链接外部目标完整保留
+[SKIP] 祖先目录属性不可读/身份不可判：Linux 环境无法可靠模拟，由静态规则与 Windows 本机回归覆盖
+[PASS] TEMP/TMP 相同，一层专用目录通过: 允许
+[PASS] TEMP/TMP 互不相关，TEMP 一层专用通过: 允许
+[PASS] TEMP 为 TMP 父级，嵌套深层被拒绝: 拒绝临时根下非专用根目录: /tmp/ncm2-anc-d318a6b7/s3t-e4452e/s3m-b9a8a4/ncm2-win-verify-s3-dc9df9（仅允许临时根下一层 ncm2-win-verify-* 目录）
+[PASS] TMP 为 TEMP 父级，嵌套深层被拒绝: 拒绝临时根下非专用根目录: /tmp/ncm2-anc-d318a6b7/s4m-d191fb/s4t-1694ea/ncm2-win-verify-s4-e73a44（仅允许临时根下一层 ncm2-win-verify-* 目录）
+
 === C6 根身份不符拒绝 ===
 [PASS] 缺专用标记被拒绝: 缺少专用标记文件
-[PASS] RootId 不匹配被拒绝: 根身份不一致: 标记=root-c24bf1c841bb4079aeca3309385234db，当前=root-fea8379f
-[PASS] 标记路径不匹配被拒绝: 标记路径不一致: 标记=/tmp/ncm2-win-verify-other-713e45cd，当前=/tmp/ncm2-win-verify-c6c-269d6c77
+[PASS] RootId 不匹配被拒绝: 根身份不一致: 标记=root-c4ac2adfbfb74502a0f784d7a4da4269，当前=root-24f76863
+[PASS] 标记路径不匹配被拒绝: 标记路径不一致: 标记=/tmp/ncm2-win-verify-other-a2fc4f91，当前=/tmp/ncm2-win-verify-c6c-40006f01
 
 === C7 结构不符拒绝 ===
 [PASS] 缺少期望子目录被拒绝: 缺少期望子目录: data
@@ -220,7 +248,7 @@ pwsh: /home/user/.doubao/agent_mode/workspace/.sessions/38456270411317762/agents
 === C9 处置前竞态复核 ===
 [SKIP] 处置前复核在单次调用内完成全后代重扫，外部无法在检查→处置窗口间替换；TOCTOU 仅被缩小未被消除，竞态拒绝分支由代码审查 + C2/C4/C5 覆盖
 
-回归结果: PASS=98 FAIL=0 SKIP=4
+回归结果: PASS=122 FAIL=0 SKIP=6
 回归退出码: 0
 
 分组测试文件数: 87；实际 tests/test_*.py: 87

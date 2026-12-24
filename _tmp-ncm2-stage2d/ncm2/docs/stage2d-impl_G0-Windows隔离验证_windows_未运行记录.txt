@@ -1,0 +1,142 @@
+# 批次: G0 · Windows 隔离环境验证 — Windows 侧未运行 / 环境阻断记录
+# 取证时间: 2026-12-24 09:30:54 +08:00（Asia/Shanghai）
+# 任务性质: 补充 Windows 隔离验证；不代表进入 G1，不代表生产验收，G0 整体仍未通过。
+# 本轮状态: 环境阻断 / 未验证（Windows 侧未实跑任何 pytest；下列未覆盖用例一律不计通过，
+#           不以 Linux 结果冒充 Windows 通过）。
+
+# ============ 0. 基线与提交链（vm / Linux 云主机实测，非 Windows 实测） ============
+# 任务书标称基线: 2c6953e7f1c07b012bcd314cfbdd600724d27b7e
+# 本地实测 HEAD:  1be266b65994f04c499dcf83f216d40d58144ac5（main）
+# HEAD 父 SHA:    da5bee35b511bec6e58aa7efecb735188870065b
+# 提交链（近 4 笔，仅文档，未改 src/ 与 tests/）:
+#   24a1e01c54ea0f7dab920d610a1329991f2b20b8  UV-10 外部可信来源接入规格 + D5-2 前置条件
+#   da5bee35b511bec6e58aa7efecb735188870065b  台账回填笔 18 SHA / numstat / Raw 双匹配值
+#   1be266b65994f04c499dcf83f216d40d58144ac5  台账补登回填笔提交链
+# 远端 refs/heads/main: b8759c2e28ee301b9cef1ae701f98e5b30f283be（落后本地；第五轮三笔本地链尚未推送远端）
+# vm Linux 全量对照（背景，非 Windows 通过证据）: 1161 passed, 57 warnings, EXIT=0
+#   （docs/G0_fifth_pytest_result.txt；Python 3.12.11 / pytest 9.2.0）
+
+# ============ 1. 开始前环境核实（任务书一） ============
+# 以下逐项区分: 【已核实·本轮实测】/【未核实·环境阻断】/【历史口径·非本轮实测】。
+#
+# 1.1 Windows 版本 / 架构
+#   【未核实·环境阻断】会话无可用命令执行通道，未能取到 OS 版本号、build、CPU 架构。
+#   设备条目仅标注 os="Windows NT"，不足以填写版本与架构；不凭历史记录推断。
+#
+# 1.2 Python 版本 / 解释器路径
+#   【已核实·本轮文件工具只读】发现一个安装:
+#     C:\Users\123\AppData\Local\Programs\Python\Python314\python.exe
+#   【未核实·环境阻断】解释器具体版本号、MSC 运行时、是否 64bit 未能执行 `python --version` 核实。
+#   【历史口径·非本轮实测】历史 Windows 日志记录 NCM 测试曾用 Python 3.13.16 (MSC v.1944 64bit)；
+#     该环境本轮未在可见路径发现，且未执行命令确认其是否仍存在，不得作为本轮实测环境。
+#
+# 1.3 pytest / PySide6 / SQLAlchemy / cryptography 安装情况
+#   【已核实·本轮文件工具只读】上述 Python314 的 Lib\site-packages 清单中:
+#     未发现 pytest、PySide6、sqlalchemy、cryptography 包目录；
+#     可见包为 DrissionPage / ebooklib / rarfile / fastapi / openpyxl 等（非 NCM 测试依赖）。
+#   【未核实·环境阻断】未能执行 `python -m pytest --version`、`import PySide6` 等命令核实；
+#     其他可能存在的解释器 / venv（含历史 NCM 隔离环境）因全目录扫描超时、无 shell 未枚举完整。
+#   【历史口径·非本轮实测】历史记录: pytest 9.2.0、SQLAlchemy 2.1.10、PySide6 未安装
+#     （ModuleNotFoundError: No module named 'PySide6'）。仅作历史背景，不代表本轮 Windows 现状。
+#
+# 1.4 Git 分支 / 最新 HEAD / 工作区状态（Windows 副本）
+#   【已核实·本轮文件工具只读】历史隔离副本目录存在:
+#     C:\Users\123\AppData\Local\Temp\ncm2-win-check
+#     其 .git\HEAD 内容 = e1f656056356c122692ba159247555bf000c5bc3
+#   【未核实·环境阻断】该副本处于 detached 还是分支、工作区是否干净、是否有未跟踪/未提交改动，
+#     未能执行 `git status` / `git rev-parse` 核实。
+#   【基线一致性判定】该副本 HEAD（e1f65605…）与本轮基线 2c6953e… / 本地实测 HEAD 1be266b…
+#     均不一致，属历史旧副本；即便通道可用，也必须先把隔离副本固定/快进到本轮基线 SHA 后再跑，
+#     不得用旧副本结果冒充本轮基线结果。
+#
+# 1.5 隔离副本 / 独立 venv / 临时测试数据库
+#   【未核实·环境阻断】本轮未在 Windows 建立独立副本、独立虚拟环境与临时测试数据库；
+#     现存旧副本不得直接作为本轮隔离测试环境。
+
+# ============ 2. 阻断通道证据（任务书二/三 未能执行的直接原因） ============
+# 2.1 Shell 命令通道
+#   【已核实·本轮实测】当前会话工具检索结果:
+#     - Bash 工具描述限定 macOS/Linux，在本机（Windows）被禁用，拒绝执行；
+#     - 未检索到已注册的 PowerShell / cmd 命令执行工具；系统标注 Shell 为 PowerShell (pwsh)，
+#       但对应工具未在本会话挂载，无法调用 `$PSVersionTable` / `python` / `git` / `pytest`。
+#
+# 2.2 桌面 GUI 自动化通道（omni_device_use）
+#   【已核实·本轮实测】在 PIP 桌面与 Main 桌面分别尝试探测，均返回同一错误:
+#     This feature is not supported in the current environment
+#       (computerUse.isPipSystemEnvironmentInitialized)
+#   判定: CU / PIP 系统环境未初始化，桌面通道不可用；无法经终端/应用拉起 PowerShell 或运行测试。
+#
+# 2.3 文件工具能力边界
+#   文件 Read / Glob / Write 仅能做只读枚举与落盘文档；不能执行解释器、不能跑 pytest、
+#   不能读取进程/注册表/环境变量，也不能查询 git 索引与工作区状态。全盘递归 Glob 触发 GLOB_TIMEOUT，
+#   未完成整盘枚举。
+#
+# 2.4 阻断结论
+#   本轮 Windows 侧不具备执行 pytest 的命令/解释器/隔离环境任一条件；按任务书三，对应测试
+#   标记为「环境阻断 / 未验证」，不算通过，也不补装依赖、不绕过通道。
+
+# ============ 3. 计划执行分组（待环境接入后补跑；非本轮实测通过） ============
+# 下列分组与文件清单来自 vm 侧 tests/ 目录清点（89 个测试文件）；
+# 通道恢复后须先把隔离副本固定到 1be266b65994f04c499dcf83f216d40d58144ac5，
+# 再按「先定向、后全量」执行；任一项失败不得跳过并报告整体通过。
+#
+# 3.1 D5 / D6 安全机制回归
+#   test_d5_*.py、test_d6_*.py、test_grant_service.py、test_entry_point.py、
+#   test_entry_contract.py、test_permit.py、test_policy_gate.py、test_path_guard.py、
+#   test_hash_service.py、test_context.py、test_grant_startup_resilience.py 等。
+#
+# 3.2 D7 A–F（导入 / 归档 / 云端隔离 / Vault / 删除 / 备份与恢复）
+#   test_d7_*.py、test_ingest_*.py、test_archive*.py、test_recovery.py、test_scheduler.py、
+#   test_task_recovery_runtime.py、test_database.py、test_schema_migration.py、test_progress.py、
+#   test_tasks.py、test_library_reader.py、test_tags_group_preservation.py、test_gateway.py、
+#   test_history_reader_c2.py、test_task_entry_integration.py 等。
+#
+# 3.3 G0 新增测试（第四/五轮隔离整改相关）
+#   test_g0_d5_6_delete_identity_recheck.py
+#   test_g0_d5_9_empty_change_audit_events.py
+#   test_g0_d5_9_grant_only_deny_audit.py
+#   test_g0_d5_10_write_bypass_four_check.py
+#
+# 3.4 生产闸门 / fail-closed
+#   test_d7_batch_d_production_gate.py、test_d5_r3_empty_change_production.py、
+#   test_d6_entry_audit_gate.py。
+#
+# 3.5 Qt / PySide6 UI（历史 Windows 曾因缺 PySide6 收集期 ERROR）
+#   test_ui_app.py、test_ui_b5.py、test_ui_c2_history.py、test_ui_c2_r2_privacy.py、
+#   test_ui_preview_consistency.py、test_writer_preview_consistency.py、
+#   test_d6_d_ui_presentation.py、test_d6_d_privacy_leak_closure.py、
+#   test_d6_d_privacy_platform_search.py、test_d5_three_paths_chain.py 等。
+#   注: UI 测试内部 `QT_QPA_PLATFORM=offscreen`、`QApplication.instance() or QApplication([])`，
+#   不启动真实事件循环；但仍需可导入的 PySide6 才能收集/运行。
+
+# ============ 4. Windows 差异重点核查清单（待环境接入后逐项实测，本轮均未验证） ============
+# 4.1 路径分隔符、盘符、Unicode 文件名。
+# 4.2 文件锁 / 文件占用 / 原子替换 / 数据库关闭行为。
+# 4.3 Windows 权限与符号链接权限限制。
+# 4.4 SQLite 并发、事务与异常恢复。
+# 4.5 PySide6 实际启动、UI 信号与关闭流程。
+# 4.6 临时目录清理与异常退出后的残留文件。
+# 以上每一项本轮均无实测证据；因环境阻断，不给出「通过/兼容」结论。
+
+# ============ 5. 未覆盖项、失败堆栈与缺陷判定 ============
+# 5.1 未覆盖范围: 第 3 节全部分组在 Windows 未运行；无定向/全量命令原始输出、
+#     无通过/失败/跳过计数、无失败堆栈、无 Qt 启动与差异实测记录。
+# 5.2 失败堆栈: 本轮未产生任何 pytest 失败堆栈；不记录虚构堆栈。
+# 5.3 Windows 专属缺陷判定: 本轮未运行测试，无法判定是否存在 Windows 专属缺陷；
+#     既不宣布「无缺陷」，也不登记新缺陷。通道恢复后若发现缺陷，先停止、记录具体用例 /
+#     源码位置 / 复现证据，修复结果不得混入本轮（原始）验证结果。
+# 5.4 环境阻断/未验证清单（不计通过）: 上述全部 Windows 分组。
+
+# ============ 6. 工作区最终状态与源码改动 ============
+# 6.1 vm / Linux 侧: git status --short 仅见未跟踪 __pycache__/ 与 dev/（历史运行产物）；
+#     未修改 src/ncm2/ 业务源码、未修改 tests/ 测试、未放宽既有断言。
+# 6.2 Windows 侧: 未在旧副本内写入/修改任何文件；本轮未建立新副本。
+# 6.3 本轮未新增提交、未推送远端；无本轮新 SHA / numstat / Raw 链接可登记。
+
+# ============ 7. 边界与停止条件（任务书五/六，全程遵守） ============
+# 未连接小蓝云盘 / 缤纷云 / 小蓝 S4；未使用真实云端凭据；未接触正式书库与正式数据库；
+# 未执行真实上传 / 下载 / 删除 / 覆盖 / 迁移；未解除任何生产 fail-closed；未修改已验收的
+# D5/D6 安全规则；未提前开放 D5-2；未进入 G1/G2/G3；未部署；未新增 D8。
+# UV-10 / D5-2 / UV-7 / C1–C4 及其他历史挂账按原登记保留，不销账。
+# 本记录仅为 Windows 侧环境阻断的取证说明，不代表 G0 通过、不代表生产验收、不代表本轮整改已验收。
+# 状态: 停在待 ChatGPT 独立复核；Windows 实测待命令通道与隔离环境可用后补跑。

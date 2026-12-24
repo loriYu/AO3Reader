@@ -419,6 +419,21 @@
 - **回归结果**：本轮无源码 / 测试改动，沿用第四轮定向 105 passed、全量 1161 passed / EXIT=0；第五轮复跑定向与全量结果摘存见 `docs/G0_fifth_pytest_result.txt`，原始日志在 `dev/logs/`（未跟踪，不入库）。
 - **边界确认**：未连接小蓝云盘 / 缤纷云 / 小蓝 S4；未使用真实凭据；未接触正式书库；未上传 / 删除 / 覆盖 / 迁移正式资料；未解除 fail-closed；未销账 UV-10 / D5-2 / UV-7 / C1–C4 / D5 其他历史挂账；未启动 G1 / G2 / G3 实测；未新增 D8；未部署。规格文档不代表 G0 通过、不代表生产启用准备通过。
 
+### 6.0f Windows 隔离环境验证（基线 `2c6953e` → 本地实测 HEAD `1be266b`，环境阻断 / 未验证，仅取证文档）
+
+- **本轮源码改动**：无。`src/ncm2/` 零改动；本轮未实施任何修复或接线。
+- **本轮测试改动**：无。`tests/` 零新增、零放宽、零改写；既有断言全部保留。
+- **本轮新增文档**：`docs/stage2d-impl_G0-Windows隔离验证_windows_未运行记录.txt`（Windows 侧环境阻断取证记录）。
+- **阻断事实（本轮文件工具只读 + 通道探测实测）**：
+  1. 当前 Windows 会话未挂载可用 PowerShell / cmd 命令工具；Bash 在本机被禁用，无法取 OS 版本 / 架构、Python / pytest / PySide6 版本、Git 分支与工作区状态。
+  2. 桌面自动化通道（omni_device_use）在 PIP 与 Main 桌面均返回 `computerUse.isPipSystemEnvironmentInitialized`，CU / PIP 系统环境未初始化，不可用。
+  3. 现存历史隔离副本 `C:\Users\123\AppData\Local\Temp\ncm2-win-check` 的 `.git\HEAD` = `e1f656056356c122692ba159247555bf000c5bc3`，与本轮基线 `2c6953e` / 实测 HEAD `1be266b` 均不一致，属旧副本，不得作为本轮基线证据。
+  4. 可见 Python 安装 `AppData\Local\Programs\Python\Python314\python.exe`，其 site-packages 未发现 pytest / PySide6 / sqlalchemy / cryptography；历史 3.13.16 NCM 环境本轮未在可见路径确认存在。
+- **测试结果**：Windows 侧未执行任何 pytest；无定向 / 全量命令原始输出、无通过 / 失败 / 跳过计数、无失败堆栈。Linux 侧背景对照为 1161 passed / EXIT=0（`docs/G0_fifth_pytest_result.txt`），**不冒充 Windows 通过**；全部 Windows 分组记为「环境阻断 / 未验证」，不计通过。
+- **Windows 差异核查**：路径分隔符 / 盘符 / Unicode、文件锁 / 占用 / 原子替换 / DB 关闭、权限 / 符号链接、SQLite 并发事务、PySide6 启动信号关闭、临时目录残留——本轮均未实测，不给出兼容结论；待命令通道与隔离环境可用后按记录文档第 3、4 节分组补跑。
+- **缺陷判定**：本轮未运行测试，不登记新 Windows 专属缺陷，也不宣布「无缺陷」；通道恢复后若发现缺陷，先停并记录用例 / 源码位置 / 复现证据，修复结果不混入本轮原始验证。
+- **边界确认**：未连接小蓝云盘 / 缤纷云 / 小蓝 S4；未使用真实云端凭据；未接触正式书库与正式数据库；未执行真实上传 / 下载 / 删除 / 覆盖 / 迁移；未解除任何生产 fail-closed；未修改已验收的 D5/D6 安全规则；未提前开放 D5-2；未进入 G1/G2/G3；未部署；未新增 D8。UV-10 / D5-2 / UV-7 / C1–C4 及其他历史挂账按原登记保留，不销账。本记录不代表 G0 通过、不代表生产验收。
+
 ### 6.1 提交链与 Raw 核验（连续父子，未改写历史）
 
 | 笔 | 类型 | 完整 SHA | 父 SHA | numstat | Raw 核验 |

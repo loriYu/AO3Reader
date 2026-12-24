@@ -1,0 +1,25 @@
+G0 第五轮（基线 2c6953e7f1c07b012bcd314cfbdd600724d27b7e）测试结果摘存
+============================================================
+
+本轮性质：UV-10 外部可信来源接入规格 + D5-2 前置条件文档；src/ncm2/ 与 tests/ 无改动，未新增 / 放宽 / 改写任何既有断言。
+
+一、定向回归（归档链 + D5 / G0 / 生产装配闸门相关）
+命令：python3 -m pytest -q tests/test_archive_service.py tests/test_archive_task.py tests/test_archive.py tests/test_archive_probe_c2r1.py tests/test_d5_three_paths_chain.py tests/test_d5_r3_empty_change_production.py tests/test_g0_d5_10_write_bypass_four_check.py tests/test_d7_batch_d_production_gate.py
+结果：105 passed in 30.32s
+
+二、全量回归（隔离环境 Linux，Python 3.12.11 / pytest 9.2.0）
+命令：python3 -m pytest -q tests/
+结果：1161 passed, 57 warnings in 185.99s (0:03:05)
+EXIT=0
+
+三、对照基线
+- 第四轮收尾全量：1161 passed / 0 failed（188.98s，EXIT=0）。
+- 本轮无源码 / 测试改动，全量计数与基线一致（1161 passed），未新增测试用例。
+
+四、观察项（既有，非本轮引入，沿用既有台账记录）
+- test_d5_three_paths_chain.py::test_meta_edit_object_set_drift_denied 全量并发偶发。
+- test_ingest_archive.py::test_duplicate_exact_name_rejected zipfile 重复名 UserWarning。
+- snapshot_backup.py 两处 SADeprecationWarning。
+
+五、边界
+未连接小蓝云盘 / 缤纷云 / 小蓝 S4；未使用真实云端凭据；未接触正式书库；未执行正式资料上传 / 删除 / 覆盖 / 迁移；未解除任何生产 fail-closed；未销账 UV-10 / D5-2 / UV-7 / C1–C4 / D5 其他历史挂账；未启动 G1 / G3 / G2 实测；未新增 D8；未部署。隔离 Mock 不代替真实云端或生产可信来源验收。规格文档不代表 G0 通过、不代表生产启用准备通过。

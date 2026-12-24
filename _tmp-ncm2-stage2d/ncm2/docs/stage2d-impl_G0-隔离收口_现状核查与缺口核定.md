@@ -484,6 +484,23 @@
 - **仍未覆盖（环境阻断 / 未验证，不计通过）**：Windows 实跑全部分组与路径/盘符/Unicode、文件锁/占用/原子替换/DB 关闭、权限/符号链接、SQLite 并发、PySide6 启动信号关闭、临时目录残留等兼容性，均无实测证据；Linux 侧静态/AST/模拟回归不冒充 Windows 实测。
 - **边界确认**：未连云盘 / 未用真实凭据 / 未触正式书库 / 未执行上传下载删除覆盖迁移 / 未解除 fail-closed / 未改 D5/D6 规则 / 未放宽测试 / 未新增 D8 / 未部署。UV-10 / D5-2 / UV-7 / C1–C4 等既有挂账继续保留。停在待 ChatGPT 独立复核状态；复核通过前不让用户运行有待复核的脚本，不宣布 G0 通过，不进入 G1/G2/G3。
 
+### 6.0i Windows 验证脚本第三轮整改：递归链接防护 + 真实清理函数行为回归（基线 `017db0f9`，仅改验证脚本与检查工具，不改业务源码/测试）
+
+- **本轮定位**：修复第二轮验证脚本两处不足——① 清理只查根自身 LinkType，未递归检查内部目录/文件；② 回归脚本自行复刻安全根判定，未调用主脚本真实清理函数。本轮只改 `scripts/` 下验证脚本、公共模块与检查工具，`src/ncm2/`、`tests/` 零改动。整改通过仍只代表清理安全与行为回归准备完成，不代表 Windows 实测通过，不代表 G0 通过。
+- **本轮源码/测试改动**：`src/ncm2/` 零改动；`tests/` 零新增、零放宽、零改写；既有断言与 D5/D6 安全规则未动。
+- **整改一 · 公共模块抽取（同一份实现）**：新增 `scripts/verify_common.ps1`，把安全根校验、标记读写与身份核验、后代链接递归扫描、安全清理编排抽成可独立调用的纯函数；主脚本 dot-source 该模块，回归脚本 dot-source 同一模块，不再各写一套近似逻辑。
+- **整改二 · 递归链接防护**：
+  1. 清理前递归枚举隔离根全部后代（手动栈遍历，非 `-Recurse`），对每个目录/文件检查 `ReparsePoint` 属性与 `LinkType`，覆盖 SymbolicLink、Junction 与其他 ReparsePoint。
+  2. 命中链接/重解析点记录后**不入栈、不跟随**其目标目录；枚举异常或属性读取无法判断时保守判拒绝。
+  3. 清理编排顺序：规范化 → 存在性 → 根链接检查 → 安全根 → 标记身份/结构 → 后代链接扫描 → 删除前二次复核（根仍非链接、标记未变）→ 删除并 `Test-Path` 验证。
+  4. 清理失败不静默吞掉；结果结构化记录 `action`（cleaned/rejected/failed/absent/not-requested/pending）、`reason`、`cleaned`，写入 `cleanup.json` 并回写 `summary.json` 的 `cleanup` 字段；拒绝或失败不报告清理成功。
+- **整改三 · 真实函数行为回归**：回归脚本直接调用公共模块真实函数，覆盖：合法根允许清理并记录成功状态；根自身链接 / 后代 Junction / 后代 SymbolicLink / 内部嵌套链接均拒绝且外部目标内容保留；缺标记 / RunId 不符 / 路径不符 / 子目录缺失或被替换为非目录均拒绝。
+  - Junction 为 Windows 专有，Linux 无法可靠创建，对应用例标 **SKIP（环境未支持）**，不伪造通过；SymbolicLink 用例在 Linux 实测通过。
+  - 不可枚举目录/类型未知、删除前竞态替换两类分支在单次调用内不可外部触发，标 SKIP，由静态规则与代码审查覆盖。
+- **静态检查 / AST / 回归执行**：静态检查 py 接入公共模块存在性、递归扫描、不跟随、二次复核、清理状态结构化等断言；AST 对主脚本、公共模块、回归脚本三文件解析，0 parse errors；行为回归 PASS=29 / FAIL=0 / SKIP=3（EXIT=0）。原始输出见 `docs/stage2d-impl_G0-Windows隔离验证脚本_静态检查.txt`。
+- **仍未覆盖（环境阻断 / 未验证，不计通过）**：Windows 实跑全部分组与路径/盘符/Unicode、文件锁/占用/原子替换/DB 关闭、权限与真实 Junction/Symlink 行为、SQLite 并发、PySide6 启动信号关闭、临时目录残留等兼容性，均无实测证据；Linux 侧静态/AST/模拟回归不冒充 Windows 实测。
+- **边界确认**：未连云盘 / 未用真实凭据 / 未触正式书库 / 未执行上传下载删除覆盖迁移 / 未解除 fail-closed / 未改 D5/D6 规则 / 未放宽测试 / 未新增 D8 / 未部署。UV-10 / D5-2 / UV-7 / C1–C4 等既有挂账继续保留。停在待 ChatGPT 独立复核状态；复核通过前不让用户运行有待复核的脚本，不宣布 G0 通过，不进入 G1/G2/G3。
+
 ### 6.1 提交链与 Raw 核验（连续父子，未改写历史）
 
 | 笔 | 类型 | 完整 SHA | 父 SHA | numstat | Raw 核验 |
@@ -510,6 +527,7 @@
 | 21 | 笔 20 台账回填笔（仅文档） | `07b9bbdf322a7b421ec15c0be1871eb72fe11be8` | `3541e763b52e1e92367bcb13d62bdbf658b5ce78` | 1 文件，+16 / −0（台账 16/0） | 回填笔 20 SHA / numstat / Raw；台账自身哈希不回填 |
 | 22 | G0 Windows 验证脚本工具准备（脚本 + 说明 + 静态检查 + 台账 6.0g；不改源码/测试） | `41a30bfb2c8bde42930374f0d18cbd347c80210e` | `07b9bbdf322a7b421ec15c0be1871eb72fe11be8` | 5 文件，+787 / −0（说明 129/0；静态检查 23/0；台账 26/0；ps1 486/0；check py 123/0） | Raw 见 §6.7；Linux 静态检查未冒充 Windows 实测 |
 | 24 | G0 Windows 脚本第二轮整改（隔离/完整性/清理边界 + 回归脚本 + 静态检查更新 + 台账 6.0h；不改源码/测试） | `61a4c279e262395dc850fc8555bcbbf4b0e02964` | `b4612fc7e50c357f77d94f96c55d5845f379e76d` | 6 文件，+690 / −170（说明 74/35；静态检查 27/6；台账 27/0；ps1 262/79；check py 140/50；回归 ps1 160/0） | Raw 见 §6.8；AST 0 错误、行为回归通过，未冒充 Windows 实测 |
+| 26 | G0 Windows 脚本第三轮整改（公共模块 + 递归链接防护 + 真实函数回归 + 静态检查/说明/台账 6.0i；不改源码/测试） | `待回填` | `017db0f9ace7a641e4164d2a2388916db0ae0d0f` | 待回填（numstat 提交后回填） | Raw 见 §6.9；AST 三文件 0 错误、回归 PASS=29/FAIL=0/SKIP=3，未冒充 Windows 实测 |
 
 - 第二笔相对基线 `c2b796c`：源码仅上述 4 文件、测试仅上述 3 个新增文件；无既有测试断言改动；证据文件 2 个随台账笔入库。
 - **下一笔候选（待本笔复核后推进，隔离内；受 2.1 可信链前置约束）**：
@@ -658,4 +676,24 @@
 | 本台账（笔 24 版本） | 87701 | `51d520fb076707efaa37271928d1a56d4a86a96700ddfeb7a31e99305de4a205` | `https://raw.githubusercontent.com/loriYu/AO3Reader/61a4c279e262395dc850fc8555bcbbf4b0e02964/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_G0-%E9%9A%94%E7%A6%BB%E6%94%B6%E5%8F%A3_%E7%8E%B0%E7%8A%B6%E6%A0%B8%E6%9F%A5%E4%B8%8E%E7%BC%BA%E5%8F%A3%E6%A0%B8%E5%AE%9A.md` |
 
 > 核验：六文件远端 HTTP 均为 200，远端字节数与 SHA-256 与本地逐字节匹配（MATCH=YES）。台账自身哈希在回填笔不再回填。
+
+### 6.9 G0 Windows 脚本第三轮整改 · Raw 链接与本地双匹配值（推送后远端核验）
+
+> 本轮无业务源码 / 测试改动；抽取公共安全模块、补递归链接防护与清理状态结构化、回归脚本改测真实函数、更新静态检查与使用说明、台账 6.0i 节；AST 三文件 0 错误、行为回归 PASS=29/FAIL=0/SKIP=3，Linux 静态/AST/模拟回归不冒充 Windows 实测。
+
+基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/`
+
+**笔 26 第三轮整改（主提交，SHA/父 SHA 推送后回填）**
+
+| 文件 | 本地字节 | 本地 sha256 | Raw |
+|---|---|---|---|
+| `scripts/Run-WindowsVerify.ps1` | 25776 | `6aa8be7346cc3b56deece977277fc1230012027a8a73ad4d182128f78cac96da` | `…/<sha 待回填>/scripts/Run-WindowsVerify.ps1` |
+| `scripts/verify_common.ps1` | 10164 | `0dcbfafdc1675e6f2deea0cd99b87ea710db0c0ca38ece6e7cb4adb16ebc702a` | `…/<sha 待回填>/scripts/verify_common.ps1` |
+| `scripts/test_windows_verify_isolation.ps1` | 19446 | `4568f23be4c64748b6cfa5ae8ad4a59a66769732c310d2d8ccb47bd42753eade` | `…/<sha 待回填>/scripts/test_windows_verify_isolation.ps1` |
+| `scripts/check_windows_script_static.py` | 12139 | `0b75c45c6a4a490e17402bdd990aef1cc79da216f6e56f7be66c6a78bd6b369a` | `…/<sha 待回填>/scripts/check_windows_script_static.py` |
+| `docs/stage2d-impl_G0-Windows隔离验证脚本_使用说明.md` | 12901 | `543a1c7864f0427a4326febe686fc3341eba3e4ad3dc6a3a4900b9f0434da224` | `…/<sha 待回填>/docs/stage2d-impl_G0-Windows%E9%9A%94%E7%A6%BB%E9%AA%8C%E8%AF%81%E8%84%9A%E6%9C%AC_%E4%BD%BF%E7%94%A8%E8%AF%B4%E6%98%8E.md` |
+| `docs/stage2d-impl_G0-Windows隔离验证脚本_静态检查.txt` | 7233 | `5f636b0a332c784fe38ec9f7bd244d6e33e8fb490315ba111fc42c349014f41e` | `…/<sha 待回填>/docs/stage2d-impl_G0-Windows%E9%9A%94%E7%A6%BB%E9%AA%8C%E8%AF%81%E8%84%9A%E6%9C%AC_%E9%9D%99%E6%80%81%E6%A3%80%E6%9F%A5.txt` |
+| 本台账（笔 26 版本） | 待回填 | 待回填 | `…/<sha 待回填>/docs/stage2d-impl_G0-%E9%9A%94%E7%A6%BB%E6%94%B6%E5%8F%A3_%E7%8E%B0%E7%8A%B6%E6%A0%B8%E6%9F%A5%E4%B8%8E%E7%BC%BA%E5%8F%A3%E6%A0%B8%E5%AE%9A.md` |
+
+> 核验：远端 HTTP 状态、字节数、SHA-256 与本地逐字节比对结果在推送回填笔补全；台账自身哈希在回填笔不再回填。
 

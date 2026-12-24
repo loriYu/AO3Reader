@@ -9,7 +9,8 @@
 | 文件 | 说明 |
 |---|---|
 | `scripts/Run-WindowsVerify.ps1` | Windows 本机隔离验证启动脚本（PowerShell，兼容 5.1 / 7.x） |
-| `scripts/test_windows_verify_isolation.ps1` | 隔离 / 工作区完整性 / 清理边界行为回归脚本（pwsh 下可跑，不跑业务 pytest） |
+| `scripts/verify_common.ps1` | 公共安全函数模块：安全根校验、标记身份核验、后代链接递归扫描、安全清理编排；主脚本与回归脚本共用同一份实现 |
+| `scripts/test_windows_verify_isolation.ps1` | 真实函数行为回归脚本（pwsh 下可跑，不跑业务 pytest，直接调用公共模块） |
 | `scripts/check_windows_script_static.py` | 静态检查 + AST 解析 + 行为回归入口 |
 | `docs/stage2d-impl_G0-Windows隔离验证脚本_使用说明.md` | 本说明 |
 | `docs/stage2d-impl_G0-Windows隔离验证脚本_静态检查.txt` | 静态检查 / AST / 回归原始输出记录（非 Windows 实测） |
@@ -67,7 +68,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\Run-WindowsVerify.ps1 -StopOn
 ├── .venv\                # 独立虚拟环境（与用户现有 Python 环境隔离）
 ├── data\                 # 隔离临时 SQLite 数据根（NCM2_DATA_DIR 指向此处）
 ├── logs\<RunId>\         # 本轮环境信息、依赖清单、各组 pytest 原始日志
-└── results\<RunId>\      # 本轮各组结果 JSON 与 summary.json / summary.txt
+└── results\<RunId>\      # 本轮各组结果 JSON、summary.json/summary.txt、cleanup.json
 ```
 
 - **结果隔离**：上一轮的分组 JSON 不会混入本轮 `summary`；`-StopOnFirstFailure` 中断时，未执行的分组在 summary 中标为 `not_run_groups`，不计通过、不继承旧轮次结论。
@@ -84,13 +85,16 @@ powershell -ExecutionPolicy Bypass -File .\scripts\Run-WindowsVerify.ps1 -StopOn
 - 脚本**不** `reset` / `clean` / `checkout --force` / `stash`，不覆盖用户已有文件；
 - 检出 HEAD、`status --porcelain` 原始输出与最终判断均写入 `environment.txt`。
 
-## 7. 清理边界与防绕过
+## 7. 清理边界与防绕过（公共模块 `verify_common.ps1`）
 
 - **默认根**：必须位于系统 `%TEMP%` 下；目录名使用专用前缀 `ncm2-win-verify-`。
-- **自定义 `-WorkRoot` 校验**：拒绝磁盘根目录、用户主目录、`Program Files`、工程目录以及非专用隔离目录；规范化路径后比对前缀边界。
+- **自定义 `-WorkRoot` 校验**：拒绝磁盘根目录、用户主目录、`Program Files`、工程目录以及非专用隔离目录；规范化路径后比对前缀边界，不允许路径别名/拼接绕过。
 - **专用标记**：隔离根写 `.ncm2-verify-marker`，记录 RunId、规范化路径、基线、期望子目录结构。
-- **清理前复核**：重新规范化路径、复核安全根、标记存在且 RunId/路径一致、期望子目录结构齐全；任一不匹配即拒绝删除，只提示手动处理。
-- **链接绕过**：隔离根为 Junction / SymbolicLink 时拒绝复用与清理；不允许经符号链接或 junction 指向外部目录被递归删除。
+- **后代链接递归扫描**：清理前枚举隔离根全部后代目录与文件，逐个检查 `ReparsePoint` 属性与 `LinkType`，至少覆盖 SymbolicLink、Junction 与其他 ReparsePoint；**不跟随链接**进入其目标目录。任一后代为链接、或无法枚举/无法判断类型，整体拒绝清理。
+- **清理前复核**：重新规范化路径、复核安全根、标记存在且 RunId/路径一致、期望子目录齐全且为容器；删除前再做一次轻量复核（根仍非链接、标记未变），缩小检查→删除竞态窗口；不能证明安全即拒绝。
+- **链接绕过**：根自身或内部任一 Junction / SymbolicLink 均拒绝复用与清理；外部目标内容不会被递归删除。
+- **清理状态结构化记录**：清理结果写入 `cleanup.json` 与 `summary.json` 的 `cleanup` 字段，含 `action`（cleaned / rejected / failed / absent / not-requested / pending）、`reason`、`cleaned`；拒绝或失败时明确记录原因，**不会静默吞掉后报告清理成功**。
+- 安全根检查、标记核验、链接扫描、安全清理全部在公共模块内，主脚本与行为回归调用同一份实现，不存在两套近似逻辑。
 
 ## 8. 如何中断
 
@@ -108,7 +112,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\Run-WindowsVerify.ps1 -StopOn
 | `venv-packages.txt` | venv 内冻结的包清单（SQLAlchemy / PySide6 / cryptography / pytest 实际版本） |
 | `<分组>.log` | 命令、开始时间、pytest 完整原始输出（`--tb=long` 保留失败堆栈）、结束时间、退出码；输出以追加方式写入，不覆盖前面的命令与时间 |
 | `<分组>.json` | run_id、status、退出码、passed/failed/skipped/errors、起止时间、命令、日志路径、缺失文件 |
-| `summary.json` / `summary.txt` | RunId、基线 SHA、HEAD、整体通过标志、是否提前停止、本轮已执行分组、未执行分组清单 |
+| `summary.json` / `summary.txt` | RunId、基线 SHA、HEAD、整体通过标志、是否提前停止、本轮已执行分组、未执行分组清单、清理状态 |
+| `cleanup.json` | 清理动作（cleaned/rejected/failed/absent）、拒绝或失败原因、`cleaned` 布尔；未请求清理时为 `not-requested` |
 
 ## 10. 如何确认测试基线 SHA
 
@@ -161,8 +166,10 @@ powershell -ExecutionPolicy Bypass -File .\scripts\Run-WindowsVerify.ps1 -StopOn
 
 本轮检查分三层，原始记录见 `docs/stage2d-impl_G0-Windows隔离验证脚本_静态检查.txt`：
 
-- **静态规则**：基线 SHA、分组清单一致性、pytest 调用形式、隔离变量、危险动作扫描、结果隔离、完整性、清理边界、日志完整性规则断言。
-- **AST 解析**：环境提供 PowerShell 7.4.6 便携解析器时，用 Parser API 对主脚本与回归脚本做语法解析，0 parse errors；解析器不可用时该层标注未完成，不声称语法验证通过。
-- **行为回归**：`test_windows_verify_isolation.ps1` 在隔离临时目录模拟：旧轮次六组结果不混入本轮 summary；脏仓库（含未跟踪文件）被拒绝；危险根/缺标记/结构不符不触发递归删除。
+- **静态规则**：基线 SHA、分组清单一致性、pytest 调用形式、隔离变量、危险动作扫描、结果隔离、完整性、清理边界（公共模块函数、后代递归链接扫描、不跟随、二次复核、清理状态结构化）、日志完整性规则断言。
+- **AST 解析**：环境提供 PowerShell 7.4.6 便携解析器时，用 Parser API 对主脚本、公共模块、回归脚本三个文件做语法解析，0 parse errors；解析器不可用时该层标注未完成，不声称语法验证通过。
+- **行为回归**：`test_windows_verify_isolation.ps1` dot-source 公共模块，直接调用真实函数，覆盖：旧轮次六组结果不混入本轮 summary；脏仓库（含未跟踪文件）被拒绝；合法根允许清理并记录成功状态；根自身链接 / 后代 Junction / 后代 SymbolicLink / 内部嵌套链接均拒绝且外部目标保留；缺标记 / RunId 不符 / 路径不符 / 子目录缺失或被替换为非目录均拒绝。
+  - Junction 为 Windows 专有概念，Linux 环境无法可靠创建，对应用例标 **SKIP（环境未支持）**，不伪造通过；SymbolicLink 用例在 Linux 实测通过。
+  - 不可枚举目录 / 类型未知、删除前竞态替换两类分支在单次调用内不可外部触发，标 SKIP，由静态规则与代码审查覆盖。
 
 以上均为 Linux/隔离环境下的静态与模拟回归，**不冒充 Windows 实测**；脚本能否在 Windows 正确解析与运行、各分组兼容性如何，须以本机实跑结果为准。

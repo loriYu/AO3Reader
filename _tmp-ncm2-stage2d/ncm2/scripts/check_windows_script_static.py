@@ -26,6 +26,7 @@ import json
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PS1 = ROOT / "scripts" / "Run-WindowsVerify.ps1"
+COMMON = ROOT / "scripts" / "verify_common.ps1"
 REGRESS = ROOT / "scripts" / "test_windows_verify_isolation.ps1"
 TESTS = ROOT / "tests"
 EXPECTED_BASELINE = "1be266b65994f04c499dcf83f216d40d58144ac5"
@@ -78,6 +79,8 @@ def run_regress(pwsh: str):
 def main() -> int:
     results = []
     text = PS1.read_text(encoding="utf-8")
+    common_text = COMMON.read_text(encoding="utf-8")
+    reg_text = REGRESS.read_text(encoding="utf-8")
 
     def check(name: str, ok, detail: str):
         results.append((name, ok, detail))
@@ -148,15 +151,40 @@ def main() -> int:
     forbidden = [op for op in FORBIDDEN_REPO_OPS if op in code_text]
     check("不静默 reset/clean/强制覆盖仓库", not forbidden, f"禁止操作命中 {forbidden}")
 
-    # B3. 清理边界
-    check("隔离根经安全校验函数", "Test-IsAllowedWorkRoot" in text, "拒绝根/用户/工程/非专用目录")
-    check("写专用身份标记文件", "$MarkerName" in text and "Write-Marker" in text, "标记记录 RunId/路径/结构")
-    check("清理前重读标记并比对身份", "Read-Marker" in text and "marker.run_id" in text, "标记/RunId 不一致拒绝清理")
-    check("拒绝 Junction/SymbolicLink 绕过", "LinkType" in text and "Junction" in text and "SymbolicLink" in text,
-          "链接类型校验")
-    check("递归删除仅在安全清理函数内", "Remove-VerifyWorkRootSafe" in text and "Remove-Item -LiteralPath $norm" in text,
+    # B3. 清理边界（公共模块同一份实现）
+    check("主脚本 dot-source 公共安全模块",
+          ". (Join-Path $PSScriptRoot 'verify_common.ps1')" in text,
+          "主脚本调用公共模块，不本地复刻")
+    check("回归脚本 dot-source 同一公共模块",
+          ". (Join-Path $PSScriptRoot 'verify_common.ps1')" in reg_text,
+          "行为回归与主脚本共用同一份实现")
+    check("回归脚本不复刻安全根判定",
+          "function Test-AllowedRoot" not in reg_text and "function Test-AllowedWorkRoot" not in reg_text,
+          "回归直接调用 Test-AllowedWorkRoot")
+    check("公共模块含安全根校验", "function Test-AllowedWorkRoot" in common_text, "拒绝根/用户/工程/非专用目录")
+    check("公共模块含标记读写与身份核验",
+          all(k in common_text for k in ("function Write-VerifyMarker", "function Read-VerifyMarker", "function Test-MarkerIdentity")),
+          "标记记录 RunId/路径/结构并核验")
+    check("公共模块递归扫描后代重解析点",
+          all(k in common_text for k in ("function Find-ReparseLinks", "ReparsePoint", "LinkType", "Stack")),
+          "遍历全部后代，查 ReparsePoint 属性与 LinkType")
+    check("后代链接不跟随进入目标",
+          "continue" in common_text and "$entry.PSIsContainer" in common_text,
+          "命中链接/重解析点不入栈，不跟随")
+    check("公共模块安全清理编排",
+          "function Remove-VerifyWorkRootSafe" in common_text,
+          "规范化→安全根→标记→后代扫描→二次复核→删除并验证")
+    check("清理状态结构化记录（成功/拒绝/失败原因）",
+          all(k in text for k in ("cleanup.json", "$cleanupResult", "Action", "Reason", "Cleaned")),
+          "拒绝/失败不静默吞掉，不报告清理成功")
+    check("删除前二次复核缩竞态窗口",
+          all(k in common_text for k in ("删除前复核", "Read-VerifyMarker", "Test-ReparseEntry")),
+          "根仍非链接、标记未变才删除")
+    check("递归删除仅在公共安全清理函数内",
+          "Remove-Item -LiteralPath $norm" in common_text,
           "主流程不直接删 WorkRoot")
-    check("清理前复核期望子目录结构", "ExpectedSubDirs" in text, "结构不符拒绝清理")
+    check("清理前复核期望子目录为容器",
+          "PathType Container" in common_text, "缺目录/被替换为文件均拒绝")
 
     # B4. 日志完整性
     check("pytest 输出以追加方式写入日志", "Tee-Object -FilePath $logPath -Append" in text,
@@ -171,9 +199,12 @@ def main() -> int:
     # C. AST 解析
     pwsh = find_pwsh()
     ast_main, ast_main_err = ast_parse(pwsh, PS1)
+    ast_common, ast_common_err = ast_parse(pwsh, COMMON)
     ast_reg, ast_reg_err = ast_parse(pwsh, REGRESS)
     check("主脚本 AST 解析", ast_main is True,
           "0 parse errors" if ast_main is True else "; ".join(ast_main_err))
+    check("公共模块 AST 解析", ast_common is True,
+          "0 parse errors" if ast_common is True else "; ".join(ast_common_err))
     check("回归脚本 AST 解析", ast_reg is True,
           "0 parse errors" if ast_reg is True else "; ".join(ast_reg_err))
 
@@ -185,6 +216,7 @@ def main() -> int:
     # 输出
     print("=== NCM 2.0 Windows 验证脚本 · 静态检查 + AST + 回归 ===")
     print(f"主脚本: {PS1}")
+    print(f"公共模块: {COMMON}")
     print(f"回归脚本: {REGRESS}")
     print(f"基线: {EXPECTED_BASELINE}")
     print(f"pwsh: {pwsh if pwsh else '无（AST 与行为回归标注未完成，不冒充语法/实测通过）'}")

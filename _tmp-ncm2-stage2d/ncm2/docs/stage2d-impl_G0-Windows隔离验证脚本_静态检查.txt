@@ -1,5 +1,10 @@
+生成时间: 2026-12-24T11:37:59+08:00
+环境: Linux 6.6.95.bck.4-rc6-amd64 x86_64 / python Python 3.12.11 / pwsh PowerShell 7.4.6
+说明: Linux 隔离环境静态规则 + AST 解析 + 行为回归；非 Windows 实测，不冒充 Windows 结果。
+======================================================================
 === NCM 2.0 Windows 验证脚本 · 静态检查 + AST + 回归 ===
 主脚本: /home/user/Doubao/chats/38457041479142402/AO3Mirror-repo/_tmp-ncm2-stage2d/ncm2/scripts/Run-WindowsVerify.ps1
+公共模块: /home/user/Doubao/chats/38457041479142402/AO3Mirror-repo/_tmp-ncm2-stage2d/ncm2/scripts/verify_common.ps1
 回归脚本: /home/user/Doubao/chats/38457041479142402/AO3Mirror-repo/_tmp-ncm2-stage2d/ncm2/scripts/test_windows_verify_isolation.ps1
 基线: 1be266b65994f04c499dcf83f216d40d58144ac5
 pwsh: /home/user/.doubao/agent_mode/workspace/.sessions/38456270411317762/agents/m_0cwGpgWoZAT/pwsh-portable/pwsh
@@ -23,12 +28,18 @@ pwsh: /home/user/.doubao/agent_mode/workspace/.sessions/38456270411317762/agents
 [PASS] checkout 后执行 git status --porcelain — tracked+untracked 同检
 [PASS] 工作区脏即阻断退出码 5 — 完整性阻断
 [PASS] 不静默 reset/clean/强制覆盖仓库 — 禁止操作命中 []
-[PASS] 隔离根经安全校验函数 — 拒绝根/用户/工程/非专用目录
-[PASS] 写专用身份标记文件 — 标记记录 RunId/路径/结构
-[PASS] 清理前重读标记并比对身份 — 标记/RunId 不一致拒绝清理
-[PASS] 拒绝 Junction/SymbolicLink 绕过 — 链接类型校验
-[PASS] 递归删除仅在安全清理函数内 — 主流程不直接删 WorkRoot
-[PASS] 清理前复核期望子目录结构 — 结构不符拒绝清理
+[PASS] 主脚本 dot-source 公共安全模块 — 主脚本调用公共模块，不本地复刻
+[PASS] 回归脚本 dot-source 同一公共模块 — 行为回归与主脚本共用同一份实现
+[PASS] 回归脚本不复刻安全根判定 — 回归直接调用 Test-AllowedWorkRoot
+[PASS] 公共模块含安全根校验 — 拒绝根/用户/工程/非专用目录
+[PASS] 公共模块含标记读写与身份核验 — 标记记录 RunId/路径/结构并核验
+[PASS] 公共模块递归扫描后代重解析点 — 遍历全部后代，查 ReparsePoint 属性与 LinkType
+[PASS] 后代链接不跟随进入目标 — 命中链接/重解析点不入栈，不跟随
+[PASS] 公共模块安全清理编排 — 规范化→安全根→标记→后代扫描→二次复核→删除并验证
+[PASS] 清理状态结构化记录（成功/拒绝/失败原因） — 拒绝/失败不静默吞掉，不报告清理成功
+[PASS] 删除前二次复核缩竞态窗口 — 根仍非链接、标记未变才删除
+[PASS] 递归删除仅在公共安全清理函数内 — 主流程不直接删 WorkRoot
+[PASS] 清理前复核期望子目录为容器 — 缺目录/被替换为文件均拒绝
 [PASS] pytest 输出以追加方式写入日志 — 不覆盖命令/开始时间
 [PASS] 日志记录开始/结束时间与退出码 — 起止时间 + 退出码落盘
 [PASS] 存在阻断退出码 exit 2 — exit 2
@@ -37,8 +48,70 @@ pwsh: /home/user/.doubao/agent_mode/workspace/.sessions/38456270411317762/agents
 [PASS] 存在阻断退出码 exit 5 — exit 5
 [PASS] 存在阻断退出码 exit 6 — exit 6
 [PASS] 主脚本 AST 解析 — 0 parse errors
+[PASS] 公共模块 AST 解析 — 0 parse errors
 [PASS] 回归脚本 AST 解析 — 0 parse errors
 [PASS] 隔离/完整性/清理边界行为回归 — 全部通过
 
 分组测试文件数: 87；实际 tests/test_*.py: 87
 结论: 静态检查/AST/回归未发现阻断项（仍需 Windows 本机实跑验证）
+======================================================================
+--- 行为回归原始输出 (test_windows_verify_isolation.ps1) ---
+
+=== R1 结果隔离 ===
+[PASS] summary 未混入旧轮次组: G1_d7_a_to_f
+[PASS] summary 未混入旧轮次组: G2_production_gate
+[PASS] summary 未混入旧轮次组: G3_g0_new
+[PASS] summary 未混入旧轮次组: G4_qt_ui
+[PASS] summary 未混入旧轮次组: G5_full_suite
+[PASS] summary 包含本轮失败组
+[PASS] 分组 JSON 记录本轮 run_id
+[PASS] 旧轮次结果文件保留未被清理
+
+=== R2 工作区完整性 ===
+[PASS] 脏仓库 git status --porcelain 非空（1 条），应拒绝运行
+[PASS] 未跟踪文件以 ?? 出现（1 条），纳入完整性检查
+
+=== C0 安全根真实校验 ===
+[PASS] 合法隔离根（TEMP + 专用前缀）通过: 允许
+[PASS] 磁盘根目录被安全根规则拒绝
+[PASS] 工程目录被安全根规则拒绝
+[PASS] 非专用、非 TEMP 目录被安全根规则拒绝
+
+=== C1 合法根清理成功 ===
+[PASS] 合法根清理返回 Ok: 校验通过，隔离根已清理
+[PASS] 成功状态明确记录: Action=cleaned Cleaned=True
+[PASS] 合法根清理后路径不存在
+
+=== C2 根自身链接拒绝 ===
+[PASS] 根为符号链接被拒绝: 根为链接/SymbolicLink，拒绝清理: /tmp/ncm2-win-verify-c2-95ede4f8
+[PASS] 根链接拒绝动作记为 rejected，未报成功
+[PASS] 外部目标内容完整保留
+
+=== C3 repo 子目录 Junction 拒绝 ===
+[SKIP] 当前环境（Linux）不支持创建 Junction（Windows 专有）；Junction 分支由静态规则与 Windows 本机回归覆盖
+
+=== C4 data 子目录 SymbolicLink 拒绝 ===
+[PASS] data 为符号链接被拒绝: 发现 1 个链接/重解析点，拒绝清理
+[PASS] 符号链接外部目标完整保留
+
+=== C5 内部嵌套链接拒绝 ===
+[PASS] logs 内部嵌套链接被拒绝: 发现 1 个链接/重解析点，拒绝清理
+[PASS] 嵌套链接外部目标完整保留
+
+=== C6 标记身份不符拒绝 ===
+[PASS] 缺专用标记被拒绝: 缺少专用标记文件
+[PASS] RunId 不匹配被拒绝: 标记 RunId 不一致: 标记=run-wrong，当前=run-actual
+[PASS] 标记路径不匹配被拒绝: 标记路径不一致: 标记=/tmp/ncm2-win-verify-other-946a4230，当前=/tmp/ncm2-win-verify-c6c-6b6a9f5a
+
+=== C7 结构不符拒绝 ===
+[PASS] 缺少期望子目录被拒绝: 缺少期望子目录: data
+[PASS] 子目录被替换为非目录被拒绝: 期望子目录被替换为非目录: repo
+
+=== C8 不可枚举/类型未知 ===
+[SKIP] 当前 Linux 环境无法稳定构造不可枚举目录或无法读取属性的条目；该拒绝分支由静态检查与代码审查覆盖
+
+=== C9 删除前竞态复核 ===
+[SKIP] 二次复核在单次调用内完成，外部无法在检查→删除窗口间替换；竞态拒绝分支由代码审查 + C2（根链接拒绝）覆盖
+
+回归结果: PASS=29 FAIL=0 SKIP=3
+回归退出码: 0

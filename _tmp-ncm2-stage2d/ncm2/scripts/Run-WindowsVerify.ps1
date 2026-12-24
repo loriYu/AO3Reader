@@ -54,13 +54,15 @@ param(
 $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
 
+# 公共安全函数模块：主脚本与行为回归共用同一份实现（安全根 / 标记 / 链接扫描 / 安全清理）。
+. (Join-Path $PSScriptRoot 'verify_common.ps1')
+
 # ---------------------------------------------------------------------------
 # 0. 唯一 RunId 与隔离根身份常量
 # ---------------------------------------------------------------------------
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $short = (New-Guid).ToString('N').Substring(0, 8)
 $RunId = "{0}-{1}" -f $stamp, $short
-$MarkerName = '.ncm2-verify-marker'
 
 # 来源工程目录（脚本自身所在仓库的 ncm2 工程根），作为禁止复用/清理的工程目录边界。
 $SourceProjectRoot = Split-Path -Parent $PSScriptRoot
@@ -76,61 +78,14 @@ function Ensure-Dir([string]$Path) {
 }
 
 # ---------------------------------------------------------------------------
-# 0.1 隔离根安全校验：拒绝磁盘根 / 用户目录 / 工程目录 / 非专用隔离目录 / 链接绕过
+# 0.1 隔离根安全校验（公共模块 Test-AllowedWorkRoot）
 # ---------------------------------------------------------------------------
-function Get-NormalizedFull([string]$Path) {
-    if ([string]::IsNullOrWhiteSpace($Path)) { return '' }
-    return [System.IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
-}
-
-function Test-IsAllowedWorkRoot([string]$FullPath) {
-    # 返回 @{ Ok=[bool]; Reason=[string] }
-    if ([string]::IsNullOrWhiteSpace($FullPath)) { return @{ Ok = $false; Reason = '路径为空' } }
-
-    $root = [System.IO.Path]::GetPathRoot($FullPath)
-    if ($FullPath -eq $root) { return @{ Ok = $false; Reason = "拒绝磁盘根目录: $FullPath" } }
-
-    $denyPrefixes = @($env:USERPROFILE, $env:HOME, $env:LOCALAPPDATA,
-                      ${env:ProgramFiles}, ${env:ProgramFiles(x86)}, $SourceProjectRoot) |
-        Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
-        ForEach-Object { Get-NormalizedFull $_ }
-
-    foreach ($dp in $denyPrefixes) {
-        if ([string]::IsNullOrWhiteSpace($dp)) { continue }
-        if ($FullPath -eq $dp -or $FullPath.StartsWith($dp + '\', [System.StringComparison]::OrdinalIgnoreCase)) {
-            return @{ Ok = $false; Reason = "拒绝位于受保护目录: $FullPath（前缀 $dp）" }
-        }
-    }
-
-    # 允许：位于系统 TEMP 子树；或目录名使用专用隔离根前缀 ncm2-win-verify-
-    $tempRoots = @($env:TEMP, $env:TMP) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
-        ForEach-Object { Get-NormalizedFull $_ } | Select-Object -Unique
-    $inTemp = $false
-    foreach ($tp in $tempRoots) {
-        if ($FullPath -eq $tp -or $FullPath.StartsWith($tp + '\', [System.StringComparison]::OrdinalIgnoreCase)) { $inTemp = $true }
-    }
-    $nameLeaf = [System.IO.Path]::GetFileName($FullPath)
-    $专用前缀 = $nameLeaf.StartsWith('ncm2-win-verify-', [System.StringComparison]::OrdinalIgnoreCase)
-    if (-not ($inTemp -or $专用前缀)) {
-        return @{ Ok = $false; Reason = "拒绝非专用隔离目录: $FullPath（须在 TEMP 下或使用 ncm2-win-verify- 前缀）" }
-    }
-
-    # 链接绕过：已存在的根不得是 Junction / SymbolicLink。
-    if (Test-Path -LiteralPath $FullPath) {
-        $item = Get-Item -LiteralPath $FullPath -Force
-        if ($item.LinkType -in @('Junction', 'SymbolicLink')) {
-            return @{ Ok = $false; Reason = "拒绝符号链接/Junction 隔离根: $FullPath（LinkType=$($item.LinkType)）" }
-        }
-    }
-    return @{ Ok = $true; Reason = '允许' }
-}
-
 # 解析并校验 WorkRoot；不满足则退出码 6（配置阻断）。
 if ([string]::IsNullOrWhiteSpace($WorkRoot)) {
     $WorkRoot = Join-Path $env:TEMP ("ncm2-win-verify-{0}" -f $RunId)
 }
-$WorkRoot = Get-NormalizedFull $WorkRoot
-$rootGuard = Test-IsAllowedWorkRoot $WorkRoot
+$WorkRoot = Get-NormPath $WorkRoot
+$rootGuard = Test-AllowedWorkRoot -FullPath $WorkRoot -SourceProjRoot $SourceProjectRoot
 if (-not $rootGuard.Ok) {
     Write-Warn2 ("隔离根校验失败: {0}" -f $rootGuard.Reason)
     Write-Warn2 "未创建/删除任何目录；请使用系统 TEMP 下的专用隔离目录后重试。"
@@ -142,49 +97,25 @@ $VenvDir      = Join-Path $WorkRoot '.venv'
 $DataDir      = Join-Path $WorkRoot 'data'
 $RunLogDir    = Join-Path (Join-Path $WorkRoot 'logs') $RunId
 $RunResultDir = Join-Path (Join-Path $WorkRoot 'results') $RunId
-$MarkerPath    = Join-Path $WorkRoot $MarkerName
 
 $script:OverallFailed = $false
 $script:EnvironmentOk = $true
 $script:ExecutedGroups = [ordered]@{}
 
-# 专用身份标记：记录隔离根身份、RunId、基线、期望子目录结构。
+# 专用身份标记：记录隔离根身份、RunId、基线、期望子目录结构（公共模块读写）。
 $ExpectedSubDirs = @('repo', '.venv', 'data', 'logs', 'results')
-
-function Write-Marker {
-    Ensure-Dir $WorkRoot
-    $marker = [ordered]@{
-        tool          = 'ncm2-win-verify'
-        run_id        = $RunId
-        work_root     = $WorkRoot
-        baseline_sha  = $BaselineSha
-        created_at    = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')
-        expected_dirs = $ExpectedSubDirs
-    }
-    $marker | ConvertTo-Json -Depth 4 | Out-File -FilePath $MarkerPath -Encoding UTF8
-}
-
-function Read-Marker {
-    if (-not (Test-Path -LiteralPath $MarkerPath)) { return $null }
-    try { return (Get-Content -LiteralPath $MarkerPath -Raw | ConvertFrom-Json) } catch { return $null }
-}
 
 # 复用已有隔离根时：校验身份标记一致，缺失/不一致则拒绝复用（不删除、不覆盖）。
 if (Test-Path -LiteralPath $WorkRoot) {
-    $existingMarker = Read-Marker
-    if ($null -eq $existingMarker) {
-        Write-Warn2 "隔离根已存在但缺少专用标记文件: $MarkerPath"
-        Write-Warn2 "拒绝复用，避免误并入其他轮次；请手动确认后另选隔离根，退出码 6。"
-        exit 6
-    }
-    $existingRoot = Get-NormalizedFull $existingMarker.work_root
-    if ($existingRoot -ne $WorkRoot) {
-        Write-Warn2 "隔离根标记身份不一致: 标记=$existingRoot，当前=$WorkRoot"
+    $reuseCheck = Test-MarkerIdentity -WorkRoot $WorkRoot -RunId $RunId -ExpectedDirs $ExpectedSubDirs
+    if (-not $reuseCheck.Ok) {
+        Write-Warn2 ("隔离根复用被拒绝: {0}" -f $reuseCheck.Reason)
+        Write-Warn2 "不删除、不覆盖既有目录；请手动确认后另选隔离根，退出码 6。"
         exit 6
     }
     Write-Info "复用隔离根（身份标记校验通过）: $WorkRoot"
 } else {
-    Write-Marker
+    Write-VerifyMarker -WorkRoot $WorkRoot -RunId $RunId -BaselineSha $BaselineSha -ExpectedDirs $ExpectedSubDirs
 }
 
 # ---------------------------------------------------------------------------
@@ -582,6 +513,8 @@ if (-not $fullSuiteRan) { $notRunGroups += 'G5_full_suite' }
 $summaryPath = Join-Path $RunResultDir 'summary.json'
 $summaryTxt  = Join-Path $RunResultDir 'summary.txt'
 
+$cleanupResult = @{ action = 'pending'; reason = '汇总前未进入清理阶段'; cleaned = $false }
+
 $allResults = @()
 Get-ChildItem -LiteralPath $RunResultDir -Filter '*.json' |
     Where-Object { $_.Name -ne 'summary.json' } |
@@ -597,6 +530,7 @@ $summary = [ordered]@{
     stopped_early   = $stoppedEarly
     executed_groups = @($allResults)
     not_run_groups  = $notRunGroups
+    cleanup         = $cleanupResult
 }
 $summary | ConvertTo-Json -Depth 5 | Out-File -FilePath $summaryPath -Encoding UTF8
 
@@ -615,44 +549,9 @@ if ($notRunGroups.Count -gt 0) {
 Get-Content -LiteralPath $summaryTxt | ForEach-Object { Write-Host $_ }
 
 # ---------------------------------------------------------------------------
-# 9. 清理 / 现场保留：清理前重新校验隔离根身份、标记、结构与链接类型
+# 9. 清理 / 现场保留：公共模块安全清理，结构化记录清理状态（拒绝/失败不报告成功）
 # ---------------------------------------------------------------------------
-function Remove-VerifyWorkRootSafe {
-    param([string]$Root)
-
-    # 1. 规范化且存在
-    $norm = Get-NormalizedFull $Root
-    if (-not (Test-Path -LiteralPath $norm)) { Write-Warn2 "隔离根不存在，无需清理: $norm"; return }
-
-    # 2. 链接类型拒绝（防 Junction / SymbolicLink 绕过）
-    $item = Get-Item -LiteralPath $norm -Force
-    if ($item.LinkType -in @('Junction', 'SymbolicLink')) {
-        Write-Warn2 "拒绝清理：隔离根为 $($item.LinkType)，可能指向外部目录: $norm"
-        return
-    }
-
-    # 3. 再次通过安全根校验
-    $guard = Test-IsAllowedWorkRoot $norm
-    if (-not $guard.Ok) { Write-Warn2 ("拒绝清理：{0}" -f $guard.Reason); return }
-
-    # 4. 专用标记存在且身份一致
-    $marker = Read-Marker
-    if ($null -eq $marker) { Write-Warn2 "拒绝清理：缺少专用标记文件: $MarkerPath"; return }
-    $markerRoot = Get-NormalizedFull $marker.work_root
-    if ($markerRoot -ne $norm) { Write-Warn2 "拒绝清理：标记身份不一致（标记=$markerRoot，当前=$norm）"; return }
-    if ($marker.run_id -ne $RunId) { Write-Warn2 "拒绝清理：标记 RunId 不一致（标记=$($marker.run_id)，当前=$RunId）"; return }
-
-    # 5. 期望子目录结构存在
-    foreach ($d in $ExpectedSubDirs) {
-        if (-not (Test-Path -LiteralPath (Join-Path $norm $d))) {
-            Write-Warn2 "拒绝清理：缺少期望子目录 $d，结构不符: $norm"
-            return
-        }
-    }
-
-    Write-Info "校验通过，清理隔离根: $norm"
-    Remove-Item -LiteralPath $norm -Recurse -Force -ErrorAction SilentlyContinue
-}
+$cleanupResult = @{ action = 'not-requested'; reason = '未请求清理'; cleaned = $false }
 
 if ($script:OverallFailed) {
     if (-not $KeepOnFailure) {
@@ -661,9 +560,22 @@ if ($script:OverallFailed) {
         Write-Warn2 "存在失败，按 -KeepOnFailure 保留现场: $WorkRoot"
     }
 } elseif ($CleanupOnSuccess) {
-    Remove-VerifyWorkRootSafe -Root $WorkRoot
+    $cleanupResult = Remove-VerifyWorkRootSafe -WorkRoot $WorkRoot -RunId $RunId -BaselineSha $BaselineSha `
+        -SourceProjRoot $SourceProjectRoot -ExpectedDirs $ExpectedSubDirs
+    if ($cleanupResult.Ok) {
+        Write-Info ("隔离根清理完成: {0}" -f $cleanupResult.Reason)
+    } else {
+        Write-Warn2 ("隔离根未清理（{0}）: {1}" -f $cleanupResult.Action, $cleanupResult.Reason)
+    }
 } else {
     Write-Info "成功；隔离根保留在: $WorkRoot（加 -CleanupOnSuccess 可自动清理）"
 }
+
+# 清理状态落盘：拒绝/失败原因与退出状态单独记录，不静默吞掉。
+$cleanupResult | ConvertTo-Json -Depth 4 | Out-File -FilePath (Join-Path $RunResultDir 'cleanup.json') -Encoding UTF8
+"清理状态: {0} ({1}) cleaned={2}" -f $cleanupResult.Action, $cleanupResult.Reason, $cleanupResult.Cleaned |
+    Out-File -FilePath $summaryTxt -Append -Encoding UTF8
+$summary.cleanup = $cleanupResult
+$summary | ConvertTo-Json -Depth 5 | Out-File -FilePath $summaryPath -Encoding UTF8
 
 if ($script:OverallFailed) { exit 1 } else { exit 0 }

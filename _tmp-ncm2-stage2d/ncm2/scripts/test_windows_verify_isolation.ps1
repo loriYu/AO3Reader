@@ -32,7 +32,10 @@
       C8 无法枚举 / 无法判断链接类型：环境不能可靠构造时标 SKIP，由静态规则覆盖。
       C9 处置前窗口替换：复核重扫全后代；环境不可在检查→处置窗口间外部触发时标 SKIP。
       C10 祖先路径链链接与身份四态：存在可读祖先允许；确认不存在仅允许出现在待创建叶子段；
-         访问被拒绝、属性不可读、身份/类型不可确认一律拒绝；Windows 权限/专有场景 Linux 不可靠模拟标 SKIP。
+         访问被拒绝、属性不可读、身份/类型不可确认一律拒绝。四态分类用真实 Presence 函数 +
+         可控替身覆盖 ItemNotFound/UnauthorizedAccess/IOException/DirectoryNotFound/未返回对象；
+         端到端 Links 替身验证拒绝、原因、未建根、未写标记、外部不变；真实 ACL 拒绝按平台可构造性
+         判定，Linux 无法可靠模拟时如实 SKIP 并记原因，不计 PASS。
 
     退出码：0=全部回归通过（含 SKIP 项）；1=存在失败断言。
 #>
@@ -77,6 +80,34 @@ function New-ExternalTarget([string]$Tag) {
     New-Item -ItemType Directory -Path $target -Force | Out-Null
     'keeper-content' | Out-File -FilePath (Join-Path $target 'keeper.txt') -Encoding UTF8
     return $target
+}
+
+# 祖先链故障替身：仅对指定故障路径触发对应异常 / 返回 null，其余路径走真实 Get-Item。
+# 用于在不另写近似判定逻辑的前提下，让真实 Test-AncestorPathLinks/Presence 走到对应分支。
+function New-AncestorFaultLookup {
+    param([string]$FaultPath, [string]$FaultKind)
+    $lookup = {
+        param([string]$P)
+        if ([string]::Equals($P, $FaultPath, [System.StringComparison]::OrdinalIgnoreCase)) {
+            switch ($FaultKind) {
+                'unauth' { throw [System.UnauthorizedAccessException]::new('simulated access denied') }
+                'io'     { throw [System.IO.IOException]::new('simulated io failure') }
+                'null'   { return $null }
+            }
+        }
+        return Get-Item -LiteralPath $P -Force -ErrorAction Stop
+    }
+    return $lookup.GetNewClosure()
+}
+
+# 端到端阻断断言：拒绝 + 原因明确 + 未建根 + 未写标记 + 外部目标不变。
+function Assert-AncestorRejected {
+    param([object]$Guard, [string]$Root, [string]$External, [string]$Label)
+    Assert-That (-not $Guard.Ok) ("$Label 被拒绝: " + $Guard.Reason)
+    Assert-That (-not [string]::IsNullOrWhiteSpace($Guard.Reason)) ("$Label 拒绝原因明确")
+    Assert-That (-not (Test-Path -LiteralPath $Root)) ("$Label 未创建隔离根目录")
+    Assert-That (-not (Test-Path -LiteralPath (Join-Path $Root '.ncm2-verify-marker'))) ("$Label 未写身份标记")
+    Assert-That (Test-Path -LiteralPath (Join-Path $External 'keeper.txt')) ("$Label 外部目标内容保留")
 }
 
 # ---------------------------------------------------------------------------
@@ -770,12 +801,154 @@ try {
     Assert-That $tAnc.Ok ('待创建叶子段连续缺失，祖先链允许: ' + $tAnc.Reason)
     Assert-That (-not (Test-Path -LiteralPath $tRoot)) '祖先链检查未创建隔离根目录'
 
-    # 场景 S：访问被拒绝 / 属性读取抛异常 / 身份不可确认 / TEMP-TMP 上级路径异常 → fail-closed。
-    # 上述均为 Windows 权限/专有场景，Linux 普通用户无法可靠构造对应异常，标 SKIP，不伪报 PASS；
-    # 对应拒绝分支由静态规则、Test-ReparseEntry 异常处理与 Windows 本机回归覆盖。
-    Assert-Skip '祖先目录存在但无权读取（访问被拒绝）：Linux 无法可靠模拟，由静态规则与 Windows 本机回归覆盖'
-    Assert-Skip '祖先目录属性读取抛出异常 / 目录类型或身份不可确认：Linux 不可靠模拟，由 Test-ReparseEntry 异常分支与静态规则覆盖'
-    Assert-Skip 'TEMP/TMP 上级路径访问异常：Linux 不可靠模拟，由 Windows 本机回归覆盖'
+    # 场景 U/V：四态分类与重解析条目异常，调用真实公共模块函数 + 可控替身触发真实判定分支；
+    # 不复刻近似判断，不只断言代码文本。访问拒绝/属性异常/身份不确定一律 fail-closed。
+    # 场景 U：四态分类单元判定（直接调用真实 Test-AncestorPathPresence，替身注入触发真实
+    # switch 分支，不复刻近似判断）。只有 ItemNotFoundException 进 Missing；其余不确定一律阻断。
+    Write-Host "`n=== C10-U 祖先路径四态分类（真实 Presence 函数）==="
+
+    # U1 确认不存在（ItemNotFoundException）→ Missing，不阻断
+    $u1 = Test-AncestorPathPresence -Path ('/ncm2-missing-' + (New-Guid).ToString('N').Substring(0, 8)) `
+        -ItemLookup { param($P) throw [System.Management.Automation.ItemNotFoundException]::new('simulated not found') }
+    Assert-That ($u1.State -eq 'Missing') ("U1 ItemNotFoundException → Missing: " + $u1.State)
+    Assert-That ($u1.Reason -match '确认不存在') ("U1 Missing 原因明确: " + $u1.Reason)
+
+    # U2 访问被拒绝（UnauthorizedAccessException）→ Inaccessible 阻断
+    $u2 = Test-AncestorPathPresence -Path ('/ncm2-denied-' + (New-Guid).ToString('N').Substring(0, 8)) `
+        -ItemLookup { param($P) throw [System.UnauthorizedAccessException]::new('simulated access denied') }
+    Assert-That ($u2.State -eq 'Inaccessible') ("U2 UnauthorizedAccessException → Inaccessible: " + $u2.State)
+    Assert-That ($u2.Reason -match '访问被拒绝或无法读取') ("U2 阻断原因明确: " + $u2.Reason)
+
+    # U3 IO 异常（IOException）→ Inaccessible 阻断
+    $u3 = Test-AncestorPathPresence -Path ('/ncm2-io-' + (New-Guid).ToString('N').Substring(0, 8)) `
+        -ItemLookup { param($P) throw [System.IO.IOException]::new('simulated io failure') }
+    Assert-That ($u3.State -eq 'Inaccessible') ("U3 IOException → Inaccessible: " + $u3.State)
+    Assert-That ($u3.Reason -match 'IOException') ("U3 原因含异常类型: " + $u3.Reason)
+
+    # U4 目录不存在（DirectoryNotFoundException，非 PowerShell ItemNotFound）→ Inaccessible 阻断
+    $u4 = Test-AncestorPathPresence -Path ('/ncm2-dnf-' + (New-Guid).ToString('N').Substring(0, 8)) `
+        -ItemLookup { param($P) throw [System.IO.DirectoryNotFoundException]::new('simulated directory not found') }
+    Assert-That ($u4.State -eq 'Inaccessible') ("U4 DirectoryNotFoundException → Inaccessible: " + $u4.State)
+    Assert-That ($u4.Reason -match 'DirectoryNotFoundException') ("U4 原因含异常类型: " + $u4.Reason)
+
+    # U5 未返回对象（Indeterminate）→ 身份不可确认阻断
+    $u5 = Test-AncestorPathPresence -Path ('/ncm2-null-' + (New-Guid).ToString('N').Substring(0, 8)) `
+        -ItemLookup { param($P) return $null }
+    Assert-That ($u5.State -eq 'Indeterminate') ("U5 未返回对象 → Indeterminate: " + $u5.State)
+    Assert-That ($u5.Reason -match '身份不可确认') ("U5 阻断原因明确: " + $u5.Reason)
+
+    # U6 正常存在可读 → Present（对照，确保替身不误伤正常路径）
+    $u6Temp = Join-Path $ancBase ('u6-' + (New-Guid).ToString('N').Substring(0, 6))
+    New-Item -ItemType Directory -Path $u6Temp -Force | Out-Null
+    $u6 = Test-AncestorPathPresence -Path $u6Temp
+    Assert-That ($u6.State -eq 'Present') ("U6 正常存在可读 → Present: " + $u6.State)
+
+    # 场景 V：Test-ReparseEntry 属性 / 链接类型读取异常 → fail-closed 阻断（读取器替身触发真实 catch）
+    Write-Host "`n=== C10-V 重解析条目属性/类型读取异常（真实 Test-ReparseEntry）==="
+    $vEntry = New-Object psobject
+    $v1 = Test-ReparseEntry -Entry $vEntry `
+        -AttrReader { param($E) throw [System.UnauthorizedAccessException]::new('attr denied') } `
+        -LinkTypeReader { param($E) return '' }
+    Assert-That ($v1.IsLink) ("V1 Attributes 读取异常 → 保守阻断: " + $v1.Reason)
+    Assert-That ($v1.LinkType -eq '<unknown>') ("V1 阻断类型标记 unknown: " + $v1.LinkType)
+
+    $v2 = Test-ReparseEntry -Entry $vEntry `
+        -AttrReader { param($E) return [System.IO.FileAttributes]::Directory } `
+        -LinkTypeReader { param($E) throw [System.IO.IOException]::new('linktype io') }
+    Assert-That ($v2.IsLink) ("V2 LinkType 读取异常 → 保守阻断: " + $v2.Reason)
+    Assert-That ($v2.LinkType -eq '<unknown>') ("V2 阻断类型标记 unknown: " + $v2.LinkType)
+
+    # 场景 E：祖先链端到端（真实 Test-AncestorPathLinks + 替身注入），验证拒绝、原因明确、
+    # 未建根、未写标记、外部目标不变。替身只对故障祖先触发异常，其余祖先仍走真实 Get-Item。
+    Write-Host "`n=== C10-E 祖先链端到端阻断（真实 Links 函数）==="
+
+    # E1 祖先目录无权读取（UnauthorizedAccess）→ 拒绝
+    $e1Anc = Join-Path $ancBase ('e1-anc-' + (New-Guid).ToString('N').Substring(0, 6))
+    New-Item -ItemType Directory -Path $e1Anc -Force | Out-Null
+    'keeper-content' | Out-File -FilePath (Join-Path $e1Anc 'keeper.txt') -Encoding UTF8
+    $env:TEMP = $e1Anc; $env:TMP = $e1Anc
+    $e1Root = Join-Path $e1Anc ('ncm2-win-verify-e1-' + (New-Guid).ToString('N').Substring(0, 6))
+    $e1Lookup = New-AncestorFaultLookup -FaultPath $e1Anc -FaultKind 'unauth'
+    $e1Guard = Test-AncestorPathLinks -WorkRoot $e1Root -ItemLookup $e1Lookup
+    Assert-AncestorRejected -Guard $e1Guard -Root $e1Root -External $e1Anc -Label 'E1 祖先无权读取'
+
+    # E2 祖先身份不可确认（替身返回 null）→ 拒绝
+    $e2Anc = Join-Path $ancBase ('e2-anc-' + (New-Guid).ToString('N').Substring(0, 6))
+    New-Item -ItemType Directory -Path $e2Anc -Force | Out-Null
+    'keeper-content' | Out-File -FilePath (Join-Path $e2Anc 'keeper.txt') -Encoding UTF8
+    $env:TEMP = $e2Anc; $env:TMP = $e2Anc
+    $e2Root = Join-Path $e2Anc ('ncm2-win-verify-e2-' + (New-Guid).ToString('N').Substring(0, 6))
+    $e2Lookup = New-AncestorFaultLookup -FaultPath $e2Anc -FaultKind 'null'
+    $e2Guard = Test-AncestorPathLinks -WorkRoot $e2Root -ItemLookup $e2Lookup
+    Assert-AncestorRejected -Guard $e2Guard -Root $e2Root -External $e2Anc -Label 'E2 祖先身份不可确认'
+
+    # E3 祖先 IO 异常（IOException）→ 拒绝
+    $e3Anc = Join-Path $ancBase ('e3-anc-' + (New-Guid).ToString('N').Substring(0, 6))
+    New-Item -ItemType Directory -Path $e3Anc -Force | Out-Null
+    'keeper-content' | Out-File -FilePath (Join-Path $e3Anc 'keeper.txt') -Encoding UTF8
+    $env:TEMP = $e3Anc; $env:TMP = $e3Anc
+    $e3Root = Join-Path $e3Anc ('ncm2-win-verify-e3-' + (New-Guid).ToString('N').Substring(0, 6))
+    $e3Lookup = New-AncestorFaultLookup -FaultPath $e3Anc -FaultKind 'io'
+    $e3Guard = Test-AncestorPathLinks -WorkRoot $e3Root -ItemLookup $e3Lookup
+    Assert-AncestorRejected -Guard $e3Guard -Root $e3Root -External $e3Anc -Label 'E3 祖先 IO 异常'
+
+    # E4 TEMP 祖先访问异常、TMP 为正常目录：TEMP 异常不得被 TMP 正常豁免，仍拒绝
+    $e4Bad = Join-Path $ancBase ('e4-bad-' + (New-Guid).ToString('N').Substring(0, 6))
+    New-Item -ItemType Directory -Path $e4Bad -Force | Out-Null
+    $e4Good = Join-Path $ancBase ('e4-good-' + (New-Guid).ToString('N').Substring(0, 6))
+    New-Item -ItemType Directory -Path $e4Good -Force | Out-Null
+    'keeper-content' | Out-File -FilePath (Join-Path $e4Bad 'keeper.txt') -Encoding UTF8
+    $env:TEMP = $e4Bad; $env:TMP = $e4Good
+    $e4Root = Join-Path $e4Good ('ncm2-win-verify-e4-' + (New-Guid).ToString('N').Substring(0, 6))
+    $e4Lookup = New-AncestorFaultLookup -FaultPath $e4Bad -FaultKind 'io'
+    $e4Guard = Test-AncestorPathLinks -WorkRoot $e4Root -ItemLookup $e4Lookup
+    Assert-AncestorRejected -Guard $e4Guard -Root $e4Root -External $e4Bad -Label 'E4 TEMP 异常不被 TMP 豁免'
+
+    # 场景 W：真实目录访问拒绝（不使用替身）。Windows 用受控 ACL 拒绝读属性；Linux 普通用户
+    # chmod 000 通常仍可读取目录属性，无法复现时如实 SKIP 并记录原因，不把 SKIP 计作 PASS。
+    Write-Host "`n=== C10-W 真实访问拒绝（无替身，按平台可构造性判定）==="
+    $wTarget = New-ExternalTarget 'w1'
+    if ($IsWindows) {
+        try {
+            $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+            $acl = Get-Acl -LiteralPath $wTarget
+            $deny = New-Object System.Security.AccessControl.FileSystemAccessRule(
+                $me, 'Read', 'Deny')
+            $acl.AddAccessRule($deny)
+            Set-Acl -LiteralPath $wTarget -AclObject $acl
+            $wPresence = Test-AncestorPathPresence -Path $wTarget
+            Assert-That ($wPresence.State -eq 'Inaccessible') ("W1 Windows ACL 拒绝读取 → Inaccessible: " + $wPresence.State)
+            Assert-That ($wPresence.Reason -match '访问被拒绝或无法读取') ("W1 阻断原因明确: " + $wPresence.Reason)
+        } catch {
+            Assert-Skip ("W1 Windows 受控 ACL 构造失败: " + $_.Exception.Message)
+        } finally {
+            # 恢复权限：移除拒绝规则，避免遗留受限目录
+            try {
+                $aclRestore = Get-Acl -LiteralPath $wTarget
+                foreach ($r in @($aclRestore.Access)) {
+                    if ($r.AccessControlType -eq 'Deny') { $aclRestore.RemoveAccessRule($r) | Out-Null }
+                }
+                Set-Acl -LiteralPath $wTarget -AclObject $aclRestore
+            } catch { }
+        }
+    } else {
+        # Linux：尝试 chmod 000 触发真实 Get-Item；若仍返回 Present，说明本平台无法模拟该拒绝。
+        try {
+            & chmod 000 $wTarget
+            $wPresence = Test-AncestorPathPresence -Path $wTarget
+            if ($wPresence.State -eq 'Inaccessible') {
+                Assert-Pass ("W1 Linux 受限目录触发 Inaccessible: " + $wPresence.Reason)
+            } else {
+                Assert-Skip ("W1 Linux chmod 000 下 Get-Item 仍返回 " + $wPresence.State + "，普通用户无法模拟 Windows ACL 拒绝读属性；该分支由 Windows 本机回归覆盖")
+            }
+        } catch {
+            Assert-Skip ("W1 Linux 受限目录构造异常: " + $_.Exception.Message)
+        } finally {
+            & chmod 755 $wTarget
+        }
+    }
+
+
 
     # ---- TEMP/TMP 重叠四类（Test-AllowedWorkRoot）----
     # S1 二者相同：一层专用目录允许

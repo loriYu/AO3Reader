@@ -200,15 +200,24 @@ function Test-RootIdentity {
 }
 
 function Test-ReparseEntry {
-    param($Entry)
+    param($Entry, [scriptblock]$AttrReader, [scriptblock]$LinkTypeReader)
     # 返回 @{ IsLink=[bool]; LinkType=[string]; Reason=[string] }
+    # $AttrReader / $LinkTypeReader 为可选测试钩子（签名: param($Entry) 返回属性值）；
+    # 生产路径不传，默认读取成员属性，行为不变。
     $isReparse = $false
     try {
-        $isReparse = (($Entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
+        $attr = if ($null -ne $AttrReader) { & $AttrReader $Entry } else { $Entry.Attributes }
+        $isReparse = (($attr -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
     } catch {
         return @{ IsLink = $true; LinkType = '<unknown>'; Reason = "无法读取属性: $($_.Exception.Message)" }
     }
-    $linkType = [string]$Entry.LinkType
+    $linkType = ''
+    try {
+        $linkType = if ($null -ne $LinkTypeReader) { [string](& $LinkTypeReader $Entry) } else { [string]$Entry.LinkType }
+    } catch {
+        # 链接类型属性无法读取：身份不确定，按 fail-closed 阻断，不跟随、不判为普通目录。
+        return @{ IsLink = $true; LinkType = '<unknown>'; Reason = "无法读取链接类型: $($_.Exception.Message)" }
+    }
     if ($isReparse -or -not [string]::IsNullOrWhiteSpace($linkType)) {
         return @{ IsLink = $true; LinkType = $linkType; Reason = '重解析点 / 链接' }
     }
@@ -255,10 +264,19 @@ function Find-ReparseLinks {
 function Test-AncestorPathPresence {
     # 对单一路径做四态身份判定，避免把“不存在”与“不可访问 / 判断异常”混为一谈直接放行。
     # 返回 @{ State='Present'|'Missing'|'Inaccessible'|'Indeterminate'; Item=$item; Reason=[string] }
-    param([string]$Path)
+    # 分类口径：只有 ItemNotFoundException（确认不存在）才进入 Missing；
+    # UnauthorizedAccessException、IOException、DirectoryNotFoundException、
+    # 其他读取/访问异常，以及 Get-Item 未返回对象，全部归为不可访问 / 身份不确定并阻断。
+    # $ItemLookup 为可选测试钩子（签名: param([string]$Path) 返回条目或抛异常）；
+    # 生产路径不传，默认走 Get-Item，行为不变。
+    param([string]$Path, [scriptblock]$ItemLookup)
     $item = $null
     try {
-        $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+        if ($null -ne $ItemLookup) {
+            $item = & $ItemLookup $Path
+        } else {
+            $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+        }
     } catch {
         $ex = $_.Exception
         if ($null -ne $ex -and ($ex -is [System.Management.Automation.ItemNotFoundException])) {
@@ -282,7 +300,8 @@ function Test-AncestorPathLinks {
     # Indeterminate（身份不可确认）。后两者一律 fail-closed；Missing 仅允许出现在待创建的
     # 叶子段，已存在祖先之后不得再出现缺失层级（避免遮蔽上层链接检查）。
     # 不跟随链接目标。本检查与后续创建之间仍存在 TOCTOU 窗口，只能缩小、不能消除。
-    param([string]$WorkRoot)
+    # $ItemLookup 为可选测试钩子，透传给 Test-AncestorPathPresence；生产路径不传。
+    param([string]$WorkRoot, [scriptblock]$ItemLookup)
 
     $starts = New-Object System.Collections.Generic.List[string]
     if (-not [string]::IsNullOrWhiteSpace($WorkRoot)) { $starts.Add((Get-NormPath $WorkRoot)) }
@@ -303,7 +322,7 @@ function Test-AncestorPathLinks {
             }
             if ($already) { break }
 
-            $presence = Test-AncestorPathPresence -Path $cur
+            $presence = Test-AncestorPathPresence -Path $cur -ItemLookup $ItemLookup
             switch ($presence.State) {
                 'Present' {
                     $visited.Add($cur)

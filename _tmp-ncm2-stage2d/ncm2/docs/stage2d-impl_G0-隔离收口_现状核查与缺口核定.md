@@ -628,6 +628,7 @@
 | 46 | 第九轮台账/报告回填笔（笔 45 SHA/numstat/Raw 双匹配值落库，仅文档） | `7123c856a0789b321a4433af60ad9af7e431c237` | `1b499241aa88dac5cf937ed4cfa4baf9fb290d22` | 2 文件，台账 13/13、报告 16/15 | 回填笔 45 SHA/numstat/Raw；台账与报告自身哈希不回填 |
 | 47 | 第九轮附件上传状态补登笔（落库 12 项附件已上传对话及上传核对表，仅文档） | `8a1109e0d984b15d3ca8ee58fde53259c55a6f8b` | `7123c856a0789b321a4433af60ad9af7e431c237` | 2 文件，台账 3/1、报告 12/12 | 补登笔 46 行；落库笔自身哈希不回填 |
 | 48 | 第九轮收尾补登笔（落库笔 47 自身 SHA/numstat 与最终 Raw 链接，仅文档） | `fb9364fd7d7b2a2105018b079e65ccf16501ee36` | `8a1109e0d984b15d3ca8ee58fde53259c55a6f8b` | 2 文件，台账 2/2、报告 1/1 | 落库笔 47 自身哈希不回填 |
+| 49 | 第十轮交付记录修正（区分主交付/回填/补登/收尾/最终 HEAD，报告自身 Raw 指向最终 HEAD；仅文档，不改脚本/源码/测试） | 待回填 | `2bc00b2af0b6d69664a1747ef5e6c4916912c0ff` | 待回填 | Raw 见 §6.16；未执行 Windows 主验证脚本 |
 
 - 第二笔相对基线 `c2b796c`：源码仅上述 4 文件、测试仅上述 3 个新增文件；无既有测试断言改动；证据文件 2 个随台账笔入库。
 - **下一笔候选（待本笔复核后推进，隔离内；受 2.1 可信链前置约束）**：
@@ -918,5 +919,30 @@
 | 本台账（笔 45 版本） | 146711 | `0fdbfdbcda8f95ca6e9ab019b492b509d06ebb642ed0dbf86643827c1aa815b5` | `https://raw.githubusercontent.com/loriYu/AO3Reader/1b499241aa88dac5cf937ed4cfa4baf9fb290d22/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_G0-%E9%9A%94%E7%A6%BB%E6%94%B6%E5%8F%A3_%E7%8E%B0%E7%8A%B6%E6%A0%B8%E6%9F%A5%E4%B8%8E%E7%BC%BA%E5%8F%A3%E6%A0%B8%E5%AE%9A.md` |
 
 > 核验：八个交付文件 + 四脚本共十二文件，远端 HTTP 均为 200，远端字节数与 SHA-256 与本地逐字节匹配（MATCH=YES）；台账自身哈希以笔 45 版本为准，回填笔不再回填自身哈希。
+
+### 6.16 G0 第十轮 · 交付报告提交链 / Raw / 附件记录修正（推送后远端核验）
+
+> 本轮只修第九轮交付报告的提交链、Raw 引用与附件交付记录；`src/ncm2/`、`tests/`、四个 `scripts/` 零改动；未执行 Windows 主验证脚本，不开展 Windows 实测。
+
+**概念区分（不混写）**：
+
+| 角色 | SHA |
+|---|---|
+| 主交付提交（笔 45） | `1b499241aa88dac5cf937ed4cfa4baf9fb290d22` |
+| 回填提交（笔 46） | `7123c856a0789b321a4433af60ad9af7e431c237` |
+| 附件上传状态补登（笔 47） | `8a1109e0d984b15d3ca8ee58fde53259c55a6f8b` |
+| 收尾补登（笔 48） | `fb9364fd7d7b2a2105018b079e65ccf16501ee36` |
+| 第十轮修正前最终 HEAD | `2bc00b2af0b6d69664a1747ef5e6c4916912c0ff` |
+| 本轮修正后最终 HEAD | 待回填 |
+
+**版本口径**：6 份操作文档与 ZIP 自笔 45 后未变，Raw 固定主交付提交 `1b499241…`（主交付文件版本，非最终 HEAD）；四脚本固定第八轮工具主提交 `156bdffb…`；报告自身最新版本 Raw 指向本轮修正后最终 HEAD。报告自身字节/SHA-256 记入本节，不在报告内自引用。
+
+| 文件 | 本地字节 | 本地 sha256 | Raw |
+|---|---|---|---|
+| `docs/windows-verify-delivery/本轮交付报告.md`（最终 HEAD 版本） | 14762 | `f60a0a736f25e6db024833e8188463bb37c40e682b28e067c48807099cbd5dbb` | 待回填 |
+| 6 份操作文档 + ZIP（主交付文件版本，笔 45） | 见 §6.15 | 见 §6.15 | `https://raw.githubusercontent.com/loriYu/AO3Reader/1b499241aa88dac5cf937ed4cfa4baf9fb290d22/_tmp-ncm2-stage2d/ncm2/docs/windows-verify-delivery/` |
+| 四脚本（第八轮工具主提交） | 见 §6.14 | 见 §6.14 | `https://raw.githubusercontent.com/loriYu/AO3Reader/156bdffb2c260262b1d237b70bd8f93630f7567e/_tmp-ncm2-stage2d/ncm2/scripts/` |
+
+> 核验：报告最终 HEAD 版本远端 HTTP 状态、字节数、SHA-256 与本地逐字节匹配结果推送后回填（MATCH=YES/NO）；其余主交付文件与脚本沿用 §6.14/§6.15 已核验值。
 
 

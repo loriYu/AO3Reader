@@ -18,7 +18,7 @@ NCM 2.0 G0 Windows 隔离验证工具 · 文件清单
          完整性异常整体判失败；默认保留现场，不做自动递归删除。创建目录/写标记前
          先做祖先路径链重解析点检查与四态身份判定（公共模块 Test-AncestorPathLinks /
          Test-AncestorPathPresence）。
-   版本：基线 1be266b / 工具主提交 eb6fbbb
+   版本：基线 1be266b；内容自 eb6fbbb 起未改动（笔 74 未改本脚本）
    字节数：28402
    SHA-256：004f76b9ef68804369d9f73bf37e6e0277d3a19e022930a90e59b76761c66638
 
@@ -33,7 +33,7 @@ NCM 2.0 G0 Windows 隔离验证工具 · 文件清单
          隔离目录；TEMP/TMP 分别完整校验、嵌套深层子级拒绝；拒绝临时根本身、
          临时根下普通目录及其任意层级子级、磁盘根、主目录本身、LOCALAPPDATA
          本身、Program Files、工程目录及其子级。
-   版本：基线 1be266b / 工具主提交 eb6fbbb
+   版本：基线 1be266b；内容自 eb6fbbb 起未改动（笔 74 未改本脚本）
    字节数：30890
    SHA-256：538261171c365e231ca4f671c3e54e8762a3cfab0781ad5296b8b28ac559ce94
 
@@ -69,7 +69,7 @@ NCM 2.0 G0 Windows 隔离验证工具 · 文件清单
          文本/清单级核对基线 SHA、分组清单、隔离变量与危险动作；AST 解析三个
          PowerShell 文件收集 ParseErrors；pwsh 可用时执行回归脚本。不运行 NCM
          业务测试，不连云盘，不接触正式书库。Windows 用户主实测不直接运行它。
-   版本：基线 1be266b / 工具主提交 eb6fbbb
+   版本：基线 1be266b；内容自 eb6fbbb 起未改动（笔 74 未改本脚本）
    字节数：21444
    SHA-256：242446fc369bfae42bb3265dbadde890cfa3f5e54eb282b73cc5c784a9018e39
 

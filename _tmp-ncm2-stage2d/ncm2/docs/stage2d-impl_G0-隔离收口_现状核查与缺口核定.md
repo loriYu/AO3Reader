@@ -663,6 +663,8 @@
 | 85 | G0 文档回填：笔 84 工具指纹/Retain 最终状态与三态计数口径/PASS=248 回归留证（仅文档，台账除外） | `d75715a7f107786928bf6ad6954d80aef1a700ba` | `d2076edf4ec9a4df5d4d99d8fb1fe5c464c97339` | 3 文件，清单/操作说明 改、静态日志 改 | 交付文档与日志指纹随本笔入库；台账自身哈希不回填；Linux 回归 PASS=248/FAIL=0/SKIP=6；未运行 Windows 主验证脚本 |
 | 86 | G0 Tally 生产记账开关启用：Invoke-W1ProductionTally 的 RecordGlobal 默认开启，生产调用实际写入全局 PASS/SKIP/FAIL，返回增量不重复叠加；回归显式 -RecordGlobal:$false 只取归类增量；补 T1-T5 生产/回归双模式全局计数差值回归（仅回归脚本，不改业务源码/测试/公共模块） | `a5c88c1cd9dffe0361fc1c06d800ea3a7dbf75c3` | `204e87f3ce094cdfec4c51d8afd325f06c3f9cad` | 1 文件，回归 ps1 改 | 四脚本当前指纹见 §6.14b 笔 86；Linux 隔离内 AST 三文件 0 错误、回归 PASS=250/FAIL=0/SKIP=6；未运行 Windows 主验证脚本 |
 | 87 | G0 文档回填：笔 86 工具指纹/RecordGlobal 生产记账与双模式计数口径/PASS=250 回归留证（仅文档，台账除外） | `c3765a58e30498a38123822b05a92dc4a11004a6` | `a5c88c1cd9dffe0361fc1c06d800ea3a7dbf75c3` | 3 文件，清单/操作说明 改、静态日志 改 | 交付文档与日志指纹随本笔入库；台账自身哈希不回填；Linux 回归 PASS=250/FAIL=0/SKIP=6；未运行 Windows 主验证脚本 |
+| 88 | G0 计数回滚收口：T1-T4 改为基线→注入→快照增量→只抵消注入票→再断言，断言产生的 PASS/FAIL 不被整体回滚清掉；抽 Undo-W1InjectedTally；补可开关（W1_TALLY_FAULT_SELFTEST=1）触发的反向自检 R1-R4，故意错误预期产生 FAIL 并保留进汇总、注入票抵消后不污染统计（仅回归脚本，不改业务源码/测试/公共模块/主脚本） | `10e2398569664a5410459af207b5169e2942c801` | `7194cb8e17d3c80f4a01c16429277d5600203807` | 1 文件，回归 ps1 改 | 四脚本当前指纹见 §6.14b 笔 88；Linux 隔离内 AST 三文件 0 错误、正常回归 PASS=260/FAIL=0/SKIP=6、退出 0；反向自检 FAIL=4（预期保留断言失败）、退出 1；未运行 Windows 主验证脚本 |
+| 89 | G0 文档回填：笔 88 工具指纹/计数回滚与反向自检口径/PASS=260 与反向 FAIL=4 留证（仅文档，台账除外） | `e37b8674e481a8dc3d116e6c9805a944c4dc0b6f` | `10e2398569664a5410459af207b5169e2942c801` | 3 文件，清单/操作说明 改、静态日志 改 | 交付文档与日志指纹随本笔入库；台账自身哈希不回填；Linux 正常回归 PASS=260/FAIL=0/SKIP=6、反向自检 FAIL=4；未运行 Windows 主验证脚本 |
 
 - 第二笔相对基线 `c2b796c`：源码仅上述 4 文件、测试仅上述 3 个新增文件；无既有测试断言改动；证据文件 2 个随台账笔入库。
 - **下一笔候选（待本笔复核后推进，隔离内；受 2.1 可信链前置约束）**：
@@ -933,9 +935,20 @@
 
 ### 6.14b G0 Windows 验证工具 · 工具主提交指纹（推送后远端核验）
 
-> 本轮无业务源码 / 公共模块 / 测试改动，仅改回归脚本：`Invoke-W1ProductionTally` 的 RecordGlobal 默认开启，生产调用实际写入全局 PASS/SKIP/FAIL，返回归类增量不重复叠加；回归显式 `-RecordGlobal:$false` 只取增量、不把注入失败票计入全局汇总；另补 T1–T5 生产/回归双模式全局计数差值回归。Retain 仍按最终实际状态判定，三态分类、清理决策、ACL 恢复规则不变。历史 §6.14 第八轮指纹、笔 59/笔 61/笔 62/笔 64/笔 66/笔 68/笔 71/笔 74/笔 78/笔 80/笔 82/笔 84 工具提交指纹均保留不改写；**当前可运行工具版本以本节笔 86 为准**。AST 三文件 0 错误、行为回归 PASS=250/FAIL=0/SKIP=6，Linux 隔离内结果不冒充 Windows 实测。
+> 本轮无业务源码 / 公共模块 / 测试改动，仅改回归脚本：修复 T1–T4 双模式计数回归中"断言结果被整体回滚"的问题——计数顺序改为保存基线 → 注入生产票 → 快照实际增量 → 只抵消本轮注入票（Undo-W1InjectedTally，按 dPass/dSkip/dFail 减注入增量）→ 再执行 Assert-That，断言产生的 PASS/FAIL 留在全局、不被回滚清掉；另补可开关（环境变量 `W1_TALLY_FAULT_SELFTEST=1`）触发的反向自检 R1–R4：对 Pass/Skip/Fail/Skip+清理失败四类各注入一票，故意制造错误预期必须产生一条断言 FAIL 并保留进最终汇总，注入生产票抵消后不污染统计；正常回归不触发该自检。RecordGlobal 生产记账开关、Retain 最终状态、三态分类、清理决策、ACL 恢复规则均不变。历史 §6.14 第八轮指纹、笔 59/笔 61/笔 62/笔 64/笔 66/笔 68/笔 71/笔 74/笔 78/笔 80/笔 82/笔 84/笔 86 工具提交指纹均保留不改写；**当前可运行工具版本以本节笔 88 为准**。AST 三文件 0 错误、正常行为回归 PASS=260/FAIL=0/SKIP=6（退出 0），反向自检 FAIL=4（预期保留的断言失败，退出 1）；Linux 隔离内结果不冒充 Windows 实测。
 
-**笔 86 Tally 生产记账开关启用与双模式计数回归（`a5c88c1cd9dffe0361fc1c06d800ea3a7dbf75c3`，父 `204e87f3ce094cdfec4c51d8afd325f06c3f9cad`）· 当前版本**
+**笔 88 计数回滚收口与反向自检（`10e2398569664a5410459af207b5169e2942c801`，父 `7194cb8e17d3c80f4a01c16429277d5600203807`）· 当前版本**
+
+基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/10e2398569664a5410459af207b5169e2942c801/_tmp-ncm2-stage2d/ncm2/`
+
+| 文件 | 本地字节 | 本地 sha256 | Raw |
+|---|---|---|---|
+| `scripts/Run-WindowsVerify.ps1` | 28402 | `004f76b9ef68804369d9f73bf37e6e0277d3a19e022930a90e59b76761c66638` | `https://raw.githubusercontent.com/loriYu/AO3Reader/10e2398569664a5410459af207b5169e2942c801/_tmp-ncm2-stage2d/ncm2/scripts/Run-WindowsVerify.ps1` |
+| `scripts/verify_common.ps1` | 30890 | `538261171c365e231ca4f671c3e54e8762a3cfab0781ad5296b8b28ac559ce94` | `https://raw.githubusercontent.com/loriYu/AO3Reader/10e2398569664a5410459af207b5169e2942c801/_tmp-ncm2-stage2d/ncm2/scripts/verify_common.ps1` |
+| `scripts/test_windows_verify_isolation.ps1` | 114442 | `66a68fc4292cd00d58566f271caa58eaf2529aa7c7714db692a76e5c29f1ea0a` | `https://raw.githubusercontent.com/loriYu/AO3Reader/10e2398569664a5410459af207b5169e2942c801/_tmp-ncm2-stage2d/ncm2/scripts/test_windows_verify_isolation.ps1` |
+| `scripts/check_windows_script_static.py` | 21444 | `242446fc369bfae42bb3265dbadde890cfa3f5e54eb282b73cc5c784a9018e39` | `https://raw.githubusercontent.com/loriYu/AO3Reader/10e2398569664a5410459af207b5169e2942c801/_tmp-ncm2-stage2d/ncm2/scripts/check_windows_script_static.py` |
+
+**笔 86 Tally 生产记账开关启用与双模式计数回归（`a5c88c1cd9dffe0361fc1c06d800ea3a7dbf75c3`，父 `204e87f3ce094cdfec4c51d8afd325f06c3f9cad`）· 历史版本，已被笔 88 取代，不作当前可运行版本推荐**
 
 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/a5c88c1cd9dffe0361fc1c06d800ea3a7dbf75c3/_tmp-ncm2-stage2d/ncm2/`
 
@@ -946,7 +959,7 @@
 | `scripts/test_windows_verify_isolation.ps1` | 110155 | `92b2277a6e28e24ee625a0095da9495814f83bd78ce981819a8ee3b3810e793e` | `https://raw.githubusercontent.com/loriYu/AO3Reader/a5c88c1cd9dffe0361fc1c06d800ea3a7dbf75c3/_tmp-ncm2-stage2d/ncm2/scripts/test_windows_verify_isolation.ps1` |
 | `scripts/check_windows_script_static.py` | 21444 | `242446fc369bfae42bb3265dbadde890cfa3f5e54eb282b73cc5c784a9018e39` | `https://raw.githubusercontent.com/loriYu/AO3Reader/a5c88c1cd9dffe0361fc1c06d800ea3a7dbf75c3/_tmp-ncm2-stage2d/ncm2/scripts/check_windows_script_static.py` |
 
-**笔 84 Retain 最终状态收口与三态计数回归（`d2076edf4ec9a4df5d4d99d8fb1fe5c464c97339`，父 `2439601e4d263f7f0c585ce49ef3511767ed4d51`）· 历史版本，已被笔 86 取代，不作当前可运行版本推荐**
+**笔 84 Retain 最终状态收口与三态计数回归（`d2076edf4ec9a4df5d4d99d8fb1fe5c464c97339`，父 `2439601e4d263f7f0c585ce49ef3511767ed4d51`）· 历史版本，已被笔 88 取代，不作当前可运行版本推荐**
 
 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/d2076edf4ec9a4df5d4d99d8fb1fe5c464c97339/_tmp-ncm2-stage2d/ncm2/`
 
@@ -1057,6 +1070,15 @@
 - **回归覆盖（T1–T5，均调用生产共用函数，不另写近似统计）**：T1 生产模式 Pass 全局只 +1 PASS；T2 生产模式 Skip 全局只 +1 SKIP；T3 生产模式 Fail 恢复失败全局只 +1 FAIL、不重复；T4 生产模式 Skip+清理失败全局 SKIP+1/FAIL+1，失败归类为清理问题而非恢复失败；T5 `RecordGlobal=false` 全局三计数完全不变、返回增量正确。每项前后读取 `$script:Pass/Skip/Fail` 差值，不只看函数返回值；生产模式注入票在断言后回滚，不污染最终汇总。
 - **未验证（环境阻断，不计通过）**：Windows 本机实跑全部分组、PS 5.1 本机执行、真实 ACL 拒绝读属性、三层 ACL 完整恢复与无关 Deny 保留、真实 Windows ACL 下记账与目录删除行为等均无实测证据；本轮记账开关与计数逻辑为静态核查 + 纯函数/Linux 替身回归，未在 Windows 本机运行。Linux 隔离内 AST/静态/模拟回归不冒充 Windows 实测。
 - **边界确认**：未连云盘 / 未用真实凭据 / 未触正式书库与正式数据库 / 未执行真实上传下载删除覆盖迁移 / 未解除 fail-closed / 未改 `src/ncm2/`、`tests/`、公共模块与正式测试 / 未放宽回归 / 未让用户改脚本或绕过检查。UV-10、D5-2、UV-7、C1–C4 等既有挂账继续保留。停在待 ChatGPT 独立复核状态；复核通过前不允许用户开始 Windows 实测，不进入 G1，不宣布 G0 通过。
+
+**笔 88 计数回滚收口与反向自检（ChatGPT 独立复核未通过后整改）**
+
+- **问题 · 断言结果被计数回滚清除**：T1–T4 原流程为保存基线 → 调用生产记账函数 → `Assert-That` 核对全局差值 → 把 `$script:Pass/Skip/Fail` 整体恢复到基线。最后一步会连同 `Assert-That` 失败产生的 FAIL 一起清除，导致回归失败可能不进入最终 FAIL 统计；注入的生产票与断言票共用同一组全局计数，整体回滚无法区分。
+  - **修复**：抽出 `Undo-W1InjectedTally`，只按 Tally 返回的 `dPass/dSkip/dFail` 抵消本轮注入增量；T1–T4 顺序改为保存基线 → 注入生产票 → 快照实际增量（局部变量，此阶段不产生断言票）→ 只抵消注入票 → 再执行 `Assert-That`。断言在抵消之后产生，其 PASS/FAIL 留在全局、不被整体回滚清掉。未改动 RecordGlobal 生产记账开关、Retain 最终状态、三态分类、清理决策、ACL 恢复规则。
+- **反向自检 R1–R4（可开关触发，正常回归不运行）**：环境变量 `W1_TALLY_FAULT_SELFTEST=1` 时，对 Pass / Skip / Fail / Skip+清理失败四类各注入一票，分别构造可控错误预期：断言必须产生一条 FAIL 并保留进最终汇总；注入的生产 PASS/SKIP/FAIL 票抵消后不污染统计。每项核对注入票清零、返回增量与预期一致、断言 FAIL 抵消注入后仍保留。R1 对应 Pass、R2 对应 Skip、R3 对应 Fail、R4 对应 Skip+清理失败。
+- **回归实测（Linux 隔离内，纯函数/Linux 替身）**：正常模式（开关关）T1–T5 全部通过，`PASS=260 / FAIL=0 / SKIP=6`，退出码 0，分组 87，AST 三文件 0 parse errors，临时目录无残留；反向自检模式（开关开）`PASS=280 / FAIL=4 / SKIP=6`，退出码 1，4 条 FAIL 为预期保留的断言失败（R1–R4 各 1 条），注入生产票已抵消、未污染汇总。
+- **未验证（环境阻断，不计通过）**：Windows 本机实跑全部分组、PS 5.1 本机执行、真实 ACL 拒绝读属性、三层 ACL 完整恢复、真实 Windows 记账与目录删除行为等均无实测证据；本轮计数回滚顺序与反向自检为静态核查 + 纯函数/Linux 替身回归，未在 Windows 本机运行。Linux 隔离内 AST/静态/模拟回归不冒充 Windows 实测。
+- **边界确认**：未连云盘 / 未用真实凭据 / 未触正式书库与正式数据库 / 未执行真实上传下载删除覆盖迁移 / 未解除 fail-closed / 未改 `src/ncm2/`、`tests/`、公共模块 `verify_common.ps1`、正式测试与 `Run-WindowsVerify.ps1` / 未放宽回归 / 未让用户改脚本或绕过检查。UV-10、D5-2、UV-7、C1–C4 等既有挂账继续保留。停在待 ChatGPT 独立复核状态；复核通过前不允许用户开始 Windows 实测，不进入 G1，不宣布 G0 通过。
 
 **笔 71 W1 ACL 原始权限完整恢复（`eb6fbbbc54044ed35d73fe784127e14cf27a7987`，父 `bd7e38b5eb0b15d03ea3d4f5904805eb04cc1b20`）· 历史版本，已被笔 74 取代，不作当前可运行版本推荐**
 
@@ -1236,13 +1258,13 @@
 | 台账回填提交（笔 57，报告入库后） | `ed33a23fc1b2e73fe6573ca12cbcfcf105ca0fec` |
 | **当前 main HEAD（父提交为笔 57）** | **`b3aed73669b0003efbdfd46df406fbe03916fe65`** |
 
-**版本口径**：6 份操作文档与 ZIP 自笔 45 后未变，Raw 固定主交付提交 `1b499241…`（主交付文件版本，非最终 HEAD）；四脚本固定当前工具主提交笔 86 `a5c88c1c…`（§6.14b，历史第八轮 `156bdffb…`、笔 59 `f39a9286…`、笔 61 `97a080d8…`、笔 62 `bcacd20…`、笔 64 `087c252…`、笔 66 `bf5b559…`、笔 68 `1cbee58…`、笔 71 `eb6fbbb…`、笔 74 `202591fe…`、笔 78 `7d222a79…`、笔 80 `d76b9675…`、笔 82 `19b81160…`、笔 84 `d2076edf…` 指纹见 §6.14/§6.14b 保留不改写，旧版本不作当前可运行版本推荐）；报告自身最新版本 Raw 固定指向报告入库提交笔 56 `33b75776…`，**不等于**仓库当前 main HEAD。报告自身字节/SHA-256 记入本节，不在报告内自引用；台账自身不回填自身最终 SHA。
+**版本口径**：6 份操作文档与 ZIP 自笔 45 后未变，Raw 固定主交付提交 `1b499241…`（主交付文件版本，非最终 HEAD）；四脚本固定当前工具主提交笔 88 `10e23985…`（§6.14b，历史第八轮 `156bdffb…`、笔 59 `f39a9286…`、笔 61 `97a080d8…`、笔 62 `bcacd20…`、笔 64 `087c252…`、笔 66 `bf5b559…`、笔 68 `1cbee58…`、笔 71 `eb6fbbb…`、笔 74 `202591fe…`、笔 78 `7d222a79…`、笔 80 `d76b9675…`、笔 82 `19b81160…`、笔 84 `d2076edf…`、笔 86 `a5c88c1c…` 指纹见 §6.14/§6.14b 保留不改写，旧版本不作当前可运行版本推荐）；报告自身最新版本 Raw 固定指向报告入库提交笔 56 `33b75776…`，**不等于**仓库当前 main HEAD。报告自身字节/SHA-256 记入本节，不在报告内自引用；台账自身不回填自身最终 SHA。
 
 | 文件 | 本地字节 | 本地 sha256 | Raw |
 |---|---|---|---|
 | `docs/windows-verify-delivery/本轮交付报告.md`（最新版本，报告入库提交） | 15949 | `1dd39daf752437074860259530b2dacdb1378079adfa4af6c2db0b2ed1fdd780` | `https://raw.githubusercontent.com/loriYu/AO3Reader/33b75776e35ea88e6992176833905a08f7d3b7f3/_tmp-ncm2-stage2d/ncm2/docs/windows-verify-delivery/%E6%9C%AC%E8%BD%AE%E4%BA%A4%E4%BB%98%E6%8A%A5%E5%91%8A.md` |
 | 6 份操作文档 + ZIP（主交付文件版本，笔 45） | 见 §6.15 | 见 §6.15 | `https://raw.githubusercontent.com/loriYu/AO3Reader/1b499241aa88dac5cf937ed4cfa4baf9fb290d22/_tmp-ncm2-stage2d/ncm2/docs/windows-verify-delivery/` |
-| 四脚本（当前工具主提交 §6.14b 笔 86） | 见 §6.14b | 见 §6.14b | `https://raw.githubusercontent.com/loriYu/AO3Reader/a5c88c1cd9dffe0361fc1c06d800ea3a7dbf75c3/_tmp-ncm2-stage2d/ncm2/scripts/` |
+| 四脚本（当前工具主提交 §6.14b 笔 88） | 见 §6.14b | 见 §6.14b | `https://raw.githubusercontent.com/loriYu/AO3Reader/10e2398569664a5410459af207b5169e2942c801/_tmp-ncm2-stage2d/ncm2/scripts/` |
 
 > 核验：报告最新版本远端 HTTP 200，字节数 15949、SHA-256 `1dd39daf…` 与本地逐字节匹配（MATCH=YES）；其余主交付文件与脚本沿用 §6.14/§6.15 已核验值，本轮复核十二附件 HTTP 均 200、逐字节 MATCH。
 

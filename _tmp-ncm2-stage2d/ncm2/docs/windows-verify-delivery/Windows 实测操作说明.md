@@ -87,7 +87,7 @@ git ls-remote https://github.com/loriYu/AO3Reader.git HEAD
 
 脚本在以下隔离边界内运行，**不会**越界：
 
-- 使用**独立临时目录**作为隔离根（默认 `%TEMP%\ncm2-win-verify-<RunId>`）；常见默认 TEMP 位于 `%USERPROFILE%\AppData\Local\Temp` 或 `%LOCALAPPDATA%\Temp`，路径校验会按边界放行 TEMP 下的专用目录，同时拒绝主目录本身、`LOCALAPPDATA` 本身、`Program Files`、工程目录及其非 TEMP 子级。
+- 使用**独立临时目录**作为隔离根（默认 `%TEMP%\ncm2-win-verify-<RunId>`）；常见默认 TEMP 位于 `%USERPROFILE%\AppData\Local\Temp` 或 `%LOCALAPPDATA%\Temp`，路径校验仅放行 TEMP/TMP 下一层、叶名带 `ncm2-win-verify-` 前缀的专用目录，同时拒绝临时根本身、临时根下普通目录及其任意层级子级、主目录本身、`LOCALAPPDATA` 本身、`Program Files`、工程目录及其子级。
 - 在该目录内**固定检出指定基线 SHA**，并强制校验 HEAD 与基线一致。
 - 使用**独立 Python 虚拟环境**（隔离根下 `.venv`），不污染你现有的 Python 环境。
 - 使用**独立测试数据**（隔离根下 `data`），环境变量 `NCM2_DATA_DIR` 指向它。

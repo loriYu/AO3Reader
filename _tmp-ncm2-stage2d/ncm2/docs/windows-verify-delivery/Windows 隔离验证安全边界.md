@@ -41,9 +41,9 @@
 
 - 适用环境：Windows 10/11，PowerShell 5.1 或 7.x；普通用户权限；预装 Git、Python。
 - 隔离根安全校验（规范化后按边界判断）：
-  - **允许**：位于 `%TEMP%`/`%TMP%` 之下的专用隔离目录，或叶节点带 `ncm2-win-verify-` 前缀的专用目录；常见 Windows 默认 TEMP（`%USERPROFILE%\AppData\Local\Temp`、`%LOCALAPPDATA%\Temp`）可安全通过。
-  - **拒绝**：磁盘根目录；用户主目录本身、`LOCALAPPDATA` 本身、`Program Files`/`Program Files (x86)` 本身；上述锚点之下、但不在允许临时根内的子级；工程目录本身及其任意子级。
-  - 路径比较前先做规范化（`GetFullPath` + 去尾部分隔符）；不得仅按前缀把锚点下的 TEMP 专用子级一并拒绝。
+  - **允许**：`%TEMP%`/`%TMP%` 下一层、叶名以 `ncm2-win-verify-` 开头的专用隔离目录；常见 Windows 默认 TEMP（`%USERPROFILE%\AppData\Local\Temp`、`%LOCALAPPDATA%\Temp`）下的专用目录可安全通过。
+  - **拒绝**：临时根（TEMP/TMP）本身；临时根下普通目录及其任意层级子级（含专用目录内部子目录）；磁盘根目录；用户主目录本身、`LOCALAPPDATA` 本身、`Program Files`/`Program Files (x86)` 本身；锚点之下、但不在允许临时根内的子级；工程目录本身及其任意子级。
+  - 路径比较前先做规范化（`GetFullPath` + 去尾部分隔符）；目录名前缀不能绕过工程目录/受保护锚点/磁盘根/身份校验；TEMP 与 TMP 不同时分别校验，互不豁免。
 - 复用隔离根：`-ReuseRepo` 仅复用根内仓库，仍会 fetch、checkout 基线并做完整性校验；复用时核对 RootId/路径/基线/结构，不要求标记中的 run_id 等于本轮 RunId；缺失/旧格式/不一致均拒绝复用，不删除、不覆盖既有目录。
 
 ## 五、明确未覆盖（不计为通过）

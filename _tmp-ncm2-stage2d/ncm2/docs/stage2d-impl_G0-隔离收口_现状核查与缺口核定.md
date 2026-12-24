@@ -634,6 +634,8 @@
 | 52 | 第十轮台账报告 Raw 基址落最终 HEAD（仅台账） | `1f7cd63a85332ed07b6b91709c0f1e4041b507c9` | `dd1bc6fa2fb0255350e3128d0b620df13c44e7e9` | 1 文件，台账 3/2 | 报告 blob 不变（14760 / `c92283f1…`）；台账自身哈希不回填 |
 | 53 | 第十轮台账 §6.16 回填 12 项附件上传清单；报告 Raw 基址落最终 HEAD（仅台账） | `50a498cc0ce9c9ab6eec17c9ec2f14b8330f3af0` | `1f7cd63a85332ed07b6b91709c0f1e4041b507c9` | 1 文件，台账 20/2 | 报告 blob 不变；12 附件已上传对话；台账自身哈希不回填 |
 | 54 | 第十轮台账报告 Raw 基址落最终 HEAD（仅台账） | `2e547716c2647ae5dbc840ff37fd62d92d6ea234` | `50a498cc0ce9c9ab6eec17c9ec2f14b8330f3af0` | 1 文件，台账 3/2 | 历史中间版本 50a498cc 不再冒充当前 HEAD；台账自身哈希不回填 |
+| 55 | 第十一轮报告链补全至当前 HEAD、台账标注历史中间版本（仅文档） | `18d0b50064c2a8f3c9565a4f859f2f309c1555b4` | `2e547716c2647ae5dbc840ff37fd62d92d6ea234` | 2 文件，台账 12/6、报告 13/8 | 历史中间版本；台账自身哈希不回填 |
+| 56 | 第十一轮报告链追溯台账、台账报告版本口径收口（当前最终 HEAD） | `33b75776e35ea88e6992176833905a08f7d3b7f3` | `18d0b50064c2a8f3c9565a4f859f2f309c1555b4` | 2 文件，台账 6/5、报告 3/2 | 报告最新版 15949 / `1dd39daf…`，远端 200 MATCH；台账自身哈希不回填 |
 
 - 第二笔相对基线 `c2b796c`：源码仅上述 4 文件、测试仅上述 3 个新增文件；无既有测试断言改动；证据文件 2 个随台账笔入库。
 - **下一笔候选（待本笔复核后推进，隔离内；受 2.1 可信链前置约束）**：
@@ -944,13 +946,13 @@
 | 报告 Raw 落 HEAD（笔 52，历史中间版本） | `1f7cd63a85332ed07b6b91709c0f1e4041b507c9` |
 | 上传清单回填（笔 53，历史中间版本） | `50a498cc0ce9c9ab6eec17c9ec2f14b8330f3af0` |
 | 台账收尾（笔 54，历史中间版本） | `2e547716c2647ae5dbc840ff37fd62d92d6ea234` |
-| **当前最终 HEAD（笔 55，报告入库提交）** | **`18d0b50064c2a8f3c9565a4f859f2f309c1555b4`** |
+| **当前最终 HEAD（报告入库提交，笔 56）** | **`33b75776e35ea88e6992176833905a08f7d3b7f3`** |
 
-**版本口径**：6 份操作文档与 ZIP 自笔 45 后未变，Raw 固定主交付提交 `1b499241…`（主交付文件版本，非最终 HEAD）；四脚本固定第八轮工具主提交 `156bdffb…`；报告自身最新版本 Raw 指向报告入库提交 `18d0b500…`（当前最终 HEAD）。报告自身字节/SHA-256 记入本节，不在报告内自引用。
+**版本口径**：6 份操作文档与 ZIP 自笔 45 后未变，Raw 固定主交付提交 `1b499241…`（主交付文件版本，非最终 HEAD）；四脚本固定第八轮工具主提交 `156bdffb…`；报告自身最新版本 Raw 指向报告入库提交 `33b75776…`（当前最终 HEAD）。报告自身字节/SHA-256 记入本节，不在报告内自引用。
 
 | 文件 | 本地字节 | 本地 sha256 | Raw |
 |---|---|---|---|
-| `docs/windows-verify-delivery/本轮交付报告.md`（最新版本，报告入库提交） | 15949 | `1dd39daf752437074860259530b2dacdb1378079adfa4af6c2db0b2ed1fdd780` | 待回填（报告入库提交固定 SHA Raw） |
+| `docs/windows-verify-delivery/本轮交付报告.md`（最新版本，报告入库提交） | 15949 | `1dd39daf752437074860259530b2dacdb1378079adfa4af6c2db0b2ed1fdd780` | `https://raw.githubusercontent.com/loriYu/AO3Reader/33b75776e35ea88e6992176833905a08f7d3b7f3/_tmp-ncm2-stage2d/ncm2/docs/windows-verify-delivery/%E6%9C%AC%E8%BD%AE%E4%BA%A4%E4%BB%98%E6%8A%A5%E5%91%8A.md` |
 | 6 份操作文档 + ZIP（主交付文件版本，笔 45） | 见 §6.15 | 见 §6.15 | `https://raw.githubusercontent.com/loriYu/AO3Reader/1b499241aa88dac5cf937ed4cfa4baf9fb290d22/_tmp-ncm2-stage2d/ncm2/docs/windows-verify-delivery/` |
 | 四脚本（第八轮工具主提交） | 见 §6.14 | 见 §6.14 | `https://raw.githubusercontent.com/loriYu/AO3Reader/156bdffb2c260262b1d237b70bd8f93630f7567e/_tmp-ncm2-stage2d/ncm2/scripts/` |
 

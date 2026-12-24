@@ -570,6 +570,16 @@
 - **仍未覆盖（环境阻断 / 未验证，不计通过）**：Windows 实跑全部分组与路径/盘符/Unicode、文件锁/占用/原子替换/DB 关闭、权限与真实 Junction/Symlink 行为、SQLite 并发、PySide6 启动信号关闭、临时目录残留、检查→处置窗口间外部竞态替换等兼容性，均无实测证据；Linux 侧静态/AST/模拟回归不冒充 Windows 实测。Junction（Windows 专有）、不可枚举/类型未知、处置前窗口竞态替换、目录不可枚举四类用例标 SKIP，由静态规则与代码审查覆盖，不伪造通过。
 - **边界确认**：未连云盘 / 未用真实凭据 / 未触正式书库 / 未执行上传下载删除覆盖迁移 / 未解除 fail-closed / 未改 D5/D6 规则 / 未放宽测试 / 未新增 D8 / 未部署；未恢复自动递归删除。UV-10 / D5-2 / UV-7 / C1–C4 等既有挂账继续保留。停在待 ChatGPT 独立复核状态；复核通过前不让用户运行有待复核的脚本，不宣布 G0 通过，不进入 G1/G2/G3。
 
+### 6.0o G0 Windows 隔离实测准备与交付（第九轮：仅准备材料，不改脚本/业务源码/测试）
+
+- **本轮定位**：第八轮源码复核通过后，尚未进行 Windows 实测。本轮只整理面向普通用户的隔离验证准备材料（操作说明、检查清单、异常与现场保留、安全边界、工具文件清单、结果回传说明、交付报告、附件包 ZIP），推送固定版本供 ChatGPT 独立复核。本轮**不运行** Windows 主验证脚本、不让用户运行、不宣布 G0 通过、不进入 G1。
+- **本轮源码/测试改动**：`src/ncm2/` 零改动；`tests/` 零新增、零放宽、零改写；四个 `scripts/` 验证工具脚本本轮未改动，字节/哈希固定于第八轮版本（`Run-WindowsVerify.ps1` 27732 / `verify_common.ps1` 22075 / `test_windows_verify_isolation.ps1` 44937 / `check_windows_script_static.py` 21444）。第五轮取消自动递归清理、RootId/RunId 分离、目录与分组完整性、状态/退出码严格规则、failed/blocked 不重叠与越界阻断等既有结论原样保留。
+- **材料与脚本一致性核对**：操作说明中的 Windows 10/11、PowerShell 5.1/7.x（不强制 7.4.6）、预装 Git/Python、venv/依赖/pytest 脚本自准备、无需管理员、≥2GB 磁盘建议、GitHub 连通性检查、参数表（`-BaselineSha/-RepoUrl/-WorkRoot/-ReuseRepo/-KeepOnFailure/-StopOnFirstFailure/-CleanupOnSuccess/-PytestVersion`）、退出码 0/1/2/3/4/5/6、分组 G0–G5、环境变量 `NCM2_DATA_DIR/QT_QPA_PLATFORM/PYTHONPATH` 与 5 个被清除凭据变量，均与磁盘脚本逐项核对一致。
+- **静态检查（本轮允许）**：AST 三文件 0 parse errors；Python 静态规则 0 FAIL；行为回归 PASS=98 / FAIL=0 / SKIP=4（EXIT=0）；分组测试文件数 87。Linux 静态/AST/模拟回归不冒充 Windows 实测。
+- **交付物**：`docs/windows-verify-delivery/` 下 7 份文档 + `完整附件包.zip`（6 份操作文档 + 4 脚本；交付报告与 ZIP 单独交付，不进 ZIP 避免自引用哈希循环）。附件本地字节/SHA-256、GitHub Raw、HTTP 状态、逐字节匹配与上传记录见 §6.15 及交付报告附件核对表。
+- **仍未覆盖（不计通过）**：Windows 本机实跑、真实 Junction/Symlink 行为、文件锁/占用/原子替换/DB 关闭、SQLite 并发、PySide6 启动信号关闭、临时目录残留、检查→处置窗口竞态替换等，均无实测证据。
+- **边界确认**：未连云盘 / 未用真实凭据 / 未触正式书库 / 未执行上传下载删除覆盖迁移 / 未解除 fail-closed / 未改 D5/D6 / 未恢复自动递归删除 / 未部署；UV-10 / D5-2 / UV-7 / C1–C4 挂账继续保留。停在待 ChatGPT 独立复核状态；复核通过前不让用户运行有待复核的脚本，不宣布 G0 通过，不进入 G1/G2/G3。
+
 ### 6.1 提交链与 Raw 核验（连续父子，未改写历史）
 
 | 笔 | 类型 | 完整 SHA | 父 SHA | numstat | Raw 核验 |
@@ -614,6 +624,7 @@
 | 42 | 第八轮台账回填笔（笔 41 SHA/numstat/Raw 双匹配值，仅文档） | `b7a79066bafc878c99c27c2ee296c444830e32d3` | `156bdffb2c260262b1d237b70bd8f93630f7567e` | 1 文件，+12 / −12 | 回填笔 41 SHA / numstat / Raw；台账自身哈希不回填 |
 | 43 | 第八轮台账补登笔（补登回填链，仅文档） | `c8fd7846f86d9275f567932c8cb6e5644a0e36d2` | `b7a79066bafc878c99c27c2ee296c444830e32d3` | 1 文件，+2 / −2 | 补登笔 42 行；落库笔自身哈希不回填 |
 | 44 | 第八轮台账收尾补登笔（落库补登笔 43 自身 SHA/numstat，仅文档） | `5084e0e44284af46595dc256c7157e5698f0f63e` | `c8fd7846f86d9275f567932c8cb6e5644a0e36d2` | 1 文件，+2 / −2 | 落库笔 43 自身哈希不回填 |
+| 45 | G0 Windows 实测准备交付（7 份交付文档 + 附件包 ZIP + 台账 6.0o；不改脚本/源码/测试） | 待回填 | `9cd33bb3f2fdb989e1cc7c7018622b980a5ef90c` | 待回填 | Raw 见 §6.15；文档/附件本地字节/SHA-256 固定，远端 HTTP 与逐字节匹配回填；AST 三文件 0 错误、回归 PASS=98/FAIL=0/SKIP=4，未冒充 Windows 实测 |
 
 - 第二笔相对基线 `c2b796c`：源码仅上述 4 文件、测试仅上述 3 个新增文件；无既有测试断言改动；证据文件 2 个随台账笔入库。
 - **下一笔候选（待本笔复核后推进，隔离内；受 2.1 可信链前置约束）**：
@@ -881,5 +892,28 @@
 | 本台账（笔 41 版本） | 139397 | `35d9e5cff25bd99e1b49ff8640856529f50c2ace0844faf676a0c0df28102569` | `https://raw.githubusercontent.com/loriYu/AO3Reader/156bdffb2c260262b1d237b70bd8f93630f7567e/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_G0-%E9%9A%94%E7%A6%BB%E6%94%B6%E5%8F%A3_%E7%8E%B0%E7%8A%B6%E6%A0%B8%E6%9F%A5%E4%B8%8E%E7%BC%BA%E5%8F%A3%E6%A0%B8%E5%AE%9A.md` |
 
 > 核验：六文件远端 HTTP 均为 200，远端字节数与 SHA-256 与本地逐字节匹配（MATCH=YES）；台账自身哈希以笔 41 版本为准，回填笔不再回填自身哈希。
+
+### 6.15 G0 Windows 实测准备交付（第九轮）· Raw 链接与本地双匹配值（推送后远端核验）
+
+> 本轮无业务源码 / 测试改动；`scripts/` 四脚本未改动（哈希同 §6.14 第八轮版本）；新增 `docs/windows-verify-delivery/` 7 份交付文档与附件包 ZIP。AST 三文件 0 错误、行为回归 PASS=98/FAIL=0/SKIP=4，Linux 静态/AST/模拟回归不冒充 Windows 实测。
+
+基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<主提交SHA>/_tmp-ncm2-stage2d/ncm2/`
+
+**笔 45 第九轮准备交付（`<主提交SHA>`，父 `9cd33bb3f2fdb989e1cc7c7018622b980a5ef90c`）**
+
+| 文件 | 本地字节 | 本地 sha256 | Raw |
+|---|---|---|---|
+| `docs/windows-verify-delivery/Windows 实测操作说明.md` | 11041 | `09930fd53b56108b4c2420a9cd59ecfc4564005bc7afc8ef0f718dc9f84d72a9` | 待回填 |
+| `docs/windows-verify-delivery/Windows 运行前检查清单.md` | 3027 | `e9f7db70201deb864b126106d4f1135d1d8b832f3812fdad648987cf00cf7f45` | 待回填 |
+| `docs/windows-verify-delivery/Windows 异常停止与现场保留说明.md` | 8271 | `adf7bc565aaa55fc438226a815680ab87a97bcd030d8250e55444ebb2cb413d2` | 待回填 |
+| `docs/windows-verify-delivery/Windows 隔离验证安全边界.md` | 5571 | `edd7f949ff264d22d0852e2935b04b549d65caca1fa5a68b4e8288febeb4ceee` | 待回填 |
+| `docs/windows-verify-delivery/Windows 验证工具文件清单.txt` | 4238 | `7a0ce24ec9f8ceef5ee49608264791f19800de1133bc3acd6976223cb6e9e2c1` | 待回填 |
+| `docs/windows-verify-delivery/Windows 实测结果回传说明.md` | 3618 | `c7f486956bb6d8fd9eca57c70c220dfc720ecd5c9581aa8bb60d8e3b2c6260a7` | 待回填 |
+| `docs/windows-verify-delivery/本轮交付报告.md` | 待回填 | 待回填 | 待回填 |
+| `docs/windows-verify-delivery/完整附件包.zip` | 52909 | `04193822f215b027385dcf28fb198db0cbef4321a9f7aca7bb7aaf84bc1a3e38` | 待回填 |
+| 四脚本（未改动，哈希同 §6.14） | — | 见 §6.14 | `https://raw.githubusercontent.com/loriYu/AO3Reader/156bdffb2c260262b1d237b70bd8f93630f7567e/_tmp-ncm2-stage2d/ncm2/scripts/` |
+| 本台账（笔 45 版本） | 待回填 | 待回填 | 待回填 |
+
+> 核验：交付文档与 ZIP 远端 HTTP 状态、字节数、SHA-256 与本地逐字节匹配结果在推送后回填（MATCH=YES/NO）；台账自身哈希以笔 45 版本为准，回填笔不再回填自身哈希。
 
 

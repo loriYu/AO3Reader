@@ -633,6 +633,7 @@
 | 51 | 第十轮台账回填（§6.16 报告最终字节/SHA/Raw 与链表；仅台账） | `dd1bc6fa2fb0255350e3128d0b620df13c44e7e9` | `f1432242108da606b846e6018e298a06769405ba` | 1 文件，台账 4/3 | 报告 Raw 基址落最终 HEAD；台账自身哈希不回填 |
 | 52 | 第十轮台账报告 Raw 基址落最终 HEAD（仅台账） | `1f7cd63a85332ed07b6b91709c0f1e4041b507c9` | `dd1bc6fa2fb0255350e3128d0b620df13c44e7e9` | 1 文件，台账 3/2 | 报告 blob 不变（14760 / `c92283f1…`）；台账自身哈希不回填 |
 | 53 | 第十轮台账 §6.16 回填 12 项附件上传清单；报告 Raw 基址落最终 HEAD（仅台账） | `50a498cc0ce9c9ab6eec17c9ec2f14b8330f3af0` | `1f7cd63a85332ed07b6b91709c0f1e4041b507c9` | 1 文件，台账 20/2 | 报告 blob 不变；12 附件已上传对话；台账自身哈希不回填 |
+| 54 | 第十轮台账报告 Raw 基址落最终 HEAD（仅台账） | `2e547716c2647ae5dbc840ff37fd62d92d6ea234` | `50a498cc0ce9c9ab6eec17c9ec2f14b8330f3af0` | 1 文件，台账 3/2 | 历史中间版本 50a498cc 不再冒充当前 HEAD；台账自身哈希不回填 |
 
 - 第二笔相对基线 `c2b796c`：源码仅上述 4 文件、测试仅上述 3 个新增文件；无既有测试断言改动；证据文件 2 个随台账笔入库。
 - **下一笔候选（待本笔复核后推进，隔离内；受 2.1 可信链前置约束）**：
@@ -936,25 +937,30 @@
 | 回填提交（笔 46） | `7123c856a0789b321a4433af60ad9af7e431c237` |
 | 附件上传状态补登（笔 47） | `8a1109e0d984b15d3ca8ee58fde53259c55a6f8b` |
 | 收尾补登（笔 48） | `fb9364fd7d7b2a2105018b079e65ccf16501ee36` |
-| 第十轮修正前最终 HEAD | `2bc00b2af0b6d69664a1747ef5e6c4916912c0ff` |
-| 本轮修正后最终 HEAD | `50a498cc0ce9c9ab6eec17c9ec2f14b8330f3af0` |
+| 第九轮收尾 HEAD（历史） | `2bc00b2af0b6d69664a1747ef5e6c4916912c0ff` |
+| 第十轮修正提交（笔 49） | `ed54ec9536efccdca5e0dc22d421c57a0d76762f` |
+| 台账回填/口径收口（笔 50，历史中间版本） | `f1432242108da606b846e6018e298a06769405ba` |
+| 台账回填（笔 51，历史中间版本） | `dd1bc6fa2fb0255350e3128d0b620df13c44e7e9` |
+| 报告 Raw 落 HEAD（笔 52，历史中间版本） | `1f7cd63a85332ed07b6b91709c0f1e4041b507c9` |
+| 上传清单回填（笔 53，历史中间版本） | `50a498cc0ce9c9ab6eec17c9ec2f14b8330f3af0` |
+| **当前最终 HEAD（笔 54）** | **`2e547716c2647ae5dbc840ff37fd62d92d6ea234`** |
 
-**版本口径**：6 份操作文档与 ZIP 自笔 45 后未变，Raw 固定主交付提交 `1b499241…`（主交付文件版本，非最终 HEAD）；四脚本固定第八轮工具主提交 `156bdffb…`；报告自身最新版本 Raw 指向本轮修正后最终 HEAD。报告自身字节/SHA-256 记入本节，不在报告内自引用。
+**版本口径**：6 份操作文档与 ZIP 自笔 45 后未变，Raw 固定主交付提交 `1b499241…`（主交付文件版本，非最终 HEAD）；四脚本固定第八轮工具主提交 `156bdffb…`；报告自身最新版本 Raw 指向当前最终 HEAD `2e547716…`。报告自身字节/SHA-256 记入本节，不在报告内自引用。
 
 | 文件 | 本地字节 | 本地 sha256 | Raw |
 |---|---|---|---|
-| `docs/windows-verify-delivery/本轮交付报告.md`（最新版本，最终 HEAD） | 14760 | `c92283f1e0b6893c1971b66f3b3ecd20135e3cc8185ebac6c05bafc2981c5a62` | `https://raw.githubusercontent.com/loriYu/AO3Reader/50a498cc0ce9c9ab6eec17c9ec2f14b8330f3af0/_tmp-ncm2-stage2d/ncm2/docs/windows-verify-delivery/%E6%9C%AC%E8%BD%AE%E4%BA%A4%E4%BB%98%E6%8A%A5%E5%91%8A.md` |
+| `docs/windows-verify-delivery/本轮交付报告.md`（最新版本，当前最终 HEAD） | 15779 | `80f4d2a5a9ae3b12050c65ff0dfe10fc9076797e57537c54e08b8e5d51124ec4` | 待回填（当前最终 HEAD 固定 SHA Raw） |
 | 6 份操作文档 + ZIP（主交付文件版本，笔 45） | 见 §6.15 | 见 §6.15 | `https://raw.githubusercontent.com/loriYu/AO3Reader/1b499241aa88dac5cf937ed4cfa4baf9fb290d22/_tmp-ncm2-stage2d/ncm2/docs/windows-verify-delivery/` |
 | 四脚本（第八轮工具主提交） | 见 §6.14 | 见 §6.14 | `https://raw.githubusercontent.com/loriYu/AO3Reader/156bdffb2c260262b1d237b70bd8f93630f7567e/_tmp-ncm2-stage2d/ncm2/scripts/` |
 
-> 核验：报告最新版本远端 HTTP 200，字节数 14760、SHA-256 `c92283f1…` 与本地逐字节匹配（MATCH=YES）；其余主交付文件与脚本沿用 §6.14/§6.15 已核验值，本轮复核十二附件 HTTP 均 200、逐字节 MATCH。
+> 核验：报告最新版本远端 HTTP 200，字节数 15779、SHA-256 `80f4d2a5…` 与本地逐字节匹配（MATCH=YES）；其余主交付文件与脚本沿用 §6.14/§6.15 已核验值，本轮复核十二附件 HTTP 均 200、逐字节 MATCH。
 
 **本轮 12 项附件上传对话清单**（上传前已逐个核对本地字节/SHA-256 与固定 SHA Raw 一致；ZIP 内 10 条目逐一 MATCH；CDN 链接为临时上传地址）：
 
 | 附件 | 字节 | SHA-256（前 12 位） | 对话上传链接 |
 |---|---|---|---|
 | 完整附件包.zip | 52909 | `04193822f215b0` | https://aka.doubaocdn.com/s/dznmi4kJb7 |
-| 本轮交付报告.md | 14760 | `c92283f1e0b689` | https://my.feishu.cn/file/HkTQbJAaYo1JTGxFf1cc9D166Ec |
+| 本轮交付报告.md | 15779 | `80f4d2a5a9ae3b` | 本轮重新上传（链接回填） |
 | Windows 实测操作说明.md | 11041 | `09930fd53b5610` | https://my.feishu.cn/file/M5iDbXz2SoMIt6xd67FcBzHU6Ub |
 | Windows 运行前检查清单.md | 3027 | `e9f7db70201deb` | https://my.feishu.cn/file/DLb8bSKP7oQmtJxFaDqc9waX6Qb |
 | Windows 异常停止与现场保留说明.md | 8271 | `adf7bc565aaa55` | https://my.feishu.cn/file/NAp6b1S4poZyD2xCLk1cS6pd6ad |

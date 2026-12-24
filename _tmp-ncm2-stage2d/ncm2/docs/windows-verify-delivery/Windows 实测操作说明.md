@@ -88,7 +88,7 @@ git ls-remote https://github.com/loriYu/AO3Reader.git HEAD
 脚本在以下隔离边界内运行，**不会**越界：
 
 - 使用**独立临时目录**作为隔离根（默认 `%TEMP%\ncm2-win-verify-<RunId>`）；常见默认 TEMP 位于 `%USERPROFILE%\AppData\Local\Temp` 或 `%LOCALAPPDATA%\Temp`，路径校验仅放行 TEMP/TMP 下一层、叶名带 `ncm2-win-verify-` 前缀的专用目录，同时拒绝临时根本身、临时根下普通目录及其任意层级子级、主目录本身、`LOCALAPPDATA` 本身、`Program Files`、工程目录及其子级；TEMP 与 TMP 分别完整校验，互相嵌套时的深层子级不放行。
-- 在创建目录、写标记之前，脚本会逐级检查从磁盘根到隔离根的现存父级目录，以及 TEMP/TMP 本身与其上级目录。每一级按四态判定：存在且可读、确认不存在、访问被拒绝或不可读、身份/类型不可确认。**访问被拒绝、无法读取属性、身份或类型无法确认都会停止（退出码 6）**，不继续创建或写入；任一级是 Junction/符号链接等重解析点同样拒绝。确认不存在的目录仅允许出现在待创建的叶子段，不会借此跳过对上层已存在祖先的链接检查。
+- 在创建目录、写标记之前，脚本会逐级检查从磁盘根到隔离根的现存父级目录，以及 TEMP/TMP 本身与其上级目录。每一级按四态判定：存在且可读、确认不存在、访问被拒绝或不可读、身份/类型不可确认。**访问被拒绝、无法读取属性或链接类型、身份或类型无法确认（含 `UnauthorizedAccessException`、`IOException`、`DirectoryNotFoundException`、未返回对象）都会停止（退出码 6）**，不继续创建或写入；任一级是 Junction/符号链接等重解析点同样拒绝。确认不存在的目录仅允许出现在待创建的叶子段，不会借此跳过对上层已存在祖先的链接检查。
 - 在该目录内**固定检出指定基线 SHA**，并强制校验 HEAD 与基线一致。
 - 使用**独立 Python 虚拟环境**（隔离根下 `.venv`），不污染你现有的 Python 环境。
 - 使用**独立测试数据**（隔离根下 `data`），环境变量 `NCM2_DATA_DIR` 指向它。
@@ -107,7 +107,7 @@ git ls-remote https://github.com/loriYu/AO3Reader.git HEAD
 ### 3.1 获取验证工具
 
 - 从复核确认的 GitHub 固定版本获取脚本与说明；不要使用来源不明的副本。
-- 本轮工具固定提交：`087c252c5f477a7b93a2d1550cc6f090c103770f`；脚本 Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/087c252c5f477a7b93a2d1550cc6f090c103770f/_tmp-ncm2-stage2d/ncm2/scripts/`。旧提交（如 `f39a9286…`、`97a080d8…`、`bcacd20…`）为历史版本，不得作为当前可运行版本使用。
+- 本轮工具固定提交：`bf5b5590cc16127e2a319f8a0a64d899d377ce83`；脚本 Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/bf5b5590cc16127e2a319f8a0a64d899d377ce83/_tmp-ncm2-stage2d/ncm2/scripts/`。旧提交（如 `f39a9286…`、`97a080d8…`、`bcacd20…`、`087c252…`）为历史版本，不得作为当前可运行版本使用。
 - 确保四个脚本文件位于工程目录的 `scripts\` 下：`Run-WindowsVerify.ps1`、`verify_common.ps1`、`test_windows_verify_isolation.ps1`、`check_windows_script_static.py`。
 
 ### 3.2 检查文件完整性

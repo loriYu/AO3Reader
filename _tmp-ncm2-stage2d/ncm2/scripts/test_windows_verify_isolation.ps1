@@ -92,6 +92,12 @@ function Test-IsWindowsPlatform {
     return $false
 }
 
+# 运行期取 $IsWindows 回退值：仅 PS 7.x 读取该自动变量；PS 5.1 分支不触碰未定义变量。
+function Get-RuntimeIsWinVar {
+    if ($PSVersionTable.PSVersion.Major -ge 6) { return [bool]$IsWindows }
+    return $false
+}
+
 # 读取 keeper 文件 SHA-256（十六进制小写）；不存在或读取失败返回 $null。
 function Get-KeeperHash([string]$Dir) {
     $p = Join-Path $Dir 'keeper.txt'
@@ -112,6 +118,17 @@ function Assert-KeeperUnchanged {
     if ($null -ne $afterHash) {
         Assert-That ($afterHash -eq $BeforeHash) ("$Label 外部目标 keeper 内容/SHA-256 未变")
     }
+}
+
+# 完整比对两份 ACL 的 Access 规则集合（身份/权限/类型/继承/传播标志），不只看 Deny 数量。
+function Compare-AclRules {
+    param($A, $B)
+    $pick = { param($Acl) @($Acl.Access | ForEach-Object {
+        "$($_.IdentityReference)|$($_.FileSystemRights)|$($_.AccessControlType)|$($_.InheritanceFlags)|$($_.PropagationFlags)"
+    } | Sort-Object) }
+    $a = & $pick $A
+    $b = & $pick $B
+    return (($a -join '||') -eq ($b -join '||'))
 }
 
 # 祖先链故障替身：仅对指定故障路径触发对应异常 / 返回 null，其余路径走真实 Get-Item。
@@ -155,7 +172,7 @@ Assert-That (-not $p3) 'P3 PowerShell 7.x + Linux 判为非 Windows'
 $p4 = Test-IsWindowsPlatform -OsEnv 'Windows_NT' -PsMajor 5
 Assert-That $p4 'P4 PS 5.1 不传 IsWinVar 时仍按 OS 环境判为 Windows'
 # 当前运行环境实际判断；Windows 本机 ACL 构造/恢复分支未在本机实测。
-$pCur = Test-IsWindowsPlatform -OsEnv $env:OS -PsMajor $PSVersionTable.PSVersion.Major -IsWinVar $IsWindows
+$pCur = Test-IsWindowsPlatform -OsEnv $env:OS -PsMajor $PSVersionTable.PSVersion.Major -IsWinVar (Get-RuntimeIsWinVar)
 Write-Host ("[INFO] 当前环境平台判断: IsWindows={0}；PS={1}；Windows 本机 ACL 分支未实测" -f $pCur, $PSVersionTable.PSVersion)
 
 # K1 keeper 哈希：可读非空、内容变化后改变、文件缺失返回 null（判失败）。
@@ -982,43 +999,81 @@ try {
     # chmod 000 通常仍可读取目录属性，无法复现时如实 SKIP 并记录原因，不把 SKIP 计作 PASS。
     Write-Host "`n=== C10-W 真实访问拒绝（无替身，按平台可构造性判定）==="
     $wTarget = New-ExternalTarget 'w1'
-    $wIsWin = Test-IsWindowsPlatform -OsEnv $env:OS -PsMajor $PSVersionTable.PSVersion.Major -IsWinVar $IsWindows
+    $wIsWin = Test-IsWindowsPlatform -OsEnv $env:OS -PsMajor $PSVersionTable.PSVersion.Major -IsWinVar (Get-RuntimeIsWinVar)
     if ($wIsWin) {
-        $savedAcl = $null
+        # 三层 ACL 状态：
+        #   $originalAcl 测试开始前的真正原始 ACL（任何修改之前保存）；
+        #   $fixtureAcl  夹具基准 ACL（原始 ACL + 一条与本次无关的 Write Deny）；
+        #   拒绝态       夹具基准 ACL + 本次测试 Read Deny。
+        $originalAcl = $null
+        $fixtureAcl  = $null
+        $aclBuilt    = $false   # 本次首次 Set-Acl 成功写入过受控 ACL；此前失败才允许记 SKIP
+        $verifyOk    = $false   # 真实拒绝验证是否通过
+        $restoreOk   = $false   # 原始 ACL 是否完整恢复并核验通过
+        $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+
+        # 阶段一/二：保存真正原始 ACL（任何修改之前），再建立夹具状态（无关 Write Deny），保存夹具基准。
         try {
-            $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
-            # 修改前保存测试目录 ACL；另预置一条与本次测试无关的 Deny（Write），
-            # 用于证明结束后精确恢复不会清除原有无关 Deny 规则。
-            $baseline = Get-Acl -LiteralPath $wTarget
-            $leftover = New-Object System.Security.AccessControl.FileSystemAccessRule($me, 'Write', 'Deny')
-            $baseline.AddAccessRule($leftover)
-            Set-Acl -LiteralPath $wTarget -AclObject $baseline
-            $savedAcl = Get-Acl -LiteralPath $wTarget
-
-            $acl = Get-Acl -LiteralPath $wTarget
-            $deny = New-Object System.Security.AccessControl.FileSystemAccessRule($me, 'Read', 'Deny')
-            $acl.AddAccessRule($deny)
-            Set-Acl -LiteralPath $wTarget -AclObject $acl
-
-            $wPresence = Test-AncestorPathPresence -Path $wTarget
-            Assert-That ($wPresence.State -eq 'Inaccessible') ("W1 Windows ACL 拒绝读取 → Inaccessible: " + $wPresence.State)
-            Assert-That ($wPresence.Reason -match '访问被拒绝或无法读取') ("W1 阻断原因明确: " + $wPresence.Reason)
+            $originalAcl = Get-Acl -LiteralPath $wTarget
+            $fixture = Get-Acl -LiteralPath $wTarget
+            $writeDeny = New-Object System.Security.AccessControl.FileSystemAccessRule($me, 'Write', 'Deny')
+            $fixture.AddAccessRule($writeDeny)
+            Set-Acl -LiteralPath $wTarget -AclObject $fixture
+            $fixtureAcl = Get-Acl -LiteralPath $wTarget
+            $aclBuilt = $true
         } catch {
-            Assert-Skip ("W1 Windows 受控 ACL 构造失败: " + $_.Exception.Message)
-        } finally {
-            # 精确恢复：回写测试前保存的 ACL（含原始/无关 Deny），不遍历删除 Deny 规则，
-            # 避免误删原有权限；恢复失败记 FAIL，不静默吞掉。
-            if ($null -ne $savedAcl) {
-                try {
-                    Set-Acl -LiteralPath $wTarget -AclObject $savedAcl
-                    $after = Get-Acl -LiteralPath $wTarget
-                    $denyAfter = @($after.Access | Where-Object { $_.AccessControlType -eq 'Deny' })
-                    Assert-That ($denyAfter.Count -eq 1) ("W1 ACL 恢复后仅保留原始无关 Deny 规则数: " + $denyAfter.Count)
-                    Assert-That ($denyAfter[0].FileSystemRights -eq 'Write') ("W1 无关 Deny 规则未被清除: " + $denyAfter[0].FileSystemRights)
-                } catch {
-                    Assert-Fail ("W1 ACL 恢复失败: " + $_.Exception.Message)
-                }
+            # 首次 Set-Acl 尚未成功（本次尚未改动 ACL）：环境无法构造，记 SKIP；
+            # 已成功写入过 ACL 后的构造异常：记 FAIL，不包装成环境不支持。
+            if (-not $aclBuilt) {
+                Assert-Skip ("W1 Windows 受控 ACL 构造失败（环境不可构造，尚未改动 ACL）: " + $_.Exception.Message)
+            } else {
+                Assert-Fail ("W1 Windows 夹具 ACL 设置失败: " + $_.Exception.Message)
             }
+        }
+
+        # 阶段三：施加本次 Read Deny 并做真实拒绝验证（ACL 已建成后异常/不符一律 FAIL）。
+        if ($aclBuilt) {
+            try {
+                $deny = New-Object System.Security.AccessControl.FileSystemAccessRule($me, 'Read', 'Deny')
+                $denyAcl = Get-Acl -LiteralPath $wTarget
+                $denyAcl.AddAccessRule($deny)
+                Set-Acl -LiteralPath $wTarget -AclObject $denyAcl
+
+                $wPresence = Test-AncestorPathPresence -Path $wTarget
+                Assert-That ($wPresence.State -eq 'Inaccessible') ("W1 Windows ACL 拒绝读取 → Inaccessible: " + $wPresence.State)
+                Assert-That ($wPresence.Reason -match '访问被拒绝或无法读取') ("W1 阻断原因明确: " + $wPresence.Reason)
+                $verifyOk = $true
+            } catch {
+                Assert-Fail ("W1 Windows 真实拒绝验证异常: " + $_.Exception.Message)
+            }
+        }
+
+        # 阶段四：无论前面断言/异常如何，只要原始 ACL 已保存就必须尝试恢复。先回夹具基准
+        # （移除本次 Read Deny，夹具基准非空才回），再回真正原始 ACL；最终完整核对 ACL 规则集合，
+        # 不留测试添加的权限；恢复异常记 FAIL，不静默吞掉。
+        if ($null -ne $originalAcl) {
+            try {
+                if ($null -ne $fixtureAcl) { Set-Acl -LiteralPath $wTarget -AclObject $fixtureAcl }
+                Set-Acl -LiteralPath $wTarget -AclObject $originalAcl
+                $after = Get-Acl -LiteralPath $wTarget
+                $restored = Compare-AclRules -A $after -B $originalAcl
+                Assert-That $restored ("W1 最终 ACL 与测试前原始 ACL 完整一致（全部规则，非仅 Deny 数量）")
+                if ($restored) { $restoreOk = $true }
+            } catch {
+                Assert-Fail ("W1 ACL 恢复失败: " + $_.Exception.Message)
+            }
+        }
+
+        # 临时目录处置：仅在原始 ACL 恢复并核验成功后安全删除；恢复失败保留现场，不强行删除掩盖。
+        if ($restoreOk) {
+            try {
+                Remove-Item -LiteralPath $wTarget -Recurse -Force
+                Assert-That (-not (Test-Path -LiteralPath $wTarget)) "W1 测试目录及测试文件已清理"
+            } catch {
+                Assert-Fail ("W1 测试目录删除失败（现场保留）: " + $_.Exception.Message)
+            }
+        } else {
+            Assert-Fail ("W1 原始 ACL 未完整恢复，保留现场: " + $wTarget)
         }
     } else {
         # Linux：尝试 chmod 000 触发真实 Get-Item；若仍返回 Present，说明本平台无法模拟该拒绝。
@@ -1034,6 +1089,10 @@ try {
             Assert-Skip ("W1 Linux 受限目录构造异常: " + $_.Exception.Message)
         } finally {
             & chmod 755 $wTarget
+        }
+        # Linux 无 ACL 夹具，探测结束后清理测试目录（不影响其他测试目录或外部目标）。
+        if (Test-Path -LiteralPath $wTarget) {
+            Remove-Item -LiteralPath $wTarget -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
 

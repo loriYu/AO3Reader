@@ -107,7 +107,7 @@ git ls-remote https://github.com/loriYu/AO3Reader.git HEAD
 ### 3.1 获取验证工具
 
 - 从复核确认的 GitHub 固定版本获取脚本与说明；不要使用来源不明的副本。
-- 本轮工具固定提交：`d2076edf4ec9a4df5d4d99d8fb1fe5c464c97339`；脚本 Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/d2076edf4ec9a4df5d4d99d8fb1fe5c464c97339/_tmp-ncm2-stage2d/ncm2/scripts/`。旧提交（如 `f39a9286…`、`97a080d8…`、`bcacd20…`、`087c252…`、`bf5b559…`、`1cbee58…`、`eb6fbbb…`、`202591fe…`、`7d222a79…`、`d76b9675…`、`19b81160…`）为历史版本，不得作为当前可运行版本使用。
+- 本轮工具固定提交：`a5c88c1cd9dffe0361fc1c06d800ea3a7dbf75c3`；脚本 Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/a5c88c1cd9dffe0361fc1c06d800ea3a7dbf75c3/_tmp-ncm2-stage2d/ncm2/scripts/`。旧提交（如 `f39a9286…`、`97a080d8…`、`bcacd20…`、`087c252…`、`bf5b559…`、`1cbee58…`、`eb6fbbb…`、`202591fe…`、`7d222a79…`、`d76b9675…`、`19b81160…`、`d2076edf…`）为历史版本，不得作为当前可运行版本使用。
 - 确保四个脚本文件位于工程目录的 `scripts\` 下：`Run-WindowsVerify.ps1`、`verify_common.ps1`、`test_windows_verify_isolation.ps1`、`check_windows_script_static.py`。
 
 ### 3.2 检查文件完整性

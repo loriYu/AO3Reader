@@ -509,7 +509,7 @@
 | 20 | G0 Windows 隔离验证环境阻断取证（仅文档） | `3541e763b52e1e92367bcb13d62bdbf658b5ce78` | `1be266b65994f04c499dcf83f216d40d58144ac5` | 2 文件，+157 / −0（记录 142/0；台账 15/0） | Raw 见 §6.6；Windows 侧未实跑，不计通过 |
 | 21 | 笔 20 台账回填笔（仅文档） | `07b9bbdf322a7b421ec15c0be1871eb72fe11be8` | `3541e763b52e1e92367bcb13d62bdbf658b5ce78` | 1 文件，+16 / −0（台账 16/0） | 回填笔 20 SHA / numstat / Raw；台账自身哈希不回填 |
 | 22 | G0 Windows 验证脚本工具准备（脚本 + 说明 + 静态检查 + 台账 6.0g；不改源码/测试） | `41a30bfb2c8bde42930374f0d18cbd347c80210e` | `07b9bbdf322a7b421ec15c0be1871eb72fe11be8` | 5 文件，+787 / −0（说明 129/0；静态检查 23/0；台账 26/0；ps1 486/0；check py 123/0） | Raw 见 §6.7；Linux 静态检查未冒充 Windows 实测 |
-| 24 | G0 Windows 脚本第二轮整改（隔离/完整性/清理边界 + 回归脚本 + 静态检查更新 + 台账 6.0h；不改源码/测试） | 待回填（笔 25） | `b4612fc7e50c357f77d94f96c55d5845f379e76d` | 待回填 | Raw 见 §6.8；AST 0 错误、行为回归通过，未冒充 Windows 实测 |
+| 24 | G0 Windows 脚本第二轮整改（隔离/完整性/清理边界 + 回归脚本 + 静态检查更新 + 台账 6.0h；不改源码/测试） | `61a4c279e262395dc850fc8555bcbbf4b0e02964` | `b4612fc7e50c357f77d94f96c55d5845f379e76d` | 6 文件，+690 / −170（说明 74/35；静态检查 27/6；台账 27/0；ps1 262/79；check py 140/50；回归 ps1 160/0） | Raw 见 §6.8；AST 0 错误、行为回归通过，未冒充 Windows 实测 |
 
 - 第二笔相对基线 `c2b796c`：源码仅上述 4 文件、测试仅上述 3 个新增文件；无既有测试断言改动；证据文件 2 个随台账笔入库。
 - **下一笔候选（待本笔复核后推进，隔离内；受 2.1 可信链前置约束）**：
@@ -639,4 +639,23 @@
 | 本台账（笔 22 版本） | 80755 | `5f4055e86c2622f4c8673bf01dc2fa62291013d0b534cf87a111d2b603ad3dda` | `https://raw.githubusercontent.com/loriYu/AO3Reader/41a30bfb2c8bde42930374f0d18cbd347c80210e/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_G0-%E9%9A%94%E7%A6%BB%E6%94%B6%E5%8F%A3_%E7%8E%B0%E7%8A%B6%E6%A0%B8%E6%9F%A5%E4%B8%8E%E7%BC%BA%E5%8F%A3%E6%A0%B8%E5%AE%9A.md` |
 
 > 核验：五文件远端 HTTP 均为 200，远端字节数与 SHA-256 与本地逐字节匹配（MATCH=YES）。台账自身哈希在回填笔不再回填。
+
+### 6.8 G0 Windows 脚本第二轮整改 · Raw 链接与本地双匹配值（推送后远端核验）
+
+> 本轮无业务源码 / 测试改动；整改验证脚本、新增隔离/完整性/边界回归脚本、更新静态检查与使用说明、台账 6.0h 节；AST 0 错误、行为回归通过，Linux 静态/AST/模拟回归不冒充 Windows 实测。
+
+基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/`
+
+**笔 24 第二轮整改（`61a4c279e262395dc850fc8555bcbbf4b0e02964`，父 `b4612fc7e50c357f77d94f96c55d5845f379e76d`）**
+
+| 文件 | 本地字节 | 本地 sha256 | Raw |
+|---|---|---|---|
+| `scripts/Run-WindowsVerify.ps1` | 29254 | `01b8a272bdc24c6ca909216534c467cb0d66b34655dc5f337364adfa2f88f6fd` | `https://raw.githubusercontent.com/loriYu/AO3Reader/61a4c279e262395dc850fc8555bcbbf4b0e02964/_tmp-ncm2-stage2d/ncm2/scripts/Run-WindowsVerify.ps1` |
+| `scripts/test_windows_verify_isolation.ps1` | 9201 | `6217cb3bfa2589d42b1e1f0f6411cd8d0a8080f4eacd1c05b53902da60d95cf9` | `https://raw.githubusercontent.com/loriYu/AO3Reader/61a4c279e262395dc850fc8555bcbbf4b0e02964/_tmp-ncm2-stage2d/ncm2/scripts/test_windows_verify_isolation.ps1` |
+| `scripts/check_windows_script_static.py` | 10212 | `545e477300459ea88f2640dec34451f89b6799b825b772184a20508a4e6ce3dc` | `https://raw.githubusercontent.com/loriYu/AO3Reader/61a4c279e262395dc850fc8555bcbbf4b0e02964/_tmp-ncm2-stage2d/ncm2/scripts/check_windows_script_static.py` |
+| `docs/stage2d-impl_G0-Windows隔离验证脚本_使用说明.md` | 10891 | `03ecc8c2ff0df49f231a8b15995e1fdf153aa53894f962ba79a5aa954c8c7cd4` | `https://raw.githubusercontent.com/loriYu/AO3Reader/61a4c279e262395dc850fc8555bcbbf4b0e02964/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_G0-Windows%E9%9A%94%E7%A6%BB%E9%AA%8C%E8%AF%81%E8%84%9A%E6%9C%AC_%E4%BD%BF%E7%94%A8%E8%AF%B4%E6%98%8E.md` |
+| `docs/stage2d-impl_G0-Windows隔离验证脚本_静态检查.txt` | 3125 | `576d1974031c050025a786363840fe4306f3aba32037b88eb0073e823f5e3133` | `https://raw.githubusercontent.com/loriYu/AO3Reader/61a4c279e262395dc850fc8555bcbbf4b0e02964/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_G0-Windows%E9%9A%94%E7%A6%BB%E9%AA%8C%E8%AF%81%E8%84%9A%E6%9C%AC_%E9%9D%99%E6%80%81%E6%A3%80%E6%9F%A5.txt` |
+| 本台账（笔 24 版本） | 87701 | `51d520fb076707efaa37271928d1a56d4a86a96700ddfeb7a31e99305de4a205` | `https://raw.githubusercontent.com/loriYu/AO3Reader/61a4c279e262395dc850fc8555bcbbf4b0e02964/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_G0-%E9%9A%94%E7%A6%BB%E6%94%B6%E5%8F%A3_%E7%8E%B0%E7%8A%B6%E6%A0%B8%E6%9F%A5%E4%B8%8E%E7%BC%BA%E5%8F%A3%E6%A0%B8%E5%AE%9A.md` |
+
+> 核验：六文件远端 HTTP 均为 200，远端字节数与 SHA-256 与本地逐字节匹配（MATCH=YES）。台账自身哈希在回填笔不再回填。
 

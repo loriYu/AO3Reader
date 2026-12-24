@@ -1,0 +1,23 @@
+=== NCM 2.0 Windows 验证脚本 · Linux 静态检查 ===
+脚本: /home/user/Doubao/chats/38457041479142402/AO3Mirror-repo/_tmp-ncm2-stage2d/ncm2/scripts/Run-WindowsVerify.ps1
+基线: 1be266b65994f04c499dcf83f216d40d58144ac5
+PowerShell 解析器: 无（未做语法/AST 解析，不冒充 Windows 实测）
+
+[PASS] 默认基线 SHA 等于任务书固定值 — 期望 1be266b65994f04c499dcf83f216d40d58144ac5；实测 1be266b65994f04c499dcf83f216d40d58144ac5
+[PASS] 分组清单覆盖全部实际测试文件 — 缺失 []
+[PASS] 分组清单无多余文件名 — 多余 []
+[PASS] pytest 以解释器 -m pytest 调用 — 调用行应为 `& $venvPy -m pytest @pytestArgs`
+[PASS] 不存在旧的裸 `$venvPy @pytestArgs` 调用 — 旧调用已移除
+[PASS] 无云端凭据/正式库路径/推送/外网请求等危险动作 — 无
+[PASS] 设置 隔离临时数据根 (NCM2_DATA_DIR) — 含 NCM2_DATA_DIR
+[PASS] 设置 Qt 离屏 (QT_QPA_PLATFORM) — 含 QT_QPA_PLATFORM
+[PASS] 设置 src 路径注入 (PYTHONPATH) — 含 PYTHONPATH
+[PASS] 显式清除云端凭据环境变量 — 清除残留 token/secret 变量
+[PASS] 临时目录使用 Join-Path 拼接 — WorkRoot 落在用户 TEMP
+[PASS] 存在阻断退出码 exit 2 — exit 2
+[PASS] 存在阻断退出码 exit 3 — exit 3
+[PASS] 存在阻断退出码 exit 4 — exit 4
+[PASS] 环境内是否有 PowerShell 解析器（仅记录限制） — 无 pwsh/powershell，未做 AST 语法解析
+
+分组测试文件数: 87；实际 tests/test_*.py: 87
+结论: 静态检查未发现阻断项（仍需 Windows 本机实跑验证）

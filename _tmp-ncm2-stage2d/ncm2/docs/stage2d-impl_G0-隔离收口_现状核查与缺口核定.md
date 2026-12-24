@@ -640,8 +640,9 @@
 | 58 | 第十一轮台账报告 Raw 基址落 main（仅台账，当前 main HEAD） | `b3aed73669b0003efbdfd46df406fbe03916fe65` | `ed33a23fc1b2e73fe6573ca12cbcfcf105ca0fec` | 1 文件，台账 1/1 | 父提交为笔 57；报告 blob 不变（15949 / `1dd39daf…`）；台账自身哈希不回填 |
 | 59 | G0 路径规则修复：WorkRoot 边界判断放行默认 TEMP 专用目录（仅脚本，不改业务源码/测试） | `f39a928638980e9bee39c36760ade4ba16c9beaf` | `a92fa157a215260d76a914da4f7f8ec166b2c829` | 2 文件，公共模块 44/15、回归 ps1 44/0 | 四脚本指纹见 §6.14b 历史笔 59；Linux 隔离内 AST 0 错误、回归 PASS=103/FAIL=0/SKIP=4；未运行 Windows 主验证脚本 |
 | 61 | G0 收紧 WorkRoot 放行范围：仅临时根下一层专用目录允许（仅脚本，不改业务源码/测试） | `97a080d8bf1c79174e1eca586ceee0546b28eb4d` | `d44b250b63cda905928d006d9852b39f0006a6fe` | 2 文件，公共模块 改、回归 ps1 改（+90 / −21） | 历史版本，已被笔 62 取代；指纹见 §6.14b 历史笔 61；Linux 隔离内 AST 0 错误、回归 PASS=111/FAIL=0/SKIP=4；未运行 Windows 主验证脚本 |
-| 62 | G0 祖先路径链链接检查 + TEMP/TMP 重叠边界修正（仅脚本，不改业务源码/测试） | `bcacd20fd9571118cde7a37efe2110fc39456e66` | `006b87afffa05c37de312d4f40c4a54e7510db8d` | 3 文件，主脚本接入祖先链检查、公共模块 改、回归 ps1 改（+223 / −14） | 四脚本当前指纹见 §6.14b 笔 62；Linux 隔离内 AST 三文件 0 错误、回归 PASS=122/FAIL=0/SKIP=6；未运行 Windows 主验证脚本 |
-| 63 | G0 文档回填：祖先链检查与 TEMP/TMP 重叠边界口径、当前工具指纹（仅文档） | `42b23064f1b3db4f4745f43c5cdead2b81d2fec4` | `bcacd20fd9571118cde7a37efe2110fc39456e66` | 4 文件，台账 改、清单/安全边界/操作说明 改 | 三交付文档指纹随本笔入库；台账自身哈希不回填；Linux 回归 PASS=122/FAIL=0/SKIP=6；未运行 Windows 主验证脚本 |
+| 62 | G0 祖先路径链链接检查 + TEMP/TMP 重叠边界修正（仅脚本，不改业务源码/测试） | `bcacd20fd9571118cde7a37efe2110fc39456e66` | `006b87afffa05c37de312d4f40c4a54e7510db8d` | 3 文件，主脚本接入祖先链检查、公共模块 改、回归 ps1 改（+223 / −14） | 历史版本，已被笔 64 取代；指纹见 §6.14b 历史笔 62；Linux 隔离内 AST 三文件 0 错误、回归 PASS=122/FAIL=0/SKIP=6；未运行 Windows 主验证脚本 |
+| 63 | G0 文档回填：祖先链检查与 TEMP/TMP 重叠边界口径、当前工具指纹（仅文档） | `42b23064f1b3db4f4745f43c5cdead2b81d2fec4` | `bcacd20fd9571118cde7a37efe2110fc39456e66` | 4 文件，台账 改、清单/安全边界/操作说明 改 | 历史文档笔；台账自身哈希不回填；Linux 回归 PASS=122/FAIL=0/SKIP=6；未运行 Windows 主验证脚本 |
+| 64 | G0 祖先路径链四态身份判定：不可访问/身份不确定 fail-closed（仅脚本，不改业务源码/测试） | `087c252c5f477a7b93a2d1550cc6f090c103770f` | `0ba4d0d7ab57436f74e25eff6a21aa9f65a37edb` | 2 文件，公共模块 改、回归 ps1 改（+76 / −22） | 四脚本当前指纹见 §6.14b 笔 64；Linux 隔离内 AST 三文件 0 错误、回归 PASS=127/FAIL=0/SKIP=8；未运行 Windows 主验证脚本 |
 
 - 第二笔相对基线 `c2b796c`：源码仅上述 4 文件、测试仅上述 3 个新增文件；无既有测试断言改动；证据文件 2 个随台账笔入库。
 - **下一笔候选（待本笔复核后推进，隔离内；受 2.1 可信链前置约束）**：
@@ -912,9 +913,31 @@
 
 ### 6.14b G0 Windows 验证工具 · 工具主提交指纹（推送后远端核验）
 
-> 本轮无业务源码 / 测试改动；新增祖先路径链重解析点检查（创建目录/写标记前逐级核查磁盘根到 WorkRoot 现存父级链及 TEMP/TMP 本身与父级链），并修正 TEMP/TMP 重叠边界：两个临时根分别完整校验、嵌套深层子级拒绝。历史 §6.14 第八轮指纹、笔 59/笔 61 工具提交指纹均保留不改写；**当前可运行工具版本以本节笔 62 为准**。AST 三文件 0 错误、行为回归 PASS=122/FAIL=0/SKIP=6，Linux 隔离内结果不冒充 Windows 实测。
+> 本轮无业务源码 / 测试改动；祖先路径链改为四态身份判定（存在可读 / 确认不存在 / 访问被拒绝或不可读 / 身份不可确认），后两类 fail-closed，不再以 Test-Path false 直接放行。历史 §6.14 第八轮指纹、笔 59/笔 61/笔 62 工具提交指纹均保留不改写；**当前可运行工具版本以本节笔 64 为准**。AST 三文件 0 错误、行为回归 PASS=127/FAIL=0/SKIP=8，Linux 隔离内结果不冒充 Windows 实测。
 
-**笔 62 祖先链检查 + TEMP/TMP 重叠修正（`bcacd20fd9571118cde7a37efe2110fc39456e66`，父 `006b87afffa05c37de312d4f40c4a54e7510db8d`）· 当前版本**
+**笔 64 祖先链四态身份判定（`087c252c5f477a7b93a2d1550cc6f090c103770f`，父 `0ba4d0d7ab57436f74e25eff6a21aa9f65a37edb`）· 当前版本**
+
+基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/087c252c5f477a7b93a2d1550cc6f090c103770f/_tmp-ncm2-stage2d/ncm2/`
+
+| 文件 | 本地字节 | 本地 sha256 | Raw |
+|---|---|---|---|
+| `scripts/Run-WindowsVerify.ps1` | 28402 | `004f76b9ef68804369d9f73bf37e6e0277d3a19e022930a90e59b76761c66638` | `https://raw.githubusercontent.com/loriYu/AO3Reader/087c252c5f477a7b93a2d1550cc6f090c103770f/_tmp-ncm2-stage2d/ncm2/scripts/Run-WindowsVerify.ps1` |
+| `scripts/verify_common.ps1` | 29455 | `3ac4b3dc61489d314a35e40d9f87482e1fc330af9069ccfa6aa9c3cb04d07573` | `https://raw.githubusercontent.com/loriYu/AO3Reader/087c252c5f477a7b93a2d1550cc6f090c103770f/_tmp-ncm2-stage2d/ncm2/scripts/verify_common.ps1` |
+| `scripts/test_windows_verify_isolation.ps1` | 60965 | `3ca21cbdecd3a98250a39210cf78e716e1da07e381303c154b2f3e6d2a5f1657` | `https://raw.githubusercontent.com/loriYu/AO3Reader/087c252c5f477a7b93a2d1550cc6f090c103770f/_tmp-ncm2-stage2d/ncm2/scripts/test_windows_verify_isolation.ps1` |
+| `scripts/check_windows_script_static.py` | 21444 | `242446fc369bfae42bb3265dbadde890cfa3f5e54eb282b73cc5c784a9018e39` | `https://raw.githubusercontent.com/loriYu/AO3Reader/087c252c5f477a7b93a2d1550cc6f090c103770f/_tmp-ncm2-stage2d/ncm2/scripts/check_windows_script_static.py` |
+
+> 规则（笔 64）：祖先链每级经 `Test-AncestorPathPresence` 四态判定——Present（存在可读，查 ReparsePoint）/ Missing（确认不存在，仅允许出现在待创建叶子段，已存在祖先之后再出现缺失层级拒绝）/ Inaccessible（访问被拒绝或不可读，拒绝）/ Indeterminate（身份不可确认，拒绝）。不再使用 Test-Path false 直接跳过放行；不跟随链接；保留磁盘根、TEMP/TMP、WorkRoot、Junction/SymbolicLink/其他 ReparsePoint 既有检查。祖先链检查与后续创建之间仍有 TOCTOU 窗口，只能缩小、不能消除。
+
+**笔 64 复核问题、修复与未验证事项（ChatGPT 独立复核未通过后整改）**
+
+- **问题 · 祖先路径不可访问被静默跳过**：原 `Test-AncestorPathLinks` 用 `Test-Path -LiteralPath $dir` 返回 false 即 `continue`。Test-Path false 无法区分路径确实不存在、路径不可访问、判断发生异常；无法判断的路径被静默跳过，与 fail-closed 要求不符。
+  - **修复**：新增 `Test-AncestorPathPresence` 四态判定；`Get-Item -ErrorAction Stop` 成功返回对象记 Present；`ItemNotFoundException` 记 Missing；其他异常（拒绝访问 / IO 错误 / 不可读）记 Inaccessible；未抛错但未返回对象记 Indeterminate。Inaccessible / Indeterminate 一律拒绝（退出码 6）；Missing 仅在尚未遇到 Present 的待创建叶子段允许，进入存在区段后再遇 Missing 拒绝，避免缺失层级遮蔽上层已存在祖先的链接检查。未使用 SilentlyContinue、未忽略异常、未默认放行。
+- **回归覆盖（真实调用 `Test-AncestorPathLinks` / `Test-AncestorPathPresence`，不复刻近似逻辑）**：正常存在可读祖先→允许；待创建叶子段连续缺失→允许且检查未创建隔离根；TEMP/TMP/WorkRoot 父级 Symlink→拒绝且外部目标保留、隔离根未创建；TEMP/TMP 上级 Junction→SKIP；无权读取、属性抛异常、身份/类型不可确认、TEMP/TMP 上级访问异常→SKIP（Linux 普通用户不可靠模拟）；TEMP/TMP 相同/互不相关/互相嵌套四类重叠边界继续通过。既有 C0、C2/C4/C5/C6/C7、C8/C9 用例继续通过。
+- **SKIP 口径（环境不可靠模拟，不伪造通过）**：访问被拒绝、属性读取抛异常、目录类型/身份不可确认、Junction（Windows 专有）、不可枚举/类型未知、检查→创建竞态替换窗口，对应分支在 Linux 标 SKIP，由静态规则、`Test-ReparseEntry` 异常处理与 Windows 本机回归覆盖。
+- **未验证（环境阻断，不计通过）**：Windows 本机实跑全部分组、真实权限拒绝 / Junction/Symlink 祖先链行为、路径/盘符/Unicode、文件锁/占用/原子替换/DB 关闭、SQLite 并发、PySide6 启动信号关闭、临时目录残留等均无实测证据；Linux 隔离内 AST/静态/模拟回归不冒充 Windows 实测。TOCTOU 风险只能缩小、不能消除。
+- **边界确认**：未连云盘 / 未用真实凭据 / 未触正式书库与正式数据库 / 未执行真实上传下载删除覆盖迁移 / 未解除 fail-closed / 未改 `src/ncm2/`、`tests/` 与正式测试 / 未放宽回归 / 未让用户改脚本或绕过检查。UV-10、D5-2、UV-7、C1–C4 等既有挂账继续保留。停在待 ChatGPT 独立复核状态；复核通过前不允许用户开始 Windows 实测，不进入 G1，不宣布 G0 通过。
+
+**笔 62 祖先链检查 + TEMP/TMP 重叠修正（`bcacd20fd9571118cde7a37efe2110fc39456e66`，父 `006b87afffa05c37de312d4f40c4a54e7510db8d`）· 历史版本，已被笔 64 取代，不作当前可运行版本推荐**
 
 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/bcacd20fd9571118cde7a37efe2110fc39456e66/_tmp-ncm2-stage2d/ncm2/`
 
@@ -1007,13 +1030,13 @@
 | 台账回填提交（笔 57，报告入库后） | `ed33a23fc1b2e73fe6573ca12cbcfcf105ca0fec` |
 | **当前 main HEAD（父提交为笔 57）** | **`b3aed73669b0003efbdfd46df406fbe03916fe65`** |
 
-**版本口径**：6 份操作文档与 ZIP 自笔 45 后未变，Raw 固定主交付提交 `1b499241…`（主交付文件版本，非最终 HEAD）；四脚本固定当前工具主提交笔 62 `bcacd20…`（§6.14b，历史第八轮 `156bdffb…`、笔 59 `f39a9286…`、笔 61 `97a080d8…` 指纹见 §6.14/§6.14b 保留不改写，旧版本不作当前可运行版本推荐）；报告自身最新版本 Raw 固定指向报告入库提交笔 56 `33b75776…`，**不等于**仓库当前 main HEAD。报告自身字节/SHA-256 记入本节，不在报告内自引用；台账自身不回填自身最终 SHA。
+**版本口径**：6 份操作文档与 ZIP 自笔 45 后未变，Raw 固定主交付提交 `1b499241…`（主交付文件版本，非最终 HEAD）；四脚本固定当前工具主提交笔 64 `087c252…`（§6.14b，历史第八轮 `156bdffb…`、笔 59 `f39a9286…`、笔 61 `97a080d8…`、笔 62 `bcacd20…` 指纹见 §6.14/§6.14b 保留不改写，旧版本不作当前可运行版本推荐）；报告自身最新版本 Raw 固定指向报告入库提交笔 56 `33b75776…`，**不等于**仓库当前 main HEAD。报告自身字节/SHA-256 记入本节，不在报告内自引用；台账自身不回填自身最终 SHA。
 
 | 文件 | 本地字节 | 本地 sha256 | Raw |
 |---|---|---|---|
 | `docs/windows-verify-delivery/本轮交付报告.md`（最新版本，报告入库提交） | 15949 | `1dd39daf752437074860259530b2dacdb1378079adfa4af6c2db0b2ed1fdd780` | `https://raw.githubusercontent.com/loriYu/AO3Reader/33b75776e35ea88e6992176833905a08f7d3b7f3/_tmp-ncm2-stage2d/ncm2/docs/windows-verify-delivery/%E6%9C%AC%E8%BD%AE%E4%BA%A4%E4%BB%98%E6%8A%A5%E5%91%8A.md` |
 | 6 份操作文档 + ZIP（主交付文件版本，笔 45） | 见 §6.15 | 见 §6.15 | `https://raw.githubusercontent.com/loriYu/AO3Reader/1b499241aa88dac5cf937ed4cfa4baf9fb290d22/_tmp-ncm2-stage2d/ncm2/docs/windows-verify-delivery/` |
-| 四脚本（当前工具主提交 §6.14b 笔 62） | 见 §6.14b | 见 §6.14b | `https://raw.githubusercontent.com/loriYu/AO3Reader/bcacd20fd9571118cde7a37efe2110fc39456e66/_tmp-ncm2-stage2d/ncm2/scripts/` |
+| 四脚本（当前工具主提交 §6.14b 笔 64） | 见 §6.14b | 见 §6.14b | `https://raw.githubusercontent.com/loriYu/AO3Reader/087c252c5f477a7b93a2d1550cc6f090c103770f/_tmp-ncm2-stage2d/ncm2/scripts/` |
 
 > 核验：报告最新版本远端 HTTP 200，字节数 15949、SHA-256 `1dd39daf…` 与本地逐字节匹配（MATCH=YES）；其余主交付文件与脚本沿用 §6.14/§6.15 已核验值，本轮复核十二附件 HTTP 均 200、逐字节 MATCH。
 

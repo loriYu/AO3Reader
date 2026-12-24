@@ -33,7 +33,7 @@
 |---|---|
 | 保留失败现场 | 失败默认保留隔离根；`-KeepOnFailure` 仅显式声明保留。 |
 | 无自动递归删除 | 公共模块不含 `Remove-Item`；`Remove-VerifyWorkRootSafe` 校验通过也只返回 `retained`，`cleaned=false`、`retained=true`。 |
-| 链接 fail-closed | 除根及后代递归扫描外，创建目录/写标记前逐级检查磁盘根到 WorkRoot 的现存父级链，以及 TEMP/TMP 本身与其父级链（`Test-AncestorPathLinks`）；任一级为 Junction/SymbolicLink/其他 ReparsePoint、属性不可读、类型未知、身份/结构不可判，一律 fail-closed，不跟随链接。 |
+| 链接 fail-closed | 除根及后代递归扫描外，创建目录/写标记前逐级检查磁盘根到 WorkRoot 的现存父级链，以及 TEMP/TMP 本身与其父级链（`Test-AncestorPathLinks` / `Test-AncestorPathPresence`）。路径身份分四态：存在且可读、确认不存在、访问被拒绝或不可读、身份/类型不可确认。后两类一律 fail-closed（退出码 6）；确认不存在仅允许出现在待创建的叶子段，已存在祖先之后不得再出现缺失层级；任一级为 Junction/SymbolicLink/其他 ReparsePoint 同样拒绝，不跟随链接。 |
 | 两次扫描的限制 | 处置前复核会重读标记身份/路径/基线/结构并再扫一遍全部后代；两次扫描只能缩小检查→处置窗口（TOCTOU），**不能完全消除竞态**。当前实现无法保证不跟随链接删除外部目标，因此不提供自动删除。 |
 | `-CleanupOnSuccess` 不降低安全要求 | 该开关仅触发安全校验与结构化记录，不删除任何目录/文件；不允许为清理方便绕过链接检查。 |
 
@@ -44,6 +44,7 @@
   - **允许**：`%TEMP%`/`%TMP%` 下一层、叶名以 `ncm2-win-verify-` 开头的专用隔离目录；常见 Windows 默认 TEMP（`%USERPROFILE%\AppData\Local\Temp`、`%LOCALAPPDATA%\Temp`）下的专用目录可安全通过。
   - **拒绝**：临时根（TEMP/TMP）本身；临时根下普通目录及其任意层级子级（含专用目录内部子目录）；磁盘根目录；用户主目录本身、`LOCALAPPDATA` 本身、`Program Files`/`Program Files (x86)` 本身；锚点之下、但不在允许临时根内的子级；工程目录本身及其任意子级。
   - 路径比较前先做规范化（`GetFullPath` + 去尾部分隔符）；目录名前缀不能绕过工程目录/受保护锚点/磁盘根/身份校验；TEMP 与 TMP 分别完整校验、互不豁免；TEMP 与 TMP 互相嵌套时，位于嵌套临时根下的深层子级拒绝放行。
+  - 祖先路径身份判定：存在且可读才进入链接检查；访问被拒绝、无法读取属性、目录类型或身份无法确认，一律拒绝运行；不以“路径不存在”的判断结果直接放行不可访问或身份不确定的路径。
 - 复用隔离根：`-ReuseRepo` 仅复用根内仓库，仍会 fetch、checkout 基线并做完整性校验；复用时核对 RootId/路径/基线/结构，不要求标记中的 run_id 等于本轮 RunId；缺失/旧格式/不一致均拒绝复用，不删除、不覆盖既有目录。
 
 ## 五、明确未覆盖（不计为通过）

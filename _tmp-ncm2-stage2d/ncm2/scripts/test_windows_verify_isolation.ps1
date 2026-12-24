@@ -201,13 +201,41 @@ function Invoke-W1ProductionFlow {
         $cleanupError = $clean.Error
     }
     $restoreFailure = ($status -eq 'Fail')
-    $cleanupFailure = $false
-    if ($dec.CanClean -and (-not $cleaned)) { $cleanupFailure = $true }
+    $cleanupFailure = ($dec.CanClean -and (-not $cleaned))
+    # Retain 反映最终实际状态，而非清理前决策：仅现场确实清理成功才不保留；
+    # 清理未执行、恢复失败、清理失败、删除后复查仍存在时一律保留现场。
+    $retain = -not ($dec.CanClean -and $cleaned)
     return [pscustomobject]@{
-        Status = $status; CanClean = $dec.CanClean; Retain = $dec.Retain; Note = $dec.Note
+        Status = $status; CanClean = $dec.CanClean; Retain = $retain; Note = $dec.Note
         Cleaned = $cleaned; CleanupError = $cleanupError
         RestoreFailure = $restoreFailure; CleanupFailure = $cleanupFailure
     }
+}
+
+# 生产三态分流 + 清理结果记账（生产 Windows 块与回归共用同一套归类逻辑，不另写近似复刻）。
+# 按 Flow.Status 定三态票；清理失败单独记一条清理问题 FAIL；不可清理仅记 INFO 不计票。
+# 清理成功确认只写日志、不累加三态计数，避免把“已清理”误计为 PASS。
+# RecordGlobal 开关：生产块默认写全局 $script:Pass/Skip/Fail；回归注入场景传 -RecordGlobal:$false，
+# 只算增量归类、不把故意注入的失败票计入全局汇总。返回 dPass/dSkip/dFail 增量。
+function Invoke-W1ProductionTally {
+    param($Flow, $Reason, [string]$Target, [switch]$RecordGlobal)
+    $pass = 0; $skip = 0; $fail = 0
+    switch ($Flow.Status) {
+        'Pass' { $pass = 1; if ($RecordGlobal) { Assert-Pass ("W1 Windows ACL 拒绝读取被真实函数判定为不可访问，原始 ACL 已完整恢复: " + $Reason) } }
+        'Skip' { $skip = 1; if ($RecordGlobal) { Assert-Skip ("W1 Windows 受控 ACL 构造失败（环境不可构造，尚未改动 ACL）: " + $Reason) } }
+        'Fail' { $fail = 1; if ($RecordGlobal) { Assert-Fail ("W1 Windows 夹具/验证/恢复未通过: " + $Reason) } }
+    }
+    if ($Flow.CanClean) {
+        if (-not $Flow.Cleaned) {
+            $fail = 1
+            if ($RecordGlobal) { Assert-Fail ("W1 测试目录删除失败（现场保留，清理失败非恢复失败）: " + $Target + " : " + $Flow.CleanupError) }
+        } elseif ($RecordGlobal) {
+            Write-Host "[PASS] W1 测试目录及测试文件已清理"
+        }
+    } elseif ($RecordGlobal) {
+        Write-Host ("[INFO] W1 保留现场: " + $Target + " :: " + $Flow.Note)
+    }
+    return [pscustomobject]@{ dPass = $pass; dSkip = $skip; dFail = $fail }
 }
 
 # W1 受控 ACL 夹具构造 → 真实拒绝验证 → 原始 ACL 恢复 的可注入编排。
@@ -1172,26 +1200,10 @@ try {
         # 仅证明尚未尝试修改且未发生修改才记 SKIP，Set-Acl 已尝试后的异常一律记 FAIL。
         $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
         $w = Invoke-W1AclFixture -Target $wTarget -Me $me
-        # 三态分流 + 清理决策 + 清理动作统一走 Invoke-W1ProductionFlow（与回归同一生产分支）。
+        # 三态分流 + 清理决策 + 清理动作统一走 Invoke-W1ProductionFlow（与回归同一生产分支）；
+        # 三态记账与清理结果记录统一走 Invoke-W1ProductionTally（生产与回归共用，不另写近似统计）。
         $flow = Invoke-W1ProductionFlow -Result $w -Target $wTarget
-        switch ($flow.Status) {
-            'Pass'  { Assert-Pass ("W1 Windows ACL 拒绝读取被真实函数判定为不可访问，原始 ACL 已完整恢复: " + $w.Reason) }
-            'Skip'  { Assert-Skip ("W1 Windows 受控 ACL 构造失败（环境不可构造，尚未改动 ACL）: " + $w.Reason) }
-            'Fail'  { Assert-Fail ("W1 Windows 夹具/验证/恢复未通过: " + $w.Reason) }
-        }
-
-        # 临时目录处置：决策结合 Classified/OriginalSaved/Attempted/RestoreOk，清理成败与
-        # 验证/恢复状态分别记录。合法 Skip 且从未尝试修改时 RestoreOk=false 属正常，不得据此追加
-        # 恢复失败 FAIL；恢复失败已由上面三态分流记 Fail，此处保留现场不重复计数。清理失败单独记 FAIL。
-        if ($flow.CanClean) {
-            if (-not $flow.Cleaned) {
-                Assert-Fail ("W1 测试目录删除失败（现场保留，清理失败非恢复失败）: " + $wTarget + " : " + $flow.CleanupError)
-            } else {
-                Assert-That $true "W1 测试目录及测试文件已清理"
-            }
-        } else {
-            Write-Host ("[INFO] W1 保留现场: " + $wTarget + " :: " + $flow.Note)
-        }
+        $null = Invoke-W1ProductionTally -Flow $flow -Reason $w.Reason -Target $wTarget
     } else {
         # Linux：尝试 chmod 000 触发真实 Get-Item；若仍返回 Present，说明本平台无法模拟该拒绝。
         $chmodRestoreFailed = $false
@@ -1388,46 +1400,76 @@ try {
     $decD6 = Get-W1CleanupDecision -Result ([pscustomobject]@{ Classified='Pass';  OriginalSaved=$true;  Attempted=$true;  RestoreOk=$true })
     Assert-That $decD6.CanClean 'W1 D6 Pass 恢复成功：允许清理'
 
-    # ---- W1 生产分流集成回归：真实执行 Invoke-W1ProductionFlow 生产分支（非近似复刻）----
-    # F1 合法 Skip、未尝试修改、清理成功：只记 SKIP，不追加恢复 FAIL，目录已清理。
+    # ---- W1 生产分流集成回归：真实执行 Invoke-W1ProductionFlow + Invoke-W1ProductionTally 生产分支（非近似复刻）----
+    # 三态计数直接来自生产共用记账函数 Invoke-W1ProductionTally，回归只读全局增量，不在测试内手工构造预期数字。
+    # F1 合法 Skip、未尝试修改、清理成功：PASS=0 / SKIP=1 / FAIL=0，目录已清理，Retain=false。
     $f1Target = New-ExternalTarget 'w1f1'
-    $f1 = Invoke-W1ProductionFlow -Result ([pscustomobject]@{ Classified='Skip'; OriginalSaved=$false; Attempted=$false; RestoreOk=$false; Reason='构造失败' }) -Target $f1Target
+    $f1Result = [pscustomobject]@{ Classified='Skip'; OriginalSaved=$false; Attempted=$false; RestoreOk=$false; Reason='构造失败' }
+    $f1 = Invoke-W1ProductionFlow -Result $f1Result -Target $f1Target
+    $f1Tally = Invoke-W1ProductionTally -Flow $f1 -Reason $f1Result.Reason -Target $f1Target -RecordGlobal:$false
     Assert-That ($f1.Status -eq 'Skip') 'W1 F1 合法 Skip 分流为 SKIP'
     Assert-That $f1.Cleaned 'W1 F1 清理成功，目录已删除'
     Assert-That (-not $f1.RestoreFailure) 'W1 F1 不记恢复失败'
     Assert-That (-not $f1.CleanupFailure) 'W1 F1 无清理失败'
+    Assert-That (-not $f1.Retain) 'W1 F1 清理成功后 Retain=false（反映最终实际状态）'
     Assert-That (-not (Test-Path -LiteralPath $f1Target)) 'W1 F1 目录复查不存在'
+    Assert-That ($f1Tally.dPass -eq 0 -and $f1Tally.dSkip -eq 1 -and $f1Tally.dFail -eq 0) 'W1 F1 计数：PASS=0 / SKIP=1 / FAIL=0'
 
-    # F2 Fail、已尝试修改、恢复失败：只记一次恢复 FAIL，保留现场，不重复计数、不执行清理。
+    # F2 Fail、已尝试修改、恢复失败：PASS=0 / SKIP=0 / FAIL=1（恢复/验证失败），保留现场、不执行清理，Retain=true。
     $f2Target = New-ExternalTarget 'w1f2'
     $f2Remover = { param($Path) throw 'F2 不应调用 Remover' }
-    $f2 = Invoke-W1ProductionFlow -Result ([pscustomobject]@{ Classified='Fail'; OriginalSaved=$true; Attempted=$true; RestoreOk=$false; Reason='恢复失败' }) -Target $f2Target -Remover $f2Remover
+    $f2Result = [pscustomobject]@{ Classified='Fail'; OriginalSaved=$true; Attempted=$true; RestoreOk=$false; Reason='恢复失败' }
+    $f2 = Invoke-W1ProductionFlow -Result $f2Result -Target $f2Target -Remover $f2Remover
+    $f2Tally = Invoke-W1ProductionTally -Flow $f2 -Reason $f2Result.Reason -Target $f2Target -RecordGlobal:$false
     Assert-That ($f2.Status -eq 'Fail') 'W1 F2 恢复失败分流为 FAIL'
     Assert-That $f2.RestoreFailure 'W1 F2 记为恢复/验证失败（仅一次）'
     Assert-That (-not $f2.CleanupFailure) 'W1 F2 不记清理失败'
     Assert-That $f2.Retain 'W1 F2 保留现场，未执行清理'
     Assert-That (Test-Path -LiteralPath $f2Target) 'W1 F2 目录保留未删'
+    Assert-That ($f2Tally.dPass -eq 0 -and $f2Tally.dSkip -eq 0 -and $f2Tally.dFail -eq 1) 'W1 F2 计数：PASS=0 / SKIP=0 / FAIL=1（恢复失败）'
     Invoke-W1TargetCleanup -Target $f2Target | Out-Null
 
-    # F3 Pass、恢复成功、清理成功：只记 PASS，目录已清理。
+    # F3 Pass、恢复成功、清理成功：PASS=1 / SKIP=0 / FAIL=0，目录已清理，Retain=false。
     $f3Target = New-ExternalTarget 'w1f3'
-    $f3 = Invoke-W1ProductionFlow -Result ([pscustomobject]@{ Classified='Pass'; OriginalSaved=$true; Attempted=$true; RestoreOk=$true; Reason='拒绝被识别' }) -Target $f3Target
+    $f3Result = [pscustomobject]@{ Classified='Pass'; OriginalSaved=$true; Attempted=$true; RestoreOk=$true; Reason='拒绝被识别' }
+    $f3 = Invoke-W1ProductionFlow -Result $f3Result -Target $f3Target
+    $f3Tally = Invoke-W1ProductionTally -Flow $f3 -Reason $f3Result.Reason -Target $f3Target -RecordGlobal:$false
     Assert-That ($f3.Status -eq 'Pass') 'W1 F3 成功分流为 PASS'
     Assert-That $f3.Cleaned 'W1 F3 清理成功，目录已删除'
     Assert-That (-not $f3.RestoreFailure) 'W1 F3 无恢复失败'
     Assert-That (-not $f3.CleanupFailure) 'W1 F3 无清理失败'
+    Assert-That (-not $f3.Retain) 'W1 F3 清理成功后 Retain=false（反映最终实际状态）'
     Assert-That (-not (Test-Path -LiteralPath $f3Target)) 'W1 F3 目录复查不存在'
+    Assert-That ($f3Tally.dPass -eq 1 -and $f3Tally.dSkip -eq 0 -and $f3Tally.dFail -eq 0) 'W1 F3 计数：PASS=1 / SKIP=0 / FAIL=0'
 
-    # F4 合法 Skip、未尝试修改、清理失败：保留 SKIP，额外一条清理问题 FAIL；不得记成恢复失败，目录保留。
+    # F4 合法 Skip、未尝试修改、清理失败：PASS=0 / SKIP=1 / FAIL=1（清理问题，非恢复失败），目录保留，Retain=true。
     $f4Target = New-ExternalTarget 'w1f4'
     $f4Remover = { param($Path) throw '模拟删除失败（清理故障注入）' }
-    $f4 = Invoke-W1ProductionFlow -Result ([pscustomobject]@{ Classified='Skip'; OriginalSaved=$false; Attempted=$false; RestoreOk=$false; Reason='构造失败' }) -Target $f4Target -Remover $f4Remover
+    $f4Result = [pscustomobject]@{ Classified='Skip'; OriginalSaved=$false; Attempted=$false; RestoreOk=$false; Reason='构造失败' }
+    $f4 = Invoke-W1ProductionFlow -Result $f4Result -Target $f4Target -Remover $f4Remover
+    $f4Tally = Invoke-W1ProductionTally -Flow $f4 -Reason $f4Result.Reason -Target $f4Target -RecordGlobal:$false
     Assert-That ($f4.Status -eq 'Skip') 'W1 F4 合法 Skip 分流仍为 SKIP'
     Assert-That $f4.CleanupFailure 'W1 F4 清理失败独立记为清理问题'
     Assert-That (-not $f4.RestoreFailure) 'W1 F4 不得把清理失败记为恢复失败'
     Assert-That (-not [string]::IsNullOrWhiteSpace($f4.CleanupError)) 'W1 F4 保留明确清理失败原因'
+    Assert-That $f4.Retain 'W1 F4 清理失败目录保留，Retain=true'
     Assert-That (Test-Path -LiteralPath $f4Target) 'W1 F4 清理失败目录保留'
+    Assert-That ($f4Tally.dPass -eq 0 -and $f4Tally.dSkip -eq 1 -and $f4Tally.dFail -eq 1) 'W1 F4 计数：PASS=0 / SKIP=1 / FAIL=1（清理失败，非恢复失败）'
     Invoke-W1TargetCleanup -Target $f4Target | Out-Null
+
+    # F5 Remover 表面成功（不抛异常）但删除后复查目录仍存在：CleanupFailure=true、Retain=true、RestoreFailure=false，记一条清理 FAIL。
+    $f5Target = New-ExternalTarget 'w1f5'
+    $f5Remover = { param($Path) }  # 空操作：不抛异常但不删除，模拟删除动作表面成功、复查仍存在。
+    $f5Result = [pscustomobject]@{ Classified='Skip'; OriginalSaved=$false; Attempted=$false; RestoreOk=$false; Reason='构造失败' }
+    $f5 = Invoke-W1ProductionFlow -Result $f5Result -Target $f5Target -Remover $f5Remover
+    $f5Tally = Invoke-W1ProductionTally -Flow $f5 -Reason $f5Result.Reason -Target $f5Target -RecordGlobal:$false
+    Assert-That $f5.CleanupFailure 'W1 F5 复查仍存在判定为清理失败'
+    Assert-That (-not $f5.RestoreFailure) 'W1 F5 不得记为恢复失败'
+    Assert-That $f5.Retain 'W1 F5 复查仍存在，Retain=true'
+    Assert-That (Test-Path -LiteralPath $f5Target) 'W1 F5 目录复查仍存在并保留'
+    Assert-That ($f5Tally.dPass -eq 0 -and $f5Tally.dSkip -eq 1 -and $f5Tally.dFail -eq 1) 'W1 F5 计数：PASS=0 / SKIP=1 / FAIL=1（清理失败）'
+    Invoke-W1TargetCleanup -Target $f5Target | Out-Null
+
 
 
     # ---- TEMP/TMP 重叠四类（Test-AllowedWorkRoot）----

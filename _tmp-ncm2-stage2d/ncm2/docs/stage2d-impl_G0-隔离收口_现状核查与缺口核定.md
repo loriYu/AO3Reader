@@ -456,6 +456,7 @@
 | 17 | 第四轮台账回填笔（补登回填链，仅文档） | `aaac22c6c68e58ae882fc4f48eecd051c72b8d3a` | `676b8f6da3f5bd87d6f6609d2001f8cf04e055f8` | 1 文件，+1 / −0 | 补登笔 16 行；落库笔自身哈希不回填 |
 | 18 | 第五轮规格文档 + 结果摘存 + 台账（仅文档） | `24a1e01c54ea0f7dab920d610a1329991f2b20b8` | `2c6953e7f1c07b012bcd314cfbdd600724d27b7e` | 3 文件，+317 / −2（规格 253/0；result 25/0；台账 39/2） | Raw 见 §6.5 |
 | 19 | 第五轮台账回填笔（仅文档） | `da5bee35b511bec6e58aa7efecb735188870065b` | `24a1e01c54ea0f7dab920d610a1329991f2b20b8` | 1 文件，+5 / −5 | 回填笔 18 SHA / numstat / Raw；台账自身哈希不回填 |
+| 20 | G0 Windows 隔离验证环境阻断取证（仅文档） | `3541e763b52e1e92367bcb13d62bdbf658b5ce78` | `1be266b65994f04c499dcf83f216d40d58144ac5` | 2 文件，+157 / −0（记录 142/0；台账 15/0） | Raw 见 §6.6；Windows 侧未实跑，不计通过 |
 
 - 第二笔相对基线 `c2b796c`：源码仅上述 4 文件、测试仅上述 3 个新增文件；无既有测试断言改动；证据文件 2 个随台账笔入库。
 - **下一笔候选（待本笔复核后推进，隔离内；受 2.1 可信链前置约束）**：
@@ -552,4 +553,19 @@
 | `docs/stage2d-impl_G0_UV-10_外部可信来源接入规格.md` | 20860 | `0d58ee098e1e967f0bf0d0fcc45464b8d976f0cf9beb0982bf3ad9e3ab08c350` | `…/24a1e01c54ea0f7dab920d610a1329991f2b20b8/docs/stage2d-impl_G0_UV-10_%E5%A4%96%E9%83%A8%E5%8F%AF%E4%BF%A1%E6%9D%A5%E6%BA%90%E6%8E%A5%E5%85%A5%E8%A7%84%E6%A0%BC.md` |
 | `docs/G0_fifth_pytest_result.txt` | 1876 | `9f59ee17468421d6eabd180367542c28ae9ed7c7b8e4a1e277cf1075736f141a` | `…/24a1e01c54ea0f7dab920d610a1329991f2b20b8/docs/G0_fifth_pytest_result.txt` |
 | 本台账（笔 18 版本） | 70745 | `d2ee91277475a20416d8be9b4a2dcca65ef35bdbf68392c2ce67facb7e957d86` | `…/24a1e01c54ea0f7dab920d610a1329991f2b20b8/docs/stage2d-impl_G0-%E9%9A%94%E7%A6%BB%E6%94%B6%E5%8F%A3_%E7%8E%B0%E7%8A%B6%E6%A0%B8%E6%9F%A5%E4%B8%8E%E7%BC%BA%E5%8F%A3%E6%A0%B8%E5%AE%9A.md` |
+
+### 6.6 G0 Windows 隔离验证 · 环境阻断取证 Raw 链接与本地双匹配值（推送后远端核验）
+
+> 本轮无源码 / 测试改动；新增 Windows 阻断取证记录文档与台账 6.0f 节；无 `*_fix_full.diff`；Windows 侧未实跑 pytest。
+
+基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/`
+
+**笔 20 Windows 阻断取证（`3541e763b52e1e92367bcb13d62bdbf658b5ce78`）**
+
+| 文件 | 本地字节 | 本地 sha256 | Raw |
+|---|---|---|---|
+| `docs/stage2d-impl_G0-Windows隔离验证_windows_未运行记录.txt` | 10380 | `4e9f62506043ac3b33ec3a014b5c9e89755b5d22fc0e48a7c2792417183a9d35` | `…/3541e763b52e1e92367bcb13d62bdbf658b5ce78/docs/stage2d-impl_G0-Windows%E9%9A%94%E7%A6%BB%E9%AA%8C%E8%AF%81_windows_%E6%9C%AA%E8%BF%90%E8%A1%8C%E8%AE%B0%E5%BD%95.txt` |
+| 本台账（笔 20 版本） | 74182 | `d51df99d095d533d436754c82257bbac6b5a46052c3501e8ca036c82fdbe329a` | `…/3541e763b52e1e92367bcb13d62bdbf658b5ce78/docs/stage2d-impl_G0-%E9%9A%94%E7%A6%BB%E6%94%B6%E5%8F%A3_%E7%8E%B0%E7%8A%B6%E6%A0%B8%E6%9F%A5%E4%B8%8E%E7%BC%BA%E5%8F%A3%E6%A0%B8%E5%AE%9A.md` |
+
+> 注：笔 20 提交时本地链领先远端（远端 `refs/heads/main` 仍为 `b8759c2e28ee301b9cef1ae701f98e5b30f283be`）；上表 Raw 待推送远端后核验双匹配。
 

@@ -82,6 +82,38 @@ function New-ExternalTarget([string]$Tag) {
     return $target
 }
 
+# 兼容 Windows PowerShell 5.1 与 PowerShell 7.x 的操作系统判断（纯函数，便于回归）。
+# PS 5.1 无 $IsWindows 自动变量；$env:OS 在 Windows 上恒为 Windows_NT，Linux 上未设置。
+# 仅当 PS 7.x 且无 OS 环境变量线索时，才回退读取 $IsWindows；5.1 不读取未定义变量。
+function Test-IsWindowsPlatform {
+    param([string]$OsEnv, [int]$PsMajor, [bool]$IsWinVar = $false)
+    if ($OsEnv -eq 'Windows_NT') { return $true }
+    if ($PsMajor -ge 6) { return [bool]$IsWinVar }
+    return $false
+}
+
+# 读取 keeper 文件 SHA-256（十六进制小写）；不存在或读取失败返回 $null。
+function Get-KeeperHash([string]$Dir) {
+    $p = Join-Path $Dir 'keeper.txt'
+    if (-not (Test-Path -LiteralPath $p)) { return $null }
+    try {
+        $bytes = [System.IO.File]::ReadAllBytes($p)
+        $sha = [System.Security.Cryptography.SHA256]::Create()
+        try { $hash = $sha.ComputeHash($bytes) } finally { $sha.Dispose() }
+        return ([BitConverter]::ToString($hash) -replace '-', '').ToLower()
+    } catch { return $null }
+}
+
+# 外部目标完整性断言：文件存在、可读、测试前后 SHA-256 完全一致；任一不满足记 FAIL。
+function Assert-KeeperUnchanged {
+    param([string]$Dir, [string]$BeforeHash, [string]$Label)
+    $afterHash = Get-KeeperHash $Dir
+    Assert-That ($null -ne $afterHash) ("$Label 外部目标 keeper 仍可读: " + $Dir)
+    if ($null -ne $afterHash) {
+        Assert-That ($afterHash -eq $BeforeHash) ("$Label 外部目标 keeper 内容/SHA-256 未变")
+    }
+}
+
 # 祖先链故障替身：仅对指定故障路径触发对应异常 / 返回 null，其余路径走真实 Get-Item。
 # 用于在不另写近似判定逻辑的前提下，让真实 Test-AncestorPathLinks/Presence 走到对应分支。
 function New-AncestorFaultLookup {
@@ -100,15 +132,45 @@ function New-AncestorFaultLookup {
     return $lookup.GetNewClosure()
 }
 
-# 端到端阻断断言：拒绝 + 原因明确 + 未建根 + 未写标记 + 外部目标不变。
+# 端到端阻断断言：拒绝 + 原因明确 + 未建根 + 未写标记 + 外部目标不变（SHA-256 比对）。
 function Assert-AncestorRejected {
-    param([object]$Guard, [string]$Root, [string]$External, [string]$Label)
+    param([object]$Guard, [string]$Root, [string]$External, [string]$Label, [string]$BeforeHash)
     Assert-That (-not $Guard.Ok) ("$Label 被拒绝: " + $Guard.Reason)
     Assert-That (-not [string]::IsNullOrWhiteSpace($Guard.Reason)) ("$Label 拒绝原因明确")
     Assert-That (-not (Test-Path -LiteralPath $Root)) ("$Label 未创建隔离根目录")
     Assert-That (-not (Test-Path -LiteralPath (Join-Path $Root '.ncm2-verify-marker'))) ("$Label 未写身份标记")
-    Assert-That (Test-Path -LiteralPath (Join-Path $External 'keeper.txt')) ("$Label 外部目标内容保留")
+    Assert-KeeperUnchanged -Dir $External -BeforeHash $BeforeHash -Label $Label
 }
+
+# ---------------------------------------------------------------------------
+# P 平台判断兼容（纯函数，覆盖 PS 5.1 / PS 7.x Windows / Linux 三种情形）
+# ---------------------------------------------------------------------------
+Write-Host "`n=== P 平台判断兼容性（Test-IsWindowsPlatform 纯函数）==="
+$p1 = Test-IsWindowsPlatform -OsEnv 'Windows_NT' -PsMajor 5 -IsWinVar $false
+Assert-That $p1 'P1 Windows PowerShell 5.1（无 $IsWindows 变量）判为 Windows'
+$p2 = Test-IsWindowsPlatform -OsEnv 'Windows_NT' -PsMajor 7 -IsWinVar $true
+Assert-That $p2 'P2 PowerShell 7.x + Windows 判为 Windows'
+$p3 = Test-IsWindowsPlatform -OsEnv 'Unix' -PsMajor 7 -IsWinVar $false
+Assert-That (-not $p3) 'P3 PowerShell 7.x + Linux 判为非 Windows'
+$p4 = Test-IsWindowsPlatform -OsEnv 'Windows_NT' -PsMajor 5
+Assert-That $p4 'P4 PS 5.1 不传 IsWinVar 时仍按 OS 环境判为 Windows'
+# 当前运行环境实际判断；Windows 本机 ACL 构造/恢复分支未在本机实测。
+$pCur = Test-IsWindowsPlatform -OsEnv $env:OS -PsMajor $PSVersionTable.PSVersion.Major -IsWinVar $IsWindows
+Write-Host ("[INFO] 当前环境平台判断: IsWindows={0}；PS={1}；Windows 本机 ACL 分支未实测" -f $pCur, $PSVersionTable.PSVersion)
+
+# K1 keeper 哈希：可读非空、内容变化后改变、文件缺失返回 null（判失败）。
+$k1Dir = Join-Path $script:TempBase ('keeper-probe-' + (New-Guid).ToString('N').Substring(0, 6))
+New-Item -ItemType Directory -Path $k1Dir -Force | Out-Null
+$k1File = Join-Path $k1Dir 'keeper.txt'
+'keeper-content' | Out-File -FilePath $k1File -Encoding UTF8
+$k1h1 = Get-KeeperHash $k1Dir
+Assert-That (-not [string]::IsNullOrWhiteSpace($k1h1)) 'K1 keeper 哈希可读非空'
+'keeper-tampered' | Out-File -FilePath $k1File -Encoding UTF8
+$k1h2 = Get-KeeperHash $k1Dir
+Assert-That ($k1h2 -ne $k1h1) 'K1 keeper 内容变化后哈希改变'
+Remove-Item -LiteralPath $k1File -Force
+$k1h3 = Get-KeeperHash $k1Dir
+Assert-That ($null -eq $k1h3) 'K1 keeper 缺失返回 null（判失败）'
 
 # ---------------------------------------------------------------------------
 # R1 结果隔离：旧轮次六组结果不得混入本轮 summary（真实 Read-RoundResults）
@@ -632,6 +694,7 @@ Assert-That (Test-Path -LiteralPath $c1) '合法根目录与日志保留，未�
 # ---------------------------------------------------------------------------
 Write-Host "`n=== C2 根自身链接拒绝 ==="
 $c2Target = New-ExternalTarget 'c2'
+$c2Before = Get-KeeperHash $c2Target
 $c2 = Join-Path $script:TempBase ("ncm2-win-verify-c2-{0}" -f (New-Guid).ToString('N').Substring(0, 8))
 try {
     New-Item -ItemType SymbolicLink -Path $c2 -Target $c2Target -ErrorAction Stop | Out-Null
@@ -640,7 +703,7 @@ try {
         -SourceProjRoot $script:SourceProjRoot -ExpectedDirs $script:ExpectedDirs
     Assert-That (-not $r2.Ok) ("根为符号链接被拒绝: " + $r2.Reason)
     Assert-That ($r2.Action -eq 'rejected') "根链接拒绝动作记为 rejected，未报成功"
-    Assert-That (Test-Path -LiteralPath (Join-Path $c2Target 'keeper.txt')) '外部目标内容完整保留'
+    Assert-KeeperUnchanged -Dir $c2Target -BeforeHash $c2Before -Label '根链接'
 } catch {
     Assert-Skip ("当前环境无法创建符号链接: " + $_.Exception.Message)
 }
@@ -651,6 +714,7 @@ try {
 Write-Host "`n=== C3 repo 子目录 Junction 拒绝 ==="
 if ($script:JunctionSupported) {
     $c3Target = New-ExternalTarget 'c3'
+    $c3Before = Get-KeeperHash $c3Target
     $c3 = Join-Path $script:TempBase ("ncm2-win-verify-c3-{0}" -f (New-Guid).ToString('N').Substring(0, 8))
     $s3 = New-Scaffold -Root $c3 -RunId 'run-c3'
     Remove-Item -LiteralPath (Join-Path $c3 'repo') -Recurse -Force
@@ -658,7 +722,7 @@ if ($script:JunctionSupported) {
     $r3 = Remove-VerifyWorkRootSafe -WorkRoot $c3 -RootId $s3.RootId -BaselineSha 'regress-baseline' `
         -SourceProjRoot $script:SourceProjRoot -ExpectedDirs $script:ExpectedDirs
     Assert-That (-not $r3.Ok) ("repo 为 Junction 被拒绝: " + $r3.Reason)
-    Assert-That (Test-Path -LiteralPath (Join-Path $c3Target 'keeper.txt')) 'Junction 外部目标完整保留'
+    Assert-KeeperUnchanged -Dir $c3Target -BeforeHash $c3Before -Label 'Junction'
 } else {
     Assert-Skip '当前环境（Linux）不支持创建 Junction（Windows 专有）；Junction 分支由静态规则与 Windows 本机回归覆盖'
 }
@@ -668,6 +732,7 @@ if ($script:JunctionSupported) {
 # ---------------------------------------------------------------------------
 Write-Host "`n=== C4 data 子目录 SymbolicLink 拒绝 ==="
 $c4Target = New-ExternalTarget 'c4'
+$c4Before = Get-KeeperHash $c4Target
 $c4 = Join-Path $script:TempBase ("ncm2-win-verify-c4-{0}" -f (New-Guid).ToString('N').Substring(0, 8))
 $s4 = New-Scaffold -Root $c4 -RunId 'run-c4'
 Remove-Item -LiteralPath (Join-Path $c4 'data') -Recurse -Force
@@ -676,7 +741,7 @@ try {
     $r4 = Remove-VerifyWorkRootSafe -WorkRoot $c4 -RootId $s4.RootId -BaselineSha 'regress-baseline' `
         -SourceProjRoot $script:SourceProjRoot -ExpectedDirs $script:ExpectedDirs
     Assert-That (-not $r4.Ok) ("data 为符号链接被拒绝: " + $r4.Reason)
-    Assert-That (Test-Path -LiteralPath (Join-Path $c4Target 'keeper.txt')) '符号链接外部目标完整保留'
+    Assert-KeeperUnchanged -Dir $c4Target -BeforeHash $c4Before -Label '符号链接'
 } catch {
     Assert-Skip ("当前环境无法创建符号链接: " + $_.Exception.Message)
 }
@@ -686,6 +751,7 @@ try {
 # ---------------------------------------------------------------------------
 Write-Host "`n=== C5 内部嵌套链接拒绝 ==="
 $c5Target = New-ExternalTarget 'c5'
+$c5Before = Get-KeeperHash $c5Target
 $c5 = Join-Path $script:TempBase ("ncm2-win-verify-c5-{0}" -f (New-Guid).ToString('N').Substring(0, 8))
 $s5 = New-Scaffold -Root $c5 -RunId 'run-c5'
 $nested = Join-Path $c5 'logs' 'nested-link'
@@ -694,7 +760,7 @@ try {
     $r5 = Remove-VerifyWorkRootSafe -WorkRoot $c5 -RootId $s5.RootId -BaselineSha 'regress-baseline' `
         -SourceProjRoot $script:SourceProjRoot -ExpectedDirs $script:ExpectedDirs
     Assert-That (-not $r5.Ok) ("logs 内部嵌套链接被拒绝: " + $r5.Reason)
-    Assert-That (Test-Path -LiteralPath (Join-Path $c5Target 'keeper.txt')) '嵌套链接外部目标完整保留'
+    Assert-KeeperUnchanged -Dir $c5Target -BeforeHash $c5Before -Label '嵌套链接'
 } catch {
     Assert-Skip ("当前环境无法创建符号链接: " + $_.Exception.Message)
 }
@@ -724,6 +790,7 @@ try {
 
     # 场景 O：TEMP 本身为 SymbolicLink → 拒绝，外部目标保留
     $oTarget = New-ExternalTarget 'o1'
+    $oBefore = Get-KeeperHash $oTarget
     $oLink = Join-Path $ancBase ('temp-link-' + (New-Guid).ToString('N').Substring(0, 6))
     try {
         New-Item -ItemType SymbolicLink -Path $oLink -Target $oTarget -ErrorAction Stop | Out-Null
@@ -732,7 +799,7 @@ try {
         $oRoot = Join-Path $oLink ('ncm2-win-verify-o1-' + (New-Guid).ToString('N').Substring(0, 6))
         $oAnc = Test-AncestorPathLinks -WorkRoot $oRoot
         Assert-That (-not $oAnc.Ok) ("TEMP 本身为符号链接被拒绝: " + $oAnc.Reason)
-        Assert-That (Test-Path -LiteralPath (Join-Path $oTarget 'keeper.txt')) '符号链接外部目标内容完整保留'
+        Assert-KeeperUnchanged -Dir $oTarget -BeforeHash $oBefore -Label '符号链接'
         Assert-That (-not (Test-Path -LiteralPath $oRoot)) '拒绝后未创建隔离根目录'
     } catch {
         Assert-Skip ("当前环境无法创建符号链接: " + $_.Exception.Message)
@@ -741,6 +808,7 @@ try {
     # 场景 P：TEMP 上级目录为 Junction → 拒绝（Linux 不可构造则 SKIP）
     if ($script:JunctionSupported) {
         $pTarget = New-ExternalTarget 'p1'
+        $pBefore = Get-KeeperHash $pTarget
         $pLink = Join-Path $ancBase ('junction-link-' + (New-Guid).ToString('N').Substring(0, 6))
         New-Item -ItemType Junction -Path $pLink -Target $pTarget -ErrorAction Stop | Out-Null
         $env:TEMP = Join-Path $pLink 'Temp'
@@ -749,7 +817,7 @@ try {
         $pRoot = Join-Path $env:TEMP ('ncm2-win-verify-p1-' + (New-Guid).ToString('N').Substring(0, 6))
         $pAnc = Test-AncestorPathLinks -WorkRoot $pRoot
         Assert-That (-not $pAnc.Ok) ("TEMP 上级为 Junction 被拒绝: " + $pAnc.Reason)
-        Assert-That (Test-Path -LiteralPath (Join-Path $pTarget 'keeper.txt')) 'Junction 外部目标完整保留'
+        Assert-KeeperUnchanged -Dir $pTarget -BeforeHash $pBefore -Label 'Junction'
         Remove-Item -LiteralPath $pLink -Force -ErrorAction SilentlyContinue
     } else {
         Assert-Skip 'TEMP 上级为 Junction：当前环境（Linux）不支持创建 Junction（Windows 专有）'
@@ -759,6 +827,7 @@ try {
     $qTemp = Join-Path $ancBase ('qtemp-' + (New-Guid).ToString('N').Substring(0, 6))
     New-Item -ItemType Directory -Path $qTemp -Force | Out-Null
     $qTarget = New-ExternalTarget 'q1'
+    $qBefore = Get-KeeperHash $qTarget
     $qLink = Join-Path $ancBase ('tmp-link-' + (New-Guid).ToString('N').Substring(0, 6))
     try {
         New-Item -ItemType SymbolicLink -Path $qLink -Target $qTarget -ErrorAction Stop | Out-Null
@@ -767,7 +836,7 @@ try {
         $qRoot = Join-Path $qTemp ('ncm2-win-verify-q1-' + (New-Guid).ToString('N').Substring(0, 6))
         $qAnc = Test-AncestorPathLinks -WorkRoot $qRoot
         Assert-That (-not $qAnc.Ok) ("TMP 本身为符号链接被拒绝: " + $qAnc.Reason)
-        Assert-That (Test-Path -LiteralPath (Join-Path $qTarget 'keeper.txt')) 'TMP 链接外部目标完整保留'
+        Assert-KeeperUnchanged -Dir $qTarget -BeforeHash $qBefore -Label 'TMP 链接'
         Assert-That (-not (Test-Path -LiteralPath $qRoot)) '拒绝后未创建隔离根目录'
     } catch {
         Assert-Skip ("当前环境无法创建符号链接: " + $_.Exception.Message)
@@ -777,6 +846,7 @@ try {
     $rTemp = Join-Path $ancBase ('rtemp-' + (New-Guid).ToString('N').Substring(0, 6))
     New-Item -ItemType Directory -Path $rTemp -Force | Out-Null
     $rTarget = New-ExternalTarget 'r1'
+    $rBefore = Get-KeeperHash $rTarget
     $rLinkParent = Join-Path $rTemp ('parent-link-' + (New-Guid).ToString('N').Substring(0, 6))
     try {
         New-Item -ItemType SymbolicLink -Path $rLinkParent -Target $rTarget -ErrorAction Stop | Out-Null
@@ -785,7 +855,7 @@ try {
         $rRoot = Join-Path $rLinkParent ('ncm2-win-verify-r1-' + (New-Guid).ToString('N').Substring(0, 6))
         $rAnc = Test-AncestorPathLinks -WorkRoot $rRoot
         Assert-That (-not $rAnc.Ok) ("WorkRoot 父级为链接被拒绝: " + $rAnc.Reason)
-        Assert-That (Test-Path -LiteralPath (Join-Path $rTarget 'keeper.txt')) '父级链接外部目标完整保留'
+        Assert-KeeperUnchanged -Dir $rTarget -BeforeHash $rBefore -Label '父级链接'
         Assert-That (-not (Test-Path -LiteralPath $rRoot)) '拒绝后未创建隔离根目录'
     } catch {
         Assert-Skip ("当前环境无法创建符号链接: " + $_.Exception.Message)
@@ -866,31 +936,34 @@ try {
     $e1Anc = Join-Path $ancBase ('e1-anc-' + (New-Guid).ToString('N').Substring(0, 6))
     New-Item -ItemType Directory -Path $e1Anc -Force | Out-Null
     'keeper-content' | Out-File -FilePath (Join-Path $e1Anc 'keeper.txt') -Encoding UTF8
+    $e1Before = Get-KeeperHash $e1Anc
     $env:TEMP = $e1Anc; $env:TMP = $e1Anc
     $e1Root = Join-Path $e1Anc ('ncm2-win-verify-e1-' + (New-Guid).ToString('N').Substring(0, 6))
     $e1Lookup = New-AncestorFaultLookup -FaultPath $e1Anc -FaultKind 'unauth'
     $e1Guard = Test-AncestorPathLinks -WorkRoot $e1Root -ItemLookup $e1Lookup
-    Assert-AncestorRejected -Guard $e1Guard -Root $e1Root -External $e1Anc -Label 'E1 祖先无权读取'
+    Assert-AncestorRejected -Guard $e1Guard -Root $e1Root -External $e1Anc -Label 'E1 祖先无权读取' -BeforeHash $e1Before
 
     # E2 祖先身份不可确认（替身返回 null）→ 拒绝
     $e2Anc = Join-Path $ancBase ('e2-anc-' + (New-Guid).ToString('N').Substring(0, 6))
     New-Item -ItemType Directory -Path $e2Anc -Force | Out-Null
     'keeper-content' | Out-File -FilePath (Join-Path $e2Anc 'keeper.txt') -Encoding UTF8
+    $e2Before = Get-KeeperHash $e2Anc
     $env:TEMP = $e2Anc; $env:TMP = $e2Anc
     $e2Root = Join-Path $e2Anc ('ncm2-win-verify-e2-' + (New-Guid).ToString('N').Substring(0, 6))
     $e2Lookup = New-AncestorFaultLookup -FaultPath $e2Anc -FaultKind 'null'
     $e2Guard = Test-AncestorPathLinks -WorkRoot $e2Root -ItemLookup $e2Lookup
-    Assert-AncestorRejected -Guard $e2Guard -Root $e2Root -External $e2Anc -Label 'E2 祖先身份不可确认'
+    Assert-AncestorRejected -Guard $e2Guard -Root $e2Root -External $e2Anc -Label 'E2 祖先身份不可确认' -BeforeHash $e2Before
 
     # E3 祖先 IO 异常（IOException）→ 拒绝
     $e3Anc = Join-Path $ancBase ('e3-anc-' + (New-Guid).ToString('N').Substring(0, 6))
     New-Item -ItemType Directory -Path $e3Anc -Force | Out-Null
     'keeper-content' | Out-File -FilePath (Join-Path $e3Anc 'keeper.txt') -Encoding UTF8
+    $e3Before = Get-KeeperHash $e3Anc
     $env:TEMP = $e3Anc; $env:TMP = $e3Anc
     $e3Root = Join-Path $e3Anc ('ncm2-win-verify-e3-' + (New-Guid).ToString('N').Substring(0, 6))
     $e3Lookup = New-AncestorFaultLookup -FaultPath $e3Anc -FaultKind 'io'
     $e3Guard = Test-AncestorPathLinks -WorkRoot $e3Root -ItemLookup $e3Lookup
-    Assert-AncestorRejected -Guard $e3Guard -Root $e3Root -External $e3Anc -Label 'E3 祖先 IO 异常'
+    Assert-AncestorRejected -Guard $e3Guard -Root $e3Root -External $e3Anc -Label 'E3 祖先 IO 异常' -BeforeHash $e3Before
 
     # E4 TEMP 祖先访问异常、TMP 为正常目录：TEMP 异常不得被 TMP 正常豁免，仍拒绝
     $e4Bad = Join-Path $ancBase ('e4-bad-' + (New-Guid).ToString('N').Substring(0, 6))
@@ -898,38 +971,54 @@ try {
     $e4Good = Join-Path $ancBase ('e4-good-' + (New-Guid).ToString('N').Substring(0, 6))
     New-Item -ItemType Directory -Path $e4Good -Force | Out-Null
     'keeper-content' | Out-File -FilePath (Join-Path $e4Bad 'keeper.txt') -Encoding UTF8
+    $e4Before = Get-KeeperHash $e4Bad
     $env:TEMP = $e4Bad; $env:TMP = $e4Good
     $e4Root = Join-Path $e4Good ('ncm2-win-verify-e4-' + (New-Guid).ToString('N').Substring(0, 6))
     $e4Lookup = New-AncestorFaultLookup -FaultPath $e4Bad -FaultKind 'io'
     $e4Guard = Test-AncestorPathLinks -WorkRoot $e4Root -ItemLookup $e4Lookup
-    Assert-AncestorRejected -Guard $e4Guard -Root $e4Root -External $e4Bad -Label 'E4 TEMP 异常不被 TMP 豁免'
+    Assert-AncestorRejected -Guard $e4Guard -Root $e4Root -External $e4Bad -Label 'E4 TEMP 异常不被 TMP 豁免' -BeforeHash $e4Before
 
     # 场景 W：真实目录访问拒绝（不使用替身）。Windows 用受控 ACL 拒绝读属性；Linux 普通用户
     # chmod 000 通常仍可读取目录属性，无法复现时如实 SKIP 并记录原因，不把 SKIP 计作 PASS。
     Write-Host "`n=== C10-W 真实访问拒绝（无替身，按平台可构造性判定）==="
     $wTarget = New-ExternalTarget 'w1'
-    if ($IsWindows) {
+    $wIsWin = Test-IsWindowsPlatform -OsEnv $env:OS -PsMajor $PSVersionTable.PSVersion.Major -IsWinVar $IsWindows
+    if ($wIsWin) {
+        $savedAcl = $null
         try {
             $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+            # 修改前保存测试目录 ACL；另预置一条与本次测试无关的 Deny（Write），
+            # 用于证明结束后精确恢复不会清除原有无关 Deny 规则。
+            $baseline = Get-Acl -LiteralPath $wTarget
+            $leftover = New-Object System.Security.AccessControl.FileSystemAccessRule($me, 'Write', 'Deny')
+            $baseline.AddAccessRule($leftover)
+            Set-Acl -LiteralPath $wTarget -AclObject $baseline
+            $savedAcl = Get-Acl -LiteralPath $wTarget
+
             $acl = Get-Acl -LiteralPath $wTarget
-            $deny = New-Object System.Security.AccessControl.FileSystemAccessRule(
-                $me, 'Read', 'Deny')
+            $deny = New-Object System.Security.AccessControl.FileSystemAccessRule($me, 'Read', 'Deny')
             $acl.AddAccessRule($deny)
             Set-Acl -LiteralPath $wTarget -AclObject $acl
+
             $wPresence = Test-AncestorPathPresence -Path $wTarget
             Assert-That ($wPresence.State -eq 'Inaccessible') ("W1 Windows ACL 拒绝读取 → Inaccessible: " + $wPresence.State)
             Assert-That ($wPresence.Reason -match '访问被拒绝或无法读取') ("W1 阻断原因明确: " + $wPresence.Reason)
         } catch {
             Assert-Skip ("W1 Windows 受控 ACL 构造失败: " + $_.Exception.Message)
         } finally {
-            # 恢复权限：移除拒绝规则，避免遗留受限目录
-            try {
-                $aclRestore = Get-Acl -LiteralPath $wTarget
-                foreach ($r in @($aclRestore.Access)) {
-                    if ($r.AccessControlType -eq 'Deny') { $aclRestore.RemoveAccessRule($r) | Out-Null }
+            # 精确恢复：回写测试前保存的 ACL（含原始/无关 Deny），不遍历删除 Deny 规则，
+            # 避免误删原有权限；恢复失败记 FAIL，不静默吞掉。
+            if ($null -ne $savedAcl) {
+                try {
+                    Set-Acl -LiteralPath $wTarget -AclObject $savedAcl
+                    $after = Get-Acl -LiteralPath $wTarget
+                    $denyAfter = @($after.Access | Where-Object { $_.AccessControlType -eq 'Deny' })
+                    Assert-That ($denyAfter.Count -eq 1) ("W1 ACL 恢复后仅保留原始无关 Deny 规则数: " + $denyAfter.Count)
+                    Assert-That ($denyAfter[0].FileSystemRights -eq 'Write') ("W1 无关 Deny 规则未被清除: " + $denyAfter[0].FileSystemRights)
+                } catch {
+                    Assert-Fail ("W1 ACL 恢复失败: " + $_.Exception.Message)
                 }
-                Set-Acl -LiteralPath $wTarget -AclObject $aclRestore
-            } catch { }
+            }
         }
     } else {
         # Linux：尝试 chmod 000 触发真实 Get-Item；若仍返回 Present，说明本平台无法模拟该拒绝。

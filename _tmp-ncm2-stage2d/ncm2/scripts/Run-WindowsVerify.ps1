@@ -520,9 +520,10 @@ $summaryTxt  = Join-Path $RunResultDir 'summary.txt'
 
 $cleanupResult = @{ action = 'pending'; reason = '汇总前未进入清理阶段'; cleaned = $false; retained = $true }
 
-# 公共函数收集本轮结果并做完整性校验（run_id 一致 / 必要字段齐全）；
-# 任何解析失败、run_id 不符或字段缺失都记入错误，阻断最终汇总通过，不静默丢弃。
-$readResult = Read-RoundResults -ResultDir $RunResultDir -RunId $RunId
+# 公共函数收集本轮结果并做完整性校验（run_id 一致 / 必要字段齐全 / 分组一一对应）；
+# 目录不存在、不可枚举、损坏、run_id 不符、字段缺失、缺结果、重复、未知分组都记入错误并阻断，不静默丢弃。
+$executedGroupNames = @($script:ExecutedGroups.Keys)
+$readResult = Read-RoundResults -ResultDir $RunResultDir -RunId $RunId -ExpectedGroups $executedGroupNames
 $allResults = @($readResult.Results)
 $resultReadErrors = @($readResult.Errors)
 $resultsIntegrityOk = $readResult.Ok

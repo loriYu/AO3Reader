@@ -238,6 +238,38 @@ def main() -> int:
           all(k in reg_text for k in ("-not $badRead.Ok", "合法本轮结果仍被收集", "异常结果文件保留在磁盘")),
           "完整性异常阻断通过，磁盘异常文件不删")
 
+    # B3c. 结果目录枚举与分组完整性（第六轮加固）
+    check("模块目录不存在返回 Ok=false 并记录错误",
+          "结果目录不存在" in common_text and "New-Result $false" in common_text,
+          "目录不存在不再默认 Ok=true")
+    check("模块枚举目录失败记入错误并阻断（不静默吞异常）",
+          "结果目录无法枚举" in common_text,
+          "Get-ChildItem 异常记入 Errors，不返回 Ok=true")
+    enum_lines = [ln for ln in common_text.splitlines()
+                  if "$ResultDir" in ln and "Get-ChildItem" in ln]
+    check("枚举本轮结果目录不使用 SilentlyContinue",
+          bool(enum_lines) and any("-ErrorAction Stop" in ln for ln in enum_lines)
+          and not any("SilentlyContinue" in ln for ln in enum_lines),
+          "枚举失败必须显式抛错并阻断，而非静默忽略")
+    check("模块空目录（有已执行分组但无有效结果）阻断",
+          "结果目录为空" in common_text, "空目录不再默认 Ok=true")
+    check("模块按已执行分组清单做一一对应核对",
+          all(k in common_text for k in ("ExpectedGroups", "MissingGroups", "DuplicateGroups",
+                                          "UnknownGroups", "缺少已执行分组结果", "分组结果重复",
+                                          "未知分组结果")),
+          "缺失/重复/未知分组均阻断；未执行组不要求结果文件")
+    check("主脚本把本轮已执行分组清单传给读取函数",
+          all(k in text for k in ("$executedGroupNames = @($script:ExecutedGroups.Keys)",
+                                   "Read-RoundResults -ResultDir $RunResultDir -RunId $RunId -ExpectedGroups")),
+          "分组完整性核对基于本轮实际已执行集合，不读旧轮次")
+    check("回归覆盖空目录/目录不存在/缺结果/重复/未知/未执行不误判",
+          all(k in reg_text for k in ("R1c", "空结果目录", "结果目录不存在", "缺失分组记入 MissingGroups",
+                                      "DuplicateGroups", "UnknownGroups", "未执行组不进入 MissingGroups")),
+          "八类目录与分组完整性用例走真实 Read-RoundResults")
+    check("回归对不可枚举目录环境不可靠时标 SKIP，不伪造通过",
+          "无法枚举目录" in reg_text and "Assert-Skip" in reg_text,
+          "Linux 不可可靠模拟时保留 Windows 专用验证项")
+
     # B4. 日志完整性
     check("pytest 输出以追加方式写入日志", "Tee-Object -FilePath $logPath -Append" in text,
           "不覆盖命令/开始时间")

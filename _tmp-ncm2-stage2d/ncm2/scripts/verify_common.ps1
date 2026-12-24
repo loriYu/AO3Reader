@@ -199,23 +199,59 @@ function Find-ReparseLinks {
 function Read-RoundResults {
     # 收集本轮 results 目录内的分组 JSON（排除 summary/cleanup 汇总文件）。
     # 只读传入目录本身，不向上或跨目录读取其他轮次结果。
-    # 完整性校验：逐个核对 run_id 与本轮 RunId 一致、必要字段齐全；
-    # JSON 损坏 / 缺 run_id / run_id 不匹配 / 字段缺失一律记入 Errors，不静默丢弃。
-    # 返回 @{ Ok=[bool]; Results=[object[]]; Errors=[string[]] }。
-    param([string]$ResultDir, [string]$RunId)
+    # 完整性校验：
+    #   目录层：目录不存在 / 不是目录 / 无法读取 / 无法枚举，一律 Ok=false 并记入 Errors（不静默吞异常）；
+    #   文件层：逐文件核对 run_id 与本轮 RunId 一致、必要字段齐全；JSON 损坏 / 缺 run_id /
+    #           run_id 不匹配 / 字段缺失记入 Errors，不静默丢弃；
+    #   分组层：-ExpectedGroups 为本轮实际已执行分组清单；每个已执行分组必须有且只有一份有效结果；
+    #           缺失结果、同组重复、清单外未知分组均阻断；未执行分组不在清单内，不要求结果文件。
+    # 返回 @{ Ok=[bool]; Results=[object[]]; Errors=[string[]];
+    #         MissingGroups=[string[]]; DuplicateGroups=[string[]]; UnknownGroups=[string[]] }。
+    param([string]$ResultDir, [string]$RunId, [string[]]$ExpectedGroups)
 
-    $results = @()
-    $errors  = @()
-    if (-not (Test-Path -LiteralPath $ResultDir)) {
-        return @{ Ok = $true; Results = $results; Errors = $errors }
-    }
+    $results   = @()
+    $errors    = @()
+    $missing   = @()
+    $duplicate = @()
+    $unknown   = @()
 
     $exclude  = @('summary.json', 'cleanup.json')
     $required = @('run_id', 'group', 'status', 'exit_code', 'log')
 
-    $files = @(Get-ChildItem -LiteralPath $ResultDir -Filter '*.json' -ErrorAction SilentlyContinue |
-        Where-Object { $exclude -notcontains $_.Name })
+    function New-Result($ok) {
+        return @{ Ok = $ok; Results = $results; Errors = $errors;
+                  MissingGroups = $missing; DuplicateGroups = $duplicate; UnknownGroups = $unknown }
+    }
 
+    # 1. 目录不存在：阻断，不视为空目录通过。
+    if (-not (Test-Path -LiteralPath $ResultDir)) {
+        $errors += "结果目录不存在: $ResultDir"
+        return New-Result $false
+    }
+
+    # 2. 目录可读取性与类型核对（异常不吞）。
+    $dirItem = $null
+    try {
+        $dirItem = Get-Item -LiteralPath $ResultDir -Force -ErrorAction Stop
+    } catch {
+        $errors += "结果目录无法读取: $ResultDir :: $($_.Exception.Message)"
+        return New-Result $false
+    }
+    if (-not $dirItem.PSIsContainer) {
+        $errors += "结果路径不是目录: $ResultDir"
+        return New-Result $false
+    }
+
+    # 3. 枚举目录（不用 SilentlyContinue；枚举失败记入错误并阻断）。
+    $files = @()
+    try {
+        $files = @(Get-ChildItem -LiteralPath $ResultDir -Filter '*.json' -ErrorAction Stop |
+            Where-Object { $exclude -notcontains $_.Name })
+    } catch {
+        $errors += "结果目录无法枚举: $ResultDir :: $($_.Exception.Message)"
+        return New-Result $false
+    }
+    # 4. 逐文件解析 + run_id / 必要字段校验。
     foreach ($file in $files) {
         $obj = $null
         try {
@@ -247,7 +283,36 @@ function Read-RoundResults {
         $results += $obj
     }
 
-    return @{ Ok = ($errors.Count -eq 0); Results = $results; Errors = $errors }
+    # 5. 分组完整性核对。
+    $expected = @{}
+    if ($ExpectedGroups) {
+        foreach ($g in $ExpectedGroups) { if (-not [string]::IsNullOrWhiteSpace($g)) { $expected[$g] = $true } }
+    }
+
+    $byGroup = @{}
+    foreach ($r in $results) {
+        $g = [string]$r.group
+        if (-not $byGroup.ContainsKey($g)) { $byGroup[$g] = @() }
+        $byGroup[$g] += $r
+    }
+
+    foreach ($g in $expected.Keys) {
+        if (-not $byGroup.ContainsKey($g) -or $byGroup[$g].Count -eq 0) { $missing += $g }
+    }
+    foreach ($g in $byGroup.Keys) {
+        if ($byGroup[$g].Count -gt 1) { $duplicate += $g }
+        if (-not $expected.ContainsKey($g)) { $unknown += $g }
+    }
+    foreach ($g in $missing)   { $errors += "缺少已执行分组结果: $g" }
+    foreach ($g in $duplicate) { $errors += "分组结果重复: $g（$($byGroup[$g].Count) 份）" }
+    foreach ($g in $unknown)   { $errors += "未知分组结果（不在本轮已执行清单）: $g" }
+
+    # 6. 空目录：本轮已有已执行分组但无任何有效结果，阻断（未执行分组不要求结果）。
+    if ($results.Count -eq 0 -and $expected.Count -gt 0) {
+        $errors += "结果目录为空，缺少本轮 $($expected.Count) 个已执行分组结果"
+    }
+
+    return New-Result ($errors.Count -eq 0)
 }
 
 function Get-NotRunGroups {

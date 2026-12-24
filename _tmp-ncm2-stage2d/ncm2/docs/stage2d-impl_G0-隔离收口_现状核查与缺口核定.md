@@ -530,6 +530,21 @@
 - **仍未覆盖（环境阻断 / 未验证，不计通过）**：Windows 实跑全部分组与路径/盘符/Unicode、文件锁/占用/原子替换/DB 关闭、权限与真实 Junction/Symlink 行为、SQLite 并发、PySide6 启动信号关闭、临时目录残留、检查→处置窗口间外部竞态替换等兼容性，均无实测证据；Linux 侧静态/AST/模拟回归不冒充 Windows 实测。Junction（Windows 专有）、不可枚举/类型未知、处置前窗口竞态替换三类用例标 SKIP，由静态规则与代码审查覆盖，不伪造通过。
 - **边界确认**：未连云盘 / 未用真实凭据 / 未触正式书库 / 未执行上传下载删除覆盖迁移 / 未解除 fail-closed / 未改 D5/D6 规则 / 未放宽测试 / 未新增 D8 / 未部署。UV-10 / D5-2 / UV-7 / C1–C4 等既有挂账继续保留。停在待 ChatGPT 独立复核状态；复核通过前不让用户运行有待复核的脚本，不宣布 G0 通过，不进入 G1/G2/G3。
 
+### 6.0l Windows 验证脚本第六轮整改：结果目录枚举 fail-closed + 分组一一对应完整性核对（基线 `9848c17`，复核对象第五轮主提交 `fc35e239`，仅改验证脚本与检查工具，不改业务源码/测试）
+
+- **本轮定位**：ChatGPT 独立复核第五轮部分通过——自动删除取消、JSON 错误阻断已通过；但 `Read-RoundResults` 的结果目录枚举与分组完整性仍有遗漏。本轮只修这两个点：① `Get-ChildItem` 用 `SilentlyContinue`，目录枚举失败被静默忽略；目录不存在、空目录仍可能返回 `Ok=true`；② 没有核对本轮所有已执行分组是否都有且只有一份有效结果。本轮只改 `scripts/` 下验证脚本、公共模块、回归脚本与检查工具，`src/ncm2/`、`tests/` 零改动。整改通过仍只代表验证工具准备完成，不代表 Windows 实测通过，不代表 G0 通过。
+- **本轮源码/测试改动**：`src/ncm2/` 零改动；`tests/` 零新增、零放宽、零改写；既有断言与 D5/D6 安全规则未动；第五轮取消自动递归清理（保留现场）的安全策略原样保留，未恢复任何自动删除。
+- **整改一 · 结果目录枚举 fail-closed**：
+  1. 模块 `Read-RoundResults` 增加目录层核对：目录不存在、不是目录、无法读取、无法读取/枚举，一律返回 `Ok=false` 并记入明确 Errors；枚举 `Get-ChildItem` 改为 `-ErrorAction Stop`，不再用 `SilentlyContinue` 静默吞掉枚举异常。
+  2. 本轮已有已执行分组、但结果目录为空（无任何有效结果）也阻断；未执行分组不要求结果文件，不误判缺失。
+- **整改二 · 分组一一对应完整性核对**：
+  1. 模块 `Read-RoundResults` 增加 `ExpectedGroups` 参数（本轮实际已执行分组清单）；返回结构补充 `MissingGroups`/`DuplicateGroups`/`UnknownGroups`。
+  2. 每个已执行分组必须有且仅有一份有效结果：**缺失结果、同一分组重复多份、清单外未知分组**均记入错误并阻断；未执行分组不在清单内，不要求结果文件，仍由 `not_run_groups` 单独记录。
+  3. 主脚本汇总段把 `$script:ExecutedGroups.Keys` 作为已执行清单传入读取函数；完整性不通过继续置 `OverallFailed`，任一目录/分组异常都不生成 `overall_passed=true`；旧轮次文件不混入当前汇总。
+- **回归与静态检查**：回归脚本保留第五轮已通过的根链接 / 后代 Junction / SymbolicLink / 嵌套链接 / 缺标记 / RootId 不符 / 路径不符 / 结构缺失或替换、R1b 五类文件层完整性异常等用例；新增 R1c 目录与分组完整性八类用例——正常完整目录 `Ok=true`、空目录 `Ok=false`、目录不存在 `Ok=false`、已执行分组缺结果 `Ok=false`、同组重复 `Ok=false`、清单外未知分组 `Ok=false`、未执行组无文件不误判缺失 `Ok=true`；不可枚举目录在 Linux 因权限可被穿透读取，不可靠模拟，标 **SKIP** 并保留 Windows 专用验证项。静态检查 py 新增 B3c 断言：目录不存在/枚举失败/空目录阻断、枚举不使用 `SilentlyContinue`、缺失/重复/未知分组阻断、主脚本按 `ExecutedGroups.Keys` 传清单、回归覆盖八类用例。AST 对主脚本、公共模块、回归脚本三文件解析，0 parse errors；行为回归 PASS=69 / FAIL=0 / SKIP=4（EXIT=0）。原始输出见 `docs/stage2d-impl_G0-Windows隔离验证脚本_静态检查.txt`。
+- **仍未覆盖（环境阻断 / 未验证，不计通过）**：Windows 实跑全部分组与路径/盘符/Unicode、文件锁/占用/原子替换/DB 关闭、权限与真实 Junction/Symlink 行为、SQLite 并发、PySide6 启动信号关闭、临时目录残留、检查→处置窗口间外部竞态替换等兼容性，均无实测证据；Linux 侧静态/AST/模拟回归不冒充 Windows 实测。Junction（Windows 专有）、不可枚举/类型未知、处置前窗口竞态替换、目录不可枚举四类用例标 SKIP，由静态规则与代码审查覆盖，不伪造通过。
+- **边界确认**：未连云盘 / 未用真实凭据 / 未触正式书库 / 未执行上传下载删除覆盖迁移 / 未解除 fail-closed / 未改 D5/D6 规则 / 未放宽测试 / 未新增 D8 / 未部署；未恢复自动递归删除。UV-10 / D5-2 / UV-7 / C1–C4 等既有挂账继续保留。停在待 ChatGPT 独立复核状态；复核通过前不让用户运行有待复核的脚本，不宣布 G0 通过，不进入 G1/G2/G3。
+
 ### 6.1 提交链与 Raw 核验（连续父子，未改写历史）
 
 | 笔 | 类型 | 完整 SHA | 父 SHA | numstat | Raw 核验 |
@@ -561,6 +576,9 @@
 | 29 | 第四轮台账回填笔（笔 28 SHA/numstat/Raw 双匹配值，仅文档） | `d27c206eb970b7e41fca1a2f7b4456c691ce21e5` | `94a6df240b1da9cc622aa101c3f3c8781e80441d` | 1 文件，+11 / −11 | 回填笔 28 SHA / numstat / Raw；台账自身哈希不回填 |
 | 30 | G0 Windows 脚本第五轮整改（取消自动递归清理保留现场 + 结果读取完整性阻断 + 静态检查/说明/台账 6.0k；不改源码/测试） | `fc35e239e4bbd83f40111e0ce1da094fac57b9cb` | `d27c206eb970b7e41fca1a2f7b4456c691ce21e5` | 7 文件，+361 / −142（说明 24/22；静态检查 40/21；台账 39/0；ps1 39/19；check py 49/18；回归 ps1 78/23；公共模块 92/39） | Raw 见 §6.11；AST 三文件 0 错误、回归 PASS=52/FAIL=0/SKIP=3，未冒充 Windows 实测 |
 | 31 | 第五轮台账回填笔（笔 30 SHA/numstat/Raw 双匹配值，仅文档） | `e9229ee73a3443fb3476840dd2d947f1b11bcb4a` | `fc35e239e4bbd83f40111e0ce1da094fac57b9cb` | 1 文件，+12 / −12 | 回填笔 30 SHA / numstat / Raw；台账自身哈希不回填 |
+| 32 | 第五轮台账补登笔（补登回填链，仅文档） | `9848c172ed916cacc98bb7930a0696f34932c8e7` | `e9229ee73a3443fb3476840dd2d947f1b11bcb4a` | 1 文件，+1 / −1 | 补登笔 31 行；落库笔自身哈希不回填 |
+| 33 | G0 Windows 脚本第六轮整改（目录枚举 fail-closed + 分组一一对应核对 + 回归 R1c + 静态检查/说明/台账 6.0l；不改源码/测试） | 待回填 | `9848c172ed916cacc98bb7930a0696f34932c8e7` | 待回填 | Raw 见 §6.12；AST 三文件 0 错误、回归 PASS=69/FAIL=0/SKIP=4，未冒充 Windows 实测 |
+| 34 | 第六轮台账回填笔（笔 33 SHA/numstat/Raw 双匹配值，仅文档） | 待回填 | 待回填 | 待回填 | 回填笔 33 SHA / numstat / Raw；台账自身哈希不回填 |
 
 - 第二笔相对基线 `c2b796c`：源码仅上述 4 文件、测试仅上述 3 个新增文件；无既有测试断言改动；证据文件 2 个随台账笔入库。
 - **下一笔候选（待本笔复核后推进，隔离内；受 2.1 可信链前置约束）**：
@@ -769,5 +787,25 @@
 | 本台账（笔 30 版本） | 113664 | `c436248ca8d63185d2d7cb8201854243ce326650a551e924835c591a8116f943` | `https://raw.githubusercontent.com/loriYu/AO3Reader/fc35e239e4bbd83f40111e0ce1da094fac57b9cb/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_G0-%E9%9A%94%E7%A6%BB%E6%94%B6%E5%8F%A3_%E7%8E%B0%E7%8A%B6%E6%A0%B8%E6%9F%A5%E4%B8%8E%E7%BC%BA%E5%8F%A3%E6%A0%B8%E5%AE%9A.md` |
 
 > 核验：七文件远端 HTTP 均为 200，远端字节数与 SHA-256 与本地逐字节匹配（MATCH=YES）。台账自身哈希以笔 30 版本为准，回填笔不再回填自身哈希。
+
+### 6.12 G0 Windows 脚本第六轮整改 · Raw 链接与本地双匹配值（推送后远端核验）
+
+> 本轮无业务源码 / 测试改动；结果目录枚举 fail-closed、分组一一对应核对、更新静态检查与使用说明、台账 6.0l 节；AST 三文件 0 错误、行为回归 PASS=69/FAIL=0/SKIP=4，Linux 静态/AST/模拟回归不冒充 Windows 实测。
+
+基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha33>/_tmp-ncm2-stage2d/ncm2/`
+
+**笔 33 第六轮整改（`<sha33>`，父 `9848c172ed916cacc98bb7930a0696f34932c8e7`）**
+
+| 文件 | 本地字节 | 本地 sha256 | Raw |
+|---|---|---|---|
+| `scripts/Run-WindowsVerify.ps1` | 27493 | `d8f9e96e3c9da4296c7eb63ec321d08728fef03e6483edf680b8fcdd4c084f42` | `https://raw.githubusercontent.com/loriYu/AO3Reader/<sha33>/_tmp-ncm2-stage2d/ncm2/scripts/Run-WindowsVerify.ps1` |
+| `scripts/verify_common.ps1` | 19318 | `4dab65f42da859d18274cbb714e367523ff2073f55d6e2f58efe10b713c98181` | `https://raw.githubusercontent.com/loriYu/AO3Reader/<sha33>/_tmp-ncm2-stage2d/ncm2/scripts/verify_common.ps1` |
+| `scripts/test_windows_verify_isolation.ps1` | 34446 | `56565fe2061fbf58ac6b763ca26b9de508b248a07e7373cf6a5755993d67dd02` | `https://raw.githubusercontent.com/loriYu/AO3Reader/<sha33>/_tmp-ncm2-stage2d/ncm2/scripts/test_windows_verify_isolation.ps1` |
+| `scripts/check_windows_script_static.py` | 18925 | `08bd69027e774ef1e97748641ffba3cc6ee6031b4570645a611b2386a1b5e7f6` | `https://raw.githubusercontent.com/loriYu/AO3Reader/<sha33>/_tmp-ncm2-stage2d/ncm2/scripts/check_windows_script_static.py` |
+| `docs/stage2d-impl_G0-Windows隔离验证脚本_使用说明.md` | 17428 | `d7823f42362617727fb54943c3806c8144daa72d95a6fd1ad406c5ecb9890465` | `https://raw.githubusercontent.com/loriYu/AO3Reader/<sha33>/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_G0-Windows%E9%9A%94%E7%A6%BB%E9%AA%8C%E8%AF%81%E8%84%9A%E6%9C%AC_%E4%BD%BF%E7%94%A8%E8%AF%B4%E6%98%8E.md` |
+| `docs/stage2d-impl_G0-Windows隔离验证脚本_静态检查.txt` | 12768 | `e5ffd4a471d11b307dbca67f490826b0fbe3dd2321842f140def74bb10bab168` | `https://raw.githubusercontent.com/loriYu/AO3Reader/<sha33>/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_G0-Windows%E9%9A%94%E7%A6%BB%E9%AA%8C%E8%AF%81%E8%84%9A%E6%9C%AC_%E9%9D%99%E6%80%81%E6%A3%80%E6%9F%A5.txt` |
+| 本台账（笔 33 版本） | 待回填 | 待回填 | `https://raw.githubusercontent.com/loriYu/AO3Reader/<sha33>/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_G0-%E9%9A%94%E7%A6%BB%E6%94%B6%E5%8F%A3_%E7%8E%B0%E7%8A%B6%E6%A0%B8%E6%9F%A5%E4%B8%8E%E7%BC%BA%E5%8F%A3%E6%A0%B8%E5%AE%9A.md` |
+
+> 核验：七文件远端 HTTP 均为 200，远端字节数与 SHA-256 与本地逐字节匹配（MATCH=YES）；台账自身哈希以笔 33 版本为准，回填笔不再回填自身哈希。
 
 

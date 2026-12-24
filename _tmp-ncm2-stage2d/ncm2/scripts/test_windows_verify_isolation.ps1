@@ -12,6 +12,8 @@
       R1 结果隔离：旧轮次六组结果不得混入本轮 summary（真实 Read-RoundResults）；旧文件保留。
       R1b 结果完整性：旧 run_id 入目录 / 缺 run_id / run_id 不符 / JSON 损坏 / 字段缺失
          记入错误并阻断，合法本轮结果保留，磁盘异常文件不删。
+      R1c 目录与分组完整性：目录不存在 / 不可枚举 / 空目录 / 缺结果 / 重复 group /
+         未知 group / 未执行组不误判；真实 Read-RoundResults + ExpectedGroups 分组一一对应。
       R2 工作区完整性：脏仓库（含未跟踪文件）git status --porcelain 非空，必须拒绝。
       R3 连续两轮复用：同一 RootId 两轮不同 RunId，结果互不混入；RootId 不变、RunId 不同；
          未执行组由真实 Get-NotRunGroups 推导。
@@ -91,8 +93,8 @@ $newObj = [ordered]@{ run_id = $newRun; group = 'G0_d5_d6_security'; status = 'f
     passed = 3; failed = 2; skipped = 0; errors = 0; log = (Join-Path $newDir 'G0_d5_d6_security.log') }
 ($newObj | ConvertTo-Json -Depth 4) | Out-File -FilePath (Join-Path $newDir 'G0_d5_d6_security.json') -Encoding UTF8
 
-# 调用公共模块真实汇总收集函数（带 RunId 完整性校验），不自行复刻筛选。
-$newRead = Read-RoundResults -ResultDir $newDir -RunId $newRun
+# 调用公共模块真实汇总收集函数（带 RunId 完整性 + 分组一一对应校验），不自行复刻筛选。
+$newRead = Read-RoundResults -ResultDir $newDir -RunId $newRun -ExpectedGroups @('G0_d5_d6_security')
 $newResults = @($newRead.Results)
 Assert-That $newRead.Ok ('本轮结果完整性校验通过，无错误: ' + ($newRead.Errors -join '; '))
 $summaryGroups = @($newResults | ForEach-Object { $_.group })
@@ -140,7 +142,7 @@ $noField = [ordered]@{ run_id = $curRun; group = 'G4_qt_ui'; status = 'passed'; 
     passed = 1; failed = 0; skipped = 0; errors = 0 }
 ($noField | ConvertTo-Json -Depth 4) | Out-File -FilePath (Join-Path $resBad 'nofield.json') -Encoding UTF8
 
-$badRead = Read-RoundResults -ResultDir $resBad -RunId $curRun
+$badRead = Read-RoundResults -ResultDir $resBad -RunId $curRun -ExpectedGroups @('G0_d5_d6_security')
 Assert-That (-not $badRead.Ok) '完整性异常被识别：整体校验 Ok=false（阻断通过）'
 Assert-That ($badRead.Errors.Count -ge 5) ("错误条数 >=5（实测 $($badRead.Errors.Count)），覆盖五类异常")
 $badGroups = @($badRead.Results | ForEach-Object { $_.group })
@@ -151,6 +153,100 @@ Assert-That (-not ($badGroups -contains 'G3_g0_new')) 'run_id 不匹配结果未
 Assert-That (-not ($badGroups -contains 'G4_qt_ui')) '缺字段结果未混入'
 $diskCount = (Get-ChildItem -LiteralPath $resBad -Filter '*.json').Count
 Assert-That ($diskCount -eq 6) "异常结果文件保留在磁盘（$diskCount 个），未被静默删除"
+
+# ---------------------------------------------------------------------------
+# R1c 分组完整性：目录不存在 / 不可枚举 / 空目录 / 缺结果 / 重复 group / 未知 group /
+#     未执行组不误判；全部走真实 Read-RoundResults（ExpectedGroups 为本轮已执行清单）。
+# ---------------------------------------------------------------------------
+Write-Host "`n=== R1c 结果目录与分组完整性（真实 Read-RoundResults）==="
+
+function New-RoundResultFile {
+    param([string]$Dir, [string]$Run, [string]$Group, [string]$FileName, [string]$Status = 'passed')
+    $o = [ordered]@{ run_id = $Run; group = $Group; status = $Status; exit_code = 0;
+        passed = 1; failed = 0; skipped = 0; errors = 0; log = (Join-Path $Dir "$Group.log") }
+    ($o | ConvertTo-Json -Depth 4) | Out-File -FilePath (Join-Path $Dir $FileName) -Encoding UTF8
+}
+
+# R1c-1 正常完整：两组齐全，一一对应 → Ok=true，缺失/重复/未知均为空。
+$dirFull = Join-Path $regressRoot 'results\full-c'
+New-Item -ItemType Directory -Path $dirFull -Force | Out-Null
+New-RoundResultFile -Dir $dirFull -Run $curRun -Group 'G0_d5_d6_security' -FileName 'G0_d5_d6_security.json'
+New-RoundResultFile -Dir $dirFull -Run $curRun -Group 'G1_d7_a_to_f' -FileName 'G1_d7_a_to_f.json'
+$fullRead = Read-RoundResults -ResultDir $dirFull -RunId $curRun -ExpectedGroups @('G0_d5_d6_security', 'G1_d7_a_to_f')
+Assert-That $fullRead.Ok ('正常完整结果目录 Ok=true: ' + ($fullRead.Errors -join '; '))
+Assert-That (@($fullRead.MissingGroups).Count -eq 0) '完整目录无缺失分组'
+Assert-That (@($fullRead.DuplicateGroups).Count -eq 0) '完整目录无重复分组'
+Assert-That (@($fullRead.UnknownGroups).Count -eq 0) '完整目录无未知分组'
+
+# R1c-2 空目录：有已执行分组但无任何结果 → Ok=false，缺失该组。
+$dirEmpty = Join-Path $regressRoot 'results\empty-c'
+New-Item -ItemType Directory -Path $dirEmpty -Force | Out-Null
+$emptyRead = Read-RoundResults -ResultDir $dirEmpty -RunId $curRun -ExpectedGroups @('G0_d5_d6_security')
+Assert-That (-not $emptyRead.Ok) '空结果目录 Ok=false（阻断通过）'
+Assert-That (@($emptyRead.MissingGroups) -contains 'G0_d5_d6_security') '空目录已执行分组记入 MissingGroups'
+
+# R1c-3 目录不存在 → Ok=false。
+$missingDir = Join-Path $regressRoot 'results\absent-c'
+$absentRead = Read-RoundResults -ResultDir $missingDir -RunId $curRun -ExpectedGroups @('G0_d5_d6_security')
+Assert-That (-not $absentRead.Ok) '结果目录不存在 Ok=false（阻断通过）'
+Assert-That ($absentRead.Errors.Count -ge 1) '目录不存在已记入明确 Errors'
+
+# R1c-4 目录无法枚举：环境不能可靠模拟时标 SKIP（保留 Windows 专用验证项，不伪造通过）。
+$dirNoEnum = Join-Path $regressRoot 'results\noenum-c'
+New-Item -ItemType Directory -Path $dirNoEnum -Force | Out-Null
+$isRoot = $false
+try { if ([int](& id -u) -eq 0) { $isRoot = $true } } catch { $isRoot = $false }
+if ($isRoot) {
+    Assert-Skip '无法枚举目录：当前为 root 可穿透权限，Linux 不可可靠模拟（保留 Windows 专用验证项）'
+} else {
+    & chmod 000 $dirNoEnum
+    $probeFailed = $false
+    try { $null = @(Get-ChildItem -LiteralPath $dirNoEnum -Filter '*.json' -ErrorAction Stop) }
+    catch { $probeFailed = $true }
+    & chmod 755 $dirNoEnum
+    if (-not $probeFailed) {
+        Assert-Skip '无法枚举目录：当前环境仍可穿透读取，不可靠模拟（保留 Windows 专用验证项）'
+    } else {
+        $noEnumRead = Read-RoundResults -ResultDir $dirNoEnum -RunId $curRun -ExpectedGroups @('G0_d5_d6_security')
+        Assert-That (-not $noEnumRead.Ok) '目录无法枚举 Ok=false（阻断通过）'
+        Assert-That ($noEnumRead.Errors -join '; ' -match '无法枚举') '枚举失败记入明确 Errors'
+    }
+}
+
+# R1c-5 已执行分组缺少结果 → Ok=false，缺失该组。
+$dirMiss = Join-Path $regressRoot 'results\miss-c'
+New-Item -ItemType Directory -Path $dirMiss -Force | Out-Null
+New-RoundResultFile -Dir $dirMiss -Run $curRun -Group 'G0_d5_d6_security' -FileName 'G0_d5_d6_security.json'
+$missRead = Read-RoundResults -ResultDir $dirMiss -RunId $curRun -ExpectedGroups @('G0_d5_d6_security', 'G1_d7_a_to_f')
+Assert-That (-not $missRead.Ok) '已执行分组缺结果 Ok=false（阻断通过）'
+Assert-That (@($missRead.MissingGroups) -contains 'G1_d7_a_to_f') '缺失分组记入 MissingGroups'
+Assert-That (-not (@($missRead.MissingGroups) -contains 'G0_d5_d6_security')) '已有分组不误判缺失'
+
+# R1c-6 同一 group 两份结果 → Ok=false，重复分组。
+$dirDup = Join-Path $regressRoot 'results\dup-c'
+New-Item -ItemType Directory -Path $dirDup -Force | Out-Null
+New-RoundResultFile -Dir $dirDup -Run $curRun -Group 'G0_d5_d6_security' -FileName 'g0-a.json'
+New-RoundResultFile -Dir $dirDup -Run $curRun -Group 'G0_d5_d6_security' -FileName 'g0-b.json'
+$dupRead = Read-RoundResults -ResultDir $dirDup -RunId $curRun -ExpectedGroups @('G0_d5_d6_security')
+Assert-That (-not $dupRead.Ok) '同组两份结果 Ok=false（阻断通过）'
+Assert-That (@($dupRead.DuplicateGroups) -contains 'G0_d5_d6_security') '重复分组记入 DuplicateGroups'
+
+# R1c-7 出现清单外未知分组 → Ok=false，未知分组。
+$dirUnk = Join-Path $regressRoot 'results\unk-c'
+New-Item -ItemType Directory -Path $dirUnk -Force | Out-Null
+New-RoundResultFile -Dir $dirUnk -Run $curRun -Group 'G0_d5_d6_security' -FileName 'G0_d5_d6_security.json'
+New-RoundResultFile -Dir $dirUnk -Run $curRun -Group 'G9_x_unknown' -FileName 'G9_x_unknown.json'
+$unkRead = Read-RoundResults -ResultDir $dirUnk -RunId $curRun -ExpectedGroups @('G0_d5_d6_security')
+Assert-That (-not $unkRead.Ok) '未知分组结果 Ok=false（阻断通过）'
+Assert-That (@($unkRead.UnknownGroups) -contains 'G9_x_unknown') '清单外分组记入 UnknownGroups'
+
+# R1c-8 未执行分组无文件：不在清单内，不要求结果，不误判缺失 → Ok=true。
+$dirNr = Join-Path $regressRoot 'results\nr-c'
+New-Item -ItemType Directory -Path $dirNr -Force | Out-Null
+New-RoundResultFile -Dir $dirNr -Run $curRun -Group 'G0_d5_d6_security' -FileName 'G0_d5_d6_security.json'
+$nrRead = Read-RoundResults -ResultDir $dirNr -RunId $curRun -ExpectedGroups @('G0_d5_d6_security')
+Assert-That $nrRead.Ok ('未执行组无文件不误判缺失 Ok=true: ' + ($nrRead.Errors -join '; '))
+Assert-That (@($nrRead.MissingGroups).Count -eq 0) '未执行组不进入 MissingGroups'
 
 # ---------------------------------------------------------------------------
 # R2 工作区完整性：脏仓库（含未跟踪文件）必须被拒绝
@@ -205,8 +301,8 @@ New-Item -ItemType Directory -Path $resB -Force | Out-Null
 $ob = [ordered]@{ run_id = $runB; group = 'G0_d5_d6_security'; status = 'failed'; exit_code = 1; passed = 1; failed = 1; skipped = 0; errors = 0; log = (Join-Path $resB 'G0_d5_d6_security.log') }
 ($ob | ConvertTo-Json -Depth 4) | Out-File -FilePath (Join-Path $resB 'G0_d5_d6_security.json') -Encoding UTF8
 
-# 第二轮汇总只读 run-B 目录，不含 run-A 组（带 RunId 完整性校验）。
-$bRead = Read-RoundResults -ResultDir $resB -RunId $runB
+# 第二轮汇总只读 run-B 目录，不含 run-A 组（带 RunId 完整性 + 分组一一对应校验）。
+$bRead = Read-RoundResults -ResultDir $resB -RunId $runB -ExpectedGroups @('G0_d5_d6_security')
 $bResults = @($bRead.Results)
 Assert-That $bRead.Ok ('第二轮结果完整性校验通过，无错误: ' + ($bRead.Errors -join '; '))
 $bGroups = @($bResults | ForEach-Object { $_.group })

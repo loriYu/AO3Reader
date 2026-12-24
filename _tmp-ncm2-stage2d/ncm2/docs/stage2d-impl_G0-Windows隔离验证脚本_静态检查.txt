@@ -1,4 +1,4 @@
-生成时间: 2026-12-24T12:23:22+08:00
+生成时间: 2026-12-24T13:42:53+08:00
 环境: Linux 6.6.95.bck.4-rc6-amd64 x86_64 GNU/Linux / python Python 3.12.11 / pwsh PowerShell 7.4.6
 说明: Linux 隔离环境静态规则 + AST 解析 + 行为回归；非 Windows 实测，不冒充 Windows 结果。
 ======================================================================
@@ -56,6 +56,14 @@ pwsh: /home/user/.doubao/agent_mode/workspace/.sessions/38456270411317762/agents
 [PASS] summary 落盘结果读取错误清单 — 完整性错误随 summary 结构化记录，不静默吞掉
 [PASS] 回归覆盖五类结果完整性异常 — 旧轮次/缺 run_id/不匹配/损坏/缺字段均有对应用例
 [PASS] 回归断言异常 Ok=false 且合法本轮结果保留 — 完整性异常阻断通过，磁盘异常文件不删
+[PASS] 模块目录不存在返回 Ok=false 并记录错误 — 目录不存在不再默认 Ok=true
+[PASS] 模块枚举目录失败记入错误并阻断（不静默吞异常） — Get-ChildItem 异常记入 Errors，不返回 Ok=true
+[PASS] 枚举本轮结果目录不使用 SilentlyContinue — 枚举失败必须显式抛错并阻断，而非静默忽略
+[PASS] 模块空目录（有已执行分组但无有效结果）阻断 — 空目录不再默认 Ok=true
+[PASS] 模块按已执行分组清单做一一对应核对 — 缺失/重复/未知分组均阻断；未执行组不要求结果文件
+[PASS] 主脚本把本轮已执行分组清单传给读取函数 — 分组完整性核对基于本轮实际已执行集合，不读旧轮次
+[PASS] 回归覆盖空目录/目录不存在/缺结果/重复/未知/未执行不误判 — 八类目录与分组完整性用例走真实 Read-RoundResults
+[PASS] 回归对不可枚举目录环境不可靠时标 SKIP，不伪造通过 — Linux 不可可靠模拟时保留 Windows 专用验证项
 [PASS] pytest 输出以追加方式写入日志 — 不覆盖命令/开始时间
 [PASS] 日志记录开始/结束时间与退出码 — 起止时间 + 退出码落盘
 [PASS] 存在阻断退出码 exit 2 — exit 2
@@ -90,6 +98,26 @@ pwsh: /home/user/.doubao/agent_mode/workspace/.sessions/38456270411317762/agents
 [PASS] 缺字段结果未混入
 [PASS] 异常结果文件保留在磁盘（6 个），未被静默删除
 
+=== R1c 结果目录与分组完整性（真实 Read-RoundResults）===
+[PASS] 正常完整结果目录 Ok=true: 
+[PASS] 完整目录无缺失分组
+[PASS] 完整目录无重复分组
+[PASS] 完整目录无未知分组
+[PASS] 空结果目录 Ok=false（阻断通过）
+[PASS] 空目录已执行分组记入 MissingGroups
+[PASS] 结果目录不存在 Ok=false（阻断通过）
+[PASS] 目录不存在已记入明确 Errors
+[SKIP] 无法枚举目录：当前环境仍可穿透读取，不可靠模拟（保留 Windows 专用验证项）
+[PASS] 已执行分组缺结果 Ok=false（阻断通过）
+[PASS] 缺失分组记入 MissingGroups
+[PASS] 已有分组不误判缺失
+[PASS] 同组两份结果 Ok=false（阻断通过）
+[PASS] 重复分组记入 DuplicateGroups
+[PASS] 未知分组结果 Ok=false（阻断通过）
+[PASS] 清单外分组记入 UnknownGroups
+[PASS] 未执行组无文件不误判缺失 Ok=true: 
+[PASS] 未执行组不进入 MissingGroups
+
 === R2 工作区完整性 ===
 [PASS] 脏仓库 git status --porcelain 非空（1 条），应拒绝运行
 [PASS] 未跟踪文件以 ?? 出现（1 条），纳入完整性检查
@@ -117,12 +145,12 @@ pwsh: /home/user/.doubao/agent_mode/workspace/.sessions/38456270411317762/agents
 [PASS] 非专用、非 TEMP 目录被安全根规则拒绝
 
 === C1 合法根保留现场（retained）===
-[PASS] 合法根校验通过: 校验通过；按安全策略保留现场，隔离根与日志需用户手动处理: /tmp/ncm2-win-verify-c1-3006915c
+[PASS] 合法根校验通过: 校验通过；按安全策略保留现场，隔离根与日志需用户手动处理: /tmp/ncm2-win-verify-c1-f2a0de25
 [PASS] 状态记为 retained，cleaned=false，retained=true
 [PASS] 合法根目录与日志保留，未被自动删除
 
 === C2 根自身链接拒绝 ===
-[PASS] 根为符号链接被拒绝: 根为链接/SymbolicLink，拒绝处置: /tmp/ncm2-win-verify-c2-9c3bb4d3
+[PASS] 根为符号链接被拒绝: 根为链接/SymbolicLink，拒绝处置: /tmp/ncm2-win-verify-c2-7f7d02d4
 [PASS] 根链接拒绝动作记为 rejected，未报成功
 [PASS] 外部目标内容完整保留
 
@@ -139,8 +167,8 @@ pwsh: /home/user/.doubao/agent_mode/workspace/.sessions/38456270411317762/agents
 
 === C6 根身份不符拒绝 ===
 [PASS] 缺专用标记被拒绝: 缺少专用标记文件
-[PASS] RootId 不匹配被拒绝: 根身份不一致: 标记=root-f4def1bfd9e044a7aaec288a59145b4f，当前=root-aaad16c3
-[PASS] 标记路径不匹配被拒绝: 标记路径不一致: 标记=/tmp/ncm2-win-verify-other-a4b0bb07，当前=/tmp/ncm2-win-verify-c6c-b9281996
+[PASS] RootId 不匹配被拒绝: 根身份不一致: 标记=root-07bcbebec14744458e649d5985f30ba4，当前=root-89f0677f
+[PASS] 标记路径不匹配被拒绝: 标记路径不一致: 标记=/tmp/ncm2-win-verify-other-2a4ae403，当前=/tmp/ncm2-win-verify-c6c-852707f9
 
 === C7 结构不符拒绝 ===
 [PASS] 缺少期望子目录被拒绝: 缺少期望子目录: data
@@ -152,7 +180,7 @@ pwsh: /home/user/.doubao/agent_mode/workspace/.sessions/38456270411317762/agents
 === C9 处置前竞态复核 ===
 [SKIP] 处置前复核在单次调用内完成全后代重扫，外部无法在检查→处置窗口间替换；TOCTOU 仅被缩小未被消除，竞态拒绝分支由代码审查 + C2/C4/C5 覆盖
 
-回归结果: PASS=52 FAIL=0 SKIP=3
+回归结果: PASS=69 FAIL=0 SKIP=4
 回归退出码: 0
 
 分组测试文件数: 87；实际 tests/test_*.py: 87

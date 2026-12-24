@@ -1,4 +1,4 @@
-生成时间: 2026-12-24T16:28:11+0800
+生成时间: 2026-12-24T16:55:32+0800
 环境: Linux x86_64 GNU/Linux / python Python 3.12.11 / pwsh PowerShell 7.4.6
 说明: Linux 隔离环境静态规则 + AST 解析 + 行为回归；非 Windows 实测，不冒充 Windows 结果。
 ======================================================================
@@ -84,6 +84,16 @@ pwsh: /home/user/.doubao/agent_mode/workspace/.sessions/38456270411317762/agents
 [PASS] 隔离/完整性/清理边界行为回归 — 全部通过
 
 --- 行为回归原始输出 ---
+=== P 平台判断兼容性（Test-IsWindowsPlatform 纯函数）===
+[PASS] P1 Windows PowerShell 5.1（无 $IsWindows 变量）判为 Windows
+[PASS] P2 PowerShell 7.x + Windows 判为 Windows
+[PASS] P3 PowerShell 7.x + Linux 判为非 Windows
+[PASS] P4 PS 5.1 不传 IsWinVar 时仍按 OS 环境判为 Windows
+[INFO] 当前环境平台判断: IsWindows=False；PS=7.4.6；Windows 本机 ACL 分支未实测
+[PASS] K1 keeper 哈希可读非空
+[PASS] K1 keeper 内容变化后哈希改变
+[PASS] K1 keeper 缺失返回 null（判失败）
+
 === R1 结果隔离（真实 Read-RoundResults）===
 [PASS] 本轮结果完整性校验通过，无错误: 
 [PASS] summary 未混入旧轮次组: G1_d7_a_to_f
@@ -198,37 +208,43 @@ pwsh: /home/user/.doubao/agent_mode/workspace/.sessions/38456270411317762/agents
 [PASS] 锚点下非临时根的前缀目录被拒绝（前缀不绕过锚点保护）
 
 === C1 合法根保留现场（retained）===
-[PASS] 合法根校验通过: 校验通过；按安全策略保留现场，隔离根与日志需用户手动处理: /tmp/ncm2-win-verify-c1-81e9f9b1
+[PASS] 合法根校验通过: 校验通过；按安全策略保留现场，隔离根与日志需用户手动处理: /tmp/ncm2-win-verify-c1-d6a759f1
 [PASS] 状态记为 retained，cleaned=false，retained=true
 [PASS] 合法根目录与日志保留，未被自动删除
 
 === C2 根自身链接拒绝 ===
-[PASS] 根为符号链接被拒绝: 根为链接/SymbolicLink，拒绝处置: /tmp/ncm2-win-verify-c2-5fb8e799
+[PASS] 根为符号链接被拒绝: 根为链接/SymbolicLink，拒绝处置: /tmp/ncm2-win-verify-c2-5127569e
 [PASS] 根链接拒绝动作记为 rejected，未报成功
-[PASS] 外部目标内容完整保留
+[PASS] 根链接 外部目标 keeper 仍可读: /tmp/ncm2-verify-target-c2-613ceeb2
+[PASS] 根链接 外部目标 keeper 内容/SHA-256 未变
 
 === C3 repo 子目录 Junction 拒绝 ===
 [SKIP] 当前环境（Linux）不支持创建 Junction（Windows 专有）；Junction 分支由静态规则与 Windows 本机回归覆盖
 
 === C4 data 子目录 SymbolicLink 拒绝 ===
 [PASS] data 为符号链接被拒绝: 发现 1 个链接/重解析点，拒绝清理
-[PASS] 符号链接外部目标完整保留
+[PASS] 符号链接 外部目标 keeper 仍可读: /tmp/ncm2-verify-target-c4-87054d3c
+[PASS] 符号链接 外部目标 keeper 内容/SHA-256 未变
 
 === C5 内部嵌套链接拒绝 ===
 [PASS] logs 内部嵌套链接被拒绝: 发现 1 个链接/重解析点，拒绝清理
-[PASS] 嵌套链接外部目标完整保留
+[PASS] 嵌套链接 外部目标 keeper 仍可读: /tmp/ncm2-verify-target-c5-e7c6dc99
+[PASS] 嵌套链接 外部目标 keeper 内容/SHA-256 未变
 
 === C10 祖先路径链链接与 TEMP/TMP 重叠 ===
 [PASS] 正常 TEMP 路径祖先链无链接: 祖先路径链无链接/重解析点
-[PASS] TEMP 本身为符号链接被拒绝: 祖先路径链发现 1 个链接/重解析点，拒绝隔离根: /tmp/ncm2-anc-db2b7b87/temp-link-0c2218（LinkType=SymbolicLink）
-[PASS] 符号链接外部目标内容完整保留
+[PASS] TEMP 本身为符号链接被拒绝: 祖先路径链发现 1 个链接/重解析点，拒绝隔离根: /tmp/ncm2-anc-ec37b163/temp-link-bc30c8（LinkType=SymbolicLink）
+[PASS] 符号链接 外部目标 keeper 仍可读: /tmp/ncm2-verify-target-o1-345b7f0f
+[PASS] 符号链接 外部目标 keeper 内容/SHA-256 未变
 [PASS] 拒绝后未创建隔离根目录
 [SKIP] TEMP 上级为 Junction：当前环境（Linux）不支持创建 Junction（Windows 专有）
-[PASS] TMP 本身为符号链接被拒绝: 祖先路径链发现 1 个链接/重解析点，拒绝隔离根: /tmp/ncm2-anc-db2b7b87/tmp-link-98bb47（LinkType=SymbolicLink）
-[PASS] TMP 链接外部目标完整保留
+[PASS] TMP 本身为符号链接被拒绝: 祖先路径链发现 1 个链接/重解析点，拒绝隔离根: /tmp/ncm2-anc-ec37b163/tmp-link-944c88（LinkType=SymbolicLink）
+[PASS] TMP 链接 外部目标 keeper 仍可读: /tmp/ncm2-verify-target-q1-7c50a486
+[PASS] TMP 链接 外部目标 keeper 内容/SHA-256 未变
 [PASS] 拒绝后未创建隔离根目录
-[PASS] WorkRoot 父级为链接被拒绝: 祖先路径链发现 1 个链接/重解析点，拒绝隔离根: /tmp/ncm2-anc-db2b7b87/rtemp-8bb07d/parent-link-3b9f79（LinkType=SymbolicLink）
-[PASS] 父级链接外部目标完整保留
+[PASS] WorkRoot 父级为链接被拒绝: 祖先路径链发现 1 个链接/重解析点，拒绝隔离根: /tmp/ncm2-anc-ec37b163/rtemp-dd3812/parent-link-80de8f（LinkType=SymbolicLink）
+[PASS] 父级链接 外部目标 keeper 仍可读: /tmp/ncm2-verify-target-r1-ed54224b
+[PASS] 父级链接 外部目标 keeper 内容/SHA-256 未变
 [PASS] 拒绝后未创建隔离根目录
 [PASS] 待创建叶子段连续缺失，祖先链允许: 祖先路径链无链接/重解析点
 [PASS] 祖先链检查未创建隔离根目录
@@ -253,38 +269,42 @@ pwsh: /home/user/.doubao/agent_mode/workspace/.sessions/38456270411317762/agents
 [PASS] V2 阻断类型标记 unknown: <unknown>
 
 === C10-E 祖先链端到端阻断（真实 Links 函数）===
-[PASS] E1 祖先无权读取 被拒绝: 祖先路径访问被拒绝或不可读: /tmp/ncm2-anc-db2b7b87/e1-anc-42f228 :: 访问被拒绝或无法读取: System.UnauthorizedAccessException :: simulated access denied
+[PASS] E1 祖先无权读取 被拒绝: 祖先路径访问被拒绝或不可读: /tmp/ncm2-anc-ec37b163/e1-anc-d9c97f :: 访问被拒绝或无法读取: System.UnauthorizedAccessException :: simulated access denied
 [PASS] E1 祖先无权读取 拒绝原因明确
 [PASS] E1 祖先无权读取 未创建隔离根目录
 [PASS] E1 祖先无权读取 未写身份标记
-[PASS] E1 祖先无权读取 外部目标内容保留
-[PASS] E2 祖先身份不可确认 被拒绝: 祖先路径身份无法确认: /tmp/ncm2-anc-db2b7b87/e2-anc-b82000 :: Get-Item 未返回对象且未抛错，路径身份不可确认
+[PASS] E1 祖先无权读取 外部目标 keeper 仍可读: /tmp/ncm2-anc-ec37b163/e1-anc-d9c97f
+[PASS] E1 祖先无权读取 外部目标 keeper 内容/SHA-256 未变
+[PASS] E2 祖先身份不可确认 被拒绝: 祖先路径身份无法确认: /tmp/ncm2-anc-ec37b163/e2-anc-0d9b4c :: Get-Item 未返回对象且未抛错，路径身份不可确认
 [PASS] E2 祖先身份不可确认 拒绝原因明确
 [PASS] E2 祖先身份不可确认 未创建隔离根目录
 [PASS] E2 祖先身份不可确认 未写身份标记
-[PASS] E2 祖先身份不可确认 外部目标内容保留
-[PASS] E3 祖先 IO 异常 被拒绝: 祖先路径访问被拒绝或不可读: /tmp/ncm2-anc-db2b7b87/e3-anc-569420 :: 访问被拒绝或无法读取: System.IO.IOException :: simulated io failure
+[PASS] E2 祖先身份不可确认 外部目标 keeper 仍可读: /tmp/ncm2-anc-ec37b163/e2-anc-0d9b4c
+[PASS] E2 祖先身份不可确认 外部目标 keeper 内容/SHA-256 未变
+[PASS] E3 祖先 IO 异常 被拒绝: 祖先路径访问被拒绝或不可读: /tmp/ncm2-anc-ec37b163/e3-anc-995f10 :: 访问被拒绝或无法读取: System.IO.IOException :: simulated io failure
 [PASS] E3 祖先 IO 异常 拒绝原因明确
 [PASS] E3 祖先 IO 异常 未创建隔离根目录
 [PASS] E3 祖先 IO 异常 未写身份标记
-[PASS] E3 祖先 IO 异常 外部目标内容保留
-[PASS] E4 TEMP 异常不被 TMP 豁免 被拒绝: 祖先路径访问被拒绝或不可读: /tmp/ncm2-anc-db2b7b87/e4-bad-abf1e8 :: 访问被拒绝或无法读取: System.IO.IOException :: simulated io failure
+[PASS] E3 祖先 IO 异常 外部目标 keeper 仍可读: /tmp/ncm2-anc-ec37b163/e3-anc-995f10
+[PASS] E3 祖先 IO 异常 外部目标 keeper 内容/SHA-256 未变
+[PASS] E4 TEMP 异常不被 TMP 豁免 被拒绝: 祖先路径访问被拒绝或不可读: /tmp/ncm2-anc-ec37b163/e4-bad-b87a61 :: 访问被拒绝或无法读取: System.IO.IOException :: simulated io failure
 [PASS] E4 TEMP 异常不被 TMP 豁免 拒绝原因明确
 [PASS] E4 TEMP 异常不被 TMP 豁免 未创建隔离根目录
 [PASS] E4 TEMP 异常不被 TMP 豁免 未写身份标记
-[PASS] E4 TEMP 异常不被 TMP 豁免 外部目标内容保留
+[PASS] E4 TEMP 异常不被 TMP 豁免 外部目标 keeper 仍可读: /tmp/ncm2-anc-ec37b163/e4-bad-b87a61
+[PASS] E4 TEMP 异常不被 TMP 豁免 外部目标 keeper 内容/SHA-256 未变
 
 === C10-W 真实访问拒绝（无替身，按平台可构造性判定）===
 [SKIP] W1 Linux chmod 000 下 Get-Item 仍返回 Present，普通用户无法模拟 Windows ACL 拒绝读属性；该分支由 Windows 本机回归覆盖
 [PASS] TEMP/TMP 相同，一层专用目录通过: 允许
 [PASS] TEMP/TMP 互不相关，TEMP 一层专用通过: 允许
-[PASS] TEMP 为 TMP 父级，嵌套深层被拒绝: 拒绝临时根下非专用根目录: /tmp/ncm2-anc-db2b7b87/s3t-b90d71/s3m-705b6e/ncm2-win-verify-s3-4d9815（仅允许临时根下一层 ncm2-win-verify-* 目录）
-[PASS] TMP 为 TEMP 父级，嵌套深层被拒绝: 拒绝临时根下非专用根目录: /tmp/ncm2-anc-db2b7b87/s4m-9fabf1/s4t-d9e59c/ncm2-win-verify-s4-2e7520（仅允许临时根下一层 ncm2-win-verify-* 目录）
+[PASS] TEMP 为 TMP 父级，嵌套深层被拒绝: 拒绝临时根下非专用根目录: /tmp/ncm2-anc-ec37b163/s3t-9e960b/s3m-2546c2/ncm2-win-verify-s3-c4f429（仅允许临时根下一层 ncm2-win-verify-* 目录）
+[PASS] TMP 为 TEMP 父级，嵌套深层被拒绝: 拒绝临时根下非专用根目录: /tmp/ncm2-anc-ec37b163/s4m-dceea0/s4t-e4d998/ncm2-win-verify-s4-575976（仅允许临时根下一层 ncm2-win-verify-* 目录）
 
 === C6 根身份不符拒绝 ===
 [PASS] 缺专用标记被拒绝: 缺少专用标记文件
-[PASS] RootId 不匹配被拒绝: 根身份不一致: 标记=root-b6b4f96ea7cf44fa91b5534ba1f663c4，当前=root-f1247f6c
-[PASS] 标记路径不匹配被拒绝: 标记路径不一致: 标记=/tmp/ncm2-win-verify-other-815bb425，当前=/tmp/ncm2-win-verify-c6c-0eceec76
+[PASS] RootId 不匹配被拒绝: 根身份不一致: 标记=root-f56b91173bee4348a73411c51ea7d543，当前=root-f0c86527
+[PASS] 标记路径不匹配被拒绝: 标记路径不一致: 标记=/tmp/ncm2-win-verify-other-25647c98，当前=/tmp/ncm2-win-verify-c6c-2c5c8b9d
 
 === C7 结构不符拒绝 ===
 [PASS] 缺少期望子目录被拒绝: 缺少期望子目录: data
@@ -296,7 +316,7 @@ pwsh: /home/user/.doubao/agent_mode/workspace/.sessions/38456270411317762/agents
 === C9 处置前竞态复核 ===
 [SKIP] 处置前复核在单次调用内完成全后代重扫，外部无法在检查→处置窗口间替换；TOCTOU 仅被缩小未被消除，竞态拒绝分支由代码审查 + C2/C4/C5 覆盖
 
-回归结果: PASS=162 FAIL=0 SKIP=6
+回归结果: PASS=179 FAIL=0 SKIP=6
 回归退出码: 0
 
 分组测试文件数: 87；实际 tests/test_*.py: 87

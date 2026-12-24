@@ -655,6 +655,8 @@
 | 77 | G0 清单三未改脚本版本标注措辞修正（仅清单，避免与笔 74 主提交混淆） | `d284a064444861c7e15a533939feb1a2fb5d1f64` | `a7ededb7896ae2a13173763761f1988ad32bd173` | 1 文件，清单 改 | 文档自身哈希不回填；脚本指纹不变；Linux 回归沿用 PASS=193/FAIL=0/SKIP=6；未运行 Windows 主验证脚本 |
 | 78 | G0 W1 三态分类互斥收口：Pass 需真实拒绝验证成功且原始 ACL 完整恢复并核验成功，生产调用处三态分流不重复计数，新增 Pass/恢复失败 Fail/未尝试 Skip 三态替身回归（仅回归脚本，不改业务源码/测试/公共模块） | `7d222a796e56952494b10e22e38a0c878210284f` | `3c7204fb80e30aaba130d75b1771d3537ec25576` | 1 文件，回归 ps1 改 | 四脚本当前指纹见 §6.14b 笔 78；Linux 隔离内 AST 三文件 0 错误、回归 PASS=206/FAIL=0/SKIP=6；未运行 Windows 主验证脚本 |
 | 79 | G0 文档回填：笔 78 工具指纹/W1 三态互斥分类口径/PASS=206 回归留证（仅文档，台账除外） | `b2efaa22d6787990ee6d7e999ea83150fef26219` | `7d222a796e56952494b10e22e38a0c878210284f` | 3 文件，清单/操作说明 改、静态日志 改 | 交付文档与日志指纹随本笔入库；台账自身哈希不回填；Linux 回归 PASS=206/FAIL=0/SKIP=6；未运行 Windows 主验证脚本 |
+| 80 | G0 W1 清理决策与 ACL 比对完整性：处置决策结合 Classified/OriginalSaved/Attempted/RestoreOk，合法 Skip 未触碰不追加恢复 FAIL、恢复失败不在清理分支重复计数、清理成败独立记录；Compare-AclRules 补 IsInherited；决策四情形与清理失败注入回归（仅回归脚本，不改业务源码/测试/公共模块） | `d76b967592760ce9677d01963a6eff3c1ada7765` | `9127167c201b6b5d8f664d364b9aae11cf206e12` | 1 文件，回归 ps1 改 | 四脚本当前指纹见 §6.14b 笔 80；Linux 隔离内 AST 三文件 0 错误、回归 PASS=217/FAIL=0/SKIP=6；未运行 Windows 主验证脚本 |
+| 81 | G0 文档回填：笔 80 工具指纹/W1 清理决策与 IsInherited 口径/PASS=217 回归留证（仅文档，台账除外） | `3261ab0f0a1733bc395f3365bd8705ee190dfa0f` | `d76b967592760ce9677d01963a6eff3c1ada7765` | 3 文件，清单/操作说明 改、静态日志 改 | 交付文档与日志指纹随本笔入库；台账自身哈希不回填；Linux 回归 PASS=217/FAIL=0/SKIP=6；未运行 Windows 主验证脚本 |
 
 - 第二笔相对基线 `c2b796c`：源码仅上述 4 文件、测试仅上述 3 个新增文件；无既有测试断言改动；证据文件 2 个随台账笔入库。
 - **下一笔候选（待本笔复核后推进，隔离内；受 2.1 可信链前置约束）**：
@@ -925,18 +927,20 @@
 
 ### 6.14b G0 Windows 验证工具 · 工具主提交指纹（推送后远端核验）
 
-> 本轮无业务源码 / 公共模块 / 测试改动，仅改回归脚本：W1 最终三态互斥收口——Pass 仅限真实拒绝验证成功且原始 ACL 完整恢复并核验成功，Skip 仅限尚未尝试修改且能证明未发生修改的环境构造失败，Fail 为验证失败/Set-Acl 后异常/恢复失败/状态无法确认；生产调用处按三态分流，同一项不得同时计入 PASS 与 SKIP、或 PASS 与 FAIL；新增 W1c/W1d/W1e 三态替身回归。历史 §6.14 第八轮指纹、笔 59/笔 61/笔 62/笔 64/笔 66/笔 68/笔 71/笔 74 工具提交指纹均保留不改写；**当前可运行工具版本以本节笔 78 为准**。AST 三文件 0 错误、行为回归 PASS=206/FAIL=0/SKIP=6，Linux 隔离内结果不冒充 Windows 实测。
+> 本轮无业务源码 / 公共模块 / 测试改动，仅改回归脚本：W1 临时目录处置决策结合 Classified/OriginalSaved/Attempted/RestoreOk——合法 Skip 且从未尝试修改时 RestoreOk=false 属正常，不追加恢复失败 FAIL；已尝试后恢复失败保留现场，恢复失败不在清理分支重复计数；清理成败与验证/恢复分别记录，清理失败单独记 FAIL 且归类为清理问题而非恢复失败；Compare-AclRules 完整比对补 IsInherited。历史 §6.14 第八轮指纹、笔 59/笔 61/笔 62/笔 64/笔 66/笔 68/笔 71/笔 74/笔 78 工具提交指纹均保留不改写；**当前可运行工具版本以本节笔 80 为准**。AST 三文件 0 错误、行为回归 PASS=217/FAIL=0/SKIP=6，Linux 隔离内结果不冒充 Windows 实测。
 
-**笔 78 W1 三态分类互斥收口（`7d222a796e56952494b10e22e38a0c878210284f`，父 `3c7204fb80e30aaba130d75b1771d3537ec25576`）· 当前版本**
+**笔 80 W1 清理决策与 ACL 比对完整性（`d76b967592760ce9677d01963a6eff3c1ada7765`，父 `9127167c201b6b5d8f664d364b9aae11cf206e12`）· 当前版本**
 
-基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/7d222a796e56952494b10e22e38a0c878210284f/_tmp-ncm2-stage2d/ncm2/`
+基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/d76b967592760ce9677d01963a6eff3c1ada7765/_tmp-ncm2-stage2d/ncm2/`
 
 | 文件 | 本地字节 | 本地 sha256 | Raw |
 |---|---|---|---|
-| `scripts/Run-WindowsVerify.ps1` | 28402 | `004f76b9ef68804369d9f73bf37e6e0277d3a19e022930a90e59b76761c66638` | `https://raw.githubusercontent.com/loriYu/AO3Reader/7d222a796e56952494b10e22e38a0c878210284f/_tmp-ncm2-stage2d/ncm2/scripts/Run-WindowsVerify.ps1` |
-| `scripts/verify_common.ps1` | 30890 | `538261171c365e231ca4f671c3e54e8762a3cfab0781ad5296b8b28ac559ce94` | `https://raw.githubusercontent.com/loriYu/AO3Reader/7d222a796e56952494b10e22e38a0c878210284f/_tmp-ncm2-stage2d/ncm2/scripts/verify_common.ps1` |
-| `scripts/test_windows_verify_isolation.ps1` | 90781 | `933db548d473692b5ae1356ec562787b3dc0cbce3cd8fd9efabdf8166af3944` | `https://raw.githubusercontent.com/loriYu/AO3Reader/7d222a796e56952494b10e22e38a0c878210284f/_tmp-ncm2-stage2d/ncm2/scripts/test_windows_verify_isolation.ps1` |
-| `scripts/check_windows_script_static.py` | 21444 | `242446fc369bfae42bb3265dbadde890cfa3f5e54eb282b73cc5c784a9018e39` | `https://raw.githubusercontent.com/loriYu/AO3Reader/7d222a796e56952494b10e22e38a0c878210284f/_tmp-ncm2-stage2d/ncm2/scripts/check_windows_script_static.py` |
+| `scripts/Run-WindowsVerify.ps1` | 28402 | `004f76b9ef68804369d9f73bf37e6e0277d3a19e022930a90e59b76761c66638` | `https://raw.githubusercontent.com/loriYu/AO3Reader/d76b967592760ce9677d01963a6eff3c1ada7765/_tmp-ncm2-stage2d/ncm2/scripts/Run-WindowsVerify.ps1` |
+| `scripts/verify_common.ps1` | 30890 | `538261171c365e231ca4f671c3e54e8762a3cfab0781ad5296b8b28ac559ce94` | `https://raw.githubusercontent.com/loriYu/AO3Reader/d76b967592760ce9677d01963a6eff3c1ada7765/_tmp-ncm2-stage2d/ncm2/scripts/verify_common.ps1` |
+| `scripts/test_windows_verify_isolation.ps1` | 96280 | `92de5a5c401e0149a60c29c0af3592b4c1664e4cc4bd20d570f82207c235a9ba` | `https://raw.githubusercontent.com/loriYu/AO3Reader/d76b967592760ce9677d01963a6eff3c1ada7765/_tmp-ncm2-stage2d/ncm2/scripts/test_windows_verify_isolation.ps1` |
+| `scripts/check_windows_script_static.py` | 21444 | `242446fc369bfae42bb3265dbadde890cfa3f5e54eb282b73cc5c784a9018e39` | `https://raw.githubusercontent.com/loriYu/AO3Reader/d76b967592760ce9677d01963a6eff3c1ada7765/_tmp-ncm2-stage2d/ncm2/scripts/check_windows_script_static.py` |
+
+**笔 78 W1 三态分类互斥收口（`7d222a796e56952494b10e22e38a0c878210284f`，父 `3c7204fb80e30aaba130d75b1771d3537ec25576`）· 历史版本，已被笔 80 取代，不作当前可运行版本推荐**
 
 > 规则（笔 78）：`Invoke-W1AclFixture` 最终三态收口。Pass 条件必须同时满足 `OriginalSaved / Attempted / Applied / FixtureRead / VerifyOk / RestoreAttempted / RestoreOk` 全为 true，且未传 `-SkipVerify`（SkipVerify 仅供故障替身，不得让生产跳过真实拒绝验证后被判 Pass）；不满足成功条件时，恢复已尝试但未成功记 Fail，其余未尝试修改的环境构造失败记 Skip。生产调用处 `switch` 按 `Classified` 三态分流：Pass 只记 PASS、Skip 只记 SKIP、Fail 只记 FAIL，不再由 `VerifyOk` 单独补发 PASS，杜绝同一项同时计入 PASS+SKIP 或 PASS+FAIL。W1c 替身（验证成功 + 恢复成功 → Pass）、W1d 替身（验证成功但恢复失败 → Fail，不得因 VerifyOk=true 记 Pass）、W1e 替身（未尝试修改且无法构造 → Skip）分别断言，每种只命中一种分类。
 
@@ -973,6 +977,18 @@
   - **修复**：明确三态互斥——Pass 仅限 `OriginalSaved/Attempted/Applied/FixtureRead/VerifyOk/RestoreAttempted/RestoreOk` 全 true 且未传 `-SkipVerify`；Skip 仅限尚未尝试修改且能证明未发生修改的环境构造失败；Fail 为验证失败、Set-Acl 后异常、恢复失败或状态无法确认。生产调用处 `switch` 按 `Classified` 分流，Pass 只记 PASS、Skip 只记 SKIP、Fail 只记 FAIL，不再由 `VerifyOk` 单独补发 PASS。
 - **回归覆盖**：W1c 替身（拒绝验证成功 + ACL 恢复成功 → Pass，断言各必要状态位全 true）；W1d 替身（拒绝验证成功但恢复回写异常 → Fail，`VerifyOk=true` 但 `RestoreOk=false`，不得记 Pass）；W1e 替身（原始 ACL 读取失败、未尝试修改 → Skip，`Applied=false`、未进入恢复流程）。三类分别断言，每种只命中一种分类。
 - **未验证（环境阻断，不计通过）**：Windows 本机实跑全部分组、PS 5.1 本机执行、真实 ACL 拒绝读属性、三层 ACL 完整恢复与无关 Deny 保留、真实 Windows ACL 下三态分类与恢复行为、测试目录清理在 Windows 下的实际行为等均无实测证据；本轮三态分类逻辑为静态核查 + 纯函数/Linux 替身回归，未在 Windows 本机运行。Linux 隔离内 AST/静态/模拟回归不冒充 Windows 实测。
+- **边界确认**：未连云盘 / 未用真实凭据 / 未触正式书库与正式数据库 / 未执行真实上传下载删除覆盖迁移 / 未解除 fail-closed / 未改 `src/ncm2/`、`tests/`、公共模块与正式测试 / 未放宽回归 / 未让用户改脚本或绕过检查。UV-10、D5-2、UV-7、C1–C4 等既有挂账继续保留。停在待 ChatGPT 独立复核状态；复核通过前不允许用户开始 Windows 实测，不进入 G1，不宣布 G0 通过。
+
+**笔 80 复核问题、修复与未验证事项（ChatGPT 独立复核未通过后整改）**
+
+- **问题一 · 合法 SKIP 被清理分支追加 FAIL**：生产调用处先按 `Classified` 三态分流，随后又仅凭 `RestoreOk` 决定清理；合法 Skip 发生在原始 ACL 保存之前，`RestoreOk=false` 属正常状态，原代码仍走 else 追加"原始 ACL 未完整恢复"FAIL，导致合法 Skip 同时计入 SKIP 与 FAIL。
+  - **修复**：抽出 `Get-W1CleanupDecision` 纯决策函数，结合 `Classified/OriginalSaved/Attempted/RestoreOk`：`RestoreOk=true` 可清理；合法 Skip 且从未尝试修改（`OriginalSaved=false` 或 `Attempted=false`）按无需恢复路径可清理；其余未恢复成功保留现场。恢复失败已由三态分流记 Fail，清理分支不再重复记第二次恢复 FAIL；清理成败与验证/恢复状态分别记录。
+- **问题二 · 清理失败与恢复失败混为一类**：原清理失败未区分问题来源。
+  - **修复**：抽出 `Invoke-W1TargetCleanup`（Remover 可注入），返回 `Removed/Error`；清理失败单独记 FAIL，文案标注"清理失败非恢复失败"，保留路径与原因，只删本轮 `$wTarget`。
+- **问题三 · ACL 规则比对缺 IsInherited 字段**：`Compare-AclRules` 原只比对身份/权限/类型/继承/传播标志，未比对是否继承而来。
+  - **修复**：规则指纹追加 `IsInherited`；回归证明仅 IsInherited 不同判不相同、全字段一致判相同。
+- **回归覆盖**：决策四情形——A 合法 Skip + 未触碰 + RestoreOk=false（可清理、不记恢复失败）；B Fail + 已尝试 + RestoreOk=false（保留现场、不重复计数）；C Pass + RestoreOk=true（可清理）；D 合法 Skip 且清理动作注入失败（决策仍可清理，`Removed=false`、Error 非空，失败来源为清理而非恢复）。IsInherited 两条比对断言；注入失败目录用真实 Remover 清理无残留。
+- **未验证（环境阻断，不计通过）**：Windows 本机实跑全部分组、PS 5.1 本机执行、真实 ACL 拒绝读属性、三层 ACL 完整恢复与无关 Deny 保留、真实 Windows ACL 下清理决策与目录删除行为等均无实测证据；本轮清理决策与比对逻辑为静态核查 + 纯函数/Linux 替身回归，未在 Windows 本机运行。Linux 隔离内 AST/静态/模拟回归不冒充 Windows 实测。
 - **边界确认**：未连云盘 / 未用真实凭据 / 未触正式书库与正式数据库 / 未执行真实上传下载删除覆盖迁移 / 未解除 fail-closed / 未改 `src/ncm2/`、`tests/`、公共模块与正式测试 / 未放宽回归 / 未让用户改脚本或绕过检查。UV-10、D5-2、UV-7、C1–C4 等既有挂账继续保留。停在待 ChatGPT 独立复核状态；复核通过前不允许用户开始 Windows 实测，不进入 G1，不宣布 G0 通过。
 
 **笔 71 W1 ACL 原始权限完整恢复（`eb6fbbbc54044ed35d73fe784127e14cf27a7987`，父 `bd7e38b5eb0b15d03ea3d4f5904805eb04cc1b20`）· 历史版本，已被笔 74 取代，不作当前可运行版本推荐**
@@ -1153,13 +1169,13 @@
 | 台账回填提交（笔 57，报告入库后） | `ed33a23fc1b2e73fe6573ca12cbcfcf105ca0fec` |
 | **当前 main HEAD（父提交为笔 57）** | **`b3aed73669b0003efbdfd46df406fbe03916fe65`** |
 
-**版本口径**：6 份操作文档与 ZIP 自笔 45 后未变，Raw 固定主交付提交 `1b499241…`（主交付文件版本，非最终 HEAD）；四脚本固定当前工具主提交笔 78 `7d222a79…`（§6.14b，历史第八轮 `156bdffb…`、笔 59 `f39a9286…`、笔 61 `97a080d8…`、笔 62 `bcacd20…`、笔 64 `087c252…`、笔 66 `bf5b559…`、笔 68 `1cbee58…`、笔 71 `eb6fbbb…`、笔 74 `202591fe…` 指纹见 §6.14/§6.14b 保留不改写，旧版本不作当前可运行版本推荐）；报告自身最新版本 Raw 固定指向报告入库提交笔 56 `33b75776…`，**不等于**仓库当前 main HEAD。报告自身字节/SHA-256 记入本节，不在报告内自引用；台账自身不回填自身最终 SHA。
+**版本口径**：6 份操作文档与 ZIP 自笔 45 后未变，Raw 固定主交付提交 `1b499241…`（主交付文件版本，非最终 HEAD）；四脚本固定当前工具主提交笔 80 `d76b9675…`（§6.14b，历史第八轮 `156bdffb…`、笔 59 `f39a9286…`、笔 61 `97a080d8…`、笔 62 `bcacd20…`、笔 64 `087c252…`、笔 66 `bf5b559…`、笔 68 `1cbee58…`、笔 71 `eb6fbbb…`、笔 74 `202591fe…`、笔 78 `7d222a79…` 指纹见 §6.14/§6.14b 保留不改写，旧版本不作当前可运行版本推荐）；报告自身最新版本 Raw 固定指向报告入库提交笔 56 `33b75776…`，**不等于**仓库当前 main HEAD。报告自身字节/SHA-256 记入本节，不在报告内自引用；台账自身不回填自身最终 SHA。
 
 | 文件 | 本地字节 | 本地 sha256 | Raw |
 |---|---|---|---|
 | `docs/windows-verify-delivery/本轮交付报告.md`（最新版本，报告入库提交） | 15949 | `1dd39daf752437074860259530b2dacdb1378079adfa4af6c2db0b2ed1fdd780` | `https://raw.githubusercontent.com/loriYu/AO3Reader/33b75776e35ea88e6992176833905a08f7d3b7f3/_tmp-ncm2-stage2d/ncm2/docs/windows-verify-delivery/%E6%9C%AC%E8%BD%AE%E4%BA%A4%E4%BB%98%E6%8A%A5%E5%91%8A.md` |
 | 6 份操作文档 + ZIP（主交付文件版本，笔 45） | 见 §6.15 | 见 §6.15 | `https://raw.githubusercontent.com/loriYu/AO3Reader/1b499241aa88dac5cf937ed4cfa4baf9fb290d22/_tmp-ncm2-stage2d/ncm2/docs/windows-verify-delivery/` |
-| 四脚本（当前工具主提交 §6.14b 笔 78） | 见 §6.14b | 见 §6.14b | `https://raw.githubusercontent.com/loriYu/AO3Reader/7d222a796e56952494b10e22e38a0c878210284f/_tmp-ncm2-stage2d/ncm2/scripts/` |
+| 四脚本（当前工具主提交 §6.14b 笔 80） | 见 §6.14b | 见 §6.14b | `https://raw.githubusercontent.com/loriYu/AO3Reader/d76b967592760ce9677d01963a6eff3c1ada7765/_tmp-ncm2-stage2d/ncm2/scripts/` |
 
 > 核验：报告最新版本远端 HTTP 200，字节数 15949、SHA-256 `1dd39daf…` 与本地逐字节匹配（MATCH=YES）；其余主交付文件与脚本沿用 §6.14/§6.15 已核验值，本轮复核十二附件 HTTP 均 200、逐字节 MATCH。
 

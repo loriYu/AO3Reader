@@ -665,6 +665,7 @@
 | 87 | G0 文档回填：笔 86 工具指纹/RecordGlobal 生产记账与双模式计数口径/PASS=250 回归留证（仅文档，台账除外） | `c3765a58e30498a38123822b05a92dc4a11004a6` | `a5c88c1cd9dffe0361fc1c06d800ea3a7dbf75c3` | 3 文件，清单/操作说明 改、静态日志 改 | 交付文档与日志指纹随本笔入库；台账自身哈希不回填；Linux 回归 PASS=250/FAIL=0/SKIP=6；未运行 Windows 主验证脚本 |
 | 88 | G0 计数回滚收口：T1-T4 改为基线→注入→快照增量→只抵消注入票→再断言，断言产生的 PASS/FAIL 不被整体回滚清掉；抽 Undo-W1InjectedTally；补可开关（W1_TALLY_FAULT_SELFTEST=1）触发的反向自检 R1-R4，故意错误预期产生 FAIL 并保留进汇总、注入票抵消后不污染统计（仅回归脚本，不改业务源码/测试/公共模块/主脚本） | `10e2398569664a5410459af207b5169e2942c801` | `7194cb8e17d3c80f4a01c16429277d5600203807` | 1 文件，回归 ps1 改 | 四脚本当前指纹见 §6.14b 笔 88；Linux 隔离内 AST 三文件 0 错误、正常回归 PASS=260/FAIL=0/SKIP=6、退出 0；反向自检 FAIL=4（预期保留断言失败）、退出 1；未运行 Windows 主验证脚本 |
 | 89 | G0 文档回填：笔 88 工具指纹/计数回滚与反向自检口径/PASS=260 与反向 FAIL=4 留证（仅文档，台账除外） | `e37b8674e481a8dc3d116e6c9805a944c4dc0b6f` | `10e2398569664a5410459af207b5169e2942c801` | 3 文件，清单/操作说明 改、静态日志 改 | 交付文档与日志指纹随本笔入库；台账自身哈希不回填；Linux 正常回归 PASS=260/FAIL=0/SKIP=6、反向自检 FAIL=4；未运行 Windows 主验证脚本 |
+| 91 | G1 Windows 隔离实测环境阻断取证：会话仅一个 Linux Ubuntu 22.04 云主机，无真实 Win10/11、无 PS 5.1、无 Windows 命令/ACL/Junction 通道，环境阻断未实测；新增阻断记录文档，不改脚本/源码/测试/公共模块/主脚本 | `49936870ff29a552e628282db9ef3bb1d8bdfd99` | `c8689a46a32727b516dc71032e0bb6669082d1f9` | 1 文件，阻断记录 txt 新增 | 记录指纹/环境盘点/未实测项见 §6.17；Linux 隔离内对照正常 PASS=260/FAIL=0/SKIP=6、反向自检 FAIL=4；未运行 Windows 主验证脚本；未宣布 G0 通过、未进入正式启用 |
 
 - 第二笔相对基线 `c2b796c`：源码仅上述 4 文件、测试仅上述 3 个新增文件；无既有测试断言改动；证据文件 2 个随台账笔入库。
 - **下一笔候选（待本笔复核后推进，隔离内；受 2.1 可信链前置约束）**：
@@ -1286,3 +1287,58 @@
 | check_windows_script_static.py | 21444 | `242446fc369bba` | https://aka.doubaocdn.com/s/EbKj20wM6y |
 
 
+### 6.17 G1 Windows 隔离实测 · 环境阻断记录（推送后远端核验）
+
+> 背景：第十三轮 G0 计数回滚收口 + 反向自检经代码复核通过后，进入 G1「Windows 隔离实测准备与执行」。本轮先做环境盘点与固定版本核验；**会话内不存在任何真实 Windows 10/11 主机**，无法运行 `Run-WindowsVerify.ps1`，整体停在环境阻断状态。本轮未宣布 G0 通过、未进入正式启用、未解除任何安全限制。
+
+**6.17.1 固定版本核验（vm / Linux 实测，非 Windows 实测）**
+
+| 项 | 固定值 / 实测值 |
+|---|---|
+| 任务书工具版本 | `10e2398569664a5410459af207b5169e2942c801`（笔 88，回归脚本） |
+| 任务书业务基线 | `1be266b65994f04c499dcf83f216d40d58144ac5`（主脚本 `-BaselineSha` 默认值） |
+| 本地 HEAD / 远端 main | `c8689a46a32727b516dc71032e0bb6669082d1f9`（一致，工作区仅未跟踪 `__pycache__/`、`dev/`） |
+
+四脚本本地字节 / SHA-256（与冻结指纹逐项一致，本轮未改脚本）：
+
+| 脚本 | 字节 | SHA-256 |
+|---|---|---|
+| `scripts/Run-WindowsVerify.ps1` | 28402 | `004f76b9ef68804369d9f73bf37e6e0277d3a19e022930a90e59b76761c66638` |
+| `scripts/verify_common.ps1` | 30890 | `538261171c365e231ca4f671c3e54e8762a3cfab0781ad5296b8b28ac559ce94` |
+| `scripts/test_windows_verify_isolation.ps1` | 114442 | `66a68fc4292cd00d58566f271caa58eaf2529aa7c7714db692a76e5c29f1ea0a` |
+| `scripts/check_windows_script_static.py` | 21444 | `242446fc369bfae42bb3265dbadde890cfa3f5e54eb282b73cc5c784a9018e39` |
+
+**6.17.2 环境盘点结论（本轮实测）**
+
+- 执行环境仅一个：env_id=vm，设备名「云主机」，Ubuntu 22.04.5 LTS，内核 6.6.95.bck.4-rc6-amd64 x86_64；pwsh 7.4.6，`$IsWindows=False`、`$IsLinux=True`。
+- 无 `powershell.exe`（无 Windows PowerShell 5.1）、无 `cmd.exe`；无 wine、无 RDP 客户端、无 Windows 挂载、无远端 Windows 主机凭据；桌面控制后端 cu plane 返回 40003，无可用图形桌面拉起终端。
+- Linux 侧工具链：git 2.34.1、Python 3.12.11（pytest 9.2.0）；GitHub 在 Linux 侧 `ls-remote` 可达。上述仅为 Linux 侧背景，不代表 Windows 本机环境。
+- 缺失项（环境阻断直接原因）：真实 Windows 10/11 主机；Windows PS 5.1 / 7.x 命令通道；原生 ACL 拒绝/Set-Acl 恢复/Junction/文件锁环境；Windows 独立隔离副本与虚拟环境。
+
+**6.17.3 Linux 隔离内可运行回归对照（背景证据，非 Windows 通过结论）**
+
+- 静态检查（带 PWSH）：回归 PASS=260 / FAIL=0 / SKIP=6，退出码 0；分组测试文件数 87；AST 三文件无 parse error。
+- 直跑回归（正常模式）：PASS=260 / FAIL=0 / SKIP=6，退出码 0。
+- 反向自检（`W1_TALLY_FAULT_SELFTEST=1`）：PASS=280 / FAIL=4 / SKIP=6，退出码 1（4 条为 R1–R4 各 1 条预期保留的断言失败，注入生产票已抵消、未污染汇总）。
+- 临时目录残留（Linux `/tmp`，脚本自有样例、非用户数据、非隔离根）：`ncm2-anc-*` 47 个约 4.6M、`ncm2-verify-target-*` 141 个约 1.2M、`ncm2-win-verify-*` 0；W1/祖先链/外部目标 keeper 目录按「保留现场 / 外部目标内容完整保留」设计有意不在自动递归删除清单内，本轮未改既有清理策略。
+
+**6.17.4 未实测清单（不计通过，待环境接入后补跑）**
+
+- 定向分组：G0_d5_d6_security、G1_d7_a_to_f、G2_production_gate、G3_g0_new、G4_qt_ui；全量 G5_full_suite。
+- 点名覆盖项：Windows 分组测试、全量测试、PS 5.1/7.x 兼容性、W1 真实 ACL 拒绝/恢复/三态记账、临时目录清理与删除后复查、失败保留现场——本轮均无 Windows 实测证据。
+- 本轮无 Windows 测试失败堆栈、无新缺陷判定；不宣布「无缺陷」或「Windows 无兼容问题」。
+
+**6.17.5 提交链与 Raw（连续父子，台账自身哈希不回填）**
+
+| 笔 | 类型 | 提交 SHA | 父 SHA | 文件 | 备注 |
+|---|---|---|---|---|---|
+| 91 | 文档（阻断记录） | `49936870ff29a552e628282db9ef3bb1d8bdfd99` | `c8689a46a32727b516dc71032e0bb6669082d1f9` | 1 文件，阻断记录 txt 新增 | 本轮无工具脚本改动 |
+| 92 | 台账（本笔） | 提交后生成，不在台账内自引用 | `49936870ff29a552e628282db9ef3bb1d8bdfd99` | 1 文件，台账 改 | 台账自身 blob 指纹以提交后 `git show` / `sha256sum` 为准 |
+
+| 文件 | 字节 | SHA-256 | Raw（笔 91） |
+|---|---|---|---|
+| `docs/stage2d-impl_G1-Windows隔离实测_环境阻断记录.txt` | 10180 | `890a3668dad1abe078b3bd91ac7ab0388b73dfa2757c41b57b6238428b30fdaf` | `https://raw.githubusercontent.com/loriYu/AO3Reader/49936870ff29a552e628282db9ef3bb1d8bdfd99/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_G1-Windows%E9%9A%94%E7%A6%BB%E5%AE%9E%E6%B5%8B_%E7%8E%AF%E5%A2%83%E9%98%BB%E6%96%AD%E8%AE%B0%E5%BD%95.txt` |
+
+**6.17.6 边界与停止条件**
+
+未连接小蓝云盘 / 缤纷云 / OneDrive / WebDAV；未使用真实云端凭据；未接触正式书库与正式数据库；未执行真实上传/下载/删除/覆盖/迁移；未解除任何 fail-closed；未修改 `src/ncm2/`、`tests/`、`verify_common.ps1`、`Run-WindowsVerify.ps1`、check 脚本与回归脚本；未进入 G2/G3；未部署；未新增 D8。UV-10 / D5-2 / UV-7 / C1–C4 等历史挂账按原登记保留，不销账。状态：停在 G1 环境阻断，等待真实 Windows 10/11 环境（含 PS 5.1/7.x、Git、Python、GitHub 可达）接入后按 §6.17.4 补跑，完成后交 ChatGPT 独立复核。

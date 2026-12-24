@@ -573,7 +573,7 @@
 ### 6.0o G0 Windows 隔离实测准备与交付（第九轮：仅准备材料，不改脚本/业务源码/测试）
 
 - **本轮定位**：第八轮源码复核通过后，尚未进行 Windows 实测。本轮只整理面向普通用户的隔离验证准备材料（操作说明、检查清单、异常与现场保留、安全边界、工具文件清单、结果回传说明、交付报告、附件包 ZIP），推送固定版本供 ChatGPT 独立复核。本轮**不运行** Windows 主验证脚本、不让用户运行、不宣布 G0 通过、不进入 G1。
-- **本轮源码/测试改动**：`src/ncm2/` 零改动；`tests/` 零新增、零放宽、零改写；四个 `scripts/` 验证工具脚本本轮未改动，字节/哈希固定于第八轮版本（`Run-WindowsVerify.ps1` 27732 / `verify_common.ps1` 22075 / `test_windows_verify_isolation.ps1` 44937 / `check_windows_script_static.py` 21444）。第五轮取消自动递归清理、RootId/RunId 分离、目录与分组完整性、状态/退出码严格规则、failed/blocked 不重叠与越界阻断等既有结论原样保留。
+- **本轮源码/测试改动**：`src/ncm2/` 零改动；`tests/` 零新增、零放宽、零改写；第九轮准备材料时四个 `scripts/` 验证工具脚本未改动，字节/哈希固定于第八轮版本（`Run-WindowsVerify.ps1` 27732 / `verify_common.ps1` 22075 / `test_windows_verify_isolation.ps1` 44937 / `check_windows_script_static.py` 21444）；路径规则修复后当前指纹见 §6.14b。第五轮取消自动递归清理、RootId/RunId 分离、目录与分组完整性、状态/退出码严格规则、failed/blocked 不重叠与越界阻断等既有结论原样保留。
 - **材料与脚本一致性核对**：操作说明中的 Windows 10/11、PowerShell 5.1/7.x（不强制 7.4.6）、预装 Git/Python、venv/依赖/pytest 脚本自准备、无需管理员、≥2GB 磁盘建议、GitHub 连通性检查、参数表（`-BaselineSha/-RepoUrl/-WorkRoot/-ReuseRepo/-KeepOnFailure/-StopOnFirstFailure/-CleanupOnSuccess/-PytestVersion`）、退出码 0/1/2/3/4/5/6、分组 G0–G5、环境变量 `NCM2_DATA_DIR/QT_QPA_PLATFORM/PYTHONPATH` 与 5 个被清除凭据变量，均与磁盘脚本逐项核对一致。
 - **静态检查（本轮允许）**：AST 三文件 0 parse errors；Python 静态规则 0 FAIL；行为回归 PASS=98 / FAIL=0 / SKIP=4（EXIT=0）；分组测试文件数 87。Linux 静态/AST/模拟回归不冒充 Windows 实测。
 - **交付物**：`docs/windows-verify-delivery/` 下 7 份文档 + `完整附件包.zip`（6 份操作文档 + 4 脚本；交付报告与 ZIP 单独交付，不进 ZIP 避免自引用哈希循环）。附件本地字节/SHA-256、GitHub Raw、HTTP 状态、逐字节匹配与上传记录见 §6.15 及交付报告附件核对表。
@@ -638,6 +638,7 @@
 | 56 | 第十一轮报告链追溯台账、台账报告版本口径收口（报告入库提交） | `33b75776e35ea88e6992176833905a08f7d3b7f3` | `18d0b50064c2a8f3c9565a4f859f2f309c1555b4` | 2 文件，台账 6/5、报告 3/2 | 报告最新版 15949 / `1dd39daf…`，远端 200 MATCH；报告固定 Raw 笔 56，非仓库 HEAD；台账自身哈希不回填 |
 | 57 | 第十一轮台账回填报告上传链接（仅台账，报告入库后） | `ed33a23fc1b2e73fe6573ca12cbcfcf105ca0fec` | `33b75776e35ea88e6992176833905a08f7d3b7f3` | 1 文件，台账 1/1 | 台账回填提交，不含报告变更；台账自身哈希不回填 |
 | 58 | 第十一轮台账报告 Raw 基址落 main（仅台账，当前 main HEAD） | `b3aed73669b0003efbdfd46df406fbe03916fe65` | `ed33a23fc1b2e73fe6573ca12cbcfcf105ca0fec` | 1 文件，台账 1/1 | 父提交为笔 57；报告 blob 不变（15949 / `1dd39daf…`）；台账自身哈希不回填 |
+| 59 | G0 路径规则修复：WorkRoot 边界判断放行默认 TEMP 专用目录（仅脚本，不改业务源码/测试） | `f39a928638980e9bee39c36760ade4ba16c9beaf` | `a92fa157a215260d76a914da4f7f8ec166b2c829` | 2 文件，公共模块 44/15、回归 ps1 44/0 | 四脚本新指纹见 §6.14b；Linux 隔离内 AST 0 错误、回归 PASS=103/FAIL=0/SKIP=4；未运行 Windows 主验证脚本 |
 
 - 第二笔相对基线 `c2b796c`：源码仅上述 4 文件、测试仅上述 3 个新增文件；无既有测试断言改动；证据文件 2 个随台账笔入库。
 - **下一笔候选（待本笔复核后推进，隔离内；受 2.1 可信链前置约束）**：
@@ -906,6 +907,23 @@
 
 > 核验：六文件远端 HTTP 均为 200，远端字节数与 SHA-256 与本地逐字节匹配（MATCH=YES）；台账自身哈希以笔 41 版本为准，回填笔不再回填自身哈希。
 
+### 6.14b G0 路径规则修复 · 工具主提交指纹（推送后远端核验）
+
+> 本轮无业务源码 / 测试改动；仅修正 `verify_common.ps1` 的 WorkRoot 路径边界判断，并在回归脚本 C0 段补默认 TEMP 路径边界用例。历史 §6.14 第八轮指纹保留不改写；当前可运行工具版本以本节为准。AST 三文件 0 错误、行为回归 PASS=103/FAIL=0/SKIP=4，Linux 隔离内结果不冒充 Windows 实测。
+
+基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/f39a928638980e9bee39c36760ade4ba16c9beaf/_tmp-ncm2-stage2d/ncm2/`
+
+**笔 59 路径规则修复（`f39a928638980e9bee39c36760ade4ba16c9beaf`，父 `a92fa157a215260d76a914da4f7f8ec166b2c829`）**
+
+| 文件 | 本地字节 | 本地 sha256 | Raw |
+|---|---|---|---|
+| `scripts/Run-WindowsVerify.ps1` | 27732 | `9fc4d60fda4afbf83f86af11fce3ed0a0c5d8c15f8ba428e5558e846602fd977` | `https://raw.githubusercontent.com/loriYu/AO3Reader/f39a928638980e9bee39c36760ade4ba16c9beaf/_tmp-ncm2-stage2d/ncm2/scripts/Run-WindowsVerify.ps1` |
+| `scripts/verify_common.ps1` | 23307 | `b139225d0570d9322cfddbc8187a5fa47ff2204b9cc0c4ff6452595ec9b5dd51` | `https://raw.githubusercontent.com/loriYu/AO3Reader/f39a928638980e9bee39c36760ade4ba16c9beaf/_tmp-ncm2-stage2d/ncm2/scripts/verify_common.ps1` |
+| `scripts/test_windows_verify_isolation.ps1` | 47527 | `ed1645fd7820f1464f470b2e40cf5fea845e95f8aac4821436f681fa8e045cdd` | `https://raw.githubusercontent.com/loriYu/AO3Reader/f39a928638980e9bee39c36760ade4ba16c9beaf/_tmp-ncm2-stage2d/ncm2/scripts/test_windows_verify_isolation.ps1` |
+| `scripts/check_windows_script_static.py` | 21444 | `242446fc369bfae42bb3265dbadde890cfa3f5e54eb282b73cc5c784a9018e39` | `https://raw.githubusercontent.com/loriYu/AO3Reader/f39a928638980e9bee39c36760ade4ba16c9beaf/_tmp-ncm2-stage2d/ncm2/scripts/check_windows_script_static.py` |
+
+> 路径规则：规范化后放行 `%TEMP%`/`%TMP%` 下专用目录与带 `ncm2-win-verify-` 前缀的目录；拒绝磁盘根、用户主目录本身、`LOCALAPPDATA` 本身、`Program Files`、工程目录及其非 TEMP 子级。
+
 ### 6.15 G0 Windows 实测准备交付（第九轮）· Raw 链接与本地双匹配值（推送后远端核验）
 
 > 本轮无业务源码 / 测试改动；`scripts/` 四脚本未改动（哈希同 §6.14 第八轮版本）；新增 `docs/windows-verify-delivery/` 7 份交付文档与附件包 ZIP。AST 三文件 0 错误、行为回归 PASS=98/FAIL=0/SKIP=4，Linux 静态/AST/模拟回归不冒充 Windows 实测。
@@ -953,13 +971,13 @@
 | 台账回填提交（笔 57，报告入库后） | `ed33a23fc1b2e73fe6573ca12cbcfcf105ca0fec` |
 | **当前 main HEAD（父提交为笔 57）** | **`b3aed73669b0003efbdfd46df406fbe03916fe65`** |
 
-**版本口径**：6 份操作文档与 ZIP 自笔 45 后未变，Raw 固定主交付提交 `1b499241…`（主交付文件版本，非最终 HEAD）；四脚本固定第八轮工具主提交 `156bdffb…`；报告自身最新版本 Raw 固定指向报告入库提交笔 56 `33b75776…`，**不等于**仓库当前 main HEAD（`b3aed736…`）。报告自身字节/SHA-256 记入本节，不在报告内自引用；台账自身不回填自身最终 SHA。
+**版本口径**：6 份操作文档与 ZIP 自笔 45 后未变，Raw 固定主交付提交 `1b499241…`（主交付文件版本，非最终 HEAD）；四脚本固定当前工具主提交 `f39a9286…`（§6.14b，历史第八轮 `156bdffb…` 指纹见 §6.14 保留不改写）；报告自身最新版本 Raw 固定指向报告入库提交笔 56 `33b75776…`，**不等于**仓库当前 main HEAD。报告自身字节/SHA-256 记入本节，不在报告内自引用；台账自身不回填自身最终 SHA。
 
 | 文件 | 本地字节 | 本地 sha256 | Raw |
 |---|---|---|---|
 | `docs/windows-verify-delivery/本轮交付报告.md`（最新版本，报告入库提交） | 15949 | `1dd39daf752437074860259530b2dacdb1378079adfa4af6c2db0b2ed1fdd780` | `https://raw.githubusercontent.com/loriYu/AO3Reader/33b75776e35ea88e6992176833905a08f7d3b7f3/_tmp-ncm2-stage2d/ncm2/docs/windows-verify-delivery/%E6%9C%AC%E8%BD%AE%E4%BA%A4%E4%BB%98%E6%8A%A5%E5%91%8A.md` |
 | 6 份操作文档 + ZIP（主交付文件版本，笔 45） | 见 §6.15 | 见 §6.15 | `https://raw.githubusercontent.com/loriYu/AO3Reader/1b499241aa88dac5cf937ed4cfa4baf9fb290d22/_tmp-ncm2-stage2d/ncm2/docs/windows-verify-delivery/` |
-| 四脚本（第八轮工具主提交） | 见 §6.14 | 见 §6.14 | `https://raw.githubusercontent.com/loriYu/AO3Reader/156bdffb2c260262b1d237b70bd8f93630f7567e/_tmp-ncm2-stage2d/ncm2/scripts/` |
+| 四脚本（当前工具主提交 §6.14b） | 见 §6.14b | 见 §6.14b | `https://raw.githubusercontent.com/loriYu/AO3Reader/f39a928638980e9bee39c36760ade4ba16c9beaf/_tmp-ncm2-stage2d/ncm2/scripts/` |
 
 > 核验：报告最新版本远端 HTTP 200，字节数 15949、SHA-256 `1dd39daf…` 与本地逐字节匹配（MATCH=YES）；其余主交付文件与脚本沿用 §6.14/§6.15 已核验值，本轮复核十二附件 HTTP 均 200、逐字节 MATCH。
 

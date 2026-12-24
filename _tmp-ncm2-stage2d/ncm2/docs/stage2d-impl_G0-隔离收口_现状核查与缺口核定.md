@@ -35,6 +35,54 @@
 - **依赖关系**：A 门禁根节点；被 2.4（D5-2 / D5-9 / D5-10）、2.7、2.8、2.6a 依赖；与 UV-4 并列前置，不互相前置。
 - **本笔结论**：**不虚构实现、不用 LocalModeProvider / 内存形态 / 本地 SQLite 冒充真实来源验收**；保留阻断并标注外部依赖。
 
+#### 1.1.1 第四轮核定（基线 `b8759c2`，只读核查，未改源码 / 测试）
+
+**A. 四类来源分类（源码事实，后三者不得冒充第一类）**
+
+| 类别 | 实例 | 源码位置 | 可否作生产权威 |
+|---|---|---|---|
+| ① 真实生产权威来源 | **不存在**：全 `src/ncm2/` 无系统配置 / 受控设备状态 / 外部可信服务 / 签名身份作为模式根 | — | — |
+| ② 本地持久化单行状态（被当"本地权威"，但与业务库同库可被改写） | `ModeStateStore` 读写 SQLite `mode_state` 单行（key=`current`：mode / authorization / mode_version / updated_at） | `security/mode_state_store.py`；`library/orm.py::ModeStateRow`（行 502） | **否**：非独立可信根，写该库的主体即可改写 |
+| ③ 隔离测试提供者（内存 / 回调） | `LocalModeProvider`（RLock + mode_version 内存）；`ModeRegistry` 无后端构造形态；`SecurityContext` provider 回调 / 二元组 | `security/context_provider.py:95`；`security/mode_registry.py:64`；`security/sec_context.py:57` | **否**：显式 `isolated_test` 豁免，不得成生产回退 |
+| ④ UI / 用户选择通道 | `ModeSwitchService.switch_to` → `registry.switch_to` → `store.persist` 先落盘后更新内存；当前 `main_window` 未接切换按钮（无 `switch_to` 业务调用点） | `tasks/mode_switch.py:274`；`security/mode_registry.py:139`；`context.py:165` | **否**：用户选择不等于客观权威事实 |
+
+**B. 当前生产装配链（真实调用入口，自底向上）**
+
+`ui/app.py::Ncm2Application.__init__`（行 48–69）
+→ `attach_database` → `attach_grant_service` → `attach_mode_registry(database=db)`（`context.py:140`，`isolated_test` 默认 `False`）
+→ `ModeStateStore(database)` → `ModeRegistry.from_store(store)`（`mode_registry.py:84`）
+→ `attach_audit_service` → `attach_confirm_service` → `attach_policy_gate`（`PolicyGate(provider=registry)`，`context.py:196`）
+→ `attach_protected_entry`（`context.py:63`）：`SecurityContext(mode="local", authorization="rw", registry=registry)`，entry / 签发器 / 闸门 / 任务授权共享同一 registry 实例。
+
+快照读取点：`SecurityContext.current()/snapshot()`（`sec_context.py:91/131`）、`PolicyGate.decide`（`policy_gate.py:123`）、`GrantedTaskService._trusted_mode/_issued_mode_version`（`grant_task_service.py:70/97`）。
+
+**C. 谁产生、谁有权改变、有无独立可信根**
+
+- 产生：启动时 `ModeStateStore.load()` 从单行表恢复；无记录 → `None` → `available=False`；损坏 / 不可读 / 等级非法 / 代际非法抛 `SecurityContextUnavailableError`，装配 fail-closed。
+- 改变：`registry.switch_to` 先 `store.persist` 落盘成功再提交内存；当前生产 UI 未暴露切换入口，通道代码在位但无业务调用。
+- 独立可信根：**无**。`mode_state` 与应用业务库同库同进程，无系统配置、受控设备标识、OS 密钥库、外部可信服务或签名 / 硬件身份参与；全仓唯一环境变量 `NCM2_DATA_DIR`（`config.py:38`）只决定隔离数据目录，不参与模式判定；`Vault` 仅存云端凭据条目，不承载模式权威（`security/vault.py` 头部边界）。
+
+**D. 失败场景 fail-closed 现状（已落地）与残留弱点**
+
+- 已落地：来源缺失（无记录）→ 不可用态；损坏 / 不可读 / 等级非法 / 代际非法 → 装配抛错；提供者异常 → 收敛不可用；模式不可归一 HOME/OFFICE → `_mode_recognized` 拒；快照不可用 / 模式不可识别 → 入口与闸门拒绝。
+- **残留弱点（UV-10 未收口根因）**：上述 fail-closed 只保护"读到的那一行状态"，无法防御"状态行被独立篡改"——状态行无外部完整性锚定（无签名、无独立存储、无远程核对）。读取 fail-closed ≠ 来源可信。
+
+**E. 缺失的外部组件 / 接口 / 部署条件（如实列明，未编造替代）**
+
+1. 独立于应用业务库的权威状态承载：系统级配置 / 受控设备绑定状态 / 独立安全存储（OS keychain、系统密钥库、受保护配置文件）或受控外部服务；当前代码无此类接口。
+2. 模式 → 客观身份的可核验判据：HOME/OFFICE 由什么客观事实判定（设备归属、受控身份、网络 / 位置边界），需外部定义；当前仅有字符串枚举，无客观判据。
+3. 状态完整性锚定：权威记录需防篡改（签名 / 独立哈希 / 远程核对），否则读取层 fail-closed 不等于来源不可伪造。
+4. 部署条件：准生产 / 生产环境提供上述来源与校验通道；隔离环境只能做负向注入，不能验收真实性。
+
+**F. 条件性最小接线设计（来源就位后实施，本轮不落地）**
+
+- 新增真实来源 `ContextProvider` 实现，沿用 `snapshot() -> ContextSnapshot(mode, authorization, available, raw_mode, mode_version)` 契约；提供者内部做可达性、完整性 / 签名、新鲜度 / 代际核对，任一失败 → `available=False` 或抛 `SecurityContextUnavailableError`，由既有 registry / entry 闸门 fail-closed。
+- 装配：`attach_mode_registry` 生产形态改注入真实提供者；`ModeStateStore` 至多降级为只读本地缓存层（真实来源为权威，缓存不得覆盖权威）。
+- 隔离形态 `LocalModeProvider` / 无后端注册表 / 二元组上下文保持显式 `isolated_test` 豁免，不得成为生产回退。
+- 验收：来源缺失 / 损坏 / 伪造 / 过期 / 冲突负向用例；切换后执行前重验、旧授权失效；端到端真实性在准生产环境复核。
+
+**第四轮结论**：未找到真实可部署、可验证的权威来源；UV-10 继续 **A 阻断**，生产写路径保持 fail-closed，不用测试提供者宣称完成。
+
 ### 1.2 D5-2 归档取源统一入口 + 凭证核验 — A（隔离收口待下一笔）
 
 - **原始挂账编号 / 来源**：台账 §30.5.2 #2；主清单 §2.4 D5-2。
@@ -54,6 +102,47 @@
 - **环境依赖**：先 Linux 隔离；正式书库接管前复核并入 2.6a。
 - **风险及回滚**：越权读取归档。回滚：收口前归档读保持受控入口；生产形态只读链路未就绪前不开放归档取源。
 - **依赖关系**：前置 2.1 可信上下文；与 2.4 其余项并列。
+
+#### 1.2.1 第四轮依赖核定（基线 `b8759c2`，只读核查，未改源码 / 测试）
+
+**A. 归档 / 只读读取入口盘点（源码事实）**
+
+| 入口 | 文件 : 行 | 读取方式 | 受保护入口现状 |
+|---|---|---|---|
+| 归档源字节取源 | `library/archive_service.py:286–293` | `entry.issue_permit(READ_ONLY_QUERY)` → `entry.execute` → `gateway.read_bytes` | 当场签发链（**生产形态问题点**：业务层直签） |
+| 归档副本回读校验 | `core/archive_storage.py:81` `read_back`；`archive_service._probe_copy` | PathGuard + HashService 流式哈希，不落地字节 | 只读观测，无写副作用 |
+| 归档只读核验 | `library/archive_probe.py` | 库记录 + 当前文件哈希，不回写状态 | 只读观测 |
+| 清洗 reader | `library/clean_service.py:116/496` | reader 注入，当前 `None` | 未装配 fail-closed |
+| 上传 reader | `cloud/upload_service.py:55/179/475` | reader 注入，当前 `None` | 未装配 |
+| 入库读取 | `library/ingest/service.py:249` | handler 挂账①阻断 | 阻断（`ingest/handler.py:38` 抛 `GrantTaskError`） |
+
+**B. `issue_permit` 调用方盘点**
+
+- `archive_service.py:111`（`_compatible_permit` 旧链，仅 `isolated_test`）、`:286`（归档源字节只读直签）。
+- `writer.py:259`（`_compatible_permit`，仅 `isolated_test`）。
+- `entry_point.py:154` `_issue_internal_permit`：持久化核验通过后由入口内部签发（写链）。
+- `entry_point.py:123` `issue_permit` 公开方法：注释明确**仅限显式隔离测试形态**，生产业务层不得直签。
+
+**C. 生产形态为何不能内部签发只读凭证（卡点核定，源码定位）**
+
+1. `execute` 中 `persisted = grant_service is not None and side_effect and binding is not None`（`entry_point.py:327`）。`READ_ONLY_QUERY` 不在 `_SIDE_EFFECT_KINDS`（`action_mapping.py:40`），`side_effect=False` → 不走 persisted 内部签发分支；`_issue_internal_permit` 仅在 persisted 分支（`entry_point.py:387`）调用。
+2. 写链内部签发依赖持久化绑定：binding / grant_id / 对象集合 / 参数摘要 / 预览摘要，经 `GrantService.verify` 核验后由入口内部签发；只读不产生持久化授权记录（不占 ONCE），无现成绑定可重建。
+3. 只读凭证的 mode / authorization 必须取自当前可信上下文快照（`issuer.py:65` 调 `SecurityContext.current()`）；该快照根即 UV-10，未就位。权威来源真实可信前，只读凭证无法满足"绑定当前可信上下文、可核验、可拒绝、可审计"的生产要求。
+4. 现状两端均不能闭合：生产形态若不直签 `issue_permit`，只读 `execute` 在"未持有许可"分支拒绝（`entry_point.py:392–396`）；若直签则违反"业务层不得经 `issue_permit` 直签"口径。该卡点与 UV-10 相邻，本轮不隔离硬补。
+
+**D. UV-10 接通后只读许可的目标绑定设计（待实施，本轮不落地）**
+
+- 新增入口内部只读凭证签发路径：不占 ONCE、不落持久化授权记录；要素绑定 operation / object(subject·book_id) / target / scope / 当前可信 mode / authorization / object_hash / task_id；模式与等级只取当前 registry 快照，调用方不可覆盖。
+- 执行前重验：当前快照与凭证快照逐项一致（模式 / 等级 / 对象 / 目标 / 哈希）；上下文不可用、模式不可识别、对象漂移即 fail-closed。
+- 审计：只读拒绝落 `PERMISSION_DENIED`（operation / target / reason）；只读成功不占 ONCE、不伪造 `EXEC_SUCCESS`；只读意图登记沿用既有口径（`READ_ONLY_QUERY` 不 `begin_intent`，`entry_point.py:815`）。
+- 归档取源与写副本同口径经 `ProtectedOperationEntry` 核验；无可信绑定即零读取、拒绝审计。不得业务层直签、不得走旧兼容链、不得绕过 entry。
+
+**E. 测试现状佐证（源码事实）**
+
+- 既有归档链测试（`test_archive_service.py:55–60`）：`SecurityContext(mode="local", authorization="rw")` 无 registry 绑定、`isolated_test=True`；`ArchiveService` 未注入 grant_service。全部隔离形态。
+- 缺生产形态（`isolated_test=False` + grant_service / audit）归档取源 / 写入 fail-closed 负向用例；缺"未授权取源零归档读取 + `PERMISSION_DENIED` 审计落库"断言。
+
+**第四轮结论**：D5-2 继续 **A 阻断**，前置依赖 UV-10 真实权威来源 + 入口内部只读签发路径；本轮不补实现、不用测试提供者宣称完成，不提前开放归档取源生产形态。
 
 ### 1.3 D5-6 preview_digest 按本次重建对象重算 — A（隔离收口待下一笔）
 
@@ -267,8 +356,8 @@
 
 | 项 | 阻断原因 | 所需外部依赖 |
 |---|---|---|
-| UV-10 / 挂账① | 真实 HOME/OFFICE 权威模式来源未接线；本地 SQLite 单行不足以证明来源不可伪造 | 真实设备 / 系统 / 受控标识提供者 + 校验规则；准生产环境端到端实测 |
-| D5-2 | 生产形态归档取源 / 写入未授权阻断、零读取、审计失败；入口只读路径缺内部只读许可签发架构卡点（与 UV-10 相邻） | 可信来源就位后补入口内部只读许可签发 / 凭证核验路径 + 生产形态 fail-closed 负向用例 |
+| UV-10 / 挂账① | 真实 HOME/OFFICE 权威模式来源未接线；第四轮核定确认当前"权威"为应用自身 SQLite `mode_state` 单行，无独立可信根 / 完整性锚定，读取 fail-closed ≠ 来源不可伪造（见 §1.1.1） | 独立于业务库的权威状态承载（系统配置 / 受控设备状态 / OS 密钥库 / 受控外部服务）+ 模式→客观身份判据 + 状态防篡改锚定；准生产环境端到端实测 |
+| D5-2 | 生产形态归档取源 / 写入未授权阻断、零读取、审计失败；第四轮核定确认卡点：`READ_ONLY_QUERY` 非 side_effect 不走 persisted 内部签发分支，只读无持久化绑定可重建，凭证模式根归 UV-10（见 §1.2.1） | UV-10 可信来源就位后，补入口内部只读许可签发 / 凭证核验路径 + 生产形态 fail-closed 负向用例（取源零读取 + PERMISSION_DENIED 落库） |
 | UV-7 / D5-5 / OI-4 / OI-9 | 跨进程 / 跨机器并发线性化、悬挂授权跨进程回收、跨进程密钥边界未实现 | 多进程 / 多实例环境；跨进程授权状态可见性 + 超时 / 代际失效回收专项 |
 | C1–C4 | Windows 平台限制与未实测分组（沿用台账，本轮不复核） | Windows 实测环境（G1） |
 | 2.5 程序文件回滚 | 无可验证发布包 / 版本目录 / 原子切换 / 迁移回滚脚本 | 产品分发阶段专项设计 + 干净安装实测 + 回滚演练 |
@@ -299,6 +388,15 @@
 - **回归结果**：定向 32 passed（4.12s）；宽相关链 168 passed（10.64s）；全量 **1161 passed / 0 failed**（93.82s，EXIT=0），57 warnings 与基线一致。基线 1154 + 本轮新增 7 = 1161。
 - **边界确认**：未连接小蓝云盘 / 缤纷云 / 小蓝 S4；未使用真实凭据；未接触正式书库；未上传 / 删除 / 覆盖 / 迁移正式资料；未开放生产云端写路径；未解除 fail-closed；未销账 UV-10 / D5-2 / UV-7 / C1–C4 / D5 其他历史挂账；未启动 Windows G1 / 云端 G3 / 正式书库 G2 实测；未新增 D8；未部署。隔离 Mock 不代替真实云端或生产可信来源验收。
 
+### 6.0d 第四轮（基线 `b8759c2`，只读核定 UV-10 来源 + D5-2 依赖闭环）
+
+- **本轮源码改动**：无。`src/ncm2/` 零改动；未实施任何来源接线 / 只读签发路径（真实来源未就位，按任务书保留阻断）。
+- **本轮测试改动**：无。`tests/` 零新增、零放宽、零改写；既有断言全部保留。
+- **本轮证据文件**：`docs/G0_fourth_pytest_result.txt`（定向 105 + 全量 1161 结果摘存）；全量原始日志在 `dev/logs/g0_fourth_full.log`（未跟踪，不入库）。
+- **核定结论**：UV-10 四类来源核定完成，真实生产权威来源不存在（§1.1.1）；D5-2 归档读取入口盘点 + 卡点定位 + 接通后绑定设计完成（§1.2.1）；两项保持 A 阻断，不销账。
+- **回归结果**：归档 / D5 / G0 / 生产闸门定向 **105 passed**（25.03s）；全量 **1161 passed / 0 failed**（188.98s，EXIT=0），57 warnings 与基线一致；本轮无源码改动，全量计数与第三轮基线相同。
+- **边界确认**：未连接小蓝云盘 / 缤纷云 / 小蓝 S4；未使用真实凭据；未接触正式书库；未上传 / 删除 / 覆盖 / 迁移正式资料；未开放生产云端写路径；未解除 fail-closed；未销账 UV-10 / D5-2 / UV-7 / C1–C4 / D5 其他历史挂账；未启动 Windows G1 / 云端 G3 / 正式书库 G2 实测；未新增 D8；未部署。隔离 Mock 不代替真实云端或生产可信来源验收。
+
 ### 6.1 提交链与 Raw 核验（连续父子，未改写历史）
 
 | 笔 | 类型 | 完整 SHA | 父 SHA | numstat | Raw 核验 |
@@ -314,11 +412,13 @@
 | 10 | 第三轮源码（D5-6 空版本身份 fail-closed + D5-10 早退留痕） | `ef9509447220dc59e8f47bbce81409164699f53e` | `aaa98737784ed6f0df8673d47faa2d61d087acca` | 3 文件，+37 / −19（delete_model.py 5/1；delete_service.py 20/14；writer.py 12/4） | Raw 见 §6.2 第三轮源码链接 |
 | 11 | 第三轮测试（D5-6 反例 + D5-9 三分支 + D5-10 四查） | `ba0b91a96fb3021249d198db699ed1f5fd6bc9be` | `ef9509447220dc59e8f47bbce81409164699f53e` | 5 文件，+344 / −10（d7_e3 6/4；d7_f3 2/1；d5_10 45/2；d5_6 87/3；d5_9_grant_only 204/0） | Raw 见 §6.2 第三轮测试链接 |
 | 12 | 第三轮台账 + 证据文件（仅文档） | `d4411656073ba1843e8495f6b1f3a3198fe4a8e3` | `ba0b91a96fb3021249d198db699ed1f5fd6bc9be` | 3 文件，+717 / −0（diff 606/0；result 40/0；台账 71/0） | Raw 见 §6.3 笔 12 链接 |
+| 13 | 第三轮台账回填笔（仅文档） | `b8759c2e28ee301b9cef1ae701f98e5b30f283be` | `d4411656073ba1843e8495f6b1f3a3198fe4a8e3` | 1 文件，+5 / −5 | 回填笔 12 SHA / numstat / Raw；台账自身哈希不回填 |
+| 14 | 第四轮台账 + 核定证据（仅文档） | 待回填 | `b8759c2e28ee301b9cef1ae701f98e5b30f283be` | 待回填（台账 + result 摘存） | Raw 见 §6.4 |
 
 - 第二笔相对基线 `c2b796c`：源码仅上述 4 文件、测试仅上述 3 个新增文件；无既有测试断言改动；证据文件 2 个随台账笔入库。
 - **下一笔候选（待本笔复核后推进，隔离内；受 2.1 可信链前置约束）**：
-  1. D5-2：待入口补生产形态只读查询的内部许可签发 / 凭证核验路径后，归档取源纳入统一入口；配套生产形态 fail-closed 负向用例（取源零读取 + PERMISSION_DENIED 审计失败落库）。
-  2. UV-10：真实 HOME/OFFICE 权威提供者接线与端到端核验（外部依赖；未就位前生产写路径保持 fail-closed）。
+  1. UV-10：真实 HOME/OFFICE 权威提供者接线与端到端核验（**外部依赖**；第四轮核定确认当前无独立可信根，未就位前生产写路径保持 fail-closed；隔离内无法替代验收）。
+  2. D5-2：待 UV-10 可信来源就位后，补入口生产形态只读查询的内部许可签发 / 凭证核验路径，归档取源纳入统一入口；配套生产形态 fail-closed 负向用例（取源零读取 + PERMISSION_DENIED 审计失败落库）。
   3. D5-10：UV-9 非阻断静态检查（import 扫描 / 绕过路径自动化巡检）C 类后续迭代。
   4. D5-6：多对象 / 重建对象集合摘要一致性随 D5-3 批量模型设计；真实远端版本身份字段接入随 2.7-B。
 - **状态**：停在待 ChatGPT 独立复核；本笔不宣布 G0 通过、不宣布生产启用准备通过、不启动真实云端或正式书库操作。
@@ -383,4 +483,17 @@
 | `docs/G0_third_fix_full.diff` | 28802 | `31b4bd22e0be291293bc8b7f83243226c6191551bc47839c5522ad895c2f3ad9` | `…/d4411656073ba1843e8495f6b1f3a3198fe4a8e3/docs/G0_third_fix_full.diff` |
 | `docs/G0_third_pytest_result.txt` | 2155 | `0804025468b09a170b91b7ca51be93253fd9ee0aca1dea2ec937a50ae8913cfb` | `…/d4411656073ba1843e8495f6b1f3a3198fe4a8e3/docs/G0_third_pytest_result.txt` |
 | 本台账（笔 12 版本） | 51370 | `c4ea6b06a638a5610cb1769a456d183479a9cb56a92bdf489cb70983dcbcf227` | `…/d4411656073ba1843e8495f6b1f3a3198fe4a8e3/docs/stage2d-impl_G0-%E9%9A%94%E7%A6%BB%E6%94%B6%E5%8F%A3_%E7%8E%B0%E7%8A%B6%E6%A0%B8%E6%9F%A5%E4%B8%8E%E7%BC%BA%E5%8F%A3%E6%A0%B8%E5%AE%9A.md` |
+
+### 6.4 第四轮 Raw 链接与本地双匹配值（推送后远端核验）
+
+> 本轮无源码 / 测试改动，仅台账文档与结果摘存；无 `*_fix_full.diff`。
+
+基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/`
+
+**笔 14 台账 + 证据（SHA 待回填）**
+
+| 文件 | 本地字节 | 本地 sha256 | Raw |
+|---|---|---|---|
+| `docs/G0_fourth_pytest_result.txt` | 待回填 | 待回填 | `…/<sha>/docs/G0_fourth_pytest_result.txt` |
+| 本台账（笔 14 版本） | 待回填 | 待回填 | `…/<sha>/docs/stage2d-impl_G0-%E9%9A%94%E7%A6%BB%E6%94%B6%E5%8F%A3_%E7%8E%B0%E7%8A%B6%E6%A0%B8%E6%9F%A5%E4%B8%8E%E7%BC%BA%E5%8F%A3%E6%A0%B8%E5%AE%9A.md` |
 

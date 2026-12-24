@@ -1,0 +1,136 @@
+# 批次: G1 · Windows 隔离实测准备与执行 — Windows 侧环境阻断记录（未实测）
+# 取证时间: 2026-12-24 18:17 +08:00（Asia/Shanghai）
+# 任务性质: G1 Windows 隔离实测；不宣布 G0 通过，不进入正式启用，不解除任何安全限制。
+# 本轮状态: 环境阻断 / 未验证（未在任何真实 Windows 10/11 上运行 Run-WindowsVerify.ps1；
+#           下列 Windows 专属项一律不计通过，不以 Linux 结果冒充 Windows 通过）。
+
+# ============ 0. 固定版本核验（任务书二；vm / Linux 云主机实测，非 Windows 实测） ============
+# 任务书标称工具版本: 10e2398569664a5410459af207b5169e2942c801（回归脚本所在工具笔）
+# 任务书标称业务基线: 1be266b65994f04c499dcf83f216d40d58144ac5（主脚本 -BaselineSha 默认值）
+# 本地 HEAD / 远端 refs/heads/main: c8689a46a32727b516dc71032e0bb6669082d1f9（二者一致，工作区干净，
+#   仅未跟踪 __pycache__/ 与 dev/ 历史运行产物，不入库）。
+#
+# 四个脚本本地字节数 / SHA-256（与固定指纹逐项比对）:
+#   scripts/Run-WindowsVerify.ps1
+#     字节: 28402  SHA-256: 004f76b9ef68804369d9f73bf37e6e0277d3a19e022930a90e59b76761c66638
+#   scripts/verify_common.ps1
+#     字节: 30890  SHA-256: 538261171c365e231ca4f671c3e54e8762a3cfab0781ad5296b8b28ac559ce94
+#   scripts/test_windows_verify_isolation.ps1
+#     字节: 114442  SHA-256: 66a68fc4292cd00d58566f271caa58eaf2529aa7c7714db692a76e5c29f1ea0a
+#   scripts/check_windows_script_static.py
+#     字节: 21444  SHA-256: 242446fc369bfae42bb3265dbadde890cfa3f5e54eb282b73cc5c784a9018e39
+# 主脚本内 -BaselineSha 默认值 = 1be266b65994f04c499dcf83f216d40d58144ac5，与任务书基线一致。
+# 版本一致性判定: 上述指纹与 G0 第十三轮冻结指纹一致；本轮未改任何脚本源码。
+# 注意: 版本指纹一致只代表交付文件未被改动，不代表 Windows 实测通过。
+
+# ============ 1. 环境盘点（任务书一；逐项标注实测结论） ============
+# 1.1 执行环境数量
+#   【已核实·本轮实测】会话仅一个在线执行环境: env_id=vm，设备名“云主机”，runtime=Linux。
+#   环境清单无第二个 Windows / macOS 设备，无可切换的备用 Windows 主机。
+#
+# 1.2 Windows 版本 / 架构
+#   【未核实·环境阻断】不存在可访问的 Windows 10/11 主机；未能取到任何 Windows 版本号、build、
+#     CPU 架构。不得把 Linux 内核版本记成 Windows 版本。
+#
+# 1.3 操作系统实测（当前 vm，仅作背景，非 Windows 证据）
+#   【已核实·本轮实测】uname -srm: Linux 6.6.95.bck.4-rc6-amd64 x86_64
+#     /etc/os-release PRETTY_NAME: Ubuntu 22.04.5 LTS
+#     pwsh 版本: 7.4.6；$IsWindows=False、$IsMacOS=False、$IsLinux=True。
+#
+# 1.4 PowerShell 5.1 / 7.x
+#   【已核实·本轮实测】无 powershell.exe（无 Windows PowerShell 5.1）；无 cmd.exe。
+#   仅有 Linux 便携 pwsh 7.4.6（解压即用，不入库）；该 pwsh 运行在 Linux 用户态，
+#     不具备 Windows ACL（Get-Acl / FileSystemAccessRule）、Junction、Windows 文件锁等原生行为。
+#   【未核实·环境阻断】Windows PowerShell 5.1 兼容性、Windows 版 PowerShell 7.x 兼容性均未实测。
+#
+# 1.5 Git / Python（Linux 侧版本，非 Windows 环境证据）
+#   【已核实·本轮实测】git 2.34.1；Python 3.12.11（/opt/python3.12/bin/python3，pytest 9.2.0）。
+#     这些版本只说明 Linux 侧工具链存在，不代表 Windows 本机已装等价版本。
+#
+# 1.6 GitHub 可达性
+#   【已核实·本轮实测】Linux 侧 git ls-remote https://github.com/loriYu/AO3Reader.git HEAD 成功，
+#     返回 c8689a46…；该连通性为 Linux 侧结果，不代表 Windows 本机网络可达 GitHub。
+#
+# 1.7 其它接入通道排查
+#   【已核实·本轮实测】无 wine、无 RDP 客户端（rdesktop/xfreerdp/mstsc 均无）、无 /mnt Windows 挂载、
+#     无远端 Windows 主机凭据或配置；桌面控制后端 cu plane 返回 40003 “method not supported for
+#     plane cu”，无可用图形桌面可拉起 PowerShell / 终端。
+#   环境变量中出现的 “windows” 字样仅为 Chrome 启动参数名，不构成 Windows 主机线索。
+
+# ============ 2. 阻断直接原因（任务书四） ============
+# 2.1 缺少真实 Windows 10/11 主机；缺少可执行 Windows PowerShell 5.1 / 7.x 的命令通道。
+# 2.2 缺少 Windows 原生 ACL 拒绝 / Set-Acl 恢复 / 三态记账的真实运行环境；Linux 不可模拟
+#     （已验证：Linux 普通用户 chmod 000 目录 Get-Item 仍成功 Present，无法复现 Windows ACL
+#      拒绝读属性；Linux pwsh 无 Get-Acl cmdlet，FileSystemAccessRule 构造抛平台不支持异常）。
+# 2.3 未在 Windows 建立独立临时目录、独立虚拟环境与隔离副本；不具备运行 Run-WindowsVerify.ps1
+#     的前置隔离条件。
+# 2.4 按任务书四：环境不可用时明确记录缺失项，不把 Linux 结果写成 Windows 结果，不伪造通过，
+#     停在环境阻断状态等待下一步安排；不补装、不绕过通道、不用模拟器/纯函数替身冒充实测。
+
+# ============ 3. 计划执行项（任务书三；本轮全部未执行，待环境接入后补跑） ============
+# 下列分组来自 Run-WindowsVerify.ps1 的 $Groups（5 个定向组 + G5_full_suite 全量），
+# 环境接入后须先把隔离副本固定到 1be266b65994f04c499dcf83f216d40d58144ac5，再先定向、后全量；
+# 任一项失败不得跳过并报告整体通过。
+#
+# 3.1 G0_d5_d6_security（D5/D6 安全机制回归）
+# 3.2 G1_d7_a_to_f（D7 导入/归档/云端隔离/Vault/删除/备份恢复）
+# 3.3 G2_production_gate（生产闸门 / fail-closed）
+# 3.4 G3_g0_new（G0 新增四笔测试）
+# 3.5 G4_qt_ui（Qt / PySide6 UI 分组）
+# 3.6 G5_full_suite（全量测试，最后单独执行）
+#
+# 3.7 任务书三点名覆盖项（本轮均未实测）:
+#   a. Windows 分组测试；b. 全量测试；
+#   c. PowerShell 5.1 / 7.x 实际兼容性（有对应环境才执行）；
+#   d. W1 真实 ACL 拒绝、ACL 恢复与三态记账；
+#   e. 临时目录清理与删除后复查；
+#   f. 失败时保留现场。
+# 以上每一项本轮均无 Windows 实测证据，不给出通过/兼容/无缺陷结论。
+
+# ============ 4. Linux 侧可运行回归对照（背景证据，非 Windows 通过结论） ============
+# 本轮在 Linux 隔离内重跑（便携 pwsh 7.4.6，仅临时目录、不跑 pytest、不连云盘）:
+#   静态检查 check_windows_script_static.py（带 PWSH）:
+#     回归结果: PASS=260 FAIL=0 SKIP=6；回归退出码 0；分组测试文件数 87；
+#     AST 三文件无 parse error；结论: 静态检查/AST/回归未发现阻断项（仍需 Windows 本机实跑验证）。
+#   直跑 test_windows_verify_isolation.ps1（正常模式）:
+#     回归结果: PASS=260 FAIL=0 SKIP=6；退出码 0。
+#   反向自检 W1_TALLY_FAULT_SELFTEST=1:
+#     回归结果: PASS=280 FAIL=4 SKIP=6；退出码 1（4 条为 R1–R4 各 1 条预期保留的断言失败，
+#     注入生产票已抵消、未污染汇总）。
+#   SKIP=6 构成沿用: Junction、不可枚举/类型未知、竞态窗口、W1 Linux ACL 拒绝不可模拟等
+#     Linux 不可靠模拟场景；由静态规则与代码审查覆盖，不伪造通过。
+# 明确口径: 上述计数全部来自 Linux 用户态 pwsh，仅用于证明 G0 工具脚本在隔离内可运行、
+# 断言与计数逻辑自洽；不代表 Windows 本机行为，不作为 G1 实测通过证据。
+#
+# 4.1 临时目录残留（Linux 侧 /tmp 实测，非用户数据、非隔离根）
+#   本轮及历史累积 fixture 目录:
+#     ncm2-anc-*          数量 47  约 4.6M
+#     ncm2-verify-target-* 数量 141 约 1.2M
+#     ncm2-win-verify-*  数量 0
+#   这些均为脚本自建临时样例；收尾清单只清理部分样例，W1/祖先链/外部目标 keeper 目录按
+#   “保留现场 / 外部目标内容完整保留”设计有意不在自动递归删除清单内。本轮未扩大改动去清理，
+#   也未改动既有清理策略。
+#
+# 4.2 未产生的 Windows 证据: 无定向/全量 pytest 原始输出、无 Windows 侧 PASS/FAIL/SKIP 计数、
+#   无失败堆栈、无 ACL/Junction/文件锁实测记录、无现场保留实例记录。
+
+# ============ 5. 未覆盖项、失败项与现场判定 ============
+# 5.1 失败项: 本轮未运行任何 Windows 测试，无测试失败堆栈；不记录虚构堆栈，不登记新缺陷，
+#     既不宣布“无缺陷”也不宣布“Windows 无兼容问题”。
+# 5.2 现场保留: 未在 Windows 触发失败场景，无真实失败现场可记录；失败保留现场规则仅经 Linux
+#     隔离内函数回归与代码审查覆盖，Windows 真机行为待补跑验证。
+# 5.3 环境阻断/未验证清单（不计通过）: 第 3 节全部分组与 3.7 全部点名覆盖项。
+
+# ============ 6. 工作区与源码改动 ============
+# 6.1 vm / Linux 侧: git status 仅见未跟踪 __pycache__/ 与 dev/（历史运行产物）；
+#     未修改 src/ncm2/、tests/、verify_common.ps1、Run-WindowsVerify.ps1、check 脚本与回归脚本。
+# 6.2 本轮未连接小蓝云盘 / 缤纷云 / OneDrive / WebDAV；未使用真实云端凭据；未接触正式书库与
+#     正式数据库；未执行真实上传/下载/删除/覆盖/迁移；未解除任何 fail-closed；未放宽安全边界。
+# 6.3 本轮仅新增本阻断记录文档与台账登记；工具脚本无变更，无新工具笔 SHA。
+
+# ============ 7. 边界与停止条件 ============
+# 未宣布 G0 通过；未进入正式启用；未解除任何安全限制；未进入 G2/G3；未部署；未新增 D8。
+# UV-10 / D5-2 / UV-7 / C1–C4 及其他历史挂账按原登记保留，不销账。
+# 状态: 停在 G1 环境阻断状态，等待可用的真实 Windows 10/11 环境（含 PS 5.1/7.x、Git、Python、
+#   GitHub 可达）接入后，按第 3 节分组与覆盖项补跑；完成后交 ChatGPT 独立复核。
+# 本记录不代表 G0 通过、不代表生产验收、不代表 G1 实测完成。

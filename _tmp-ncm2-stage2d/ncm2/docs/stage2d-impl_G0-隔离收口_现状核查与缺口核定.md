@@ -413,7 +413,8 @@
 | 11 | 第三轮测试（D5-6 反例 + D5-9 三分支 + D5-10 四查） | `ba0b91a96fb3021249d198db699ed1f5fd6bc9be` | `ef9509447220dc59e8f47bbce81409164699f53e` | 5 文件，+344 / −10（d7_e3 6/4；d7_f3 2/1；d5_10 45/2；d5_6 87/3；d5_9_grant_only 204/0） | Raw 见 §6.2 第三轮测试链接 |
 | 12 | 第三轮台账 + 证据文件（仅文档） | `d4411656073ba1843e8495f6b1f3a3198fe4a8e3` | `ba0b91a96fb3021249d198db699ed1f5fd6bc9be` | 3 文件，+717 / −0（diff 606/0；result 40/0；台账 71/0） | Raw 见 §6.3 笔 12 链接 |
 | 13 | 第三轮台账回填笔（仅文档） | `b8759c2e28ee301b9cef1ae701f98e5b30f283be` | `d4411656073ba1843e8495f6b1f3a3198fe4a8e3` | 1 文件，+5 / −5 | 回填笔 12 SHA / numstat / Raw；台账自身哈希不回填 |
-| 14 | 第四轮台账 + 核定证据（仅文档） | 待回填 | `b8759c2e28ee301b9cef1ae701f98e5b30f283be` | 待回填（台账 + result 摘存） | Raw 见 §6.4 |
+| 14 | 第四轮台账 + 核定证据（仅文档） | `5a17f34bd577c1db2f0cbc0c64d008aa33de0d51` | `b8759c2e28ee301b9cef1ae701f98e5b30f283be` | 2 文件，+142 / −4（result 25/0；台账 117/4） | Raw 见 §6.4 |
+| 15 | 第四轮台账回填笔（仅文档） | 待回填 | `5a17f34bd577c1db2f0cbc0c64d008aa33de0d51` | 1 文件，待回填 | 回填笔 14 SHA / numstat / Raw；台账自身哈希不回填 |
 
 - 第二笔相对基线 `c2b796c`：源码仅上述 4 文件、测试仅上述 3 个新增文件；无既有测试断言改动；证据文件 2 个随台账笔入库。
 - **下一笔候选（待本笔复核后推进，隔离内；受 2.1 可信链前置约束）**：
@@ -490,10 +491,10 @@
 
 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/`
 
-**笔 14 台账 + 证据（SHA 待回填）**
+**笔 14 台账 + 证据（`5a17f34bd577c1db2f0cbc0c64d008aa33de0d51`）**
 
 | 文件 | 本地字节 | 本地 sha256 | Raw |
 |---|---|---|---|
-| `docs/G0_fourth_pytest_result.txt` | 待回填 | 待回填 | `…/<sha>/docs/G0_fourth_pytest_result.txt` |
-| 本台账（笔 14 版本） | 待回填 | 待回填 | `…/<sha>/docs/stage2d-impl_G0-%E9%9A%94%E7%A6%BB%E6%94%B6%E5%8F%A3_%E7%8E%B0%E7%8A%B6%E6%A0%B8%E6%9F%A5%E4%B8%8E%E7%BC%BA%E5%8F%A3%E6%A0%B8%E5%AE%9A.md` |
+| `docs/G0_fourth_pytest_result.txt` | 1776 | `868a0e962e51e2a830db84efc64b358e68f59d835e6decee4e349ea5a681cd1c` | `…/5a17f34bd577c1db2f0cbc0c64d008aa33de0d51/docs/G0_fourth_pytest_result.txt` |
+| 本台账（笔 14 版本） | 65225 | `a307c3a11b9fab97166114d907c40692560bb77defcc18dd2608a1c6a5079d6e` | `…/5a17f34bd577c1db2f0cbc0c64d008aa33de0d51/docs/stage2d-impl_G0-%E9%9A%94%E7%A6%BB%E6%94%B6%E5%8F%A3_%E7%8E%B0%E7%8A%B6%E6%A0%B8%E6%9F%A5%E4%B8%8E%E7%BC%BA%E5%8F%A3%E6%A0%B8%E5%AE%9A.md` |
 

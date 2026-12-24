@@ -239,6 +239,50 @@ function Invoke-W1ProductionTally {
     return [pscustomobject]@{ dPass = $pass; dSkip = $skip; dFail = $fail }
 }
 
+# 仅抵消本轮人为注入的生产记账票（按 Tally 返回的 dPass/dSkip/dFail）。
+# 口径：只减注入增量，绝不触碰断言产生的 PASS/FAIL。顺序必须是：
+#   基线 → 注入 → 读取实际增量 → 抵消注入票 → 再执行 Assert-That；
+# 断言在抵消之后产生，其 PASS/FAIL 才会保留进最终汇总，不会被整体回滚清掉。
+function Undo-W1InjectedTally {
+    param($Tally)
+    $script:Pass -= [int]$Tally.dPass
+    $script:Skip -= [int]$Tally.dSkip
+    $script:Fail -= [int]$Tally.dFail
+}
+
+# 反向自检：证明“断言失败票不会被回滚、注入生产票不污染最终汇总”。
+# 流程：基线 → 注入生产票 → 故意制造一个可控错误断言（产生断言 FAIL）→ 核对断言 FAIL 已产生
+#       → 只抵消注入票 → 核对注入票清零、断言 FAIL 仍保留在汇总。
+# 仅在 $env:W1_TALLY_FAULT_SELFTEST -eq '1' 时由脚本末尾触发，正常回归不运行。
+function Invoke-W1TallyFaultSelfTest {
+    param(
+        [string]$Tag,
+        [object]$Result,
+        [scriptblock]$Remover = { param($Path) Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction Stop },
+        [int]$ExpPass,
+        [int]$ExpSkip,
+        [int]$ExpFail
+    )
+    $target = New-ExternalTarget $Tag
+    $flow = Invoke-W1ProductionFlow -Result $Result -Target $target -Remover $Remover
+    $p0=$script:Pass; $s0=$script:Skip; $f0=$script:Fail
+    $t = Invoke-W1ProductionTally -Flow $flow -Reason '反向自检' -Target $target
+    # 抵消前快照注入增量（局部变量，不在此阶段产生断言票）。
+    $dp=$script:Pass-$p0; $ds=$script:Skip-$s0; $df=$script:Fail-$f0
+    # 只抵消本轮注入的生产记账票，不动后续断言票。
+    Undo-W1InjectedTally -Tally $t
+    # 抵消后立刻核对注入票已清零（此时尚未产生新的断言票）。
+    Assert-That ($script:Pass - $p0 -eq 0) ("反向自检 $Tag：注入 PASS 票已抵消，不污染最终汇总")
+    Assert-That ($script:Skip - $s0 -eq 0) ("反向自检 $Tag：注入 SKIP 票已抵消，不污染最终汇总")
+    Assert-That ($script:Fail - $f0 -eq 0) ("反向自检 $Tag：注入 FAIL 票已抵消，不污染最终汇总")
+    # 注入增量与预期一致（本断言成功产生的 PASS 属断言票，保留进汇总）。
+    Assert-That ($dp -eq $ExpPass -and $ds -eq $ExpSkip -and $df -eq $ExpFail) ("反向自检 $Tag：返回增量与预期一致")
+    # 故意制造一个可控错误预期：该断言必须记一条断言 FAIL，且不能被后续抵消清掉。
+    Assert-That $false ("反向自检 $Tag：可控错误预期必须产生一条断言 FAIL")
+    Assert-That ($script:Fail - $f0 -eq 1) ("反向自检 $Tag：断言 FAIL 抵消注入后仍保留在汇总")
+    Invoke-W1TargetCleanup -Target $target | Out-Null
+}
+
 # W1 受控 ACL 夹具构造 → 真实拒绝验证 → 原始 ACL 恢复 的可注入编排。
 # Reader/Writer/Presence 为可注入委托；生产路径用真实 Get-Acl/Set-Acl/Test-AncestorPathPresence，
 # 故障回归注入替身，覆盖“Set-Acl 成功后读取失败”“Set-Acl 调用异常、修改状态无法确认”两类。
@@ -1479,18 +1523,21 @@ try {
     $t1Flow = Invoke-W1ProductionFlow -Result ([pscustomobject]@{ Classified='Pass'; OriginalSaved=$true; Attempted=$true; RestoreOk=$true; Reason='拒绝被识别' }) -Target $t1Target
     $bp=$script:Pass; $bs=$script:Skip; $bf=$script:Fail
     $t1 = Invoke-W1ProductionTally -Flow $t1Flow -Reason '拒绝被识别' -Target $t1Target   # 生产模式（默认 RecordGlobal 开）
-    Assert-That ($script:Pass-$bp -eq 1 -and $script:Skip-$bs -eq 0 -and $script:Fail-$bf -eq 0) 'W1 T1 生产模式 Pass：全局只 +1 PASS'
+    # 抵消前先读取实际注入增量；随后只抵消注入票，断言在抵消之后再跑，断言 PASS/FAIL 不被回滚。
+    $dp1=$script:Pass-$bp; $ds1=$script:Skip-$bs; $df1=$script:Fail-$bf
+    Undo-W1InjectedTally -Tally $t1
+    Assert-That ($dp1 -eq 1 -and $ds1 -eq 0 -and $df1 -eq 0) 'W1 T1 生产模式 Pass：全局只 +1 PASS'
     Assert-That ($t1.dPass -eq 1 -and $t1.dSkip -eq 0 -and $t1.dFail -eq 0) 'W1 T1 返回增量与全局一致'
-    $script:Pass=$bp; $script:Skip=$bs; $script:Fail=$bf   # 回滚测试票，不污染最终汇总
 
     # T2 生产模式 · Skip 未触碰清理成功：全局只增加 SKIP。
     $t2Target = New-ExternalTarget 'w1t2'
     $t2Flow = Invoke-W1ProductionFlow -Result ([pscustomobject]@{ Classified='Skip'; OriginalSaved=$false; Attempted=$false; RestoreOk=$false; Reason='构造失败' }) -Target $t2Target
     $bp=$script:Pass; $bs=$script:Skip; $bf=$script:Fail
     $t2 = Invoke-W1ProductionTally -Flow $t2Flow -Reason '构造失败' -Target $t2Target
-    Assert-That ($script:Pass-$bp -eq 0 -and $script:Skip-$bs -eq 1 -and $script:Fail-$bf -eq 0) 'W1 T2 生产模式 Skip：全局只 +1 SKIP'
+    $dp2=$script:Pass-$bp; $ds2=$script:Skip-$bs; $df2=$script:Fail-$bf
+    Undo-W1InjectedTally -Tally $t2
+    Assert-That ($dp2 -eq 0 -and $ds2 -eq 1 -and $df2 -eq 0) 'W1 T2 生产模式 Skip：全局只 +1 SKIP'
     Assert-That ($t2.dPass -eq 0 -and $t2.dSkip -eq 1 -and $t2.dFail -eq 0) 'W1 T2 返回增量与全局一致'
-    $script:Pass=$bp; $script:Skip=$bs; $script:Fail=$bf   # 回滚测试票，不污染最终汇总
 
     # T3 生产模式 · Fail 已尝试恢复失败：全局只增加 1 条 FAIL，不重复计数。
     $t3Target = New-ExternalTarget 'w1t3'
@@ -1498,9 +1545,10 @@ try {
     $t3Flow = Invoke-W1ProductionFlow -Result ([pscustomobject]@{ Classified='Fail'; OriginalSaved=$true; Attempted=$true; RestoreOk=$false; Reason='恢复失败' }) -Target $t3Target -Remover $t3Remover
     $bp=$script:Pass; $bs=$script:Skip; $bf=$script:Fail
     $t3 = Invoke-W1ProductionTally -Flow $t3Flow -Reason '恢复失败' -Target $t3Target
-    Assert-That ($script:Pass-$bp -eq 0 -and $script:Skip-$bs -eq 0 -and $script:Fail-$bf -eq 1) 'W1 T3 生产模式 Fail：全局只 +1 FAIL（不重复）'
+    $dp3=$script:Pass-$bp; $ds3=$script:Skip-$bs; $df3=$script:Fail-$bf
+    Undo-W1InjectedTally -Tally $t3
+    Assert-That ($dp3 -eq 0 -and $ds3 -eq 0 -and $df3 -eq 1) 'W1 T3 生产模式 Fail：全局只 +1 FAIL（不重复）'
     Assert-That ($t3.dPass -eq 0 -and $t3.dSkip -eq 0 -and $t3.dFail -eq 1) 'W1 T3 返回增量与全局一致'
-    $script:Pass=$bp; $script:Skip=$bs; $script:Fail=$bf   # 回滚测试票，不污染最终汇总
     Invoke-W1TargetCleanup -Target $t3Target | Out-Null
 
     # T4 生产模式 · Skip + 清理失败：全局 SKIP+1、FAIL+1，失败属清理问题而非恢复失败。
@@ -1509,11 +1557,12 @@ try {
     $t4Flow = Invoke-W1ProductionFlow -Result ([pscustomobject]@{ Classified='Skip'; OriginalSaved=$false; Attempted=$false; RestoreOk=$false; Reason='构造失败' }) -Target $t4Target -Remover $t4Remover
     $bp=$script:Pass; $bs=$script:Skip; $bf=$script:Fail
     $t4 = Invoke-W1ProductionTally -Flow $t4Flow -Reason '构造失败' -Target $t4Target
-    Assert-That ($script:Pass-$bp -eq 0 -and $script:Skip-$bs -eq 1 -and $script:Fail-$bf -eq 1) 'W1 T4 生产模式 Skip+清理失败：SKIP+1 / FAIL+1'
+    $dp4=$script:Pass-$bp; $ds4=$script:Skip-$bs; $df4=$script:Fail-$bf
+    Undo-W1InjectedTally -Tally $t4
+    Assert-That ($dp4 -eq 0 -and $ds4 -eq 1 -and $df4 -eq 1) 'W1 T4 生产模式 Skip+清理失败：SKIP+1 / FAIL+1'
     Assert-That $t4Flow.CleanupFailure 'W1 T4 失败归类为清理问题'
     Assert-That (-not $t4Flow.RestoreFailure) 'W1 T4 不是恢复失败'
     Assert-That ($t4.dPass -eq 0 -and $t4.dSkip -eq 1 -and $t4.dFail -eq 1) 'W1 T4 返回增量与全局一致'
-    $script:Pass=$bp; $script:Skip=$bs; $script:Fail=$bf   # 回滚测试票，不污染最终汇总
     Invoke-W1TargetCleanup -Target $t4Target | Out-Null
 
     # T5 回归模式 · RecordGlobal=false：全局三计数完全不变，仅返回正确归类增量。
@@ -1524,6 +1573,25 @@ try {
     Assert-That ($script:Pass-$bp -eq 0 -and $script:Skip-$bs -eq 0 -and $script:Fail-$bf -eq 0) 'W1 T5 RecordGlobal=false：全局计数完全不变'
     Assert-That ($t5.dPass -eq 1 -and $t5.dSkip -eq 0 -and $t5.dFail -eq 0) 'W1 T5 回归模式仍返回正确增量'
     Invoke-W1TargetCleanup -Target $t5Target | Out-Null
+
+    # ---- 反向自检（仅 $env:W1_TALLY_FAULT_SELFTEST=1 触发）：故意失败仍保留 FAIL、注入票不污染汇总 ----
+    if ($env:W1_TALLY_FAULT_SELFTEST -eq '1') {
+        Write-Host "`n=== W1 Tally 反向自检：断言 FAIL 不被回滚、注入票不污染汇总 ==="
+        $r3Remover = { param($Path) throw 'R3 不应调用 Remover' }
+        $r4Remover = { param($Path) throw '模拟删除失败（清理故障注入）' }
+        Invoke-W1TallyFaultSelfTest -Tag 'w1r1' `
+            -Result ([pscustomobject]@{ Classified='Pass'; OriginalSaved=$true; Attempted=$true; RestoreOk=$true; Reason='反向' }) `
+            -ExpPass 1 -ExpSkip 0 -ExpFail 0
+        Invoke-W1TallyFaultSelfTest -Tag 'w1r2' `
+            -Result ([pscustomobject]@{ Classified='Skip'; OriginalSaved=$false; Attempted=$false; RestoreOk=$false; Reason='反向' }) `
+            -ExpPass 0 -ExpSkip 1 -ExpFail 0
+        Invoke-W1TallyFaultSelfTest -Tag 'w1r3' `
+            -Result ([pscustomobject]@{ Classified='Fail'; OriginalSaved=$true; Attempted=$true; RestoreOk=$false; Reason='反向' }) `
+            -Remover $r3Remover -ExpPass 0 -ExpSkip 0 -ExpFail 1
+        Invoke-W1TallyFaultSelfTest -Tag 'w1r4' `
+            -Result ([pscustomobject]@{ Classified='Skip'; OriginalSaved=$false; Attempted=$false; RestoreOk=$false; Reason='反向' }) `
+            -Remover $r4Remover -ExpPass 0 -ExpSkip 1 -ExpFail 1
+    }
 
 
 

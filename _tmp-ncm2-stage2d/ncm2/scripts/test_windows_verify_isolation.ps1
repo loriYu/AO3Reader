@@ -42,6 +42,10 @@ $script:Pass = 0
 
 # 跨平台兜底：Windows 用 $env:TEMP；Linux/macOS 无该变量时退回 /tmp。
 $script:TempBase = if ($env:TEMP) { $env:TEMP } elseif ($env:TMP) { $env:TMP } else { '/tmp' }
+# 宿主未提供 TEMP/TMP 时，以 TempBase 作为公共模块识别的临时根（Linux 回归环境适配；
+# Windows 本机 TEMP/TMP 由系统提供，此兜底不改变 Windows 上的判定口径）。
+if (-not $env:TEMP) { $env:TEMP = $script:TempBase }
+if (-not $env:TMP) { $env:TMP = $script:TempBase }
 
 # 公共模块：与主脚本同一份实现。
 . (Join-Path $PSScriptRoot 'verify_common.ps1')
@@ -507,6 +511,52 @@ try {
     $eOther = Join-Path $env:LOCALAPPDATA ('ncm2-app-' + (New-Guid).ToString('N').Substring(0, 6))
     $e1 = Test-AllowedWorkRoot -FullPath (Get-NormPath $eOther) -SourceProjRoot $script:SourceProjRoot
     Assert-That (-not $e1.Ok) 'LOCALAPPDATA 下非 TEMP 子目录被拒绝'
+
+    # 场景 F–M：TEMP/TMP 分离，临时根一层专用目录边界收紧（真实 Test-AllowedWorkRoot）
+    $env:USERPROFILE = Join-Path $script:TempBase 'u3'
+    $env:LOCALAPPDATA = Join-Path $env:USERPROFILE 'AppData\Local'
+    $env:TEMP = Join-Path $env:LOCALAPPDATA 'Temp'
+    $env:TMP = Join-Path $script:TempBase 'tmp-other'
+
+    # F：TEMP 临时根目录本身拒绝
+    $fTemp = Test-AllowedWorkRoot -FullPath (Get-NormPath $env:TEMP) -SourceProjRoot $script:SourceProjRoot
+    Assert-That (-not $fTemp.Ok) 'TEMP 临时根目录本身被拒绝'
+
+    # G：TEMP 下普通目录拒绝
+    $gPlain = Join-Path $env:TEMP ('plain-' + (New-Guid).ToString('N').Substring(0, 6))
+    $g1 = Test-AllowedWorkRoot -FullPath (Get-NormPath $gPlain) -SourceProjRoot $script:SourceProjRoot
+    Assert-That (-not $g1.Ok) 'TEMP 下普通目录被拒绝'
+
+    # H：TEMP 下普通目录的子目录拒绝（任意层级非专用目录都不放行）
+    $hPlain = Join-Path $env:TEMP ('plain-' + (New-Guid).ToString('N').Substring(0, 6))
+    $hSub = Join-Path $hPlain 'sub'
+    $h1 = Test-AllowedWorkRoot -FullPath (Get-NormPath $hSub) -SourceProjRoot $script:SourceProjRoot
+    Assert-That (-not $h1.Ok) 'TEMP 下普通目录的子目录被拒绝'
+
+    # I：TEMP 下专用隔离目录允许
+    $iRoot = Join-Path $env:TEMP ('ncm2-win-verify-i1-' + (New-Guid).ToString('N').Substring(0, 6))
+    $i1 = Test-AllowedWorkRoot -FullPath (Get-NormPath $iRoot) -SourceProjRoot $script:SourceProjRoot
+    Assert-That $i1.Ok ('TEMP 下专用隔离目录通过: ' + $i1.Reason)
+
+    # J：专用隔离目录的内部子目录作为 WorkRoot 拒绝
+    $jSub = Join-Path $iRoot 'inner'
+    $j1 = Test-AllowedWorkRoot -FullPath (Get-NormPath $jSub) -SourceProjRoot $script:SourceProjRoot
+    Assert-That (-not $j1.Ok) '专用隔离目录的内部子目录被拒绝'
+
+    # K：TMP 与 TEMP 不同，TMP 下普通目录拒绝（不因 TEMP 允许而豁免）
+    $kPlain = Join-Path $env:TMP ('plain-' + (New-Guid).ToString('N').Substring(0, 6))
+    $k1 = Test-AllowedWorkRoot -FullPath (Get-NormPath $kPlain) -SourceProjRoot $script:SourceProjRoot
+    Assert-That (-not $k1.Ok) 'TMP 下普通目录被拒绝（不因 TEMP 允许而豁免）'
+
+    # L：TMP 下专用隔离目录允许
+    $lRoot = Join-Path $env:TMP ('ncm2-win-verify-l1-' + (New-Guid).ToString('N').Substring(0, 6))
+    $l1 = Test-AllowedWorkRoot -FullPath (Get-NormPath $lRoot) -SourceProjRoot $script:SourceProjRoot
+    Assert-That $l1.Ok ('TMP 下专用隔离目录通过: ' + $l1.Reason)
+
+    # M：受保护锚点下、非临时根的专用前缀目录也拒绝（前缀不绕过锚点保护）
+    $mOther = Join-Path $env:LOCALAPPDATA ('ncm2-win-verify-m1-' + (New-Guid).ToString('N').Substring(0, 6))
+    $m1 = Test-AllowedWorkRoot -FullPath (Get-NormPath $mOther) -SourceProjRoot $script:SourceProjRoot
+    Assert-That (-not $m1.Ok) '锚点下非临时根的前缀目录被拒绝（前缀不绕过锚点保护）'
 }
 finally {
     foreach ($v in 'TEMP', 'TMP', 'USERPROFILE', 'LOCALAPPDATA', 'HOME') {

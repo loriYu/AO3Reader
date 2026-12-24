@@ -45,24 +45,23 @@ function Test-AllowedWorkRoot {
         return @{ Ok = $false; Reason = "拒绝磁盘根目录: $norm" }
     }
 
-    # 规范化允许的临时根（TEMP / TMP）。常见 Windows 默认 TEMP 位于
-    # %USERPROFILE%\AppData\Local\Temp 或 %LOCALAPPDATA%\Temp，二者都在受保护
-    # 锚点之下，因此受保护规则必须按“是否落在允许临时根内”做边界判断，不能
-    # 仅按前缀把锚点下的全部子级拒绝。
-    $tempRoots = @($env:TEMP, $env:TMP) |
-        Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
-        ForEach-Object { Get-NormPath $_ } | Select-Object -Unique
-
     function Test-PathUnder {
         param([string]$Path, [string]$Base)
         if ([string]::IsNullOrWhiteSpace($Base)) { return $false }
-        return $Path -eq $Base -or $Path.StartsWith($Base + '\', [System.StringComparison]::OrdinalIgnoreCase)
+        if ($Path -eq $Base) { return $true }
+        $bp = $Base.TrimEnd('\', '/')
+        return $Path.StartsWith($bp + '\', [System.StringComparison]::OrdinalIgnoreCase) -or
+               $Path.StartsWith($bp + '/', [System.StringComparison]::OrdinalIgnoreCase)
+    }
+    function Test-PathDirectChild {
+        param([string]$Path, [string]$Base)
+        if ([string]::IsNullOrWhiteSpace($Base)) { return $false }
+        $bp = $Base.TrimEnd('\', '/')
+        return $Path.StartsWith($bp + '\', [System.StringComparison]::OrdinalIgnoreCase) -or
+               $Path.StartsWith($bp + '/', [System.StringComparison]::OrdinalIgnoreCase)
     }
 
-    $inTemp = $false
-    foreach ($tp in $tempRoots) { if (Test-PathUnder $norm $tp) { $inTemp = $true; break } }
-
-    # 工程目录本身及其任意子级一律拒绝（即使落在 TEMP 下也不豁免）。
+    # 工程目录本身及其任意子级一律拒绝（即使落在 TEMP 下也不豁免；前缀不能绕过）。
     if (-not [string]::IsNullOrWhiteSpace($SourceProjRoot)) {
         $proj = Get-NormPath $SourceProjRoot
         if (Test-PathUnder $norm $proj) {
@@ -70,8 +69,8 @@ function Test-AllowedWorkRoot {
         }
     }
 
-    # 受保护锚点：锚点本身拒绝；锚点之下默认拒绝，唯一例外是同时落在允许
-    # 临时根（TEMP/TMP）内的专用隔离目录。
+    # 受保护锚点：锚点本身拒绝；锚点下其余位置由后续临时根专用规则统一判定。
+    # 前缀目录若不在允许临时根内，仍会被后续规则拒绝，不得借前缀绕过锚点保护。
     $protected = @($env:USERPROFILE, $env:HOME, $env:LOCALAPPDATA,
                    ${env:ProgramFiles}, ${env:ProgramFiles(x86)}) |
         Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
@@ -79,20 +78,40 @@ function Test-AllowedWorkRoot {
 
     foreach ($dp in $protected) {
         if ([string]::IsNullOrWhiteSpace($dp)) { continue }
-        if (-not (Test-PathUnder $norm $dp)) { continue }
         if ($norm -eq $dp) {
             return @{ Ok = $false; Reason = "拒绝受保护目录本身: $norm（锚点 $dp）" }
         }
-        if (-not $inTemp) {
-            return @{ Ok = $false; Reason = "拒绝位于受保护目录: $norm（前缀 $dp）" }
+    }
+
+    # 临时根（TEMP / TMP）分别规范化、分别校验。TEMP 与 TMP 不同时，互不豁免：
+    # 路径落在哪个临时根下，就用哪个临时根做一层专用目录判定。
+    $tempRoots = @($env:TEMP, $env:TMP) |
+        Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
+        ForEach-Object { Get-NormPath $_ } | Select-Object -Unique
+
+    $matchedTemp = $null
+    foreach ($tp in $tempRoots) {
+        if ([string]::IsNullOrWhiteSpace($tp)) { continue }
+        if ($norm -eq $tp) {
+            return @{ Ok = $false; Reason = "拒绝临时根目录本身: $norm（仅允许其下一层专用隔离目录）" }
+        }
+        if (Test-PathDirectChild $norm $tp) { $matchedTemp = $tp; break }
+        if (Test-PathUnder $norm $tp) {
+            # 临时根下更深层级（专用目录的内部子目录、普通目录的子目录等）一律拒绝。
+            return @{ Ok = $false; Reason = "拒绝临时根下非专用根目录: $norm（仅允许临时根下一层 ncm2-win-verify-* 目录）" }
         }
     }
 
-    $leaf = [System.IO.Path]::GetFileName($norm)
-    $专用 = $leaf.StartsWith('ncm2-win-verify-', [System.StringComparison]::OrdinalIgnoreCase)
-    if (-not ($inTemp -or $专用)) {
-        return @{ Ok = $false; Reason = "拒绝非专用隔离目录: $norm（须在 TEMP 下或使用 ncm2-win-verify- 前缀）" }
+    if ($null -eq $matchedTemp) {
+        return @{ Ok = $false; Reason = "拒绝非临时位置: $norm（WorkRoot 必须位于 TEMP/TMP 下一层专用隔离目录）" }
     }
+
+    # 仅临时根下一层、叶名符合 ncm2-win-verify- 前缀的专用隔离目录允许。
+    $leaf = [System.IO.Path]::GetFileName($norm)
+    if (-not $leaf.StartsWith('ncm2-win-verify-', [System.StringComparison]::OrdinalIgnoreCase)) {
+        return @{ Ok = $false; Reason = "拒绝临时根下普通目录: $norm（叶名须以 ncm2-win-verify- 开头）" }
+    }
+
     return @{ Ok = $true; Reason = '允许' }
 }
 

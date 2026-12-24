@@ -963,7 +963,7 @@
 | 附件 | 字节 | SHA-256（前 12 位） | 对话上传链接 |
 |---|---|---|---|
 | 完整附件包.zip | 52909 | `04193822f215b0` | https://aka.doubaocdn.com/s/dznmi4kJb7 |
-| 本轮交付报告.md | 15949 | `1dd39daf752437` | 本轮重新上传（链接回填） |
+| 本轮交付报告.md | 15949 | `1dd39daf752437` | https://my.feishu.cn/file/WN49b4Jpco3LDXxvI8Bc5v4v61f |
 | Windows 实测操作说明.md | 11041 | `09930fd53b5610` | https://my.feishu.cn/file/M5iDbXz2SoMIt6xd67FcBzHU6Ub |
 | Windows 运行前检查清单.md | 3027 | `e9f7db70201deb` | https://my.feishu.cn/file/DLb8bSKP7oQmtJxFaDqc9waX6Qb |
 | Windows 异常停止与现场保留说明.md | 8271 | `adf7bc565aaa55` | https://my.feishu.cn/file/NAp6b1S4poZyD2xCLk1cS6pd6ad |

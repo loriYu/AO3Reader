@@ -203,10 +203,14 @@ function Read-RoundResults {
     #   目录层：目录不存在 / 不是目录 / 无法读取 / 无法枚举，一律 Ok=false 并记入 Errors（不静默吞异常）；
     #   文件层：逐文件核对 run_id 与本轮 RunId 一致、必要字段齐全；JSON 损坏 / 缺 run_id /
     #           run_id 不匹配 / 字段缺失记入 Errors，不静默丢弃；
+    #   状态层：status 仅允许 passed/failed/blocked；exit_code 必须为整数类型；
+    #           状态与退出码符合主脚本规则（passed=0；failed 非零；blocked=-1），矛盾/未知/类型非法记入错误；
+    #           合法的 failed/blocked 结果保留在 Results，只阻断整体通过，不当作损坏丢弃；
     #   分组层：-ExpectedGroups 为本轮实际已执行分组清单；每个已执行分组必须有且只有一份有效结果；
     #           缺失结果、同组重复、清单外未知分组均阻断；未执行分组不在清单内，不要求结果文件。
     # 返回 @{ Ok=[bool]; Results=[object[]]; Errors=[string[]];
-    #         MissingGroups=[string[]]; DuplicateGroups=[string[]]; UnknownGroups=[string[]] }。
+    #         MissingGroups=[string[]]; DuplicateGroups=[string[]]; UnknownGroups=[string[]];
+    #         HasFailedOrBlocked=[bool] }。
     param([string]$ResultDir, [string]$RunId, [string[]]$ExpectedGroups)
 
     $results   = @()
@@ -217,10 +221,18 @@ function Read-RoundResults {
 
     $exclude  = @('summary.json', 'cleanup.json')
     $required = @('run_id', 'group', 'status', 'exit_code', 'log')
+    $validStatus = @('passed', 'failed', 'blocked')
 
     function New-Result($ok) {
+        $hasFailedOrBlocked = $false
+        foreach ($r in $results) {
+            if ($validStatus -contains [string]$r.status -and [string]$r.status -ne 'passed') {
+                $hasFailedOrBlocked = $true
+            }
+        }
         return @{ Ok = $ok; Results = $results; Errors = $errors;
-                  MissingGroups = $missing; DuplicateGroups = $duplicate; UnknownGroups = $unknown }
+                  MissingGroups = $missing; DuplicateGroups = $duplicate; UnknownGroups = $unknown;
+                  HasFailedOrBlocked = $hasFailedOrBlocked }
     }
 
     # 1. 目录不存在：阻断，不视为空目录通过。
@@ -273,6 +285,31 @@ function Read-RoundResults {
             $val = $obj.$req
             if ($null -eq $val -or [string]::IsNullOrWhiteSpace([string]$val)) {
                 $fileErrors += "缺少必要字段: $req"
+            }
+        }
+
+        # 状态枚举与退出码类型校验（字段缺失时已记错误，不再做类型/一致性判定）。
+        $status = [string]$obj.status
+        $codeInt = $null
+        if ($fileErrors.Count -eq 0) {
+            if ($validStatus -notcontains $status) {
+                $fileErrors += "未知 status: $status（允许: $($validStatus -join '/')）"
+            }
+
+            $codeRaw = $obj.exit_code
+            if ($codeRaw -is [int] -or $codeRaw -is [long] -or $codeRaw -is [int64]) {
+                $codeInt = [int]$codeRaw
+            } else {
+                $typeName = if ($null -eq $codeRaw) { '<null>' } else { $codeRaw.GetType().Name }
+                $fileErrors += "exit_code 类型非法: 必须为整数，实测类型=$typeName，值=$codeRaw"
+            }
+
+            if ($null -ne $codeInt) {
+                switch ($status) {
+                    'passed'  { if ($codeInt -ne 0) { $fileErrors += "status=passed 但退出码非零: $codeInt" } }
+                    'failed'  { if ($codeInt -eq 0) { $fileErrors += 'status=failed 但退出码为 0，状态与退出码矛盾' } }
+                    'blocked' { if ($codeInt -ne -1) { $fileErrors += "status=blocked 退出码应为 -1，实测 $codeInt" } }
+                }
             }
         }
 

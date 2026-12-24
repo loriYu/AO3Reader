@@ -14,6 +14,8 @@
          记入错误并阻断，合法本轮结果保留，磁盘异常文件不删。
       R1c 目录与分组完整性：目录不存在 / 不可枚举 / 空目录 / 缺结果 / 重复 group /
          未知 group / 未执行组不误判；真实 Read-RoundResults + ExpectedGroups 分组一一对应。
+      R1d 状态/退出码语义：status 仅 passed/failed/blocked；exit_code 必须为整数；
+         passed=0、failed 非零、blocked=-1；矛盾/未知/类型非法阻断；合法 failed/blocked 保留结果集。
       R2 工作区完整性：脏仓库（含未跟踪文件）git status --porcelain 非空，必须拒绝。
       R3 连续两轮复用：同一 RootId 两轮不同 RunId，结果互不混入；RootId 不变、RunId 不同；
          未执行组由真实 Get-NotRunGroups 推导。
@@ -161,8 +163,9 @@ Assert-That ($diskCount -eq 6) "异常结果文件保留在磁盘（$diskCount �
 Write-Host "`n=== R1c 结果目录与分组完整性（真实 Read-RoundResults）==="
 
 function New-RoundResultFile {
-    param([string]$Dir, [string]$Run, [string]$Group, [string]$FileName, [string]$Status = 'passed')
-    $o = [ordered]@{ run_id = $Run; group = $Group; status = $Status; exit_code = 0;
+    param([string]$Dir, [string]$Run, [string]$Group, [string]$FileName,
+          [string]$Status = 'passed', [int]$ExitCode = 0)
+    $o = [ordered]@{ run_id = $Run; group = $Group; status = $Status; exit_code = $ExitCode;
         passed = 1; failed = 0; skipped = 0; errors = 0; log = (Join-Path $Dir "$Group.log") }
     ($o | ConvertTo-Json -Depth 4) | Out-File -FilePath (Join-Path $Dir $FileName) -Encoding UTF8
 }
@@ -247,6 +250,82 @@ New-RoundResultFile -Dir $dirNr -Run $curRun -Group 'G0_d5_d6_security' -FileNam
 $nrRead = Read-RoundResults -ResultDir $dirNr -RunId $curRun -ExpectedGroups @('G0_d5_d6_security')
 Assert-That $nrRead.Ok ('未执行组无文件不误判缺失 Ok=true: ' + ($nrRead.Errors -join '; '))
 Assert-That (@($nrRead.MissingGroups).Count -eq 0) '未执行组不进入 MissingGroups'
+
+# ---------------------------------------------------------------------------
+# R1d 状态/退出码语义一致性（真实 Read-RoundResults）：
+#     status 仅 passed/failed/blocked；exit_code 必须为整数；passed=0、failed 非零、blocked=-1。
+# ---------------------------------------------------------------------------
+Write-Host "`n=== R1d 状态与退出码语义校验（真实 Read-RoundResults）==="
+
+# R1d-1 合法混合：passed/0、failed/1、blocked/-1 → Ok=true，三份保留，HasFailedOrBlocked=true。
+$dirStatus = Join-Path $regressRoot 'results\status-d'
+New-Item -ItemType Directory -Path $dirStatus -Force | Out-Null
+New-RoundResultFile -Dir $dirStatus -Run $curRun -Group 'G0_d5_d6_security' -FileName 'G0_d5_d6_security.json' -Status 'passed' -ExitCode 0
+New-RoundResultFile -Dir $dirStatus -Run $curRun -Group 'G1_d7_a_to_f' -FileName 'G1_d7_a_to_f.json' -Status 'failed' -ExitCode 1
+New-RoundResultFile -Dir $dirStatus -Run $curRun -Group 'G2_production_gate' -FileName 'G2_production_gate.json' -Status 'blocked' -ExitCode -1
+$stRead = Read-RoundResults -ResultDir $dirStatus -RunId $curRun -ExpectedGroups @('G0_d5_d6_security', 'G1_d7_a_to_f', 'G2_production_gate')
+Assert-That $stRead.Ok ('合法状态组合 Ok=true: ' + ($stRead.Errors -join '; '))
+$stGroups = @($stRead.Results | ForEach-Object { $_.group })
+Assert-That ($stGroups -contains 'G1_d7_a_to_f') '合法 failed 结果保留在结果集（不当损坏丢弃）'
+Assert-That ($stGroups -contains 'G2_production_gate') '合法 blocked 结果保留在结果集（不当损坏丢弃）'
+Assert-That $stRead.HasFailedOrBlocked '存在 failed/blocked 结果时 HasFailedOrBlocked=true（不依赖内存标志）'
+
+# R1d-2 仅 passed/0 → Ok=true，HasFailedOrBlocked=false。
+$dirPass = Join-Path $regressRoot 'results\pass-d'
+New-Item -ItemType Directory -Path $dirPass -Force | Out-Null
+New-RoundResultFile -Dir $dirPass -Run $curRun -Group 'G0_d5_d6_security' -FileName 'G0_d5_d6_security.json' -Status 'passed' -ExitCode 0
+$passRead = Read-RoundResults -ResultDir $dirPass -RunId $curRun -ExpectedGroups @('G0_d5_d6_security')
+Assert-That $passRead.Ok ('仅 passed 结果 Ok=true: ' + ($passRead.Errors -join '; '))
+Assert-That (-not $passRead.HasFailedOrBlocked) '仅 passed 结果 HasFailedOrBlocked=false'
+
+# R1d-3 passed + 非零退出码 → 矛盾，Ok=false，该文件不进结果集。
+$dirPassBad = Join-Path $regressRoot 'results\passbad-d'
+New-Item -ItemType Directory -Path $dirPassBad -Force | Out-Null
+New-RoundResultFile -Dir $dirPassBad -Run $curRun -Group 'G0_d5_d6_security' -FileName 'p5.json' -Status 'passed' -ExitCode 5
+$passBadRead = Read-RoundResults -ResultDir $dirPassBad -RunId $curRun -ExpectedGroups @('G0_d5_d6_security')
+Assert-That (-not $passBadRead.Ok) 'passed + 非零退出码 Ok=false（矛盾阻断）'
+Assert-That ($passBadRead.Errors -join ';' -match '退出码非零') 'passed 非零矛盾记入明确错误'
+Assert-That (-not (@($passBadRead.Results | ForEach-Object { $_.group }) -contains 'G0_d5_d6_security')) '矛盾文件不混入有效结果集'
+
+# R1d-4 failed + 0 退出码 → 矛盾，Ok=false。
+$dirFailZero = Join-Path $regressRoot 'results\failzero-d'
+New-Item -ItemType Directory -Path $dirFailZero -Force | Out-Null
+New-RoundResultFile -Dir $dirFailZero -Run $curRun -Group 'G0_d5_d6_security' -FileName 'f0.json' -Status 'failed' -ExitCode 0
+$failZeroRead = Read-RoundResults -ResultDir $dirFailZero -RunId $curRun -ExpectedGroups @('G0_d5_d6_security')
+Assert-That (-not $failZeroRead.Ok) 'failed + 0 退出码 Ok=false（矛盾阻断）'
+Assert-That ($failZeroRead.Errors -join ';' -match '矛盾') 'failed/0 矛盾记入明确错误'
+
+# R1d-5 未知 status → Ok=false。
+$dirWeird = Join-Path $regressRoot 'results\weird-d'
+New-Item -ItemType Directory -Path $dirWeird -Force | Out-Null
+New-RoundResultFile -Dir $dirWeird -Run $curRun -Group 'G0_d5_d6_security' -FileName 'weird.json' -Status 'weird' -ExitCode 0
+$weirdRead = Read-RoundResults -ResultDir $dirWeird -RunId $curRun -ExpectedGroups @('G0_d5_d6_security')
+Assert-That (-not $weirdRead.Ok) '未知 status Ok=false（阻断）'
+Assert-That ($weirdRead.Errors -join ';' -match '未知 status') '未知状态记入明确错误'
+
+# R1d-6 exit_code 为字符串 → 类型非法，Ok=false。
+$dirStrCode = Join-Path $regressRoot 'results\strcode-d'
+New-Item -ItemType Directory -Path $dirStrCode -Force | Out-Null
+$strCodeObj = [ordered]@{ run_id = $curRun; group = 'G0_d5_d6_security'; status = 'passed'; exit_code = '2';
+    passed = 1; failed = 0; skipped = 0; errors = 0; log = (Join-Path $dirStrCode 'G0_d5_d6_security.log') }
+($strCodeObj | ConvertTo-Json -Depth 4) | Out-File -FilePath (Join-Path $dirStrCode 'strcode.json') -Encoding UTF8
+$strCodeRead = Read-RoundResults -ResultDir $dirStrCode -RunId $curRun -ExpectedGroups @('G0_d5_d6_security')
+Assert-That (-not $strCodeRead.Ok) 'exit_code 字符串 Ok=false（类型非法阻断）'
+Assert-That ($strCodeRead.Errors -join ';' -match '类型非法') '字符串退出码记入类型非法错误'
+
+# R1d-7 exit_code 缺失 → 缺字段，Ok=false。
+$dirNoCode = Join-Path $regressRoot 'results\nocode-d'
+New-Item -ItemType Directory -Path $dirNoCode -Force | Out-Null
+$noCodeObj = [ordered]@{ run_id = $curRun; group = 'G0_d5_d6_security'; status = 'passed';
+    passed = 1; failed = 0; skipped = 0; errors = 0; log = (Join-Path $dirNoCode 'G0_d5_d6_security.log') }
+($noCodeObj | ConvertTo-Json -Depth 4) | Out-File -FilePath (Join-Path $dirNoCode 'nocode.json') -Encoding UTF8
+$noCodeRead = Read-RoundResults -ResultDir $dirNoCode -RunId $curRun -ExpectedGroups @('G0_d5_d6_security')
+Assert-That (-not $noCodeRead.Ok) '缺少 exit_code Ok=false（字段缺失阻断）'
+Assert-That ($noCodeRead.Errors -join ';' -match '缺少必要字段: exit_code') '缺 exit_code 记入明确错误'
+
+# R1d-8 失败/阻断结果保留在结果集，但整体不可通过：dirStatus 已验证保留；
+#     HasFailedOrBlocked 供主脚本汇总复核，不依赖内存 OverallFailed。
+Assert-That $stRead.HasFailedOrBlocked 'failed/blocked 结果纳入汇总阻断判定（保留结果但整体不通过）'
 
 # ---------------------------------------------------------------------------
 # R2 工作区完整性：脏仓库（含未跟踪文件）必须被拒绝

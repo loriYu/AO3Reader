@@ -83,6 +83,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\Run-WindowsVerify.ps1 -StopOn
 - **结果目录枚举 fail-closed**：结果目录不存在、不是目录、无法读取、无法枚举，一律返回 `Ok=false` 并记入明确 Errors；枚举不使用 `SilentlyContinue` 静默忽略异常；本轮已有已执行分组但结果目录为空（无任何有效结果）也阻断。
 - **分组一一对应核对**：读取函数接收本轮实际已执行分组清单（`ExpectedGroups`，来自主脚本 `ExecutedGroups.Keys`）；每个已执行分组必须有且仅有一份有效结果——**缺失结果、同一分组重复多份、清单外未知分组**均阻断；未执行分组不在清单内，不要求有结果文件，仍由 `not_run_groups` 单独记录，不误判为缺失。
 - **目录/分组异常记录**：缺失/重复/未知分组分别记入 `MissingGroups`/`DuplicateGroups`/`UnknownGroups`，与文件层错误一并进入 `result_read_errors` 阻断汇总。
+- **状态与退出码语义校验**：`status` 仅允许 `passed`/`failed`/`blocked`；`exit_code` 必须为整数类型（拒绝字符串/浮点/空值）；状态与退出码符合主脚本规则——`passed` 退出码 0、`failed` 非零、`blocked` 为 -1；未知状态、类型非法、状态与退出码矛盾一律记入错误并阻断。合法的 `failed`/`blocked` 结果保留在结果集（不当作 JSON 损坏丢弃），汇总另据结果集复核是否存在 failed/blocked，不只依赖内存中的 `OverallFailed`；任一失败、阻断或状态不可信都不生成 `overall_passed=true`。
 - **处置时机**：脚本**不执行自动递归删除**。即使全部通过且显式加 `-CleanupOnSuccess`，公共模块也只做 fail-closed 校验与结构化记录，校验通过返回 `retained`，隔离根与日志保留待用户手动处理。
 - **保留时机**：任一失败、环境阻断、中断退出、校验被拒或复核异常，隔离根整体保留，便于复核现场；外部目标内容不会被删除。
 - 测试夹具自身使用 pytest `tmp_path`/临时数据库，不读写 NCM 1.0 正式书库与正式资料。
@@ -183,10 +184,11 @@ powershell -ExecutionPolicy Bypass -File .\scripts\Run-WindowsVerify.ps1 -StopOn
   - 旧轮次六组结果不混入本轮 summary（真实 `Read-RoundResults`）；本轮失败结果保留；未执行组由真实 `Get-NotRunGroups` 推导为 not-run；旧结果文件保留不删；
   - 结果完整性：旧轮次结果放入当前目录、缺 `run_id`、`run_id` 不匹配、JSON 格式损坏、必要字段缺失五类异常均被识别并记入错误，`Ok=false` 阻断通过；合法本轮结果仍被收集，磁盘异常文件不删；旧轮次独立目录文件原样保留；
   - 目录与分组完整性：正常完整目录 `Ok=true`；空目录、目录不存在、已执行分组缺结果、同组重复、清单外未知分组均 `Ok=false` 阻断；未执行组无文件不误判缺失；不可枚举目录在 Linux 不可靠模拟时标 SKIP；
+  - 状态/退出码语义：`passed/0`、`failed/非零`、`blocked/-1` 合法保留；`passed/非零`、`failed/0`、未知 `status`、字符串 `exit_code`、缺 `exit_code` 均 `Ok=false` 阻断；合法 failed/blocked 保留在结果集，汇总复核结果集存在 failed/blocked；
   - 连续两轮复用：同一 RootId 不变、两轮 RunId 不同，第二轮 summary 不混入第一轮结果，第一轮文件保留；
   - 脏仓库（含未跟踪文件）被拒绝；合法根校验通过但保留现场（`retained`，`cleaned=false`），目录与日志未被自动删除；
   - 根自身链接 / 后代 Junction / 后代 SymbolicLink / 内部嵌套链接均拒绝且外部目标保留；缺标记 / RootId 不符 / 路径不符 / 子目录缺失或被替换为非目录均拒绝；处置前复核重扫全部后代。
-  - 本轮 Linux 回归统计：**PASS=69 / FAIL=0 / SKIP=4**。
+  - 本轮 Linux 回归统计：**PASS=87 / FAIL=0 / SKIP=4**。
   - Junction 为 Windows 专有概念，Linux 环境无法可靠创建，对应用例标 **SKIP（环境未支持）**，不伪造通过；SymbolicLink 用例在 Linux 实测通过。
   - 不可枚举目录 / 类型未知、处置前窗口竞态替换两类分支在单次调用内不可外部触发，标 SKIP，由静态规则与代码审查覆盖；其中目录不可枚举用例在 Linux 因权限可被穿透读取，同样标 SKIP，保留 Windows 专用验证项。
 

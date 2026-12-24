@@ -270,6 +270,31 @@ def main() -> int:
           "无法枚举目录" in reg_text and "Assert-Skip" in reg_text,
           "Linux 不可可靠模拟时保留 Windows 专用验证项")
 
+    # B3d. 结果状态与退出码语义一致性（第七轮加固）
+    check("模块状态枚举仅允许 passed/failed/blocked",
+          all(k in common_text for k in ("$validStatus", "'passed'", "'failed'", "'blocked'", "未知 status")),
+          "未知 status 记入错误并阻断")
+    check("模块 exit_code 必须为整数类型，拒绝字符串/其他类型",
+          all(k in common_text for k in ("类型非法", "[int]", "[long]", "GetType().Name")),
+          "字符串/浮点/空值等非整数退出码记入错误")
+    check("模块校验状态与退出码一致性（passed=0/failed 非零/blocked=-1）",
+          all(k in common_text for k in ("status=passed 但退出码非零", "status=failed 但退出码为 0",
+                                         "status=blocked 退出码应为 -1")),
+          "状态与退出码矛盾记入错误并阻断")
+    check("模块返回有效结果中的 failed/blocked 标记",
+          "HasFailedOrBlocked" in common_text and "validStatus" in common_text,
+          "合法 failed/blocked 保留在 Results，同时供汇总复核阻断")
+    check("主脚本复核有效结果 failed/blocked，不只依赖内存 OverallFailed",
+          all(k in text for k in ("$hasFailedOrBlocked", "$readResult.HasFailedOrBlocked",
+                                  "hasFailedOrBlocked")),
+          "结果文件中的 failed/blocked 纳入汇总阻断判定")
+    check("回归覆盖状态/退出码九类用例",
+          all(k in reg_text for k in ("R1d", "passed' -ExitCode 0", "failed' -ExitCode 1",
+                                      "blocked' -ExitCode -1", "passed' -ExitCode 5",
+                                      "failed' -ExitCode 0", "未知 status", "exit_code = '2'",
+                                      "缺少 exit_code", "HasFailedOrBlocked")),
+          "合法/矛盾/未知/类型非法/缺失/保留结果集用例走真实 Read-RoundResults")
+
     # B4. 日志完整性
     check("pytest 输出以追加方式写入日志", "Tee-Object -FilePath $logPath -Append" in text,
           "不覆盖命令/开始时间")

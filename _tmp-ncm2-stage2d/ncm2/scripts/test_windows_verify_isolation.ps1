@@ -215,7 +215,17 @@ function Invoke-W1AclFixture {
             $r.Reason = $_.Exception.Message; $r.RestoreOk = $false
         }
     }
-    if ($r.RestoreAttempted -and -not $r.RestoreOk) { $r.Classified = 'Fail' }
+
+    # 最终三态收口：
+    #   Pass —— 真实拒绝验证成功且原始 ACL 完整恢复并核验成功（全部必要条件满足）；
+    #   Skip —— 仅限尚未尝试修改、且能证明没有发生修改的环境构造失败；
+    #   Fail —— 真实验证失败、Set-Acl 后异常、恢复失败或状态无法确认。
+    # SkipVerify 仅供故障替身回归，不得让生产跳过真实拒绝验证后被判 Pass。
+    $success = $r.OriginalSaved -and $r.Attempted -and $r.Applied -and $r.FixtureRead `
+        -and $r.VerifyOk -and $r.RestoreAttempted -and $r.RestoreOk -and (-not $SkipVerify)
+    if ($success) { $r.Classified = 'Pass' }
+    elseif ($r.RestoreAttempted -and -not $r.RestoreOk) { $r.Classified = 'Fail' }
+    elseif ($r.Classified -ne 'Fail') { $r.Classified = 'Skip' }
 
     return [pscustomobject]$r
 }
@@ -1094,12 +1104,12 @@ try {
         # 仅证明尚未尝试修改且未发生修改才记 SKIP，Set-Acl 已尝试后的异常一律记 FAIL。
         $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
         $w = Invoke-W1AclFixture -Target $wTarget -Me $me
-        if ($w.Classified -eq 'Skip') {
-            Assert-Skip ("W1 Windows 受控 ACL 构造失败（环境不可构造，尚未改动 ACL）: " + $w.Reason)
-        } else {
-            Assert-Fail ("W1 Windows 夹具/验证未通过: " + $w.Reason)
+        # 三态分流：Pass/Skip/Fail 互斥，同一项不得同时计入 PASS 与 SKIP、或 PASS 与 FAIL。
+        switch ($w.Classified) {
+            'Pass'  { Assert-Pass ("W1 Windows ACL 拒绝读取被真实函数判定为不可访问，原始 ACL 已完整恢复: " + $w.Reason) }
+            'Skip'  { Assert-Skip ("W1 Windows 受控 ACL 构造失败（环境不可构造，尚未改动 ACL）: " + $w.Reason) }
+            default { Assert-Fail ("W1 Windows 夹具/验证/恢复未通过: " + $w.Reason) }
         }
-        if ($w.VerifyOk) { Assert-Pass "W1 Windows ACL 拒绝读取被真实函数判定为不可访问" }
 
         # 临时目录处置：仅在原始 ACL 恢复并核验成功后安全删除；恢复失败保留现场，不强行删除掩盖。
         if ($w.RestoreOk) {
@@ -1212,6 +1222,61 @@ try {
                 else { Assert-Pass ("W1 故障替身目录已清理: " + $w1f) }
             } catch {
                 Assert-Fail ("W1 故障替身目录删除失败（现场保留）: " + $w1f + " : " + $_.Exception.Message)
+            }
+        }
+    }
+
+    # ---- W1c/W1d/W1e 三态分类替身回归（Pass / Fail / Skip 互斥）----
+    $w1RuleSham = {
+        param($Identity, $Rights, $Type)
+        [pscustomobject]@{ IdentityReference=$Identity; FileSystemRights=$Rights; AccessControlType=$Type }
+    }
+    $w1Inaccessible = {
+        param($Path) [pscustomobject]@{ State='Inaccessible'; Reason='访问被拒绝或无法读取（W1 替身）' }
+    }
+
+    # W1c：真实拒绝验证成功且原始 ACL 完整恢复 → 必须 Pass（非 Skip / 非 Fail）。
+    $w1cTarget = New-ExternalTarget 'w1c'
+    $w1cReader = { param($Path) New-AclSham }
+    $w1cWriter = { param($Path, $Acl) }
+    $w1c = Invoke-W1AclFixture -Target $w1cTarget -Me 'W1C-ME' -Reader $w1cReader -Writer $w1cWriter -Presence $w1Inaccessible -RuleFactory $w1RuleSham
+    Assert-That ($w1c.Classified -eq 'Pass') "W1c 验证成功且恢复成功记 PASS（非 Skip/非 Fail）"
+    Assert-That $w1c.VerifyOk "W1c 真实拒绝验证通过"
+    Assert-That $w1c.RestoreOk "W1c 原始 ACL 完整恢复并核验成功"
+    Assert-That ($w1c.OriginalSaved -and $w1c.Attempted -and $w1c.Applied -and $w1c.FixtureRead -and $w1c.RestoreAttempted) "W1c 各必要状态位均为 true"
+
+    # W1d：真实拒绝验证成功，但 ACL 恢复失败 → 必须 Fail（不得因 VerifyOk=true 记 Pass）。
+    $w1dTarget = New-ExternalTarget 'w1d'
+    $script:w1dWriteN = 0
+    $w1dReader = { param($Path) New-AclSham }
+    $w1dWriter = {
+        param($Path, $Acl)
+        $script:w1dWriteN++
+        if ($script:w1dWriteN -ge 3) { throw "模拟 ACL 恢复回写异常（W1d 故障注入）" }
+    }
+    $w1d = Invoke-W1AclFixture -Target $w1dTarget -Me 'W1D-ME' -Reader $w1dReader -Writer $w1dWriter -Presence $w1Inaccessible -RuleFactory $w1RuleSham
+    Assert-That ($w1d.Classified -eq 'Fail') "W1d 验证成功但恢复失败记 FAIL（非 Pass/非 Skip）"
+    Assert-That $w1d.VerifyOk "W1d 拒绝验证本身通过"
+    Assert-That (-not $w1d.RestoreOk) "W1d 恢复未成功，不冒充恢复完成"
+
+    # W1e：环境无法构造、尚未尝试修改 ACL → 必须 Skip（非 Pass / 非 Fail）。
+    $w1eTarget = New-ExternalTarget 'w1e'
+    $w1eReader = { param($Path) throw "模拟原始 ACL 读取失败（W1e 故障注入）" }
+    $w1eWriter = { param($Path, $Acl) }
+    $w1e = Invoke-W1AclFixture -Target $w1eTarget -Me 'W1E-ME' -Reader $w1eReader -Writer $w1eWriter -RuleFactory $w1RuleSham
+    Assert-That ($w1e.Classified -eq 'Skip') "W1e 未尝试修改且无法构造记 SKIP（非 Pass/非 Fail）"
+    Assert-That (-not $w1e.Applied) "W1e 未发生 Set-Acl 成功"
+    Assert-That (-not $w1e.RestoreAttempted) "W1e 原始 ACL 未保存，未进入恢复流程"
+
+    # 三态替身目录清理：只删本轮创建目录，可观察错误处理 + 删除后复查。
+    foreach ($w1f in @($w1cTarget, $w1dTarget, $w1eTarget)) {
+        if (Test-Path -LiteralPath $w1f) {
+            try {
+                Remove-Item -LiteralPath $w1f -Recurse -Force -ErrorAction Stop
+                if (Test-Path -LiteralPath $w1f) { Assert-Fail ("W1 三态替身目录清理后仍存在: " + $w1f) }
+                else { Assert-Pass ("W1 三态替身目录已清理: " + $w1f) }
+            } catch {
+                Assert-Fail ("W1 三态替身目录删除失败（现场保留）: " + $w1f + " : " + $_.Exception.Message)
             }
         }
     }

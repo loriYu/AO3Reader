@@ -595,8 +595,8 @@
 | 34 | 第六轮台账回填笔（笔 33 SHA/numstat/Raw 双匹配值，仅文档） | `b2e5ac4396a6bc54385f1eb33781e54c25329452` | `39c6b96313697d4be14672bf0a21350c6c69d4d0` | 1 文件，+12 / −11 | 回填笔 33 SHA / numstat / Raw；台账自身哈希不回填 |
 | 35 | 第六轮台账补登笔（补登回填链，仅文档） | `d560bf8c6172c1d6daff3fc5ef05a182efc762e2` | `b2e5ac4396a6bc54385f1eb33781e54c25329452` | 1 文件，+2 / −2 | 补登笔 34 行；落库笔自身哈希不回填 |
 | 36 | 第六轮台账收尾补登笔（落库补登笔 35 自身 SHA/numstat，仅文档） | `dfddb0419c838bd232a031e068334ec153f96a15` | `d560bf8c6172c1d6daff3fc5ef05a182efc762e2` | 1 文件，+1 / −1 | 落库笔 35 自身哈希不回填 |
-| 37 | G0 Windows 脚本第七轮整改（状态枚举/退出码整数类型/状态-退出码一致性校验 + 结果集复核 failed/blocked + 回归 R1d + 静态检查/说明/台账 6.0m；不改源码/测试） | 待回填 | `dfddb0419c838bd232a031e068334ec153f96a15` | 待回填 | Raw 见 §6.13；AST 三文件 0 错误、回归 PASS=87/FAIL=0/SKIP=4，未冒充 Windows 实测 |
-| 38 | 第七轮台账回填笔（笔 37 SHA/numstat/Raw 双匹配值，仅文档） | 待回填 | 待回填 | 待回填 | 回填笔 37 SHA / numstat / Raw；台账自身哈希不回填 |
+| 37 | G0 Windows 脚本第七轮整改（状态枚举/退出码整数类型/状态-退出码一致性校验 + 结果集复核 failed/blocked + 回归 R1d + 静态检查/说明/台账 6.0m；不改源码/测试） | `3f631cbe03d688421b3d7367f06cadb76e740fc3` | `dfddb0419c838bd232a031e068334ec153f96a15` | 7 文件，+224 / −14（说明 3/1；静态检查 32/6；台账 39/0；ps1 5/3；check py 25/0；回归 ps1 81/2；公共模块 39/2） | Raw 见 §6.13；七文件远端 HTTP 200、字节/SHA-256 逐字节 MATCH；AST 三文件 0 错误、回归 PASS=87/FAIL=0/SKIP=4，未冒充 Windows 实测 |
+| 38 | 第七轮台账回填笔（笔 37 SHA/numstat/Raw 双匹配值，仅文档） | 待回填 | `3f631cbe03d688421b3d7367f06cadb76e740fc3` | 待回填 | 回填笔 37 SHA / numstat / Raw；台账自身哈希不回填 |
 | 39 | 第七轮台账补登笔（补登回填链，仅文档） | 待回填 | 待回填 | 待回填 | 补登笔 38 行；落库笔自身哈希不回填 |
 | 40 | 第七轮台账收尾补登笔（落库补登笔 39 自身 SHA/numstat，仅文档） | 待回填 | 待回填 | 待回填 | 落库笔 39 自身哈希不回填 |
 
@@ -832,20 +832,20 @@
 
 > 本轮无业务源码 / 测试改动；结果状态枚举、退出码整数类型、状态-退出码一致性校验、结果集复核 failed/blocked，更新静态检查与使用说明、台账 6.0m 节；AST 三文件 0 错误、行为回归 PASS=87/FAIL=0/SKIP=4，Linux 静态/AST/模拟回归不冒充 Windows 实测。
 
-基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<笔37 SHA>/_tmp-ncm2-stage2d/ncm2/`
+基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/3f631cbe03d688421b3d7367f06cadb76e740fc3/_tmp-ncm2-stage2d/ncm2/`
 
-**笔 37 第七轮整改（父 `dfddb0419c838bd232a031e068334ec153f96a15`）**
+**笔 37 第七轮整改（`3f631cbe03d688421b3d7367f06cadb76e740fc3`，父 `dfddb0419c838bd232a031e068334ec153f96a15`）**
 
 | 文件 | 本地字节 | 本地 sha256 | Raw |
 |---|---|---|---|
-| `scripts/Run-WindowsVerify.ps1` | 27732 | `9fc4d60fda4afbf83f86af11fce3ed0a0c5d8c15f8ba428e5558e846602fd977` | 待回填（笔 37 SHA Raw 链接） |
-| `scripts/verify_common.ps1` | 21353 | `0f0db5732582bcbf7134deb9951ef369a59ccdaf90c4366b5965c9e72608bbd2` | 待回填 |
-| `scripts/test_windows_verify_isolation.ps1` | 40905 | `f3cc9a2ad3a91ee780bb67c6285ff587e58a7b39ce25743a6a6815c57260c84e` | 待回填 |
-| `scripts/check_windows_script_static.py` | 20869 | `b18383a068f0b07c3e9497d8805ed49a46d8f6b7b9e381261ebf3ecbd99d348a` | 待回填 |
-| `docs/stage2d-impl_G0-Windows隔离验证脚本_使用说明.md` | 18332 | `a31a99da0897ecc025d81500e38725085b58ae9ddc33c19cfc6863cb768a814a` | 待回填 |
-| `docs/stage2d-impl_G0-Windows隔离验证脚本_静态检查.txt` | 14608 | `3b904ef4733977078a0dc4c27c4ad47c0a795d7380922f6054ca77b23b7d773b` | 待回填 |
-| 本台账（笔 37 版本） | 待回填 | 待回填 | 待回填 |
+| `scripts/Run-WindowsVerify.ps1` | 27732 | `9fc4d60fda4afbf83f86af11fce3ed0a0c5d8c15f8ba428e5558e846602fd977` | `https://raw.githubusercontent.com/loriYu/AO3Reader/3f631cbe03d688421b3d7367f06cadb76e740fc3/_tmp-ncm2-stage2d/ncm2/scripts/Run-WindowsVerify.ps1` |
+| `scripts/verify_common.ps1` | 21353 | `0f0db5732582bcbf7134deb9951ef369a59ccdaf90c4366b5965c9e72608bbd2` | `https://raw.githubusercontent.com/loriYu/AO3Reader/3f631cbe03d688421b3d7367f06cadb76e740fc3/_tmp-ncm2-stage2d/ncm2/scripts/verify_common.ps1` |
+| `scripts/test_windows_verify_isolation.ps1` | 40905 | `f3cc9a2ad3a91ee780bb67c6285ff587e58a7b39ce25743a6a6815c57260c84e` | `https://raw.githubusercontent.com/loriYu/AO3Reader/3f631cbe03d688421b3d7367f06cadb76e740fc3/_tmp-ncm2-stage2d/ncm2/scripts/test_windows_verify_isolation.ps1` |
+| `scripts/check_windows_script_static.py` | 20869 | `b18383a068f0b07c3e9497d8805ed49a46d8f6b7b9e381261ebf3ecbd99d348a` | `https://raw.githubusercontent.com/loriYu/AO3Reader/3f631cbe03d688421b3d7367f06cadb76e740fc3/_tmp-ncm2-stage2d/ncm2/scripts/check_windows_script_static.py` |
+| `docs/stage2d-impl_G0-Windows隔离验证脚本_使用说明.md` | 18332 | `a31a99da0897ecc025d81500e38725085b58ae9ddc33c19cfc6863cb768a814a` | `https://raw.githubusercontent.com/loriYu/AO3Reader/3f631cbe03d688421b3d7367f06cadb76e740fc3/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_G0-Windows%E9%9A%94%E7%A6%BB%E9%AA%8C%E8%AF%81%E8%84%9A%E6%9C%AC_%E4%BD%BF%E7%94%A8%E8%AF%B4%E6%98%8E.md` |
+| `docs/stage2d-impl_G0-Windows隔离验证脚本_静态检查.txt` | 14608 | `3b904ef4733977078a0dc4c27c4ad47c0a795d7380922f6054ca77b23b7d773b` | `https://raw.githubusercontent.com/loriYu/AO3Reader/3f631cbe03d688421b3d7367f06cadb76e740fc3/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_G0-Windows%E9%9A%94%E7%A6%BB%E9%AA%8C%E8%AF%81%E8%84%9A%E6%9C%AC_%E9%9D%99%E6%80%81%E6%A3%80%E6%9F%A5.txt` |
+| 本台账（笔 37 版本） | 131463 | `5869c41c11dae52793ee5a46d8948436ccc5ea1ec85b365988a22c3aa29f6bc3` | `https://raw.githubusercontent.com/loriYu/AO3Reader/3f631cbe03d688421b3d7367f06cadb76e740fc3/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_G0-%E9%9A%94%E7%A6%BB%E6%94%B6%E5%8F%A3_%E7%8E%B0%E7%8A%B6%E6%A0%B8%E6%9F%A5%E4%B8%8E%E7%BC%BA%E5%8F%A3%E6%A0%B8%E5%AE%9A.md` |
 
-> 核验：待推送后比对七文件远端 HTTP 状态、字节数与 SHA-256，逐字节匹配（MATCH=YES）；台账自身哈希以笔 37 版本为准，回填笔不再回填自身哈希。
+> 核验：七文件远端 HTTP 均为 200，远端字节数与 SHA-256 与本地逐字节匹配（MATCH=YES）；台账自身哈希以笔 37 版本为准，回填笔不再回填自身哈希。
 
 

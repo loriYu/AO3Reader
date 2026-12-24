@@ -57,8 +57,11 @@ function Test-AllowedWorkRoot {
         param([string]$Path, [string]$Base)
         if ([string]::IsNullOrWhiteSpace($Base)) { return $false }
         $bp = $Base.TrimEnd('\', '/')
-        return $Path.StartsWith($bp + '\', [System.StringComparison]::OrdinalIgnoreCase) -or
-               $Path.StartsWith($bp + '/', [System.StringComparison]::OrdinalIgnoreCase)
+        $prefix = $bp + [System.IO.Path]::DirectorySeparatorChar
+        if (-not $Path.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) { return $false }
+        $rest = $Path.Substring($prefix.Length)
+        # 剩余段不得再含分隔符，确保是直接一层（不把深层子级误判为一层）。
+        return (-not $rest.Contains('\')) -and (-not $rest.Contains('/'))
     }
 
     # 工程目录本身及其任意子级一律拒绝（即使落在 TEMP 下也不豁免；前缀不能绕过）。
@@ -83,26 +86,31 @@ function Test-AllowedWorkRoot {
         }
     }
 
-    # 临时根（TEMP / TMP）分别规范化、分别校验。TEMP 与 TMP 不同时，互不豁免：
-    # 路径落在哪个临时根下，就用哪个临时根做一层专用目录判定。
+    # 临时根（TEMP / TMP）分别规范化、分别做完整边界校验。两个根互不豁免：
+    # 不因先匹配一个临时根就跳过另一个临时根的层级限制。对每个根分别判定
+    # 关系（相等 / 下一层 / 深层子级 / 无关），任一根判为相等或深层即拒绝。
     $tempRoots = @($env:TEMP, $env:TMP) |
         Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
         ForEach-Object { Get-NormPath $_ } | Select-Object -Unique
 
-    $matchedTemp = $null
+    $equalTemp = $false
+    $deepTemp  = $false
+    $directRoots = @()
     foreach ($tp in $tempRoots) {
         if ([string]::IsNullOrWhiteSpace($tp)) { continue }
-        if ($norm -eq $tp) {
-            return @{ Ok = $false; Reason = "拒绝临时根目录本身: $norm（仅允许其下一层专用隔离目录）" }
-        }
-        if (Test-PathDirectChild $norm $tp) { $matchedTemp = $tp; break }
-        if (Test-PathUnder $norm $tp) {
-            # 临时根下更深层级（专用目录的内部子目录、普通目录的子目录等）一律拒绝。
-            return @{ Ok = $false; Reason = "拒绝临时根下非专用根目录: $norm（仅允许临时根下一层 ncm2-win-verify-* 目录）" }
-        }
+        if ($norm -eq $tp) { $equalTemp = $true; continue }
+        if (Test-PathDirectChild $norm $tp) { $directRoots += $tp; continue }
+        if (Test-PathUnder $norm $tp) { $deepTemp = $true; continue }
     }
 
-    if ($null -eq $matchedTemp) {
+    if ($equalTemp) {
+        return @{ Ok = $false; Reason = "拒绝临时根目录本身: $norm（仅允许其下一层专用隔离目录）" }
+    }
+    if ($deepTemp) {
+        # 临时根下更深层级（专用目录内部子目录、普通目录子目录、嵌套临时根下的深层）一律拒绝。
+        return @{ Ok = $false; Reason = "拒绝临时根下非专用根目录: $norm（仅允许临时根下一层 ncm2-win-verify-* 目录）" }
+    }
+    if ($directRoots.Count -eq 0) {
         return @{ Ok = $false; Reason = "拒绝非临时位置: $norm（WorkRoot 必须位于 TEMP/TMP 下一层专用隔离目录）" }
     }
 
@@ -242,6 +250,60 @@ function Find-ReparseLinks {
         return @{ Ok = $false; Links = $links; Reason = "发现 $($links.Count) 个链接/重解析点，拒绝清理" }
     }
     return @{ Ok = $true; Links = @(); Reason = '无后代链接/重解析点' }
+}
+
+function Test-AncestorPathLinks {
+    # 在任何隔离根写操作（创建目录 / 写标记）之前调用：检查磁盘根到 WorkRoot 的
+    # 完整现存父级路径链，以及 TEMP/TMP 本身及其父级链，是否存在 Junction /
+    # SymbolicLink / 其他 ReparsePoint。
+    # 无法读取属性、链接类型未知、无法枚举或路径身份不可判，一律 fail-closed。
+    # 只检查现存目录；待创建的 WorkRoot 本身不在此检查（新建场景由根自身/后代扫描覆盖）。
+    # 不跟随链接目标。本检查与后续创建之间仍存在 TOCTOU 窗口，只能缩小、不能消除。
+    param([string]$WorkRoot)
+
+    $starts = New-Object System.Collections.Generic.List[string]
+    if (-not [string]::IsNullOrWhiteSpace($WorkRoot)) { $starts.Add((Get-NormPath $WorkRoot)) }
+    foreach ($v in @($env:TEMP, $env:TMP)) {
+        if (-not [string]::IsNullOrWhiteSpace($v)) { $starts.Add((Get-NormPath $v)) }
+    }
+
+    $chain = New-Object System.Collections.Generic.List[string]
+    foreach ($s in $starts) {
+        $cur = $s
+        while (-not [string]::IsNullOrWhiteSpace($cur)) {
+            $already = $false
+            foreach ($c in $chain) {
+                if ([string]::Equals($c, $cur, [System.StringComparison]::OrdinalIgnoreCase)) { $already = $true; break }
+            }
+            if ($already) { break }
+            $chain.Add($cur)
+            $root = [System.IO.Path]::GetPathRoot($cur)
+            if ($cur -eq $root) { break }
+            $parent = Split-Path -Parent $cur
+            if ([string]::IsNullOrWhiteSpace($parent)) { break }
+            $cur = $parent
+        }
+    }
+
+    $links = @()
+    foreach ($dir in $chain) {
+        if (-not (Test-Path -LiteralPath $dir)) { continue }
+        $item = $null
+        try {
+            $item = Get-Item -LiteralPath $dir -Force -ErrorAction Stop
+        } catch {
+            return @{ Ok = $false; Links = $links; Reason = "祖先路径无法读取属性: $dir :: $($_.Exception.Message)" }
+        }
+        $probe = Test-ReparseEntry -Entry $item
+        if ($probe.IsLink) {
+            $links += [pscustomobject]@{ Path = $dir; LinkType = $probe.LinkType; Stage = 'ancestor' }
+        }
+    }
+
+    if ($links.Count -gt 0) {
+        return @{ Ok = $false; Links = $links; Reason = "祖先路径链发现 $($links.Count) 个链接/重解析点，拒绝隔离根: $($links[0].Path)（LinkType=$($links[0].LinkType)）" }
+    }
+    return @{ Ok = $true; Links = @(); Reason = '祖先路径链无链接/重解析点' }
 }
 
 function Read-RoundResults {

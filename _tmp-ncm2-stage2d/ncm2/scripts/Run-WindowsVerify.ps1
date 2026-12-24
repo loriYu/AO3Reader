@@ -91,6 +91,17 @@ if (-not $rootGuard.Ok) {
     exit 6
 }
 
+# 祖先路径链重解析点检查（必须在创建目录/写标记之前）：磁盘根到 WorkRoot 的
+# 现存父级链及 TEMP/TMP 本身与父级链，任一级为 Junction/SymbolicLink/其他
+# ReparsePoint、或属性不可读/类型未知/身份不可判，一律 fail-closed（退出码 6）。
+# 本检查与后续创建之间仍有 TOCTOU 窗口，只能缩小不能消除。
+$ancGuard = Test-AncestorPathLinks -WorkRoot $WorkRoot
+if (-not $ancGuard.Ok) {
+    Write-Warn2 ("祖先路径链校验失败: {0}" -f $ancGuard.Reason)
+    Write-Warn2 "未创建/删除任何目录；请检查 TEMP/TMP 及其上级目录是否为链接后重试。"
+    exit 6
+}
+
 $RepoDir      = Join-Path $WorkRoot 'repo'
 $VenvDir      = Join-Path $WorkRoot '.venv'
 $DataDir      = Join-Path $WorkRoot 'data'

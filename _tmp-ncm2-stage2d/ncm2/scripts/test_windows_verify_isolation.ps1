@@ -667,6 +667,142 @@ try {
 }
 
 # ---------------------------------------------------------------------------
+# C10 祖先路径链链接检查（真实 Test-AncestorPathLinks）+ TEMP/TMP 重叠边界
+# ---------------------------------------------------------------------------
+Write-Host "`n=== C10 祖先路径链链接与 TEMP/TMP 重叠 ==="
+
+$ancSaved = @{}
+foreach ($v in 'TEMP', 'TMP', 'USERPROFILE', 'LOCALAPPDATA', 'HOME') {
+    $ancSaved[$v] = [Environment]::GetEnvironmentVariable($v)
+}
+try {
+    $ancBase = Join-Path $script:TempBase ("ncm2-anc-" + (New-Guid).ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Path $ancBase -Force | Out-Null
+
+    # 场景 N：正常 TEMP/TMP 路径，祖先链无链接 → 允许
+    $env:USERPROFILE = Join-Path $ancBase 'u'
+    $env:LOCALAPPDATA = Join-Path $env:USERPROFILE 'AppData\Local'
+    $env:TEMP = Join-Path $env:LOCALAPPDATA 'Temp'
+    $env:TMP = $env:TEMP
+    New-Item -ItemType Directory -Path $env:TEMP -Force | Out-Null
+    $nRoot = Join-Path $env:TEMP ('ncm2-win-verify-n1-' + (New-Guid).ToString('N').Substring(0, 6))
+    $nAnc = Test-AncestorPathLinks -WorkRoot $nRoot
+    Assert-That $nAnc.Ok ('正常 TEMP 路径祖先链无链接: ' + $nAnc.Reason)
+
+    # 场景 O：TEMP 本身为 SymbolicLink → 拒绝，外部目标保留
+    $oTarget = New-ExternalTarget 'o1'
+    $oLink = Join-Path $ancBase ('temp-link-' + (New-Guid).ToString('N').Substring(0, 6))
+    try {
+        New-Item -ItemType SymbolicLink -Path $oLink -Target $oTarget -ErrorAction Stop | Out-Null
+        $env:TEMP = $oLink
+        $env:TMP = $oLink
+        $oRoot = Join-Path $oLink ('ncm2-win-verify-o1-' + (New-Guid).ToString('N').Substring(0, 6))
+        $oAnc = Test-AncestorPathLinks -WorkRoot $oRoot
+        Assert-That (-not $oAnc.Ok) ("TEMP 本身为符号链接被拒绝: " + $oAnc.Reason)
+        Assert-That (Test-Path -LiteralPath (Join-Path $oTarget 'keeper.txt')) '符号链接外部目标内容完整保留'
+    } catch {
+        Assert-Skip ("当前环境无法创建符号链接: " + $_.Exception.Message)
+    }
+
+    # 场景 P：TEMP 上级目录为 Junction → 拒绝（Linux 不可构造则 SKIP）
+    if ($script:JunctionSupported) {
+        $pTarget = New-ExternalTarget 'p1'
+        $pLink = Join-Path $ancBase ('junction-link-' + (New-Guid).ToString('N').Substring(0, 6))
+        New-Item -ItemType Junction -Path $pLink -Target $pTarget -ErrorAction Stop | Out-Null
+        $env:TEMP = Join-Path $pLink 'Temp'
+        $env:TMP = $env:TEMP
+        New-Item -ItemType Directory -Path $env:TEMP -Force | Out-Null
+        $pRoot = Join-Path $env:TEMP ('ncm2-win-verify-p1-' + (New-Guid).ToString('N').Substring(0, 6))
+        $pAnc = Test-AncestorPathLinks -WorkRoot $pRoot
+        Assert-That (-not $pAnc.Ok) ("TEMP 上级为 Junction 被拒绝: " + $pAnc.Reason)
+        Assert-That (Test-Path -LiteralPath (Join-Path $pTarget 'keeper.txt')) 'Junction 外部目标完整保留'
+        Remove-Item -LiteralPath $pLink -Force -ErrorAction SilentlyContinue
+    } else {
+        Assert-Skip 'TEMP 上级为 Junction：当前环境（Linux）不支持创建 Junction（Windows 专有）'
+    }
+
+    # 场景 Q：TMP 本身为符号链接 → 拒绝（TEMP 为正常目录）
+    $qTemp = Join-Path $ancBase ('qtemp-' + (New-Guid).ToString('N').Substring(0, 6))
+    New-Item -ItemType Directory -Path $qTemp -Force | Out-Null
+    $qTarget = New-ExternalTarget 'q1'
+    $qLink = Join-Path $ancBase ('tmp-link-' + (New-Guid).ToString('N').Substring(0, 6))
+    try {
+        New-Item -ItemType SymbolicLink -Path $qLink -Target $qTarget -ErrorAction Stop | Out-Null
+        $env:TEMP = $qTemp
+        $env:TMP = $qLink
+        $qRoot = Join-Path $qTemp ('ncm2-win-verify-q1-' + (New-Guid).ToString('N').Substring(0, 6))
+        $qAnc = Test-AncestorPathLinks -WorkRoot $qRoot
+        Assert-That (-not $qAnc.Ok) ("TMP 本身为符号链接被拒绝: " + $qAnc.Reason)
+        Assert-That (Test-Path -LiteralPath (Join-Path $qTarget 'keeper.txt')) 'TMP 链接外部目标完整保留'
+    } catch {
+        Assert-Skip ("当前环境无法创建符号链接: " + $_.Exception.Message)
+    }
+
+    # 场景 R：WorkRoot 任一现存父级为链接 → 拒绝
+    $rTemp = Join-Path $ancBase ('rtemp-' + (New-Guid).ToString('N').Substring(0, 6))
+    New-Item -ItemType Directory -Path $rTemp -Force | Out-Null
+    $rTarget = New-ExternalTarget 'r1'
+    $rLinkParent = Join-Path $rTemp ('parent-link-' + (New-Guid).ToString('N').Substring(0, 6))
+    try {
+        New-Item -ItemType SymbolicLink -Path $rLinkParent -Target $rTarget -ErrorAction Stop | Out-Null
+        $env:TEMP = $rTemp
+        $env:TMP = $rTemp
+        $rRoot = Join-Path $rLinkParent ('ncm2-win-verify-r1-' + (New-Guid).ToString('N').Substring(0, 6))
+        $rAnc = Test-AncestorPathLinks -WorkRoot $rRoot
+        Assert-That (-not $rAnc.Ok) ("WorkRoot 父级为链接被拒绝: " + $rAnc.Reason)
+        Assert-That (Test-Path -LiteralPath (Join-Path $rTarget 'keeper.txt')) '父级链接外部目标完整保留'
+    } catch {
+        Assert-Skip ("当前环境无法创建符号链接: " + $_.Exception.Message)
+    }
+
+    # 场景 S：祖先目录属性不可读 / 身份不可判 → fail-closed（Linux 不可靠模拟，SKIP）
+    Assert-Skip '祖先目录属性不可读/身份不可判：Linux 环境无法可靠模拟，由静态规则与 Windows 本机回归覆盖'
+
+    # ---- TEMP/TMP 重叠四类（Test-AllowedWorkRoot）----
+    # S1 二者相同：一层专用目录允许
+    $s1Temp = Join-Path $ancBase ('s1-' + (New-Guid).ToString('N').Substring(0, 6))
+    New-Item -ItemType Directory -Path $s1Temp -Force | Out-Null
+    $env:TEMP = $s1Temp; $env:TMP = $s1Temp
+    $s1Root = Join-Path $s1Temp ('ncm2-win-verify-s1-' + (New-Guid).ToString('N').Substring(0, 6))
+    $s1g = Test-AllowedWorkRoot -FullPath (Get-NormPath $s1Root) -SourceProjRoot $script:SourceProjRoot
+    Assert-That $s1g.Ok ('TEMP/TMP 相同，一层专用目录通过: ' + $s1g.Reason)
+
+    # S2 二者互不相关：TEMP 一层专用允许（TMP 无关）
+    $s2Temp = Join-Path $ancBase ('s2t-' + (New-Guid).ToString('N').Substring(0, 6))
+    $s2Tmp  = Join-Path $ancBase ('s2m-' + (New-Guid).ToString('N').Substring(0, 6))
+    New-Item -ItemType Directory -Path $s2Temp -Force | Out-Null
+    New-Item -ItemType Directory -Path $s2Tmp -Force | Out-Null
+    $env:TEMP = $s2Temp; $env:TMP = $s2Tmp
+    $s2Root = Join-Path $s2Temp ('ncm2-win-verify-s2-' + (New-Guid).ToString('N').Substring(0, 6))
+    $s2g = Test-AllowedWorkRoot -FullPath (Get-NormPath $s2Root) -SourceProjRoot $script:SourceProjRoot
+    Assert-That $s2g.Ok ('TEMP/TMP 互不相关，TEMP 一层专用通过: ' + $s2g.Reason)
+
+    # S3 TEMP 是 TMP 父级（TMP 嵌套在 TEMP 下）：WorkRoot 在 TMP 一层，相对 TEMP 为深层 → 拒绝
+    $s3Temp = Join-Path $ancBase ('s3t-' + (New-Guid).ToString('N').Substring(0, 6))
+    $s3Tmp  = Join-Path $s3Temp ('s3m-' + (New-Guid).ToString('N').Substring(0, 6))
+    New-Item -ItemType Directory -Path $s3Tmp -Force | Out-Null
+    $env:TEMP = $s3Temp; $env:TMP = $s3Tmp
+    $s3Root = Join-Path $s3Tmp ('ncm2-win-verify-s3-' + (New-Guid).ToString('N').Substring(0, 6))
+    $s3g = Test-AllowedWorkRoot -FullPath (Get-NormPath $s3Root) -SourceProjRoot $script:SourceProjRoot
+    Assert-That (-not $s3g.Ok) ('TEMP 为 TMP 父级，嵌套深层被拒绝: ' + $s3g.Reason)
+
+    # S4 TMP 是 TEMP 父级（TEMP 嵌套在 TMP 下）：对称，深层 → 拒绝
+    $s4Tmp  = Join-Path $ancBase ('s4m-' + (New-Guid).ToString('N').Substring(0, 6))
+    $s4Temp = Join-Path $s4Tmp ('s4t-' + (New-Guid).ToString('N').Substring(0, 6))
+    New-Item -ItemType Directory -Path $s4Temp -Force | Out-Null
+    $env:TEMP = $s4Temp; $env:TMP = $s4Tmp
+    $s4Root = Join-Path $s4Temp ('ncm2-win-verify-s4-' + (New-Guid).ToString('N').Substring(0, 6))
+    $s4g = Test-AllowedWorkRoot -FullPath (Get-NormPath $s4Root) -SourceProjRoot $script:SourceProjRoot
+    Assert-That (-not $s4g.Ok) ('TMP 为 TEMP 父级，嵌套深层被拒绝: ' + $s4g.Reason)
+}
+finally {
+    foreach ($v in 'TEMP', 'TMP', 'USERPROFILE', 'LOCALAPPDATA', 'HOME') {
+        if ($null -eq $ancSaved[$v]) { [Environment]::SetEnvironmentVariable($v, $null) }
+        else { [Environment]::SetEnvironmentVariable($v, $ancSaved[$v]) }
+    }
+}
+
+# ---------------------------------------------------------------------------
 # C6 缺标记 / RootId 不符 / 路径不符：拒绝清理
 # ---------------------------------------------------------------------------
 Write-Host "`n=== C6 根身份不符拒绝 ==="

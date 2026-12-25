@@ -1,2 +1,50 @@
-.........................................                                [100%]
-41 passed in 5.89s
+============================= test session starts ==============================
+platform linux -- Python 3.12.11, pytest-9.2.0, pluggy-1.7.0 -- /opt/python3.12/bin/python3
+cachedir: .pytest_cache
+rootdir: /home/user/Doubao/chats/38457041479142402/AO3Mirror-repo/_tmp-ncm2-stage2d/ncm2
+plugins: anyio-4.16.0, libtmux-0.70.0, platformdirs-4.16.0
+collecting ... collected 41 items
+
+tests/test_pending_service.py::test_list_pending_excludes_confirmed PASSED [  2%]
+tests/test_pending_service.py::test_reason_derivation PASSED             [  4%]
+tests/test_pending_service.py::test_filter_by_reason_and_completion PASSED [  7%]
+tests/test_pending_service.py::test_version_compare_fields_present PASSED [  9%]
+tests/test_pending_service.py::test_list_pending_refreshes_from_real_db PASSED [ 12%]
+tests/test_pending_service.py::test_confirm_single_clears_pending_when_no_residual_reason PASSED [ 14%]
+tests/test_pending_service.py::test_confirm_keeps_residual_completion_unknown PASSED [ 17%]
+tests/test_pending_service.py::test_confirm_batch_keeps_residual_reason_and_keeps_candidate_pending PASSED [ 19%]
+tests/test_pending_service.py::test_confirm_does_not_touch_body_files PASSED [ 21%]
+tests/test_pending_service.py::test_confirm_missing_book_reports_not_found PASSED [ 24%]
+tests/test_pending_service.py::test_resolve_candidate_same_and_different PASSED [ 26%]
+tests/test_pending_service.py::test_resolve_candidate_refuses_to_override_existing_decision PASSED [ 29%]
+tests/test_pending_service.py::test_resolve_candidate_invalid_decision PASSED [ 31%]
+tests/test_pending_service.py::test_confirm_blocked_when_audit_service_missing PASSED [ 34%]
+tests/test_pending_service.py::test_confirm_blocked_when_intent_not_persisted PASSED [ 36%]
+tests/test_pending_service.py::test_confirm_blocked_when_started_not_persisted PASSED [ 39%]
+tests/test_pending_service.py::test_resolve_blocked_when_audit_missing PASSED [ 41%]
+tests/test_pending_service.py::test_confirm_requires_actor PASSED        [ 43%]
+tests/test_pending_service.py::test_confirm_empty_selection_rejected PASSED [ 46%]
+tests/test_ui_pending.py::test_page_loads_real_pending_rows PASSED       [ 48%]
+tests/test_ui_pending.py::test_filter_by_reason PASSED                   [ 51%]
+tests/test_ui_pending.py::test_empty_state PASSED                        [ 53%]
+tests/test_ui_pending.py::test_version_panel_shows_compare_fields PASSED [ 56%]
+tests/test_ui_pending.py::test_confirm_selected_refreshes_list PASSED    [ 58%]
+tests/test_ui_pending.py::test_resolve_candidate_from_page PASSED        [ 60%]
+tests/test_ui_pending.py::test_confirm_blocked_when_audit_missing_shows_status PASSED [ 63%]
+tests/test_ui_pending.py::test_main_window_nav_includes_pending PASSED   [ 65%]
+tests/test_schema_migration.py::test_upgrade_preserves_legacy_tables_and_data PASSED [ 68%]
+tests/test_schema_migration.py::test_upgrade_creates_d3_tables_and_indexes PASSED [ 70%]
+tests/test_schema_migration.py::test_upgrade_creates_innext_a_tables_and_constraints PASSED [ 73%]
+tests/test_schema_migration.py::test_upgrade_creates_c1_version_table_and_constraints PASSED [ 75%]
+tests/test_schema_migration.py::test_schema_version_advances_to_7 PASSED [ 78%]
+tests/test_schema_migration.py::test_repeated_migration_is_idempotent PASSED [ 80%]
+tests/test_schema_migration.py::test_fresh_init_table_set_matches_upgraded PASSED [ 82%]
+tests/test_schema_migration.py::test_pending_version_compare_columns_present PASSED [ 85%]
+tests/test_schema_migration.py::test_legacy_db_uses_isolated_path PASSED [ 87%]
+tests/test_schema_migration.py::test_sqlite_runs_wal_and_synchronous_full PASSED [ 90%]
+tests/test_schema_migration.py::test_migrate_13_to_14_preserves_data_and_adds_columns PASSED [ 92%]
+tests/test_schema_migration.py::test_migrate_13_to_14_is_idempotent PASSED [ 95%]
+tests/test_schema_migration.py::test_migrate_failure_keeps_version_and_retry_succeeds PASSED [ 97%]
+tests/test_schema_migration.py::test_migrated_db_pending_service_listing_works PASSED [100%]
+
+============================== 41 passed in 5.84s ==============================

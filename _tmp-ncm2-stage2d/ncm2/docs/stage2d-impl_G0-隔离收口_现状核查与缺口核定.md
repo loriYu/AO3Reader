@@ -2287,3 +2287,68 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 - 未接入真实云端操作；缤纷 S3 暂停，不新上传 / 分流 / 迁移 / 自动备份 / 对账修复 / 删除已有对象；旧任务账户 ID 不绕过该策略。
 - 高级动作（一键定版 / 拆书 / 同名跨书判定 / 本地记忆 / 页内联编辑 / 破坏性更多操作）列入映射表待后续整合，本批不实现。
 - 状态：停在待 ChatGPT 独立复核；不宣布本批 / D8 整体通过，不自行销账 UV-5，不进入第二批，不开始后续功能迁移。
+
+### 6.33 NCM 2.0 D8-1 复核整改 · Schema 13 → 14 缺列真实迁移（待独立复核）
+
+**6.33.1 本轮目标与边界**
+
+复核指出：第一批新增 `book_files / book_versions` 的 `chars / chapter_count / last_chapter` 六列，但 `Database.create_all()` 仅 `Base.metadata.create_all()` 补表并回写版本号，不给既有表加列；schema 测试只验证新建库，未验证真实缺列的旧 Schema 13 库。本轮在固定基线 `dcddc241d6a2edc03972b27549244b56bb8561a3` 上补齐幂等、可重试的缺列 ALTER 迁移。不改 D4–D7 安全机制，不连正式数据库或真实资料，只用隔离 SQLite / 临时目录 / 虚构数据。
+
+**6.33.2 实现要点**
+
+- `db/database.py` 新增 `_COLUMN_ADDITIONS`（表 → {列名: ADD COLUMN DDL}）；列定义与 ORM 兼容：`chars / chapter_count` 为 `INTEGER DEFAULT 0 NOT NULL`，`last_chapter` 为 `VARCHAR(400) DEFAULT '' NOT NULL`。
+- `create_all()` 流程：`create_all` 补新表 → `_migrate_column_additions()` 按 inspector 实际列结构逐条 ALTER 缺列 → 二次校验六列全部存在后，才把 `schema_version` 推进到 14。
+- 缺列才加、已存在跳过，重复执行幂等；不重建表、不清空数据、不覆盖旧记录；任何 ALTER 抛错或二次校验缺列即抛 `RuntimeError`，版本号不推进，再次启动可安全重试。
+
+**6.33.3 测试与环境**
+
+- 环境：vm Ubuntu 22.04.5；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；`QT_QPA_PLATFORM=offscreen`。
+- schema 定向：`test_schema_migration.py` **14 passed / 0 failed**（2.42s）；既有 10 例保留未改，新增 4 例：旧库数据保留 + 默认值、幂等不加重复列、迁移失败版本不推进 + 重试成功、迁移后 `PendingService.list_pending / list_versions_for` 可读。
+- D8-1 定向（pending 服务 + UI + schema）：**41 passed / 0 failed**（5.84s）。
+- 全量回归：**1225 passed / 2 skipped / 0 failed**（135.11s）；上一轮 1221 passed / 2 skipped，本轮新增 4 例；2 个 skipped 为既有 Windows 专用用例，非本轮引入。
+- 证据边界：旧库由现行 ORM 建表后 DROP 六列、回写版本号构造（伪旧库），非真实历史 Schema 13 结构快照；可证明缺列升级路径补列、保留、默认值、幂等与失败不推进，历史真实 DDL / 约束 / 索引逐列一致性不在覆盖范围。
+
+**6.33.4 交付文件指纹（内容 SHA-256，`git show` HEAD blob 为准）**
+
+源码（笔 1 `1c6a94f`）：
+
+| 文件 | 字节 | SHA-256 |
+|---|---:|---|
+| `src/ncm2/db/database.py` | 7242 | `6e28156f8b59db5f111e20fd9c7ddc5b53f936c8d2153afb446d5f773fe7ee2d` |
+
+测试（笔 2 `6b7a158`）：
+
+| 文件 | 字节 | SHA-256 |
+|---|---:|---|
+| `tests/test_schema_migration.py` | 18928 | `a0ac508d1067544b01a813dc486d84aea85a2a269dd88313a1c16d5c8691117a` |
+
+文档 / 日志（笔 3 `2ff7dbc`，Linux 定向日志 -v 版本随本笔回填）：
+
+| 文件 | 字节 | SHA-256 |
+|---|---:|---|
+| `docs/stage2d-impl_D8-1_复核整改_13to14列迁移交付说明.md` | 5156 | `fca9f23685955a9f7004f86c666198e01a6d51bcbe1277f5d12d4abe4a8ceac1` |
+| `docs/stage2d-impl_D8-1_复核整改_13to14迁移_result.txt` | 1729 | `c39dd083f2fde17f005b12977ac7868dda1d176106bbec089758297718c199aa` |
+| `docs/stage2d-impl_D8-1_复核整改_13to14迁移_windows_未运行记录.txt` | 3224 | `3586d3d4134380b38e2ad24b330b159da3004fecef2a879b280cff60849cc237` |
+| `docs/stage2d-impl_D8-1_待整理迁移_Linux_result.txt` | 4080 | `912fb928581402306a2e64300927ccd9c1c76b284cf764cdf50c51421d8d85db` |
+| `docs/stage2d-impl_D8-1_待整理迁移_schema_result.txt` | 99 | `e2560b5e78cdc5c71492f86d68d749610e8335fd3c7e10e872442d4244205d14` |
+| `docs/stage2d-impl_D8-1_待整理迁移_full_regression.txt` | 2683 | `d35368f877200e56332c3510d93475a14989048ee0b6fbb915a90cd73b7424a2` |
+| `docs/stage2d-impl_D8-1_待整理迁移_功能映射.md` | 11822 | `2ae5c9c50e3fe9610d09c527f000348f904ea10a877e03cf15338ba52b8fd452` |
+
+**6.33.5 提交链与 Raw（连续父子，台账自身哈希不回填）**
+
+| 笔 | 类型 | 提交 SHA | 父 SHA | 文件范围 |
+|---|---|---|---|---|
+| 基线 | — | `dcddc241d6a2edc03972b27549244b56bb8561a3` | — | 推送前 origin/main |
+| 1 | 源码 | `1c6a94fddfbb7135593f7b176e432e9057480c7f` | `dcddc241d6a2edc03972b27549244b56bb8561a3` | `src/ncm2/db/database.py` |
+| 2 | 测试 | `6b7a158037cd077088aacbd19f3fcdd29ba1f528` | `1c6a94fddfbb7135593f7b176e432e9057480c7f` | `tests/test_schema_migration.py` |
+| 3 | 文档 | `2ff7dbcdf89381fd5600f96670922a1cf7b19cd7` | `6b7a158037cd077088aacbd19f3fcdd29ba1f528` | 整改说明 / 迁移日志 / 映射口径 / 全量日志 / Windows 记录 |
+| 4 | 台账回填（本笔） | 提交后生成，不在台账内自引用 | `2ff7dbcdf89381fd5600f96670922a1cf7b19cd7` | 台账 1 文件 + Linux 定向日志 -v 版 |
+
+Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；ASCII 路径不编码，中文路径段按百分号编码；固定 SHA 核验以 `git show <sha>:<rel>` 字节数与 SHA-256 比对为准。
+
+**6.33.6 边界与停止条件**
+
+- 未改 D4–D7 安全机制；未放宽授权、审计、一次性许可或 fail-closed；未连真实云盘、未操作正式数据库与正式资料目录，未执行真实上传 / 下载 / 删除 / 覆盖 / 迁移。
+- 迁移只覆盖本批新增六列；其他历史批次表结构差异沿用既有 create_all + DROP 旧表补建口径。
+- Windows 未运行：证据均为 Linux offscreen，不以 Linux 结果替代；既有 Windows 未运行记录继续保留。
+- 高级动作仍在映射表待后续整合；状态：停在待 ChatGPT 独立复核，不宣布本批 / D8 整体通过，不自行销账 UV-5，不进入 D8-2。

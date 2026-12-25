@@ -63,6 +63,7 @@
       detailId: hashDetailId(),
       lib: {
         query: "", status: "all", archived: "all", cloud: "all",
+        author: "all", tag: "all",
         sortBy: "updatedAt", sortDir: "desc", page: 1, perPage: 8,
       },
       editor: null, // 主题编辑器草稿
@@ -110,6 +111,21 @@
     document.body.dataset.mode = state.mode;
   }
 
+  function distBy(field) {
+    const map = new Map();
+    BOOKS.forEach((b) => {
+      const key = field === "author" ? b.author : null;
+      if (field === "author") {
+        map.set(key, (map.get(key) || 0) + 1);
+      } else {
+        b.tags.forEach((t) => map.set(t, (map.get(t) || 0) + 1));
+      }
+    });
+    return [...map.entries()]
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "zh"));
+  }
+
   // ---------- 统计派生 ----------
   function stats() {
     return {
@@ -123,6 +139,8 @@
       none: countBy(BOOKS, (b) => b.cloud === "none"),
       authors: new Set(BOOKS.map((b) => b.author)).size,
       tags: new Set(BOOKS.flatMap((b) => b.tags)).size,
+      authorDist: distBy("author"),
+      tagDist: distBy("tag"),
       withIntro: countBy(BOOKS, (b) => b.intro && b.intro.trim()),
       total: BOOKS.length,
     };
@@ -185,6 +203,19 @@
         <div class="hint">${hint}</div>
       </button>`;
 
+    const distCard = (title, total, items, key) => {
+      const rows = items.map((it) => `
+        <button class="dist-row" data-action="goto-library"
+          data-filter='${esc(JSON.stringify({ [key]: it.name }))}'>
+          <span class="dist-name">${esc(it.name)}</span>
+          <span class="dist-count">${it.count}</span>
+        </button>`).join("");
+      return `<div class="card dist-card">
+        <div class="label">${title}（${total}）</div>
+        <div class="dist-list">${rows}</div>
+      </div>`;
+    };
+
     return `
       <div class="page-head">
         <div><h2>统计概览</h2><div class="sub">数字可点击进入对应资料列表（演示数据）</div></div>
@@ -198,8 +229,8 @@
         ${card("云端已备份", s.clouded, { cloud: "yes" }, "正本已上云")}
         ${card("云端部分备份", s.partial, { cloud: "partial" }, "仅部分章节备份")}
         ${card("云端未备份", s.none, { cloud: "none" }, "尚未上云")}
-        ${card("作者", s.authors, {}, "去重作者数量")}
-        ${card("标签", s.tags, {}, "去重标签数量")}
+        ${distCard("作者", s.authors, s.authorDist, "author")}
+        ${distCard("标签", s.tags, s.tagDist, "tag")}
         ${card("简介完整", s.withIntro, { intro: "yes" }, "已填写简介")}
         ${card("作品总数", s.total, {}, "演示库全部作品")}
       </div>
@@ -214,6 +245,8 @@
       if (l.status !== "all" && b.status !== l.status) return false;
       if (l.archived !== "all" && b.archived !== l.archived) return false;
       if (l.cloud !== "all" && b.cloud !== l.cloud) return false;
+      if (l.author !== "all" && b.author !== l.author) return false;
+      if (l.tag !== "all" && !b.tags.includes(l.tag)) return false;
       if (l.introOnly === "yes" && !(b.intro && b.intro.trim())) return false;
       if (l.query) {
         const q = l.query.toLowerCase();
@@ -243,6 +276,26 @@
       const arrow = active ? (l.sortDir === "asc" ? "▲" : "▼") : "";
       return `<th data-action="sort" data-sort="${key}">${label} ${arrow}</th>`;
     };
+
+    const authors = distBy("author");
+    const tags = distBy("tag");
+    const opt = (cur, val, label) =>
+      `<option value="${esc(val)}" ${l[cur] === val ? "selected" : ""}>${esc(label)}</option>`;
+
+    const active = [];
+    if (l.status !== "all") active.push({ key: "status", label: STATUS_LABEL[l.status] });
+    if (l.archived !== "all") active.push({ key: "archived", label: ARCH_LABEL[l.archived] });
+    if (l.cloud !== "all") active.push({ key: "cloud", label: CLOUD_LABEL[l.cloud] });
+    if (l.author !== "all") active.push({ key: "author", label: l.author });
+    if (l.tag !== "all") active.push({ key: "tag", label: l.tag });
+    if (l.introOnly === "yes") active.push({ key: "introOnly", label: "仅看有简介" });
+
+    const activeBar = active.length ? `
+      <div class="filter-bar">
+        ${active.map((f) => `<span class="badge active-filter">${esc(f.label)}
+          <button class="filter-x" data-action="clear-filter" data-key="${f.key}" title="清除该条件">×</button></span>`).join("")}
+        <button class="btn ghost small" data-action="clear-filters">清除全部</button>
+      </div>` : "";
 
     const rows = slice.map((b) => `
       <tr class="clickable" data-action="detail" data-id="${b.id}">
@@ -277,8 +330,16 @@
           <option value="partial" ${l.cloud === "partial" ? "selected" : ""}>部分备份</option>
           <option value="none" ${l.cloud === "none" ? "selected" : ""}>未备份</option>
         </select>
-        ${l.introOnly === "yes" ? `<span class="badge info">仅看有简介</span>` : ""}
+        <select data-action="filter" data-key="author">
+          <option value="all" ${l.author === "all" ? "selected" : ""}>作者：全部</option>
+          ${authors.map((a) => opt("author", a.name, a.name)).join("")}
+        </select>
+        <select data-action="filter" data-key="tag">
+          <option value="all" ${l.tag === "all" ? "selected" : ""}>标签：全部</option>
+          ${tags.map((t) => opt("tag", t.name, t.name)).join("")}
+        </select>
       </div>
+      ${activeBar}
       <div class="table-wrap">
         <table>
           <thead><tr>${th("title", "书名")}${th("author", "作者")}<th>完结</th><th>归档</th><th>云端</th><th>更新时间</th></tr></thead>
@@ -544,7 +605,17 @@
     l.status = filter.status || "all";
     l.archived = filter.archived || "all";
     l.cloud = filter.cloud || "all";
+    l.author = filter.author || "all";
+    l.tag = filter.tag || "all";
     l.introOnly = filter.intro || "all";
+    l.page = 1;
+  }
+
+  function resetFilters() {
+    const l = state.lib;
+    l.status = l.archived = l.cloud = l.author = l.tag = "all";
+    l.introOnly = "all";
+    l.query = "";
     l.page = 1;
   }
 
@@ -567,6 +638,11 @@
 
     if (act === "query") { state.lib.query = el.value; state.lib.page = 1; render(); return; }
     if (act === "filter") { state.lib[el.dataset.key] = el.value; state.lib.page = 1; render(); return; }
+    if (act === "clear-filter") {
+      state.lib[el.dataset.key] = "all";
+      state.lib.page = 1; render(); return;
+    }
+    if (act === "clear-filters") { resetFilters(); render(); return; }
     if (act === "sort") {
       const key = el.dataset.sort;
       if (state.lib.sortBy === key) state.lib.sortDir = state.lib.sortDir === "asc" ? "desc" : "asc";

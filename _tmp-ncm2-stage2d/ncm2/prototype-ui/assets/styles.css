@@ -203,3 +203,52 @@ td .muted, .muted { color: var(--muted); }
 
 .empty { color: var(--muted); text-align: center; padding: 30px 0; }
 .pager { display: flex; align-items: center; gap: 10px; justify-content: flex-end; padding: 12px 14px; }
+
+/* ---------- 首页分布卡（作者 / 标签） ---------- */
+.dist-card .label { color: var(--muted); font-size: 12.5px; }
+.dist-list {
+  margin-top: 10px;
+  max-height: 176px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.dist-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  border-radius: 8px;
+  text-align: left;
+}
+.dist-row:hover { background: var(--row-alt); }
+.dist-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dist-count {
+  flex: none;
+  min-width: 28px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--row-alt);
+  border-radius: 999px;
+  padding: 1px 8px;
+}
+
+/* ---------- 列表生效筛选徽标 ---------- */
+.filter-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 14px; }
+.active-filter { display: inline-flex; align-items: center; gap: 6px; }
+.filter-x {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1;
+  padding: 0 2px;
+  cursor: pointer;
+}
+.filter-x:hover { color: var(--text); }

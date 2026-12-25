@@ -3,9 +3,13 @@
 
 用 Playwright 驱动系统 Chromium，走查导航、统计入口、列表搜索 / 筛选 / 排序 /
 分页、详情跳转、主题切换、布局切换、模式切换、主题编辑器弹窗。
+
+本轮新增：首页作者 / 标签分布计数与列表穿透、作者 × 标签 × 完结 / 归档 /
+云端组合筛选、生效筛选徽标单项清除与全部清除、空结果与分页。
 仅操作内嵌演示数据；不触发任何真实上传 / 下载 / 删除 / 归档 / 同步。
 """
 import sys
+from collections import Counter
 from playwright.sync_api import sync_playwright
 
 BASE = "http://127.0.0.1:8765/index.html"
@@ -19,6 +23,21 @@ def check(name, cond, detail=""):
         failures.append(name)
 
 
+def lib_authors(page):
+    return [td.inner_text() for td in page.locator(
+        "tbody tr.clickable td:nth-child(2)").all()]
+
+
+def lib_titles(page):
+    return [td.inner_text() for td in page.locator(
+        "tbody tr.clickable td:nth-child(1)").all()]
+
+
+def lib_total(page):
+    txt = page.locator(".page-head .sub").inner_text()
+    return int(txt.split("共")[1].split("条")[0])
+
+
 def main():
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path="/usr/local/bin/chromium",
@@ -28,16 +47,121 @@ def main():
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
         page.on("pageerror", lambda e: errors.append(str(e)))
 
-        # 1. 首页：统计卡与导航
+        # 1. 首页：统计卡 / 分布卡与导航
         page.goto(BASE + "#home")
         page.wait_for_timeout(300)
-        check("首页统计卡 12 张", page.locator(".stat-card").count() == 12,
+
+        books = page.evaluate("window.NCM_DEMO.BOOKS")
+
+        # 期望分布（由演示数据动态计算，不写死）
+        author_expect = Counter(b["author"] for b in books)
+        tag_expect = Counter(t for b in books for t in b["tags"])
+        book_by_title = {b["title"]: b for b in books}
+
+        check("首页普通统计卡 10 张", page.locator(".stat-card").count() == 10,
               f"实际 {page.locator('.stat-card').count()}")
+        check("首页分布卡 2 张（作者 / 标签）", page.locator(".dist-card").count() == 2,
+              f"实际 {page.locator('.dist-card').count()}")
         check("导航项 7 个", page.locator(".nav-item").count() == 7,
               f"实际 {page.locator('.nav-item').count()}")
 
-        # 2. 点“完结”统计卡 → 带筛选进列表
-        page.locator('[data-action="goto-library"]').first.click()
+        # 2. 作者分布：名称 + 数量与演示数据一致
+        author_rows = page.locator(".dist-card").first.locator(".dist-row")
+        author_ui = {}
+        for i in range(author_rows.count()):
+            author_ui[author_rows.nth(i).locator(".dist-name").inner_text()] = \
+                int(author_rows.nth(i).locator(".dist-count").inner_text())
+        check("作者分布计数与数据一致",
+              author_ui == dict(author_expect),
+              f"UI={author_ui} 期望={dict(author_expect)}")
+
+        # 3. 标签分布：名称 + 数量与演示数据一致
+        tag_rows = page.locator(".dist-card").last.locator(".dist-row")
+        tag_ui = {}
+        for i in range(tag_rows.count()):
+            tag_ui[tag_rows.nth(i).locator(".dist-name").inner_text()] = \
+                int(tag_rows.nth(i).locator(".dist-count").inner_text())
+        check("标签分布计数与数据一致",
+              tag_ui == dict(tag_expect),
+              f"UI={tag_ui} 期望={dict(tag_expect)}")
+
+        # 4. 逐个作者点击穿透：列表只显示该作者，条数一致
+        for name in author_expect:
+            page.locator('[data-action="nav"][data-route="home"]').first.click()
+            page.wait_for_timeout(120)
+            row = page.locator(".dist-card").first.locator(
+                f'.dist-row:has-text("{name}")')
+            row.click()
+            page.wait_for_timeout(150)
+            check(f"作者「{name}」进入列表", page.url.endswith("#library"))
+            authors = lib_authors(page)
+            check(f"作者「{name}」只显示本人作品",
+                  all(a == name for a in authors), f"实际 {authors}")
+            check(f"作者「{name}」条数={author_expect[name]}",
+                  len(authors) == author_expect[name], f"实际 {len(authors)}")
+            check("作者下拉选中本人",
+                  page.locator('[data-action="filter"][data-key="author"]').input_value() == name)
+
+        # 5. 逐个标签点击穿透：列表书名均含该标签
+        for tag in tag_expect:
+            page.locator('[data-action="nav"][data-route="home"]').first.click()
+            page.wait_for_timeout(120)
+            row = page.locator(".dist-card").last.locator(
+                f'.dist-row:has-text("{tag}")')
+            row.click()
+            page.wait_for_timeout(150)
+            titles = lib_titles(page)
+            ok = all(tag in book_by_title[t]["tags"] for t in titles)
+            check(f"标签「{tag}」只显示含该标签作品", ok, f"实际 {titles}")
+            check(f"标签「{tag}」条数={tag_expect[tag]}",
+                  len(titles) == tag_expect[tag], f"实际 {len(titles)}")
+            check("标签下拉选中本人",
+                  page.locator('[data-action="filter"][data-key="tag"]').input_value() == tag)
+
+        # 6. 组合筛选：作者林澈 × 完结 → 仅林澈且完结的作品
+        page.locator('[data-action="nav"][data-route="library"]').first.click()
+        page.wait_for_timeout(120)
+        page.locator('[data-action="clear-filters"]').click()
+        page.wait_for_timeout(120)
+        page.locator('[data-action="filter"][data-key="author"]').select_option("林澈")
+        page.locator('[data-action="filter"][data-key="status"]').select_option("completed")
+        page.wait_for_timeout(150)
+        combo = lib_titles(page)
+        expect_combo = [b["title"] for b in books
+                        if b["author"] == "林澈" and b["status"] == "completed"]
+        check("作者×完结组合筛选结果一致", sorted(combo) == sorted(expect_combo),
+              f"实际 {combo} 期望 {expect_combo}")
+        check("组合后生效徽标 2 个", page.locator(".active-filter").count() == 2,
+              f"实际 {page.locator('.active-filter').count()}")
+
+        # 7. 单项清除：清掉完结条件，只剩作者条件
+        page.locator('.filter-x[data-key="status"]').click()
+        page.wait_for_timeout(150)
+        check("单项清除后徽标剩 1 个", page.locator(".active-filter").count() == 1,
+              f"实际 {page.locator('.active-filter').count()}")
+        check("单项清除后作者条件保留",
+              page.locator('[data-action="filter"][data-key="author"]').input_value() == "林澈")
+
+        # 8. 清除全部 → 恢复完整列表
+        page.locator('[data-action="clear-filters"]').click()
+        page.wait_for_timeout(150)
+        check("清除全部后恢复 18 条", lib_total(page) == len(books),
+              f"实际 {lib_total(page)}")
+        check("清除全部后无生效徽标", page.locator(".active-filter").count() == 0)
+
+        # 9. 空结果：作者陈糯 × 标签悬疑（无交集）
+        page.locator('[data-action="filter"][data-key="author"]').select_option("陈糯")
+        page.locator('[data-action="filter"][data-key="tag"]').select_option("悬疑")
+        page.wait_for_timeout(150)
+        check("无交集组合显示空提示", page.locator(".empty").count() == 1)
+        check("空结果无数据行", len(lib_titles(page)) == 0)
+        page.locator('[data-action="clear-filters"]').click()
+        page.wait_for_timeout(120)
+
+        # 10. 点“完结”统计卡 → 带筛选进列表（原有用例保留）
+        page.locator('[data-action="nav"][data-route="home"]').first.click()
+        page.wait_for_timeout(120)
+        page.locator('[data-action="goto-library"][data-filter]').first.click()
         page.wait_for_timeout(200)
         check("统计卡进入列表", page.url.endswith("#library"))
         rows = page.locator("tbody tr.clickable").count()
@@ -45,13 +169,13 @@ def main():
         check("状态筛选下拉=完结",
               page.locator('[data-action="filter"][data-key="status"]').input_value() == "completed")
 
-        # 3. 搜索过滤
+        # 11. 搜索过滤
         page.locator('[data-action="query"]').fill("科幻")
         page.wait_for_timeout(150)
         rows = page.locator("tbody tr.clickable").count()
         check("搜索“科幻”命中", rows >= 3, f"实际 {rows}")
 
-        # 4. 清空搜索，按作者排序
+        # 12. 清空搜索，按作者排序
         page.locator('[data-action="query"]').fill("")
         page.wait_for_timeout(150)
         page.locator('th[data-action="sort"][data-sort="author"]').first.click()
@@ -59,7 +183,7 @@ def main():
         first = page.locator("tbody tr.clickable td:nth-child(2)").first.inner_text()
         check("按作者排序首行", first in ("林澈", "苏晚", "赵砚", "陈糯", "顾一"), first)
 
-        # 5. 翻页（重置为全部 18 条，共 3 页）
+        # 13. 翻页（重置为全部 18 条，共 3 页）
         page.locator('[data-action="filter"][data-key="status"]').select_option("all")
         page.wait_for_timeout(150)
         page.locator('[data-action="page"][data-dir="1"]').click()
@@ -68,7 +192,7 @@ def main():
         page.locator('[data-action="page"][data-dir="-1"]').click()
         page.wait_for_timeout(150)
 
-        # 6. 点行进详情
+        # 14. 点行进详情
         page.locator("tbody tr.clickable").first.click()
         page.wait_for_timeout(200)
         check("进入详情页", "#detail:" in page.url)
@@ -77,13 +201,13 @@ def main():
         page.locator('[data-action="back-library"]').click()
         page.wait_for_timeout(150)
 
-        # 7. 任务 / 云端 / 安全 / 主题 / 设置 导航可达
+        # 15. 任务 / 云端 / 安全 / 主题 / 设置 导航可达
         for route in ["tasks", "cloud", "security", "themes", "settings"]:
             page.locator(f'[data-action="nav"][data-route="{route}"]').first.click()
             page.wait_for_timeout(120)
             check(f"导航可达 {route}", page.url.endswith("#" + route))
 
-        # 8. 主题切换：深色主题即时生效
+        # 16. 主题切换：深色主题即时生效
         page.locator('[data-action="nav"][data-route="themes"]').first.click()
         page.wait_for_timeout(120)
         before = page.evaluate("getComputedStyle(document.body).backgroundColor")
@@ -92,7 +216,7 @@ def main():
         after = page.evaluate("getComputedStyle(document.body).backgroundColor")
         check("深色主题背景变化", before != after, f"{before} → {after}")
 
-        # 9. 打开编辑器弹窗，改强调色并保存
+        # 17. 打开编辑器弹窗，改强调色并保存
         page.locator('[data-action="edit-theme"][data-id="dark"]').click()
         page.wait_for_timeout(150)
         check("编辑器弹窗打开", page.locator(".modal").count() == 1)
@@ -104,7 +228,7 @@ def main():
         page.wait_for_timeout(200)
         check("弹窗关闭", page.locator(".modal").count() == 0)
 
-        # 10. 布局 B / C 切换
+        # 18. 布局 B / C 切换
         page.locator('[data-action="nav"][data-route="settings"]').first.click()
         page.wait_for_timeout(120)
         page.locator('input[name="layout"][value="topbar"]').check()
@@ -114,14 +238,14 @@ def main():
         page.wait_for_timeout(150)
         check("布局 C 侧栏+工具栏", page.locator(".layout-sidebar-toolbar .topbar").count() == 1)
 
-        # 11. 家庭 / 办公模式切换
+        # 19. 家庭 / 办公模式切换
         page.locator('[data-action="mode"][data-mode="family"]').click()
         page.wait_for_timeout(120)
         check("家庭模式切换", page.evaluate("document.body.dataset.mode") == "family")
         check("模式按钮高亮", page.locator('[data-action="mode"][data-mode="family"]').evaluate(
             "el => el.classList.contains('primary')"))
 
-        # 12. 演示操作 toast 不宣称真实成功
+        # 20. 演示操作 toast 不宣称真实成功
         page.locator('[data-action="nav"][data-route="cloud"]').first.click()
         page.wait_for_timeout(120)
         page.locator('[data-action="demo"][data-what="云端同步"]').first.click()

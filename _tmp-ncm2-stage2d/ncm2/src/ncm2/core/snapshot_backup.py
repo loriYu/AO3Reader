@@ -130,6 +130,12 @@ class BackupEntry:
         )
 
 
+# 单元类型：完整批次（软件单元 + 正文单元）/ 仅软件单元 / 仅正文单元。
+UNIT_FULL = "full"
+UNIT_SOFTWARE = "software"
+UNIT_BODY = "body"
+
+
 @dataclass
 class BackupManifest:
     backup_id: str
@@ -139,6 +145,12 @@ class BackupManifest:
     schema_version: str
     entries: list[BackupEntry] = field(default_factory=list)
     summary: dict[str, Any] = field(default_factory=dict)
+    # 批次统一快照编号：同一批次的软件单元与正文单元据此关联。
+    snapshot_id: str = ""
+    # 单元类型：full / software / body。
+    unit: str = UNIT_FULL
+    # 正文 ↔ 数据库元数据关联清单：每条对应 book_file 的身份与正文指纹。
+    pairing: list[dict[str, Any]] = field(default_factory=list)
     manifest_sha256: str = ""
 
     def core_dict(self) -> dict[str, Any]:
@@ -150,6 +162,9 @@ class BackupManifest:
             "schema_version": self.schema_version,
             "entries": [e.to_dict() for e in self.entries],
             "summary": self.summary,
+            "snapshot_id": self.snapshot_id,
+            "unit": self.unit,
+            "pairing": self.pairing,
         }
 
     def to_dict(self) -> dict[str, Any]:
@@ -160,6 +175,22 @@ class BackupManifest:
     def sign(self, hash_service: HashService) -> None:
         self.manifest_sha256 = hash_service.hash_bytes(
             _canonical_json(self.core_dict()).encode("utf-8")
+        )
+
+    @staticmethod
+    def from_legacy(data: dict[str, Any]) -> "BackupManifest":
+        return BackupManifest(
+            backup_id=str(data["backup_id"]),
+            label=str(data.get("label", "")),
+            created_at=str(data["created_at"]),
+            app_version=str(data["app_version"]),
+            schema_version=str(data["schema_version"]),
+            entries=[BackupEntry.from_dict(e) for e in data["entries"]],
+            summary=data.get("summary", {}),
+            snapshot_id=str(data.get("snapshot_id", data["backup_id"])),
+            unit=str(data.get("unit", UNIT_FULL)),
+            pairing=data.get("pairing", []),
+            manifest_sha256=str(data.get("manifest_sha256", "")),
         )
 
 
@@ -201,10 +232,20 @@ class LocalSnapshotBackup:
     # ------------------------------------------------------------------ #
 
     def backup(self, label: str = "") -> dict[str, Any]:
-        """生成一份完整本地快照；校验通过后原子提交为正式备份。
+        """完整灾难恢复批次：软件单元（DB 元数据/规则/配置/任务状态）+ 正文单元。
 
         失败 / 中断不留下被误认为完整有效的备份；已存在的有效备份不覆盖。
         """
+        return self._backup(label, unit=UNIT_FULL, include_body=True)
+
+    def backup_software(self, label: str = "") -> dict[str, Any]:
+        """软件单元独立备份：仅数据库软件运行数据，不纳入 Library 正文文件。
+
+        用于软件发布 / 规则配置回滚；该类回滚不覆盖用户新增或更新的正文。
+        """
+        return self._backup(label, unit=UNIT_SOFTWARE, include_body=False)
+
+    def _backup(self, label: str, *, unit: str, include_body: bool) -> dict[str, Any]:
         backup_id = uuid.uuid4().hex
         stage_dir = Path(self._paths.temp) / f"backup-stage-{backup_id}"
         audit_handle = self._begin_audit(action="backup", label=label, ref=backup_id)
@@ -216,9 +257,12 @@ class LocalSnapshotBackup:
             # 1. SQLite 一致性快照（合并 WAL），不直接复制运行时主库文件。
             self._snapshot_database(stage_dir, entries)
 
-            # 2. Library 资料文件（相对路径 + 大小 + 哈希），跳过符号链接。
-            lib_entries = self._collect_library_files(stage_dir)
-            entries.extend(lib_entries)
+            # 2. 正文 Library 文件（相对路径 + 大小 + 哈希），跳过符号链接；
+            #    软件单元独立备份不采集正文。
+            pairing: list[dict[str, Any]] = []
+            if include_body:
+                entries.extend(self._collect_library_files(stage_dir))
+                pairing = self._collect_pairing()
 
             # 3. 版本 / 结构标识与关键摘要。
             summary = self._collect_summary()
@@ -230,6 +274,9 @@ class LocalSnapshotBackup:
                 schema_version=self._current_schema_version(),
                 entries=entries,
                 summary=summary,
+                snapshot_id=backup_id,
+                unit=unit,
+                pairing=pairing,
             )
             manifest.sign(self._hash)
             self._write_manifest(stage_dir, manifest)
@@ -291,6 +338,35 @@ class LocalSnapshotBackup:
 
         return self._restore_snapshot(
             source_dir, manifest, audit_action="restore", ref=backup_id,
+            restore_body=True,
+        )
+
+    def restore_software(self, backup_id: str) -> dict[str, Any]:
+        """仅恢复软件单元（数据库软件运行数据），不覆盖 Library 正文。
+
+        用于软件发布 / 规则配置回滚：用户新增或更新的正文文件保持不变；
+        仅替换受控 DB，失败从 DB 保护副本回退。软件单元清单不含正文条目。
+        """
+        source_dir = self._backup_root / backup_id
+        if not source_dir.exists():
+            raise BackupNotFoundError(f"备份不存在: {backup_id}")
+
+        manifest = self._parse_manifest_raw(source_dir)
+        if manifest is None:
+            raise RestoreVerificationError(f"备份清单无效或缺失: {backup_id}")
+        if manifest.unit not in (UNIT_SOFTWARE, UNIT_FULL):
+            raise RestoreVerificationError(
+                f"该备份非软件单元，不能用于软件独立回滚: {backup_id}")
+
+        if manifest.schema_version != self._current_schema_version():
+            raise IncompatibleVersionError(
+                f"备份结构版本 {manifest.schema_version} 与当前 "
+                f"{self._current_schema_version()} 不兼容"
+            )
+
+        return self._restore_snapshot(
+            source_dir, manifest, audit_action="restore_software",
+            ref=backup_id, restore_body=False,
         )
 
     # ------------------------------------------------------------------ #
@@ -298,12 +374,16 @@ class LocalSnapshotBackup:
     # ------------------------------------------------------------------ #
 
     def _restore_snapshot(self, unit_dir: Path, manifest: BackupManifest,
-                          *, audit_action: str, ref: str) -> dict[str, Any]:
+                          *, audit_action: str, ref: str,
+                          restore_body: bool = True) -> dict[str, Any]:
         """把一个已校验快照单元受控恢复到受控位置。
 
         分阶段记录切换进度；任一阶段已发生文件变更后，后续异常都尝试从保护
         副本完整回退；回退成功后重开 DB 核对关键表与切换前身份摘要；回退失败
         保留保护副本并 fail-closed，不在 finally 中无条件删除唯一可用副本。
+
+        ``restore_body=False`` 为软件单元独立恢复：只替换受控 DB，Library 正文
+        保持当前用户数据不变，保护副本 / 切换 / 回退均跳过 Library。
         """
         audit_handle = self._begin_audit(action=audit_action, label=manifest.label,
                                          ref=ref)
@@ -325,7 +405,7 @@ class LocalSnapshotBackup:
             self._expand_and_verify(unit_dir, stage_dir, manifest)
 
             # 3. 切换前为当前有效数据建保护副本并校验可读，记录切换前身份摘要。
-            protect_dir = self._make_protect_copy()
+            protect_dir = self._make_protect_copy(restore_body=restore_body)
             protect_summary = self._summary_from_protect(protect_dir)
 
             # 4. 破坏性切换前推进 STARTED：未可靠持久化则拒绝替换 DB/Library，
@@ -334,7 +414,8 @@ class LocalSnapshotBackup:
                 raise SnapshotError("STARTED 未可靠持久化，拒绝切换 DB/Library")
 
             # 5. 分阶段受控切换；阶段随真实文件变更实时写回 state。
-            self._switch_in_phase(stage_dir, manifest, state)
+            self._switch_in_phase(stage_dir, manifest, state,
+                                  restore_body=restore_body)
 
             # 5. 重新打开核对关键表与身份摘要。
             check_db = self._reopen_and_check(manifest)
@@ -349,7 +430,7 @@ class LocalSnapshotBackup:
             record["restored_at"] = _now().isoformat()
             # 切换后意图记录已随快照回滚；在重开的库上显式补记结果事件。
             self._audit_event(action=audit_action, ref=ref, success=True,
-                              detail={"ref": ref})
+                              detail={"ref": ref, "restore_body": restore_body})
             success = True
             return record
         except Exception as exc:
@@ -357,7 +438,7 @@ class LocalSnapshotBackup:
                 # 只要 DB 或 Library 任一部分已发生变更，就必须尝试完整回退。
                 try:
                     rollback_db = self._rollback_from_protect(
-                        protect_dir, protect_summary)
+                        protect_dir, protect_summary, restore_body=restore_body)
                     rollback_ok = True
                     # 回退后把服务与审计服务重绑到回退核对通过的库。
                     self._db = rollback_db
@@ -402,11 +483,13 @@ class LocalSnapshotBackup:
                     shutil.rmtree(protect_dir, ignore_errors=True)
 
     def _switch_in_phase(self, restore_stage: Path, manifest: BackupManifest,
-                         state: dict[str, str]) -> None:
+                         state: dict[str, str],
+                         *, restore_body: bool = True) -> None:
         """分阶段替换受控位置；阶段推进实时写回 ``state``，不依赖方法是否返回。
 
         阶段推进：关闭活动引擎 → 替换 DB 快照（``db_replaced``）→ 替换 Library
         （``lib_replaced``）。任一步失败，调用方据 ``state`` 判断已完成阶段并回退。
+        ``restore_body=False`` 时跳过 Library 替换，正文保持当前用户数据。
         """
         # 关闭当前活动连接，避免替换文件时句柄占用。
         self._db.close()
@@ -419,7 +502,9 @@ class LocalSnapshotBackup:
             os.replace(staged_db, target_db)
         state["phase"] = "db_replaced"
 
-        # 阶段二：替换 Library 资料目录。
+        # 阶段二：替换 Library 资料目录（仅完整批次）。
+        if not restore_body:
+            return
         target_lib = Path(self._paths.library)
         staged_lib = restore_stage / LIB_PREFIX.rstrip("/")
         if staged_lib.exists():
@@ -476,6 +561,9 @@ class LocalSnapshotBackup:
             schema_version=src_manifest.schema_version,
             entries=src_manifest.entries,
             summary=src_manifest.summary,
+            snapshot_id=src_manifest.snapshot_id or source_backup_id,
+            unit=src_manifest.unit,
+            pairing=src_manifest.pairing,
         )
         new_manifest.sign(self._hash)
         self._write_manifest(dst_dir, new_manifest)
@@ -498,6 +586,9 @@ class LocalSnapshotBackup:
         复用受控恢复链路：实体校验（DB + Library + 哈希）→ 保护副本 → 分阶段
         切换 → 重开核对。目标缺失 / 清单损坏 / 哈希不符 fail-closed，当前数据不
         被破坏；程序文件版本不在此回滚范围，不宣称已实现程序文件回滚。
+
+        软件单元回滚（``unit=software``）只替换受控 DB，不覆盖用户新增或更新的
+        Library 正文；完整批次（``full``）按同一快照编号连同正文一并恢复。
         """
         target_dir = self._release_root / previous_version_id
         if not target_dir.exists():
@@ -514,10 +605,12 @@ class LocalSnapshotBackup:
                 f"{self._current_schema_version()} 不兼容"
             )
 
+        restore_body = manifest.unit != UNIT_SOFTWARE
         record = self._restore_snapshot(
             target_dir, manifest, audit_action="release_rollback",
-            ref=previous_version_id)
+            ref=previous_version_id, restore_body=restore_body)
         record["rolled_back_at"] = _now().isoformat()
+        record["restore_body"] = restore_body
         return record
 
     # ------------------------------------------------------------------ #
@@ -571,8 +664,16 @@ class LocalSnapshotBackup:
         return out
 
     def _collect_summary(self) -> dict[str, Any]:
-        """采集恢复后可核对的关键身份摘要（books 标题 / 文件指纹列表）。"""
-        from sqlalchemy import select
+        """采集恢复后可核对的关键身份摘要、各类记录数量与数据范围说明。
+
+        - ``books``：书籍逻辑身份清单（book_id/title/author）。
+        - ``counts``：关键表记录数量，区分软件运行数据（资料元数据 / 授权 / 模式
+          状态）与正文条目；恢复 / 回滚后据此核对记录数量一致。
+        - ``data_scope``：备份单元口径说明——DB 快照承载软件运行数据，
+          ``library/`` 条目为资料正文，二者在同一版本快照内保持一致；本模块不
+          把正文混入独立的"软件配置备份"单元。
+        """
+        from sqlalchemy import select, text
         from ..library.orm import BookFileRow, BookRow
 
         with self._db.session() as s:
@@ -581,7 +682,64 @@ class LocalSnapshotBackup:
                 for b in s.scalars(select(BookRow)).all()
             ]
             file_count = len(s.scalars(select(BookFileRow)).all())
-        return {"books": books, "book_files": file_count}
+            counts = {
+                "books": len(books),
+                "book_files": file_count,
+                "book_versions": self._count_table(s, "book_versions"),
+                "auth_grants": self._count_table(s, "auth_grants"),
+                "mode_state": self._count_table(s, "mode_state"),
+            }
+        return {
+            "books": books,
+            "book_files": file_count,
+            "counts": counts,
+            "data_scope": (
+                "db=ncm2.db snapshot of software runtime data (metadata/grants/"
+                "mode state); library/=body files carried in the same version snapshot"
+            ),
+        }
+
+    @staticmethod
+    def _count_table(session: Any, table: str) -> int:
+        """计数固定白名单内的关键表；表缺失或不可读记 0，不中断备份。
+
+        ``table`` 取值为本模块内固定常量，非外部输入，不构成 SQL 注入面。
+        """
+        try:
+            row = session.execute(text(f"SELECT count(*) FROM {table}")).scalar()
+            return int(row or 0)
+        except Exception:
+            return 0
+
+    def _collect_pairing(self) -> list[dict[str, Any]]:
+        """采集正文 ↔ 数据库元数据关联清单。
+
+        每条对应一条 ``book_files`` 记录：书标识、源路径、正文文件名、
+        正文指纹与大小；完整灾难恢复时据此核对 DB 指向的正文文件存在且哈希匹配。
+        """
+        from sqlalchemy import select
+        from ..library.orm import BookFileRow
+
+        lib_root = Path(self._paths.library)
+        pairing: list[dict[str, Any]] = []
+        with self._db.session() as s:
+            for f in s.scalars(select(BookFileRow)).all():
+                rel = ""
+                try:
+                    src = Path(f.source_path)
+                    if lib_root.exists():
+                        rel = src.relative_to(lib_root).as_posix()
+                except ValueError:
+                    rel = ""
+                pairing.append({
+                    "book_id": f.book_id,
+                    "file_id": f.file_id,
+                    "original_name": f.original_name,
+                    "library_rel": rel,
+                    "sha256": f.sha256,
+                    "size": f.size,
+                })
+        return pairing
 
     def _entry_from_file(self, path: Path, rel: str, kind: str) -> BackupEntry:
         return BackupEntry(
@@ -603,17 +761,7 @@ class LocalSnapshotBackup:
             return None
         try:
             data = json.loads(manifest_path.read_text(encoding="utf-8"))
-            entries = [BackupEntry.from_dict(e) for e in data["entries"]]
-            return BackupManifest(
-                backup_id=str(data["backup_id"]),
-                label=str(data.get("label", "")),
-                created_at=str(data["created_at"]),
-                app_version=str(data["app_version"]),
-                schema_version=str(data["schema_version"]),
-                entries=entries,
-                summary=data.get("summary", {}),
-                manifest_sha256=str(data["manifest_sha256"]),
-            )
+            return BackupManifest.from_legacy(data)
         except (OSError, ValueError, KeyError, TypeError):
             return None
 
@@ -623,17 +771,7 @@ class LocalSnapshotBackup:
             return None
         try:
             data = json.loads(manifest_path.read_text(encoding="utf-8"))
-            entries = [BackupEntry.from_dict(e) for e in data["entries"]]
-            manifest = BackupManifest(
-                backup_id=str(data["backup_id"]),
-                label=str(data.get("label", "")),
-                created_at=str(data["created_at"]),
-                app_version=str(data["app_version"]),
-                schema_version=str(data["schema_version"]),
-                entries=entries,
-                summary=data.get("summary", {}),
-                manifest_sha256=str(data["manifest_sha256"]),
-            )
+            manifest = BackupManifest.from_legacy(data)
             self._verify_manifest(unit_dir, manifest, require_files=require_files)
             return manifest
         except (OSError, ValueError, KeyError, TypeError, SnapshotError):
@@ -695,7 +833,7 @@ class LocalSnapshotBackup:
     # 内部：保护副本 / 切换 / 回退 / 重新打开核对
     # ------------------------------------------------------------------ #
 
-    def _make_protect_copy(self) -> Path:
+    def _make_protect_copy(self, *, restore_body: bool = True) -> Path:
         protect_dir = Path(self._paths.temp) / f"protect-{uuid.uuid4().hex}"
         protect_dir.mkdir(parents=True, exist_ok=True)
         try:
@@ -712,10 +850,11 @@ class LocalSnapshotBackup:
                     dst_conn.close()
             finally:
                 raw.close()
-            # 当前 Library 复制进保护副本。
-            lib_root = Path(self._paths.library)
-            if lib_root.exists():
-                shutil.copytree(lib_root, protect_dir / "library", symlinks=False)
+            # 当前 Library 复制进保护副本（仅完整批次；软件独立回滚正文不参与回退）。
+            if restore_body:
+                lib_root = Path(self._paths.library)
+                if lib_root.exists():
+                    shutil.copytree(lib_root, protect_dir / "library", symlinks=False)
             # 保护副本可读校验。
             self._open_key_tables(p_db)
         except Exception:
@@ -724,27 +863,141 @@ class LocalSnapshotBackup:
             raise
         return protect_dir
 
-    def _reopen_and_check(self, manifest: BackupManifest) -> Any:
-        """重新打开恢复后的库，核对关键表可查、身份摘要与清单一致。
+    def _reopen_and_check(self, manifest: BackupManifest,
+                          *, restore_body: bool = True) -> Any:
+        """重新打开恢复后的库，核对关键表可查、身份摘要、记录数量与备份一致。
 
-        返回重开的数据库入口，交由调用方重绑；核对失败时关闭并抛错。
+        核对通过后再做一次关键读写自检（写一条探针行 → 读回 → 删除，不留残留）；
+        返回重开的数据库入口交由调用方重绑；核对失败时关闭并抛错。
+
+        完整批次（``restore_body=True``）额外核对正文 ↔ DB 关联清单：DB 指向的
+        正文文件存在且指纹 / 大小一致；软件独立回滚不核对 Library 正文。
         """
         db_path = Path(self._paths.db_path)
         self._open_key_tables(db_path)
         # 重新走 SQLAlchemy 会话核对摘要。
         from ..db.database import Database
         check_db = Database(db_path)
-        from sqlalchemy import select
-        from ..library.orm import BookRow
-        with check_db.session() as s:
-            books = [
-                {"book_id": b.book_id, "title": b.title, "author": b.author}
-                for b in s.scalars(select(BookRow)).all()
-            ]
-        if books != manifest.summary.get("books", []):
-            check_db.close()
-            raise RestoreVerificationError("恢复后书籍身份摘要与备份不一致")
+        try:
+            from sqlalchemy import select
+            from ..library.orm import BookRow
+            with check_db.session() as s:
+                books = [
+                    {"book_id": b.book_id, "title": b.title, "author": b.author}
+                    for b in s.scalars(select(BookRow)).all()
+                ]
+            if books != manifest.summary.get("books", []):
+                raise RestoreVerificationError("恢复后书籍身份摘要与备份不一致")
+            self._check_counts(check_db, manifest.summary)
+            if restore_body and manifest.pairing:
+                self._verify_pairing(check_db, manifest.pairing)
+            self._post_restore_io_check(check_db)
+        except Exception:
+            self._close_entry(check_db)
+            raise
         return check_db
+
+    def _verify_pairing(self, db_entry: Any,
+                        pairing: list[dict[str, Any]]) -> None:
+        """核对正文 ↔ 数据库元数据关联完整性（完整灾难恢复后）。
+
+        逐条核对：DB 中对应 ``book_files`` 记录仍存在；Library 下关联正文文件
+        存在、非符号链接；大小与 SHA-256 与清单记录一致。反向核对 DB 内每条
+        ``book_files`` 都在配对清单内。任一不符 fail-closed，不允许出现 DB 指向
+        的正文缺失、或正文版本与 DB 记录不一致。
+        """
+        from sqlalchemy import select
+        from ..library.orm import BookFileRow
+        lib_root = Path(self._paths.library)
+        staged: dict[str, dict[str, Any]] = {p["file_id"]: p for p in pairing}
+        with db_entry.session() as s:
+            live = {f.file_id: f for f in s.scalars(select(BookFileRow)).all()}
+
+        missing_db = sorted(set(staged) - set(live))
+        extra_db = sorted(set(live) - set(staged))
+        if missing_db or extra_db:
+            raise RestoreVerificationError(
+                f"正文关联清单与 DB 记录不一致: 清单有 DB 缺 {missing_db}, "
+                f"DB 有清单缺 {extra_db}")
+
+        for file_id, rec in staged.items():
+            entry = live[file_id]
+            rel = rec.get("library_rel") or ""
+            body_path = lib_root / rel if rel else None
+            if body_path is None or not body_path.exists() or body_path.is_symlink():
+                raise RestoreVerificationError(
+                    f"DB 指向的正文文件缺失或为符号链接: {file_id} {rel}")
+            actual_size = body_path.stat().st_size
+            actual_hash = self._hash.hash_file(body_path)
+            if rec.get("size") is not None and actual_size != rec["size"]:
+                raise RestoreVerificationError(
+                    f"正文大小不符: {rel} 期望 {rec['size']} 实际 {actual_size}")
+            if rec.get("sha256") and actual_hash != rec["sha256"]:
+                raise RestoreVerificationError(
+                    f"正文哈希不符: {rel}")
+            if entry.original_name and rec.get("original_name") and \
+                    entry.original_name != rec["original_name"]:
+                raise RestoreVerificationError(
+                    f"正文文件名与 DB 记录不一致: {rel}")
+
+    def _check_counts(self, db_entry: Any, summary: dict[str, Any]) -> None:
+        """比对关键表记录数量与备份摘要；不一致 fail-closed。"""
+        expected = summary.get("counts")
+        if not expected:
+            return
+        from sqlalchemy import select
+        from ..library.orm import BookFileRow, BookRow
+        actual: dict[str, int] = {}
+        with db_entry.session() as s:
+            actual["books"] = len(s.scalars(select(BookRow)).all())
+            actual["book_files"] = len(s.scalars(select(BookFileRow)).all())
+            actual["book_versions"] = self._count_table(s, "book_versions")
+            actual["auth_grants"] = self._count_table(s, "auth_grants")
+            actual["mode_state"] = self._count_table(s, "mode_state")
+        for key, want in expected.items():
+            if actual.get(key) != want:
+                raise RestoreVerificationError(
+                    f"恢复后记录数量不符: {key} 期望 {want} 实际 {actual.get(key)}"
+                )
+
+    def _post_restore_io_check(self, db_entry: Any) -> None:
+        """恢复 / 回滚后关键读写自检：探针行写入库 → 新会话读回 → 删除，不留残留。
+
+        探针在独立事务内闭环；任一读写环节失败抛 :class:`SnapshotError` fail-closed，
+        不把只读可达误判为读写可用。探针固定主键，finally 兜底清理。
+        """
+        from ..library.orm import BookRow
+        probe_id = "f5-io-probe"
+        try:
+            with db_entry.session() as s:
+                s.add(BookRow(book_id=probe_id, title="F5_IO_PROBE",
+                              author="__f5_selfcheck__"))
+            with db_entry.session() as s:
+                row = s.get(BookRow, probe_id)
+                if row is None or row.title != "F5_IO_PROBE":
+                    raise RestoreVerificationError("F5 恢复后读写自检：探针读回失败")
+            with db_entry.session() as s:
+                probe = s.get(BookRow, probe_id)
+                if probe is not None:
+                    s.delete(probe)
+        except SnapshotError:
+            raise
+        except Exception as exc:
+            raise SnapshotError(f"恢复后关键读写自检失败: {exc}") from exc
+        finally:
+            self._purge_io_probe(db_entry, probe_id)
+
+    @staticmethod
+    def _purge_io_probe(db_entry: Any, probe_id: str) -> None:
+        """兜底删除探针行；清理自身异常不掩盖原始失败原因。"""
+        from ..library.orm import BookRow
+        try:
+            with db_entry.session() as s:
+                probe = s.get(BookRow, probe_id)
+                if probe is not None:
+                    s.delete(probe)
+        except Exception:
+            pass
 
     def _reopen_untouched_current(self, protect_summary: Optional[dict[str, Any]]) -> Any:
         """DB 替换前失败（受控位置文件未变更）后重开当前库并核对切换前身份。
@@ -835,7 +1088,7 @@ class LocalSnapshotBackup:
                 raise RestoreVerificationError(f"Library 文件校验不符: {rel}")
 
     def _summary_from_protect(self, protect_dir: Path) -> dict[str, Any]:
-        """从保护副本 DB 文件读取切换前身份摘要 + Library 逐文件清单。"""
+        """从保护副本 DB 文件读取切换前身份摘要、记录数量 + Library 逐文件清单。"""
         p_db = protect_dir / "ncm2.db"
         conn = sqlite3.connect(str(p_db))
         try:
@@ -844,19 +1097,38 @@ class LocalSnapshotBackup:
             ).fetchall()
             books = [{"book_id": r[0], "title": r[1], "author": r[2]} for r in rows]
             file_count = conn.execute("SELECT count(*) FROM book_files").fetchone()[0]
+            counts = {
+                "books": len(books),
+                "book_files": file_count,
+                "book_versions": self._sqlite_count(conn, "book_versions"),
+                "auth_grants": self._sqlite_count(conn, "auth_grants"),
+                "mode_state": self._sqlite_count(conn, "mode_state"),
+            }
         finally:
             conn.close()
-        return {"books": books, "book_files": file_count,
+        return {"books": books, "book_files": file_count, "counts": counts,
                 "library": self._library_inventory(protect_dir / "library")}
 
+    @staticmethod
+    def _sqlite_count(conn: sqlite3.Connection, table: str) -> int:
+        try:
+            return int(conn.execute(
+                f"SELECT count(*) FROM {table}").fetchone()[0] or 0)
+        except sqlite3.Error:
+            return 0
+
     def _rollback_from_protect(self, protect_dir: Path,
-                               protect_summary: Optional[dict[str, Any]]) -> Any:
-        """从保护副本完整回退 DB + Library；成功后重开 DB 核对关键表与切换前摘要。
+                               protect_summary: Optional[dict[str, Any]],
+                               *, restore_body: bool = True) -> Any:
+        """从保护副本回退 DB（完整批次含 Library）；成功后重开 DB 核对关键表与摘要。
 
         回退采用**复制**而非移动：保护副本内的 DB 与 Library 文件在回退过程中
         始终保留在保护目录内；任一回退步骤失败，保护目录仍含完整 DB + Library
         供人工处理。仅在 DB、Library 都恢复成功、重开库、关键身份与 Library
         逐文件清单全部核验通过后，才由调用方清理保护副本。返回重开的数据库入口。
+
+        ``restore_body=False``（软件独立回滚）：仅回退 DB，Library 正文保持
+        当前用户数据不变，不复制、不核对 Library。
         """
         try:
             self._db.close()
@@ -871,12 +1143,13 @@ class LocalSnapshotBackup:
             if p_db.exists():
                 shutil.copy2(p_db, target_db)
             # Library：清空目标后从保护副本复制（copytree 为复制，不消耗保护文件）。
-            p_lib = protect_dir / "library"
-            target_lib = Path(self._paths.library)
-            if target_lib.exists():
-                shutil.rmtree(target_lib)
-            if p_lib.exists():
-                shutil.copytree(p_lib, target_lib, symlinks=False)
+            if restore_body:
+                p_lib = protect_dir / "library"
+                target_lib = Path(self._paths.library)
+                if target_lib.exists():
+                    shutil.rmtree(target_lib)
+                if p_lib.exists():
+                    shutil.copytree(p_lib, target_lib, symlinks=False)
         except OSError as exc:
             raise SnapshotError(f"保护副本回退失败，当前数据需人工核查: {exc}") from exc
 
@@ -897,8 +1170,11 @@ class LocalSnapshotBackup:
             if protect_summary is not None and books != protect_summary["books"]:
                 raise RestoreVerificationError(
                     "回退后书籍身份摘要与保护副本不一致")
+            # 记录数量核对 + 关键读写自检。
+            self._check_counts(check_db, protect_summary or {})
+            self._post_restore_io_check(check_db)
             # Library 逐文件核对：相对路径 / 大小 / SHA-256 全量一致，且无多余文件。
-            if protect_summary is not None:
+            if restore_body and protect_summary is not None:
                 self._verify_library_inventory(
                     Path(self._paths.library), protect_summary.get("library", {}))
         except (RestoreVerificationError, sqlite3.Error, OSError) as exc:
@@ -950,6 +1226,9 @@ class LocalSnapshotBackup:
             "schema_version": manifest.schema_version,
             "entries": [e.to_dict() for e in manifest.entries],
             "summary": manifest.summary,
+            "snapshot_id": manifest.snapshot_id,
+            "unit": manifest.unit,
+            "pairing": manifest.pairing,
             "manifest_sha256": manifest.manifest_sha256,
         }
 

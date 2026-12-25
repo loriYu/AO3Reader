@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -127,10 +128,7 @@ class ImportResultDialog(QWidget):
             empty = QLabel("本批没有明细条目。")
             body_layout.addWidget(empty)
         else:
-            for state, label in _GROUP_ORDER:
-                rows = grouped.get(state) or []
-                if not rows:
-                    continue
+            for state, label, rows in self._ordered_groups(grouped):
                 body_layout.addWidget(self._group_header(label, len(rows)))
                 for row in rows:
                     body_layout.addWidget(self._item_line(row))
@@ -146,6 +144,21 @@ class ImportResultDialog(QWidget):
                 continue
             grouped.setdefault(raw.get("state", ""), []).append(raw)
         return grouped
+
+    @staticmethod
+    def _ordered_groups(grouped: dict[str, list[dict[str, Any]]]) -> list[tuple[str, str, list[dict[str, Any]]]]:
+        """已知状态按 ``_GROUP_ORDER`` 顺序；不在已知集合内的真实状态按首次
+        出现顺序追加，标签保留原始状态值，不映射为成功 / 失败等已知状态。"""
+        known = {state for state, _ in _GROUP_ORDER}
+        ordered: list[tuple[str, str, list[dict[str, Any]]]] = []
+        for state, label in _GROUP_ORDER:
+            rows = grouped.get(state)
+            if rows:
+                ordered.append((state, label, rows))
+        for state, rows in grouped.items():
+            if state not in known and rows:
+                ordered.append((state, state, rows))
+        return ordered
 
     def _group_header(self, label: str, count: int) -> QLabel:
         title = QLabel(f"{label}（{count}）")
@@ -308,9 +321,18 @@ class ImportPage(QWidget):
         )
         self.refresh()
 
+    @staticmethod
+    def _ordered_tasks(tasks: list[Any]) -> list[Any]:
+        """确定性排序：`created_at` 升序，同刻以 `task_id` 兜底，不依赖数据库
+        未声明顺序。取最近一条即排序后列表末位。"""
+        return sorted(
+            tasks,
+            key=lambda t: (t.created_at is None, t.created_at or datetime.min, t.task_id),
+        )
+
     def _show_last_result(self) -> None:
         try:
-            tasks = self._reader.list_tasks(task_type=IMPORT_TASK_TYPE)
+            tasks = self._ordered_tasks(self._reader.list_tasks(task_type=IMPORT_TASK_TYPE))
         except Exception as exc:  # noqa: BLE001 - 界面层兜底
             reason = self._pres.error_text(str(exc)) if self._pres is not None else str(exc)
             QMessageBox.warning(self, "读不到导入记录", reason)
@@ -321,6 +343,7 @@ class ImportPage(QWidget):
             )
             return
 
+        # 仅取最近一条；该任务尚无终态结果时不回退到更早批次，避免误显其他结果。
         last = tasks[-1]
         result = self._reader.get_result(last.task_id)
         if result is None:
@@ -334,7 +357,7 @@ class ImportPage(QWidget):
 
     def refresh(self) -> None:
         try:
-            tasks = self._reader.list_tasks(task_type=IMPORT_TASK_TYPE)
+            tasks = self._ordered_tasks(self._reader.list_tasks(task_type=IMPORT_TASK_TYPE))
         except Exception as exc:  # noqa: BLE001 - 界面层兜底
             self.table.setRowCount(0)
             reason = self._pres.error_text(str(exc)) if self._pres is not None else str(exc)

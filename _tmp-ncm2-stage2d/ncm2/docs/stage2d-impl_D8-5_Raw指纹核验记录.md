@@ -95,16 +95,16 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 | 1 | `docs/stage2d-impl_D8-5_下一批只读视图范围与依赖拆分.md` | `8619834` | 26121 | `88c72bcb1ec358abd8099bd29b1f5691a5e24aff09368871f728ef9be9dfc603` |
 | 2 | `docs/stage2d-impl_G0-隔离收口_现状核查与缺口核定.md` | `fb0a6be` | 408690 | `272a88d8a65285ce521adffddaf19ea8afdcf157f354c8b1e7aad8bd943678d7` |
 
-## 十四、R2 远端 Raw 实测回填（待笔4 回填）
+## 十四、R2 远端 Raw 实测回填（2/2 通过）
 
 | # | 文件 | 提交 SHA | HTTP | Content-Length | 下载字节 | 预期字节 | 下载 SHA-256 | 预期 SHA-256 | 下载 == Git blob | 结果 |
 |---:|---|---|---:|---:|---:|---:|---|---|---|---|
-| 1 | `docs/stage2d-impl_D8-5_下一批只读视图范围与依赖拆分.md` | `8619834` | 待回填 | 待回填 | 待回填 | 26121 | 待回填 | `88c72bcb1ec358abd8099bd29b1f5691a5e24aff09368871f728ef9be9dfc603` | 待回填 | 待回填 |
-| 2 | `docs/stage2d-impl_G0-隔离收口_现状核查与缺口核定.md` | `fb0a6be` | 待回填 | 待回填 | 待回填 | 408690 | 待回填 | `272a88d8a65285ce521adffddaf19ea8afdcf157f354c8b1e7aad8bd943678d7` | 待回填 | 待回填 |
+| 1 | `docs/stage2d-impl_D8-5_下一批只读视图范围与依赖拆分.md` | `8619834` | 200 | 26121 | 26121 | 26121 | `88c72bcb1ec358abd8099bd29b1f5691a5e24aff09368871f728ef9be9dfc603` | `88c72bcb1ec358abd8099bd29b1f5691a5e24aff09368871f728ef9be9dfc603` | 逐字节一致；下载 SHA == Git blob SHA | PASS |
+| 2 | `docs/stage2d-impl_G0-隔离收口_现状核查与缺口核定.md` | `fb0a6be` | 200 | 408690 | 408690 | 408690 | `272a88d8a65285ce521adffddaf19ea8afdcf157f354c8b1e7aad8bd943678d7` | `272a88d8a65285ce521adffddaf19ea8afdcf157f354c8b1e7aad8bd943678d7` | 逐字节一致；下载 SHA == Git blob SHA | PASS |
 
 Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；ASCII 路径段不编码，中文路径段按百分号编码。
 
 ## 十五、R2 结论
 
-- 预期值以 `git show <sha>:<rel>` 字节数与 SHA-256 为准；远端实测回填后逐字节比对。
+- 2 个文件：HTTP 200，`Content-Length` 与实际下载字节、预期字节三者一致；下载 SHA-256 与预期一致；下载内容与对应 Git blob 逐字节一致。无不一致项，未发现截断、替换或篡改；预期值未被改写。
 - 本轮未实施任何功能；未将 D8-5 或 NCM 2.0 标记为通过；状态：待 ChatGPT 独立复核及项目负责人授权。

@@ -32,6 +32,7 @@
 - 7 条规则的 `id / name / target / pattern / replacement / enabled / priority` 与 NCM1 固定版本逐字段相等（见 `tests/test_ncm2_p1b_rules_data.py` A3 用例）。
 - 执行顺序由 `engine.enabled_rules` 按 `(priority, id)` 稳定排序，与 NCM1 `enabled_rules` 一致。
 - 规则目标语义：`filename` 规则只作用文件名，`chapter` 规则只作用章节标题；`target="all"/None` 目标在筛选时纳入。
+- 备注：`r_chapter_space` 的名称沿用 NCM1 原文（"章节号规范（全角数字→半角）"）；其 replacement `\1\2\3` 实际仅规整章号两侧空格，**不做全角→半角数字转写**，全角数字原样保留。该名称与行为的出入为 NCM1 既有遗留，本批不改写名称、不擅自补转写。
 
 ## 3. 三类词典逐项核对
 

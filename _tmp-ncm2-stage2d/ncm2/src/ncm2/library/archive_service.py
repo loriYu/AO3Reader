@@ -29,7 +29,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Sequence
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from ..core.hash_service import HashService
 from ..core.path_guard import PathGuard, PathGuardError
@@ -378,6 +378,40 @@ class ArchiveService:
     def list_entries(self, book_id: str | None = None) -> list[ArchiveEntryView]:
         stmt = select(ArchiveEntryRow).order_by(
             ArchiveEntryRow.created_at.asc(), ArchiveEntryRow.entry_id.asc()
+        )
+        if book_id:
+            stmt = stmt.where(ArchiveEntryRow.book_id == book_id)
+        with self._db.session() as s:
+            rows = list(s.scalars(stmt).all())
+        return [self._to_view(r) for r in rows]
+
+    # ---- 分页只读查询（D8-5 R1：DB 分页，不在 Python 侧全量切片）----
+
+    def count_entries(self, book_id: str | None = None) -> int:
+        """统计归档条目总数（DB ``count``，不载入行）。"""
+        stmt = select(func.count(ArchiveEntryRow.entry_id))
+        if book_id:
+            stmt = stmt.where(ArchiveEntryRow.book_id == book_id)
+        with self._db.session() as s:
+            return int(s.scalar(stmt) or 0)
+
+    def list_entries_page(
+        self, book_id: str | None = None, offset: int = 0, limit: int = 20,
+    ) -> list[ArchiveEntryView]:
+        """按 DB ``LIMIT/OFFSET`` 取一页归档条目；稳定排序 ``created_at`` + ``entry_id`` 升序。
+
+        纯查询：不触发核验、不回写状态；``offset`` / ``limit`` 为非负整数，
+        越界返回空列表。不在 Python 侧全量读入后切片。
+        """
+        offset = max(0, int(offset))
+        limit = max(1, int(limit))
+        stmt = (
+            select(ArchiveEntryRow)
+            .order_by(
+                ArchiveEntryRow.created_at.asc(), ArchiveEntryRow.entry_id.asc()
+            )
+            .offset(offset)
+            .limit(limit)
         )
         if book_id:
             stmt = stmt.where(ArchiveEntryRow.book_id == book_id)

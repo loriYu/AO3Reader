@@ -77,6 +77,19 @@ class ArchiveProbe:
             )
         return [self._probe(r) for r in rows]
 
+    def probe_entry(self, entry_id: str) -> ArchiveProbeResult | None:
+        """核验单条归档条目（只核验该条，不连带同书其他条目）。
+
+        记录不存在返回 ``None``；只读观察，不回写库、不改动历史记录状态。
+        """
+        if not entry_id:
+            return None
+        with self._db.session() as s:
+            row = s.get(ArchiveEntryRow, entry_id)
+        if row is None:
+            return None
+        return self._probe(row)
+
     # ---- 内部逐条核验 ----
 
     def _probe(self, r: ArchiveEntryRow) -> ArchiveProbeResult:

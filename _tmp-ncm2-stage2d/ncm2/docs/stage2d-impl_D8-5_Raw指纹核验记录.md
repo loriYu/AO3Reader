@@ -108,3 +108,52 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 
 - 2 个文件：HTTP 200，`Content-Length` 与实际下载字节、预期字节三者一致；下载 SHA-256 与预期一致；下载内容与对应 Git blob 逐字节一致。无不一致项，未发现截断、替换或篡改；预期值未被改写。
 - 本轮未实施任何功能；未将 D8-5 或 NCM 2.0 标记为通过；状态：待 ChatGPT 独立复核及项目负责人授权。
+
+
+## 十六、R1 实施核验范围与基线
+
+- R1 实施基线：`87aeaffe28c705ac97b483bc312a70c19a3c606b`（D8-5 R2 最终 HEAD）；R1 实施交付链 `a1d2615 → 3446616 → 3bfb8f0 → 500ac4c`，连续父子。
+- 本轮为 R1 功能实施落地：服务层只读分页 / 单条核验接口、归档浏览只读页、隔离测试；台账为回填笔，核验记录文档 blob 哈希不回填台账。
+- 约束遵守：只做 R1，未启动 R2；未连正式库 / 正式资料 / 真实云盘；未接通生产可信上下文、未解除 fail-closed；缤纷 S3 继续暂停；未进入 C2 / C3 / D11；未做归档写入 / 删除 / 覆盖 / 回刷 / 云端动作。
+
+## 十七、R1 实施提交与文件对应关系
+
+| 提交 SHA | 文件 |
+|---|---|
+| `a1d2615` | `src/ncm2/library/archive_service.py`、`src/ncm2/library/archive_probe.py` |
+| `3446616` | `src/ncm2/ui/pages/archive_page.py`、`src/ncm2/ui/pages/__init__.py`、`src/ncm2/ui/main_window.py`、`src/ncm2/ui/app.py` |
+| `3bfb8f0246d1e30c61bc6b87f2813b90288e91b7` | `tests/test_ui_archive_d85.py` |
+| `500ac4c` | `docs/stage2d-impl_G0-隔离收口_现状核查与缺口核定.md`（台账，核验记录用，哈希不回填台账） |
+
+## 十八、R1 实施逐文件核验结果（预期值，远端实测回填见第十九节）
+
+| # | 文件 | 提交 SHA | 预期字节 | 预期 SHA-256 |
+|---:|---|---|---:|---|
+| 1 | `src/ncm2/library/archive_service.py` | `3bfb8f0246d1e30c61bc6b87f2813b90288e91b7` | 29862 | `318c52491b9ee89d45af65e2ba33a9eca876825994f11ddd12c227b606b83e40` |
+| 2 | `src/ncm2/library/archive_probe.py` | `3bfb8f0246d1e30c61bc6b87f2813b90288e91b7` | 8185 | `7665ea8cc8a80b6bd592216957076182f9cb33dcf8b53a9f380436beb41946cb` |
+| 3 | `src/ncm2/ui/pages/archive_page.py` | `3bfb8f0246d1e30c61bc6b87f2813b90288e91b7` | 15919 | `1347acbed688719aab4a2716c8650a8452e5e0b2c39fc58fb06ac5142ff05663` |
+| 4 | `src/ncm2/ui/pages/__init__.py` | `3bfb8f0246d1e30c61bc6b87f2813b90288e91b7` | 416 | `09b8e6aee34c67b0b55d96c065d319e49807459d49a15f210ed6c21cd9067dea` |
+| 5 | `src/ncm2/ui/main_window.py` | `3bfb8f0246d1e30c61bc6b87f2813b90288e91b7` | 19079 | `2c1fbf5279268500e3e1e7b031ec9c612a99185114f52f2c2299ca336bf57d45` |
+| 6 | `src/ncm2/ui/app.py` | `3bfb8f0246d1e30c61bc6b87f2813b90288e91b7` | 8198 | `6e70b2465274dc34505a122de5a9502f8b31d489e563dab7fdb9fefb9674d6ea` |
+| 7 | `tests/test_ui_archive_d85.py` | `3bfb8f0246d1e30c61bc6b87f2813b90288e91b7` | 12190 | `6ae60beef6ed4f253787ce9d555bd0bfd323d317eecd295bea3fa3fdd8d16beb` |
+| 8 | `docs/stage2d-impl_G0-隔离收口_现状核查与缺口核定.md` | `500ac4c` | 415477 | `65d7947f4a5c230f29994e392f5db75a2e0a493e62a8622c956acf055006b11f` |
+
+## 十九、R1 实施远端 Raw 实测回填（8/8，待实测回填）
+
+| # | 文件 | 提交 SHA | HTTP | Content-Length | 下载字节 | 预期字节 | 下载 SHA-256 | 预期 SHA-256 | 下载 == Git blob | 结果 |
+|---:|---|---|---:|---:|---:|---:|---|---|---|---|
+| 1 | `src/ncm2/library/archive_service.py` | `3bfb8f0246d1e30c61bc6b87f2813b90288e91b7` |  |  |  | 29862 |  | `318c52491b9ee89d45af65e2ba33a9eca876825994f11ddd12c227b606b83e40` |  |  |
+| 2 | `src/ncm2/library/archive_probe.py` | `3bfb8f0246d1e30c61bc6b87f2813b90288e91b7` |  |  |  | 8185 |  | `7665ea8cc8a80b6bd592216957076182f9cb33dcf8b53a9f380436beb41946cb` |  |  |
+| 3 | `src/ncm2/ui/pages/archive_page.py` | `3bfb8f0246d1e30c61bc6b87f2813b90288e91b7` |  |  |  | 15919 |  | `1347acbed688719aab4a2716c8650a8452e5e0b2c39fc58fb06ac5142ff05663` |  |  |
+| 4 | `src/ncm2/ui/pages/__init__.py` | `3bfb8f0246d1e30c61bc6b87f2813b90288e91b7` |  |  |  | 416 |  | `09b8e6aee34c67b0b55d96c065d319e49807459d49a15f210ed6c21cd9067dea` |  |  |
+| 5 | `src/ncm2/ui/main_window.py` | `3bfb8f0246d1e30c61bc6b87f2813b90288e91b7` |  |  |  | 19079 |  | `2c1fbf5279268500e3e1e7b031ec9c612a99185114f52f2c2299ca336bf57d45` |  |  |
+| 6 | `src/ncm2/ui/app.py` | `3bfb8f0246d1e30c61bc6b87f2813b90288e91b7` |  |  |  | 8198 |  | `6e70b2465274dc34505a122de5a9502f8b31d489e563dab7fdb9fefb9674d6ea` |  |  |
+| 7 | `tests/test_ui_archive_d85.py` | `3bfb8f0246d1e30c61bc6b87f2813b90288e91b7` |  |  |  | 12190 |  | `6ae60beef6ed4f253787ce9d555bd0bfd323d317eecd295bea3fa3fdd8d16beb` |  |  |
+| 8 | `docs/stage2d-impl_G0-隔离收口_现状核查与缺口核定.md` | `500ac4c` |  |  |  | 415477 |  | `65d7947f4a5c230f29994e392f5db75a2e0a493e62a8622c956acf055006b11f` |  |  |
+
+Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；ASCII 路径段不编码，中文路径段按百分号编码。
+
+## 二十、R1 实施结论
+
+- 预期值 8 个文件待远端 Raw 实测回填；实测后须确认 HTTP 200、`Content-Length` 与实际下载字节、预期字节三者一致，下载 SHA-256 与预期一致，下载内容与对应 Git blob 逐字节一致。
+- 本轮仅实施 R1；R2 未做，未将 D8-5 或 NCM 2.0 标记为整体通过；状态：待 ChatGPT 独立复核及项目负责人确认。

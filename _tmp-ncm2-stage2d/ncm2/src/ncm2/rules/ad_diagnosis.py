@@ -76,6 +76,51 @@ SITE_META = re.compile(
     re.I,
 )
 
+# 简介开头常挂一串「分类 + 书名 + 作者 + 完结状态 + 站点统计」，逐段剥掉
+# （逐条对齐 NCM1 adclean._PREFIX_PATTERNS，共 15 条；保留原顺序、匹配范围、大小写与空白处理）。
+_PREFIX_PATTERNS = [
+    re.compile(r"^\s*[\[［【][^\]］】\n]{1,14}[\]］】]\s*"),
+    # 《书名》只在后面紧跟「作者」或状态标记时才剥，避免吃掉正文里的引用
+    re.compile(r"^\s*《[^》\n]{1,60}》\s*(?=作者\s*[:：]|[\[［【])"),
+    re.compile(r"^\s*作者\s*[:：]\s*[^【\n，,。；;]{1,20}\s*"),
+    re.compile(r"^\s*(?:晋江|番茄|起点|纵横|掌阅|长佩|海棠)\s*(?:VIP\s*)?\d{4}[-年/]\d{1,2}(?:[-月/]\d{1,2}日?)?\s*(?:完结|连载中|正文完结)?\s*", re.I),
+    re.compile(r"^\s*(?:评分|字数|章节|收藏|点击|推荐)\s*[:：]\s*\S{1,20}\s*"),
+    re.compile(r"^\s*\d{1,4}[-年/]\d{1,2}(?:[-月/]\d{1,2}日?)?\s*(?=晋江\s*VIP)", re.I),
+    re.compile(r"^\s*晋江\s*VIP\s*\S{0,20}\s*", re.I),
+    # 起点/晋江文头的「本书名称: xxx 本书作者: xxx」——书名里可能带空格，剥到下一个标签为止
+    re.compile(
+        r"^\s*(?:本书名称|本书作者)\s*[:：]\s*[^\n]{0,60}?"
+        r"(?=\s*(?:本书作者|本书简介|文案|内容简介|简介)\s*[:：]|\n|$)"
+    ),
+    re.compile(
+        r"^\s*(?:总书评数|当前被收藏数|营养液数?|文章积分|文章进度|全文字数|是否出版|签约状态)"
+        r"\s*[:：]\s*[^\s，。；]{0,24}\s*"
+    ),
+    re.compile(r"^\s*(?:本书简介|作品简介|本文文案|文案|內容簡介|内容简介|备注)(?:\s*[-—]{1,2})?\s*[:：]?\s*"),
+    re.compile(r"^\s*(?:文案|内容简介|简介)\s*[:：]\s*"),
+    re.compile(r"^\s*【[^】\n]{0,60}?(?:新文|完结|全文完|正文完|收藏|入V|预收)[^】\n]{0,40}】\s*"),
+    re.compile(r"^\s*【[^】\n]{0,14}】\s*"),
+    # 长方括号标签串（【双男主+位高权重+娱乐圈+团宠+主受】这类）：内含题材词才剥，避免吃掉正文方括号
+    re.compile(
+        r"^\s*【[^】\n]{0,40}?(?:双男主|主受|主攻|1\s*[Vv]1|[Ss][Cc]|HE|BE|OE|甜宠|娱乐圈|团宠|"
+        r"穿越|重生|未来|微\s*H|正剧|弱攻强受|美攻强受|虫族|校园|互攻|强强|年下|年上)"
+        r"[^】\n]{0,40}】\s*"
+    ),
+    re.compile(r"^[\s，、。；:：\-—·]+"),
+]
+
+
+def strip_meta_prefix(text: str, rounds: int = 30) -> str:
+    """反复剥掉简介开头的站点元信息，直到没有可剥的（对齐 NCM1 ``strip_meta_prefix``）。"""
+    value = (text or "").replace("\r", "").lstrip("\ufeff")
+    for _ in range(max(1, rounds)):
+        before = value
+        for pat in _PREFIX_PATTERNS:
+            value = pat.sub("", value, count=1)
+        if value == before:
+            break
+    return value
+
 # 句子里夹着的小广告片段（整句还有正文时只抠这段，诊断时标注命中片段）。
 INLINE_AD = re.compile(
     r"(?:本[书文]由[^。！？\n]{0,40}?(?:上传|整理|制作|下载|提供|分享)[^。！？\n]{0,20}[。！]?)"
@@ -435,9 +480,11 @@ def diagnose_summary(
             "changed": False,
         }
 
+    # 先剥开头那串「分类 + 书名 + 作者 + 完结状态 + 站点统计」前缀（对齐 NCM1 clean_summary）。
+    prefix_stripped = strip_meta_prefix(stripped)
     keywords = adlexicon.clean_extra_keywords(extra_ad_keywords)
     patterns = adlexicon.compile_extra_patterns(extra_ad_patterns)
-    sentences = [s for s in SPLIT_RE.split(stripped.replace("\r", "")) if s.strip()]
+    sentences = [s for s in SPLIT_RE.split(prefix_stripped.replace("\r", "")) if s.strip()]
     kept: list[str] = []
     ad_sentences: list[dict] = []
     dropped = 0
@@ -510,9 +557,13 @@ def diagnose_summary(
         changed = True
     else:
         cleaned_suggestion = body[:400].rstrip(" ，。…") + ("…" if len(body) > 400 else "")
-        # 对齐 NCM1 短路：既无整句删除、也无片段裁剪时，简介视为未改动；
-        # 有删除 / 裁剪时，按 NCM1 口径用 body 与 stripped 原文比较是否有差异。
-        changed = False if (not dropped and not trimmed) else body != stripped
+        # 对齐 NCM1 短路：既无整句删除、也无片段裁剪、且前缀未被剥时，简介视为未改动；
+        # 有删除 / 裁剪 / 前缀剥离时，按 NCM1 口径用 body 与 stripped 原文比较是否有差异。
+        changed = (
+            False
+            if (not dropped and not trimmed and prefix_stripped == stripped)
+            else body != stripped
+        )
 
     return {
         "original": original,

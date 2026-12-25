@@ -553,24 +553,30 @@ Assert-That (-not $absentRead.Ok) '结果目录不存在 Ok=false（阻断通过
 Assert-That ($absentRead.Errors.Count -ge 1) '目录不存在已记入明确 Errors'
 
 # R1c-4 目录无法枚举：环境不能可靠模拟时标 SKIP（保留 Windows 专用验证项，不伪造通过）。
+# Linux 专用模拟依赖 id/chmod 权限位；Windows 无对应权限位模型，平台分支下直接 SKIP，不调用 Linux 命令。
 $dirNoEnum = Join-Path $regressRoot 'results\noenum-c'
 New-Item -ItemType Directory -Path $dirNoEnum -Force | Out-Null
-$isRoot = $false
-try { if ([int](& id -u) -eq 0) { $isRoot = $true } } catch { $isRoot = $false }
-if ($isRoot) {
-    Assert-Skip '无法枚举目录：当前为 root 可穿透权限，Linux 不可可靠模拟（保留 Windows 专用验证项）'
+$r1c4IsWin = Test-IsWindowsPlatform -OsEnv $env:OS -PsMajor $PSVersionTable.PSVersion.Major -IsWinVar (Get-RuntimeIsWinVar)
+if ($r1c4IsWin) {
+    Assert-Skip 'R1c-4 无法枚举目录：Windows 平台无 Linux id/chmod 权限位模型，不可用该方式模拟目录不可枚举（Linux 专用模拟项跳过；Windows ACL 拒绝路径由 W1 段另行验证）'
 } else {
-    & chmod 000 $dirNoEnum
-    $probeFailed = $false
-    try { $null = @(Get-ChildItem -LiteralPath $dirNoEnum -Filter '*.json' -ErrorAction Stop) }
-    catch { $probeFailed = $true }
-    & chmod 755 $dirNoEnum
-    if (-not $probeFailed) {
-        Assert-Skip '无法枚举目录：当前环境仍可穿透读取，不可靠模拟（保留 Windows 专用验证项）'
+    $isRoot = $false
+    try { if ([int](& id -u) -eq 0) { $isRoot = $true } } catch { $isRoot = $false }
+    if ($isRoot) {
+        Assert-Skip '无法枚举目录：当前为 root 可穿透权限，Linux 不可可靠模拟（保留 Windows 专用验证项）'
     } else {
-        $noEnumRead = Read-RoundResults -ResultDir $dirNoEnum -RunId $curRun -ExpectedGroups @('G0_d5_d6_security')
-        Assert-That (-not $noEnumRead.Ok) '目录无法枚举 Ok=false（阻断通过）'
-        Assert-That ($noEnumRead.Errors -join '; ' -match '无法枚举') '枚举失败记入明确 Errors'
+        & chmod 000 $dirNoEnum
+        $probeFailed = $false
+        try { $null = @(Get-ChildItem -LiteralPath $dirNoEnum -Filter '*.json' -ErrorAction Stop) }
+        catch { $probeFailed = $true }
+        & chmod 755 $dirNoEnum
+        if (-not $probeFailed) {
+            Assert-Skip '无法枚举目录：当前环境仍可穿透读取，不可靠模拟（保留 Windows 专用验证项）'
+        } else {
+            $noEnumRead = Read-RoundResults -ResultDir $dirNoEnum -RunId $curRun -ExpectedGroups @('G0_d5_d6_security')
+            Assert-That (-not $noEnumRead.Ok) '目录无法枚举 Ok=false（阻断通过）'
+            Assert-That ($noEnumRead.Errors -join '; ' -match '无法枚举') '枚举失败记入明确 Errors'
+        }
     }
 }
 

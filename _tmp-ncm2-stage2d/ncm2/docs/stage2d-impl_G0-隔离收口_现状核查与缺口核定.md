@@ -2446,10 +2446,10 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 **6.35.3 测试与环境**
 
 - 环境：vm Ubuntu 22.04.5；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；SQLite 3.49.1；`QT_QPA_PLATFORM=offscreen`。
-- D8-2 定向（reader 14 + UI 15）：**29 passed / 0 failed**（4.53s）。
+- D8-2 定向（reader 14 + UI 16）：**30 passed / 0 failed**（4.79s）。
 - D8-1 迁移 / 待整理回归：**41 passed / 0 failed**（6.64s）。
 - 既有 reader / UI 装配 / 隐私脱敏适配回归：**45 passed / 0 failed**（5.99s）。
-- 全量回归：**1254 passed / 2 skipped / 0 failed**（139.71s）；上一轮 D8-2 交付 1244 passed / 2 skipped，本轮新增 10 例（reader 5 + UI 5），合计吻合；2 个 skipped 为既有 Windows 专用用例，非本轮引入。
+- 全量回归：**1255 passed / 2 skipped / 0 failed**（140.36s）；上一轮 D8-2 交付 1244 passed / 2 skipped，本轮新增 11 例（reader 5 + UI 6），合计吻合；2 个 skipped 为既有 Windows 专用用例，非本轮引入。
 - 口径一致性覆盖：当前版本压过更大历史版本（展示 + 区间筛选 + 升降序）；无 current 回退最新观测版本（展示 + 筛选 + 排序）；三字段升降序按当前值；跨分页排序稳定无重复无遗漏。
 
 **6.35.4 交付文件指纹（内容 SHA-256，`git show` HEAD blob 为准）**
@@ -2466,15 +2466,15 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 | 文件 | 字节 | SHA-256 |
 |---|---:|---|
 | `tests/test_library_reader_d82.py` | 16054 | `b88332d454ea2bd5bd54eac18d018708033af7b006bf5d81e19cba11fc02e546` |
-| `tests/test_ui_library_d82.py` | 9364 | `b23a48fe1c42bfb66ca32765a0baa7c56bb2a118c8e1c43fbdc5ad6af68f3334` |
+| `tests/test_ui_library_d82.py` | 10271 | `d658f960bf4a23ae5312f24adb984553cd1bffd1cde3ec702e0e536811da636b` |
 
-文档 / 日志（笔 3 `6a452a4`）：
+文档 / 日志（笔 3 `6a452a4`，笔 5 日志 / 说明随最终回归刷新）：
 
 | 文件 | 字节 | SHA-256 |
 |---|---:|---|
-| `docs/stage2d-impl_D8-2-R1_聚合口径与统计穿透_交付说明.md` | 9568 | `5013a46a48876698661b4faa609c551d47669f1b1256653aa4a1a23f472ef5c7` |
-| `docs/stage2d-impl_D8-2-R1_聚合口径与统计穿透_Linux定向_result.txt` | 2938 | `36e7b9f4dfd6395877a799851d96a0c9ebe180be73954d88dd506d76d40123e5` |
-| `docs/stage2d-impl_D8-2-R1_聚合口径与统计穿透_full_regression.txt` | 2683 | `1b04f69f8528dac15436b2723a4a6ba3a739132c75c3ed7e4e128e81236bc472` |
+| `docs/stage2d-impl_D8-2-R1_聚合口径与统计穿透_交付说明.md` | 9550 | `30c062c70e16143f5343f9ece2904fa3b84c39afe957a66d8696b9e324c6e290` |
+| `docs/stage2d-impl_D8-2-R1_聚合口径与统计穿透_Linux定向_result.txt` | 3030 | `a47f7152321d1070f622640003c1178c6a82a431ecff860fd71d14e7f0cd5ee7` |
+| `docs/stage2d-impl_D8-2-R1_聚合口径与统计穿透_full_regression.txt` | 2683 | `ea70a6ee9bb15523780117c205e80868ae212b38bb2242f538358dfacab8467e` |
 | `docs/stage2d-impl_D8-2-R1_聚合口径与统计穿透_windows_未运行记录.txt` | 3990 | `50842c9eb6cbc022b7783724be8a3de9695922b3ecfde2bbc8489cca1c5a769e` |
 
 **6.35.5 提交链与 Raw（连续父子，台账自身哈希不回填）**
@@ -2485,7 +2485,10 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 | 1 | 源码 | `9c4408b8aa9cefc18fc555d9928c5393ad5ae708` | `6a87c1b662e3997114b05940ce55b4334437c7bd` | reader.py / library_page.py |
 | 2 | 测试 | `bbaf3ab793a7f374c46695a25d22180229a2412f` | `9c4408b8aa9cefc18fc555d9928c5393ad5ae708` | 两份 D8-2 测试 |
 | 3 | 文档 | `6a452a49d635546b3d4f535da53b3a4165e645ed` | `bbaf3ab793a7f374c46695a25d22180229a2412f` | 交付说明 / 定向与全量日志 / Windows 记录 |
-| 4 | 台账回填（本笔） | 提交后生成，不在台账内自引用 | `6a452a49d635546b3d4f535da53b3a4165e645ed` | 台账 1 文件 |
+| 4 | 台账回填 | `7ad7c064a318dc85277bbcfd8f8ec71ed0eb0022` | `6a452a49d635546b3d4f535da53b3a4165e645ed` | 台账 1 文件 |
+| 5 | 测试（补未知态穿透） | `f77c05f7658db7a810f437b741326f514411cd88` | `7ad7c064a318dc85277bbcfd8f8ec71ed0eb0022` | test_ui_library_d82.py |
+| 6 | 文档（刷新回归数字） | `8f72d549fd6b0f1b37a554b442eb455f90b8f0e7` | `f77c05f7658db7a810f437b741326f514411cd88` | 交付说明 / 定向与全量日志 |
+| 7 | 台账回填（本笔） | 提交后生成，不在台账内自引用 | `8f72d549fd6b0f1b37a554b442eb455f90b8f0e7` | 台账 1 文件 |
 
 Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；ASCII 路径不编码，中文路径段按百分号编码；固定 SHA 核验以 `git show <sha>:<rel>` 字节数与 SHA-256 比对为准。
 

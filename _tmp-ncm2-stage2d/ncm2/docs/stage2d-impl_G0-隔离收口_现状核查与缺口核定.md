@@ -3073,3 +3073,50 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 - R2「规则词库内置规则只读浏览」仍未实施；未启动 C2 / C3 / D11；未重开已通过批次；未连正式库 / 正式资料 / 真实云盘；缤纷 S3 继续暂停。
 - RAR / 7z / EPUB / MOBI / PDF / AZW 等继续 unsupported；Windows 尚未运行，Linux offscreen 结果不替代 Windows / NTFS 验证。
 - 本轮仅修 R1.1 两项问题，未将 R2、D8-5 或 NCM 2.0 标记为整体通过；状态：待 ChatGPT 独立复核及项目负责人确认。
+
+
+### 6.46 NCM 2.0 D8-5 R1.2：修正真实 QThread 事件循环响应测试证据（待独立复核）
+
+**6.46.1 本轮目标与边界**
+
+- 仅修正真实 QThread 集成测试证据：用 `threading.Event` 屏障把后台 Worker 明确停在运行态，UI 线程经 `QTimer` 单次回调确认事件循环被处理、并在回调当场断言后台线程仍在运行，再释放屏障继续核验；消除依赖核验文件足够慢、调度碰巧命中的侥幸条件。
+- 只改测试文件；不改分页、进度功能、核验范围与既有只读边界；未启动 R2 / C2 / C3 / D11。
+
+**6.46.2 改动要点**
+
+- `_install_probe_spy` 支持可选 `hold` 屏障：后台线程进入探针前 `hold.wait(timeout=5)`，由 UI 定时器回调释放；探针仍为只读核验，不回写库。
+- 新增 `_arm_release_timer`：注册单次定时器，回调在 UI 线程记录事件循环执行、线程存在、`isRunning()`、worker 挂靠后台线程四项证据后释放屏障。
+- `_wait_real_probe` 内部断言观测到 `isRunning=True`（不再只统计 `saw_running` 而不使用）；屏障固定后台线程运行态，轮询不赌调度。
+- 三项真实线程用例接入屏障与证据断言：单条只调 `probe_entry`；单书只调 `probe_entries_with_progress` 且进度 `[(1,3),(2,3),(3,3)]`；异常后显示失败、按钮恢复、不回填虚假结果；核验前后归档记录状态一致。
+
+**6.46.3 测试与环境**
+
+- 定向隔离用例 `tests/test_ui_archive_d85.py`：**12 passed**（重复 3 轮稳定，无 flaky）。
+- 全量回归：**1285 passed, 2 skipped**（既有用例未删除、未放宽安全断言）。
+- 环境：vm Ubuntu 22.04.5；Python 3.12.11；隔离临时库 / 隔离归档目录；`QT_QPA_PLATFORM=offscreen`。Windows / NTFS 尚未运行，Linux offscreen 结果不替代 Windows 验证。
+
+**6.46.4 交付文件指纹（内容 SHA-256，`git show` 对应提交 blob；台账与核验记录自身哈希不回填台账）**
+
+| 文件 | 提交 SHA | 字节 | SHA-256 |
+|---|---|---:|---|
+| `tests/test_ui_archive_d85.py` | `4d1b694b0e11f627a4e789518be50199cf757ebb` | 20000 | `02f9a5ab761c05f1bef4e0ce99dfd3e3ea3ec6bc3a8e87cf1b00b51c6a94c750` |
+
+**6.46.5 提交链与 Raw（连续父子，台账自身哈希不回填）**
+
+| 笔 | 类型 | 提交 SHA | 父 SHA | 文件范围 |
+|---|---|---|---|---|
+| 基线 | — | `c00700ad3fc2019816d1295ba13c102c1ec03870` | `40b51f915a980b85cfb2b8349f69277c665667b7` | D8-5 R1.1 最终 HEAD |
+| 1 | test QThread 证据 | `4d1b694b0e11f627a4e789518be50199cf757ebb` | `c00700ad3fc2019816d1295ba13c102c1ec03870` | test_ui_archive_d85.py |
+| 2 | 台账回填 | （本笔，提交后回填） | `4d1b694b0e11f627a4e789518be50199cf757ebb` | 台账 1 文件 |
+| 3 | Raw 核验记录（预期值） | （提交后回填） | （笔 2） | 核验记录 1 文件 |
+| 4 | Raw 核验记录（远端实测回填） | （提交后回填） | （笔 3） | 核验记录 1 文件 |
+| 5 | 台账补链 | （本笔） | （笔 4） | 台账 1 文件（回填笔 2/3/4 SHA） |
+
+Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；ASCII 路径段不编码，中文路径段按百分号编码；固定 SHA 核验以 `git show <sha>:<rel>` 字节数与 SHA-256 比对为准。
+
+**6.46.6 未实现 / 边界与停止条件**
+
+- 未接通挂账①生产授权绑定；生产形态继续 fail-closed；云端写、删除及其他受保护副作用在闸门独立验收前不得获得开发 / 执行许可。
+- R2「规则词库内置规则只读浏览」仍未实施；未启动 C2 / C3 / D11；未重开已通过批次；未连正式库 / 正式资料 / 真实云盘；缤纷 S3 继续暂停。
+- RAR / 7z / EPUB / MOBI / PDF / AZW 等继续 unsupported；Windows 尚未运行，Linux offscreen 结果不替代 Windows / NTFS 验证。
+- 本轮仅修 R1.2 测试证据，未将 R2、D8-5 或 NCM 2.0 标记为整体通过；状态：待 ChatGPT 独立复核及项目负责人确认。

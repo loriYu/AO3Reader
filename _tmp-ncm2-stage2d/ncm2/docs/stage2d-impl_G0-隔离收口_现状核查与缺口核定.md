@@ -2643,3 +2643,67 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 - Windows 未运行：证据均为 Linux offscreen，不以 Linux 结果替代；既有 Windows 未运行记录继续保留。
 - 缤纷 S3 继续暂停（不上传 / 不分流 / 不迁移 / 不对账修复 / 不删已有对象），本批不触发真实云端操作。
 - 状态：停在待 ChatGPT 独立复核，不宣布本批 / D8-3 整体通过，不自行销账挂账①，不进入 C2 / C3 / D11。
+
+### 6.38 NCM 2.0 D8-3 / C1 R1：未知状态完整展示与最近任务确定化（待独立复核）
+
+**6.38.1 本轮目标与边界**
+
+C1 复核指出两项缺陷：① 结果回看只遍历固定已知状态顺序，未知真实状态被静默隐藏；② “看上一批结果”取 `tasks[-1]`，仓储仅按 `created_at` 升序、无次排序键，同刻任务次序不确定。任务书固定基线 `227cc6b39fc6f6e2f2fe4752ecea8f86d7a221c6`（C1 交付 HEAD）。主体实现保留，不推倒重做；本轮只修这两项，不扩展功能；不改 D4–D7 安全机制，不改 D8-1 Schema 13→14 迁移，不改 D8-2 已验收成果，不连正式库 / 正式资料 / 真实云盘。
+
+**6.38.2 整改要点**
+
+- **未知状态展示**：已知状态按 `_GROUP_ORDER` 既有顺序；未知真实状态按首次出现顺序追加，分组头保留原始状态值与真实数量，条目按真实记录展示；不映射为成功 / 失败等已知状态，不补造记录或状态；隐私模式继续对名称 / 标题 / 作者 / 原因脱敏。
+- **最近任务确定化**：导入页侧 `_ordered_tasks()` 按 `(created_at, task_id)` 稳定排序，同刻以 `task_id` 兜底；任务表展示与回看选择共用同一排序；未改动仓储全局业务排序；最新任务无终态结果时不回退更早批次，不误显其他结果。
+
+**6.38.3 测试与环境**
+
+- 环境：vm Ubuntu 22.04.5；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；SQLite 3.49.1；`QT_QPA_PLATFORM=offscreen`。
+- 定向组：**154 passed / 0 failed**（27.58s；较 C1 的 150 新增 4 例）。
+- 全量回归：**1273 passed / 2 skipped / 0 failed**（230.65s；较 C1 的 1269 新增 4 例）；2 个 skipped 为既有 Windows 专用用例，非本轮引入。
+- 新增 4 例：未知状态原样展示（原始值 / 条目 / 已知标签在前 / 未并入已知计数）；未知状态隐私脱敏；最近任务无结果不回退；同刻任务重复查询一致、按 task_id 兜底。既有 11 例全部保留未删。
+- 本轮无 schema 变更，`schema_version` 保持 14。
+
+**6.38.4 交付文件指纹（内容 SHA-256，`git show` 对应提交 blob 为准）**
+
+源码（笔 1 `a3d0caa`）：
+
+| 文件 | 字节 | SHA-256 |
+|---|---:|---|
+| `src/ncm2/ui/pages/import_page.py` | 14857 | `dc0627976bc136f39482f622587d92e78132648f4a9b461db858ab45ff955278` |
+
+测试（笔 2 `fac4559`）：
+
+| 文件 | 字节 | SHA-256 |
+|---|---:|---|
+| `tests/test_ui_import_d83.py` | 17087 | `13a238275d6f2a006ece329f22e3b0435b2563dda5d27180108e70a59b126fea` |
+
+文档 / 日志（笔 3 `1aafdf8`）：
+
+| 文件 | 字节 | SHA-256 |
+|---|---:|---|
+| `docs/stage2d-impl_D8-3-C1-R1_未知状态与最近任务确定化_交付说明.md` | 6231 | `d1a0af42ae2e557fb14cb207679beefd8457d35fe02bbcc398f37edc65ee00b8` |
+| `docs/stage2d-impl_D8-3-C1-R1_未知状态与最近任务确定化_Linux定向_result.txt` | 14523 | `fa641d21b926e9df8103d28fb143dc40d44fabf3ff5b8014e34b99aae728fb98` |
+| `docs/stage2d-impl_D8-3-C1-R1_未知状态与最近任务确定化_full_regression.txt` | 2683 | `ac8c5c512641f94ca58395bbffe9521b8f3c3457e193bdd5fcefb9890f7bad67` |
+| `docs/stage2d-impl_D8-3-C1-R1_未知状态与最近任务确定化_windows_未运行记录.txt` | 3649 | `a59156f4df7bbda365b7e376b54bf69c8e529745b1905e777d68e80d6b1511fd` |
+
+**6.38.5 提交链与 Raw（连续父子，台账自身哈希不回填）**
+
+| 笔 | 类型 | 提交 SHA | 父 SHA | 文件范围 |
+|---|---|---|---|---|
+| 基线 | — | `227cc6b39fc6f6e2f2fe4752ecea8f86d7a221c6` | `9bc822b68bb8dfef3ca7eb75982f9343ea52846c` | C1 交付 HEAD |
+| 1 | 源码 | `a3d0caa0f40192f8f7c0bde40024f65d20760225` | `227cc6b39fc6f6e2f2fe4752ecea8f86d7a221c6` | import_page.py |
+| 2 | 测试 | `fac4559dafceff17ade974f95c6ec3b969ae8955` | `a3d0caa0f40192f8f7c0bde40024f65d20760225` | test_ui_import_d83.py |
+| 3 | 文档 | `1aafdf88eb603dd0a0340d7c8cbf152eff955041` | `fac4559dafceff17ade974f95c6ec3b969ae8955` | 交付说明 / 定向与全量日志 / Windows 记录 |
+| 4 | 台账回填（本笔） | 提交后生成，不在台账内自引用 | `1aafdf88eb603dd0a0340d7c8cbf152eff955041` | 台账 1 文件 |
+| 5 | Raw 核验记录 | 提交后生成，不在台账内自引用 | 笔 4 台账回填 | 核验记录 1 文件 |
+
+Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；ASCII 路径不编码，中文路径段按百分号编码；固定 SHA 核验以 `git show <sha>:<rel>` 字节数与 SHA-256 比对为准。核验记录文档自身哈希不回填台账。
+
+**6.38.6 未实现 / 边界与停止条件**
+
+- 未接通挂账①生产授权绑定；生产形态仍 fail-closed。RAR / 7z / tar / gz / EPUB / MOBI / PDF / AZW 维持 unsupported。
+- 未迁入重复查重（D11）、四项高级版本动作、广告清洗与规则词库（C2）、批量写操作与云端动作分组（C3）；未新增自动清洗 / 自动查重 / 自动批量修改，未新增云端上传 / 下载 / 删除 / 覆盖 / 迁移 / MOVE。
+- 未改 D4–D7 安全机制；未放宽授权、审计、一次性许可或 fail-closed；未解除生产门禁；未连真实云盘、未操作正式数据库与正式资料目录。
+- Windows 未运行：证据均为 Linux offscreen，不以 Linux 结果替代；既有 Windows 未运行记录继续保留。
+- 缤纷 S3 继续暂停（不上传 / 不分流 / 不迁移 / 不对账修复 / 不删已有对象），本批不触发真实云端操作。
+- 状态：停在待 ChatGPT 独立复核，不宣布本批 / D8-3 整体通过，不自行销账挂账①，不进入 C2 / C3 / D11。

@@ -1741,3 +1741,56 @@ Windows 专用 4 例真机真实执行：`test_real_existing_directory_flushes` 
 **6.22.7 边界与停止条件**
 
 未恢复目录句柄 FlushFileBuffers 旧方案；未空操作 / 吞异常 / 伪造 `persisted=True`；未改 append-only、审计格式、事件顺序、失败阻断规则；未改 Linux 目录 fsync 行为；未把 5 个审计失败改 skip 或放宽断言；未改 3 个 symlink 用例或 PS 5.1 验证脚本；未连云盘 / 真实凭据 / 正式数据库 / 正式书库；未运行真实生产审计写入。状态：停在 G1 研究轮取证阶段，交 ChatGPT 独立复核；不宣布 G1 通过、不宣布 G0 通过、不进入正式启用、不解除任何安全限制；Windows 普通用户态审计 journal 维持 fail-closed 不可用判定。
+
+### 6.23 NCM 2.0 UI 第一轮 · 可交互界面原型（纯前端演示，待独立复核）
+
+**6.23.1 本轮目标与定位**
+
+启动 NCM 2.0 UI 第一轮：交付一个可启动、可点击、可切换的高保真界面原型，供直接比较页面结构、三种导航布局与主题方案；本轮是 UI 工作，不改任何已通过的安全规则。原型为纯前端静态 SPA，内嵌虚构演示数据，不读取正式书库、不连接真实数据库或云盘；不代表 NCM 2.0 已正式可用，不接入真实数据与云端。
+
+**6.23.2 技术选型与改动边界**
+
+- 选型：原生 HTML / CSS / JS 静态单页应用，无构建步骤、无 npm 依赖、无后端服务；独立目录 `prototype-ui/`，与现有 `src/ncm2/ui/`（PySide6 桌面应用）只读参考、互不改动。
+- 运行：浏览器直接打开 `index.html`，或任意静态服务器（如 `python3 -m http.server`）访问；无头自测依赖 Python 3.12 + Playwright（仅自测环境需要）。
+- 边界：本轮未改 `src/ncm2/`、`tests/`、`verify_common.ps1`、`Run-WindowsVerify.ps1`、`check_windows_script_static.py`；未动符号链接测试、PS 5.1 编码问题与 W1 ACL 探测代码。
+
+**6.23.3 页面与交互覆盖**
+
+- 8 个页面：首页（统计概览 + 可点击统计入口）、资料列表（表格 / 搜索 / 完结 / 归档 / 云端筛选 / 排序 / 分页）、资料详情（元数据 / 完结 / 归档 / 云端 / 标签 / 简介）、任务中心（进行中 / 排队 / 已完成 / 失败分组 + 进度条）、云端管理（小蓝云盘 / 缤纷云 S3 状态）、安全与审计（安全概览 / 授权管理 / 操作记录 / 异常中心）、主题中心（官方主题预览切换 / 复制并修改 / 自定义保存删除）、设置（家庭办公模式切换 / 三布局预览 / 常规与关于占位）。
+- 三种导航布局共用同一套页面与演示数据，可实时切换：A 左侧固定菜单；B 顶部横向菜单；C 左侧菜单 + 顶部工具栏；最终布局不在原型阶段预选。
+- 主题方案 C：办公明亮 / 家庭温暖 / 深色三套官方主题；可调背景 / 面板 / 文字 / 强调色 / 边框 / 隔行，复制已有主题修改后可命名保存；主题手动选择，不按时间 / 地点自动切换，不引入 GPS 或位置证明。
+- 家庭 / 办公模式与视觉主题解耦，手动切换并本地记忆，互不绑定；演示操作（下载 / 归档 / 云端备份 / 同步等）仅弹出标注「未执行真实操作」的提示。
+
+**6.23.4 自测结果（vm 无头环境，与真机分别记录）**
+
+- 环境：vm Ubuntu 22.04.5，Chromium 146.0.7680.31，Python 3.12.11 / Playwright；脚本 `prototype-ui/selftest/selftest.py`，日志 `prototype-ui/selftest/selftest-log.txt`。
+- 结果：26 项检查全部 PASS，覆盖导航可达、统计卡带筛选进列表、搜索 / 筛选 / 排序 / 分页、详情跳转、主题切换即时生效、编辑器弹窗保存与关闭、布局 B / C 切换、家庭 / 办公模式切换、演示 toast 标注未执行真实操作、无页面 JS 报错。
+- 真机（Win11 22H2）本轮未上机：原型为纯前端，不依赖真机桌面环境；真机浏览验证留待后续批次。
+
+**6.23.5 交付文件指纹（LF，提交后以 `git show` / `sha256sum` 为准）**
+
+| 文件 | 字节（LF） | SHA-256 |
+|---|---|---|
+| `prototype-ui/index.html` | 761 | `86a8992bba612d6a92e1494de4521332cd7b8acbc9c73d177f28a95feed9f225` |
+| `prototype-ui/assets/data.js` | 10706 | `375d76af00892d15b907bf96735db6f1ed20330b2d11b0f8d312df2e3b3d558b` |
+| `prototype-ui/assets/themes.js` | 2505 | `9659187d96252980c9f006f5eb7d98d6cb990c9f791c7dc7581474996d936e9c` |
+| `prototype-ui/assets/styles.css` | 8059 | `11cc50e912bec2402d2c5071cd49f071c7822b29c2afcd88f46c2e2dfce7dade` |
+| `prototype-ui/assets/app.js` | 30298 | `9b7a61a46952f514db5c8a26d05b98a1e9a77166eb7f917dcf27aa1b84ea458e` |
+| `prototype-ui/selftest/selftest.py` | 7073 | `8defcf6dd54de604bdfec35e0ae78926b206bc9f2e3b46315be66dba99f86c76` |
+| `prototype-ui/README.md` | 5577 | `8c30909aaf73197b1a0a41779ef88107c7d559a66b567b441407dcab7da67304` |
+| `prototype-ui/selftest/selftest-log.txt` | 988 | `665060b65e34a9717f1eebd169be83c909e88753d537451ac29f412064e1ff1d` |
+| `prototype-ui/screenshots/`（14 张 PNG，合计 1,206,532 B） | 目录 | 逐张字节见提交 `git show --numstat`；Raw 基址见 6.23.6 |
+
+**6.23.6 提交链与 Raw（连续父子，台账自身哈希不回填）**
+
+| 笔 | 类型 | 提交 SHA | 父 SHA | 文件 | 备注 |
+|---|---|---|---|---|---|
+| 108 | 代码（原型前端 + 自测脚本） | `d23f9ccc8218b876c043377c367868b792260341` | `1abd707940cc3bccbaf716d9879d68fa6914e59a` | 6 文件，+1199 | 已推送远端 main |
+| 109 | 文档证据（README + 14 截图 + 自测日志） | `e5a851c1a98425400961a194221c40eafd76b2c1` | `d23f9ccc8218b876c043377c367868b792260341` | 16 文件，+135 | 已推送远端 main |
+| 110 | 台账（本笔） | 提交后生成，不在台账内自引用 | `e5a851c1a98425400961a194221c40eafd76b2c1` | 1 文件，台账 改 | 台账自身 blob 指纹以提交后 `git show` / `sha256sum` 为准 |
+
+Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/prototype-ui/<rel>`；截图文件名均为 ASCII，路径段不做 URL 编码；固定 SHA 核验以 `curl -sL` 下载字节与 SHA-256 比对为准。
+
+**6.23.7 边界与停止条件**
+
+原型使用独立演示数据，不读取正式书库；不连接小蓝云盘、缤纷云或任何真实云端账户；不执行真实上传、下载、删除、覆盖、迁移、恢复；未修改已通过的 D4 / D5 / D6 / D7 安全机制，未解除 Windows 审计不可用时的 fail-closed 限制；界面按钮不绕过授权、二次确认与审计展示位，演示按钮与真实功能在文案上明确区分。本轮不接入真实后端 / 云盘，不实现真实业务写操作；状态：停在 UI 原型取证阶段，交 ChatGPT 独立复核；不宣布 NCM 2.0 正式可用、不宣布 G1 / G0 通过、不进入正式启用。

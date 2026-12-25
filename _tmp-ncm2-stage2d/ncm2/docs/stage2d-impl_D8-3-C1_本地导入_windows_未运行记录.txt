@@ -1,0 +1,49 @@
+# 批次: D8-3 / C1 本地导入页迁入 · Windows 实测 / 未覆盖记录
+# 取证时间: 2026-12-25（Asia/Shanghai）
+# 取证环境: 本轮取证时段仅 Linux 云主机（Python 3.12.11 / pytest 9.2.0 / SQLAlchemy 2.1.9 /
+#           PySide6 6.12.1 / SQLite 3.49.1，QT_QPA_PLATFORM=offscreen）在线；
+#           Windows 客户端环境未接入（无 Windows 解释器、无隔离副本目录、无桌面通道）。
+# 口径: 不擅自 pip 安装缺依赖；不以 Linux 结果冒充 Windows 通过；未在 Windows 实跑的用例一律
+#       记为 “环境未接入 · 未运行”，不计入 Windows 通过数。本轮实测结果以 Linux offscreen 日志为准
+#       （docs/stage2d-impl_D8-3-C1_本地导入_Linux定向_result.txt、_full_regression.txt）。
+
+# ============ 1. 本轮 Windows 可达性取证 ============
+# 环境枚举: 仅 env_id=vm（云主机 / Linux Ubuntu 22.04.5）在线，无 Windows 环境条目。
+# 桌面通道: 当前云主机无 Windows 桌面 GUI 通道，无法在 Windows 侧拉起隔离副本。
+# 结论: 本轮新增 11 例导入页用例（UI 层）未在 Windows 执行；未生成 Windows 实测通过记录。
+
+# ============ 2. 本轮改动文件 · Windows 侧预判（待环境接入后补跑，非实测通过）============
+# 新增源码（1 个）:
+#   - src/ncm2/ui/pages/import_page.py（ImportPage + ImportResultDialog：文件 / 文件夹选择接入既有
+#     import-books 链路；最近导入任务表只读；批次结果按真实条目状态分组只读回看；生产绑定未接通 fail-closed）
+# 修改源码（5 个）:
+#   - src/ncm2/library/tasks_reader.py（新增只读 get_result：读 task_results 终态摘要 + 分组明细，不暴露执行入口）
+#   - src/ncm2/library/ingest/handler.py（收尾进度以流水线实际受理条目数为准，修正文件夹递归枚举下
+#     done>total 触发进度校验的既有缺陷；fail-closed 授权分支未改）
+#   - src/ncm2/ui/main_window.py（装配 ImportPage；导航由硬编码索引改为按页面对象动态定位；隐私刷新纳入导入页）
+#   - src/ncm2/ui/pages/__init__.py（导出 ImportPage）
+#   - src/ncm2/ui/app.py（装配向 MainWindow 透传 paths）
+# 新增测试（1 个）:
+#   - tests/test_ui_import_d83.py（11 例：单文件 / 多文件 / 文件夹、ZIP 受理与穿越拒绝、不支持格式留痕、
+#     重复幂等、结果回看分组、空记录兜底、生产绑定 fail-closed、隐私脱敏、刷新不写库）
+# 适配既有测试（2 个，断言未删 / 未放宽，仅导航项数量与顺序随新增“导入”页更新）:
+#   - tests/test_ui_app.py
+#   - tests/test_ui_b5.py
+# 导入链核对: 标准库 / SQLAlchemy / PySide6；无真实云盘 / 正式库访问；无新增云端操作。
+# 依赖预判: 服务层纯 SQLAlchemy + 标准库；UI 层 PySide6 6.12.1 offscreen；Windows 侧待环境接入后实跑确认。
+# 状态: 环境未接入，未在 Windows 实跑；待 Windows 在线后按既有隔离副本口径补跑确认。
+# 覆盖要点（Linux 已验，Windows 待复跑）:
+#   文件 / 文件夹导入入队与落库、ZIP 受理与穿越成员拒绝、RAR/7z/EPUB 留痕不入库、重复提交幂等、
+#   批次结果只读回看分组、无记录兜底、生产绑定缺失 fail-closed、隐私脱敏、刷新不写库。
+
+# ============ 3. 既有 D4–D7 / D8-1 / D8-2 用例 · Windows 侧口径（本轮未重跑）============
+# 本轮改动: 上述 1 新增源码 + 5 修改源码 + 1 新测试 + 2 适配测试 + docs 台账与日志；未删 / 未放宽 /
+#           未改写既有断言。
+# 既有 Windows 口径沿用各自历史 Windows 日志；本轮不沿用作通过证据。
+
+# ============ 4. 保留阻断项（本轮不解除、不销账）============
+# 挂账①（ModeRegistry / 上下文提供者 / PolicyGate 生产链未装配 + 新入库对象授权快照模型未定型）
+#   继续保留：生产形态导入任务不在无授权绑定下创建；未解除生产门禁。
+# 未通过安全校验的解压 / 解析后端（RAR / 7z / tar / gz / EPUB / MOBI / PDF / AZW）维持 unsupported。
+# Windows 未实跑不计通过；不宣布本批 / D8-3 整体通过，不进入 C2 / C3 / D11，不启用真实云端操作；
+# 缤纷 S3 继续暂停（不上传 / 不分流 / 不迁移 / 不对账修复 / 不删已有对象），本批亦不触发真实云端操作。

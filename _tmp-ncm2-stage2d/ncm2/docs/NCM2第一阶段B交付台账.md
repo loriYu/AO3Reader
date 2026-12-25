@@ -17,11 +17,13 @@
 
 ## 2. 提交链
 
+> 首笔功能提交（本批原始交付）：`55834fc5f47c0c525ecf9baf58582d82d55722c4`；整改基线 `b06174a8091fd5314bcb064ef837ccfb60b5696f`。本轮复核整改新增两笔：
+
 | 序号 | 提交 SHA | 父提交 | 说明 |
 | --- | --- | --- | --- |
-| 1 | `55834fc5f47c0c525ecf9baf58582d82d55722c4` | `f5bc14e2ff55a579c5a625cc880438d984df67fe` | feat(ncm2-p1-b): 迁入规则识别与广告诊断只读闭环（内建规则/词典/引擎/诊断/候选建议/只读预览） |
-| 2 | `77ab16a7c57ff81ed935aac1bdd5fccadf2d61cd` | `55834fc5f47c0c525ecf9baf58582d82d55722c4` | docs(ncm2-p1-b): 回填第一阶段 B 交付台账提交链与固定 SHA 审核链接 |
-| 3 | `3ebfc0ab61c9b4ef5b9b8494290d1a94f0a61ffa` | `77ab16a7c57ff81ed935aac1bdd5fccadf2d61cd` | docs(ncm2-p1-b): 补章节规则语义备注（名称沿用 NCM1 原文，仅规整空格不做全角转写） |
+| 整改-1 | `eb3189bdbf46929b7f1f5cd5c95f3a3ff06733d9` | `b06174a8091fd5314bcb064ef837ccfb60b5696f` | fix(ncm2-p1-b): 复核整改四项缺陷（完整规则摘要/消除全局状态/纯符号行/简介changed），含对应隔离与对照测试 |
+| 整改-2 | `2bb39d596f55a44556932923a4e4417c6aef1c87` | `eb3189bdbf46929b7f1f5cd5c95f3a3ff06733d9` | docs(ncm2-p1-b): 回填复核整改实施/核对/测试/安全/台账文档（摘要口径、纯符号与 changed 修复留痕） |
+| 整改-3 | 本文件所在提交（推送后回填最终 HEAD） | `2bb39d596f55a44556932923a4e4417c6aef1c87` | docs(ncm2-p1-b): 回填台账提交链、固定 SHA 页面与 Raw 核验结果 |
 
 ## 3. 修改文件清单
 
@@ -84,16 +86,55 @@
 
 ## 5. 审核材料链接
 
-> 固定 SHA 链接在最终 HEAD 推送、Raw 逐字节核验通过后回填（见本表末行）。所有页面使用固定提交 SHA，不使用随 main 改变的链接。
+> 固定 SHA 基于整改-2 提交 `2bb39d596f55a44556932923a4e4417c6aef1c87`（源码/测试/四份非台账报告 blob 在此提交固定；台账自身随整改-3 提交更新，其 blob 与 Raw 以最终交付回复给出的 HEAD 为准）。所有页面使用固定提交 SHA，不使用随 main 改变的链接。
+
+### 5.1 五份更新报告
 
 | 材料 | 固定 SHA 页面 | Raw |
 | --- | --- | --- |
-| 实施报告 | 回填 | 回填 |
-| 规则数据迁移核对表 | 回填 | 回填 |
-| 测试报告 | 回填 | 回填 |
-| 安全核查报告 | 回填 | 回填 |
-| 用户操作说明 | 回填 | 回填 |
+| 实施报告 | [blob](https://github.com/loriYu/AO3Reader/blob/2bb39d596f55a44556932923a4e4417c6aef1c87/_tmp-ncm2-stage2d/ncm2/docs/NCM2%E7%AC%AC%E4%B8%80%E9%98%B6%E6%AE%B5B%E8%A7%84%E5%88%99%E8%AF%86%E5%88%AB%E5%BC%95%E6%93%8E%E5%AE%9E%E6%96%BD%E6%8A%A5%E5%91%8A.md) | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/2bb39d596f55a44556932923a4e4417c6aef1c87/_tmp-ncm2-stage2d/ncm2/docs/NCM2%E7%AC%AC%E4%B8%80%E9%98%B6%E6%AE%B5B%E8%A7%84%E5%88%99%E8%AF%86%E5%88%AB%E5%BC%95%E6%93%8E%E5%AE%9E%E6%96%BD%E6%8A%A5%E5%91%8A.md) |
+| 规则数据迁移核对表 | [blob](https://github.com/loriYu/AO3Reader/blob/2bb39d596f55a44556932923a4e4417c6aef1c87/_tmp-ncm2-stage2d/ncm2/docs/NCM2%E7%AC%AC%E4%B8%80%E9%98%B6%E6%AE%B5B%E8%A7%84%E5%88%99%E6%95%B0%E6%8D%AE%E8%BF%81%E7%A7%BB%E6%A0%B8%E5%AF%B9%E8%A1%A8.md) | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/2bb39d596f55a44556932923a4e4417c6aef1c87/_tmp-ncm2-stage2d/ncm2/docs/NCM2%E7%AC%AC%E4%B8%80%E9%98%B6%E6%AE%B5B%E8%A7%84%E5%88%99%E6%95%B0%E6%8D%AE%E8%BF%81%E7%A7%BB%E6%A0%B8%E5%AF%B9%E8%A1%A8.md) |
+| 测试报告 | [blob](https://github.com/loriYu/AO3Reader/blob/2bb39d596f55a44556932923a4e4417c6aef1c87/_tmp-ncm2-stage2d/ncm2/docs/NCM2%E7%AC%AC%E4%B8%80%E9%98%B6%E6%AE%B5B%E8%A7%84%E5%88%99%E5%BC%95%E6%93%8E%E4%B8%8E%E8%AF%8A%E6%96%AD%E6%B5%8B%E8%AF%95%E6%8A%A5%E5%91%8A.md) | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/2bb39d596f55a44556932923a4e4417c6aef1c87/_tmp-ncm2-stage2d/ncm2/docs/NCM2%E7%AC%AC%E4%B8%80%E9%98%B6%E6%AE%B5B%E8%A7%84%E5%88%99%E5%BC%95%E6%93%8E%E4%B8%8E%E8%AF%8A%E6%96%AD%E6%B5%8B%E8%AF%95%E6%8A%A5%E5%91%8A.md) |
+| 安全核查报告 | [blob](https://github.com/loriYu/AO3Reader/blob/2bb39d596f55a44556932923a4e4417c6aef1c87/_tmp-ncm2-stage2d/ncm2/docs/NCM2%E7%AC%AC%E4%B8%80%E9%98%B6%E6%AE%B5B%E5%8F%AA%E8%AF%BB%E8%AF%8A%E6%96%AD%E5%AE%89%E5%85%A8%E6%A0%B8%E6%9F%A5%E6%8A%A5%E5%91%8A.md) | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/2bb39d596f55a44556932923a4e4417c6aef1c87/_tmp-ncm2-stage2d/ncm2/docs/NCM2%E7%AC%AC%E4%B8%80%E9%98%B6%E6%AE%B5B%E5%8F%AA%E8%AF%BB%E8%AF%8A%E6%96%AD%E5%AE%89%E5%85%A8%E6%A0%B8%E6%9F%A5%E6%8A%A5%E5%91%8A.md) |
 | 交付台账 | 本文件；链接以最终交付回复给出的 HEAD 为准 | 同左 |
+
+### 5.2 本轮整改修改源码（固定 SHA 页面）
+
+| 源码文件 | 固定 SHA 页面 | Raw |
+| --- | --- | --- |
+| `rules/constants.py`（完整内容摘要） | [blob](https://github.com/loriYu/AO3Reader/blob/2bb39d596f55a44556932923a4e4417c6aef1c87/_tmp-ncm2-stage2d/ncm2/src/ncm2/rules/constants.py) | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/2bb39d596f55a44556932923a4e4417c6aef1c87/_tmp-ncm2-stage2d/ncm2/src/ncm2/rules/constants.py) |
+| `rules/adlexicon.py`（纯函数上下文传参） | [blob](https://github.com/loriYu/AO3Reader/blob/2bb39d596f55a44556932923a4e4417c6aef1c87/_tmp-ncm2-stage2d/ncm2/src/ncm2/rules/adlexicon.py) | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/2bb39d596f55a44556932923a4e4417c6aef1c87/_tmp-ncm2-stage2d/ncm2/src/ncm2/rules/adlexicon.py) |
+| `rules/ad_diagnosis.py`（纯符号族/changed 短路/上下文透传） | [blob](https://github.com/loriYu/AO3Reader/blob/2bb39d596f55a44556932923a4e4417c6aef1c87/_tmp-ncm2-stage2d/ncm2/src/ncm2/rules/ad_diagnosis.py) | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/2bb39d596f55a44556932923a4e4417c6aef1c87/_tmp-ncm2-stage2d/ncm2/src/ncm2/rules/ad_diagnosis.py) |
+| `rules/suggestion.py`（额外词透传） | [blob](https://github.com/loriYu/AO3Reader/blob/2bb39d596f55a44556932923a4e4417c6aef1c87/_tmp-ncm2-stage2d/ncm2/src/ncm2/rules/suggestion.py) | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/2bb39d596f55a44556932923a4e4417c6aef1c87/_tmp-ncm2-stage2d/ncm2/src/ncm2/rules/suggestion.py) |
+| `rules/service.py`（额外词透传） | [blob](https://github.com/loriYu/AO3Reader/blob/2bb39d596f55a44556932923a4e4417c6aef1c87/_tmp-ncm2-stage2d/ncm2/src/ncm2/rules/service.py) | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/2bb39d596f55a44556932923a4e4417c6aef1c87/_tmp-ncm2-stage2d/ncm2/src/ncm2/rules/service.py) |
+
+### 5.3 本轮整改修改/新增测试文件（固定 SHA 页面）
+
+| 测试文件 | 固定 SHA 页面 | Raw |
+| --- | --- | --- |
+| `test_ncm2_p1b_rules_data.py`（摘要完整性/A5 上下文） | [blob](https://github.com/loriYu/AO3Reader/blob/2bb39d596f55a44556932923a4e4417c6aef1c87/_tmp-ncm2-stage2d/ncm2/tests/test_ncm2_p1b_rules_data.py) | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/2bb39d596f55a44556932923a4e4417c6aef1c87/_tmp-ncm2-stage2d/ncm2/tests/test_ncm2_p1b_rules_data.py) |
+| `test_ncm2_p1b_ad_diagnosis.py`（隔离/并发/纯符号/changed） | [blob](https://github.com/loriYu/AO3Reader/blob/2bb39d596f55a44556932923a4e4417c6aef1c87/_tmp-ncm2-stage2d/ncm2/tests/test_ncm2_p1b_ad_diagnosis.py) | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/2bb39d596f55a44556932923a4e4417c6aef1c87/_tmp-ncm2-stage2d/ncm2/tests/test_ncm2_p1b_ad_diagnosis.py) |
+
+### 5.4 Raw 逐字节核验
+
+- 核验方式：按固定 SHA 拉取 Raw，比对 HTTP 状态码、`Content-Length`、下载字节数、SHA-256 与本地 git blob 逐字节一致。
+- 整改-2 提交核验：源码 5 + 测试 2 + 四份非台账报告 = **11/11 PASS**（HTTP 200，Content-Length=下载字节=本地字节，SHA-256 一致，逐字节相同）；台账自身随整改-3 提交更新，核验结果在最终交付回复补记。
+
+### 5.5 文件指纹明细（整改-2 提交 `2bb39d5`）
+
+| 文件 | git blob SHA1 | 字节数 | SHA-256（前 16 位） | Raw 核验 |
+| --- | --- | --- | --- | --- |
+| `rules/constants.py` | `463e970298e4046054998a655da69b815a658053` | 8015 | `1e814efa97be6e63` | PASS |
+| `rules/adlexicon.py` | `8f0ec602b4e89e9986390a336759b29a079b73d6` | 2560 | `c4e83bc28ab513a1` | PASS |
+| `rules/ad_diagnosis.py` | `b888c9871aaa58de1fc0eaa2a0a2191144a3e71d` | 23039 | `f644cd041f1d9e9b` | PASS |
+| `rules/suggestion.py` | `d5dd4df81878579a0646d58b1003bebe002960e1` | 3584 | `5d64b7580417f45b` | PASS |
+| `rules/service.py` | `bbfed94072761d59f2e3830a6ee5d15c5fbd3f93` | 5504 | `441001e579b8aa81` | PASS |
+| `test_ncm2_p1b_rules_data.py` | `8bfb2fdce26164d5029764ea759e60fc63ed9b3d` | 6823 | `c2d61de34bcdd295` | PASS |
+| `test_ncm2_p1b_ad_diagnosis.py` | `3aff0b2935a34bb39cd7da1d0e322fd9a3c1f9ad` | 10331 | `858cc6ae6c6eddc4` | PASS |
+| 实施报告 | `11131c50b965dc9f421da9e44d1e71c54eaf95c7` | 13690 | `6526ed60804f2379` | PASS |
+| 迁移核对表 | `ca27e9468f36f89dae3a2b9b043a50f06019beaf` | 9870 | `c92bd13d21b9a34a` | PASS |
+| 测试报告 | `bb8845cf956d76b570924826d330040add0c85ca` | 8532 | `3b14b25b0b831fb` | PASS |
+| 安全核查报告 | `153d3de113f5d87c038bdce15385a14c36061882` | 6419 | `989529aa78091c9b` | PASS |
 
 ## 6. 安全边界
 

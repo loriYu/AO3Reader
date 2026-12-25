@@ -5,9 +5,12 @@
 - 本模块只在隔离目录内做**本地数据快照**保护：SQLite 一致性快照（WAL 合并，
   不直接复制运行时主库文件）+ Library 资料文件 + 版本 / 结构标识；不连接真实
   云端、不使用真实凭据、不操作正式库与正式资料目录。
-- 可安全回滚的单元是数据快照；程序文件版本由版本控制系统管理，不在本模块的
-  安全回滚范围内。程序版本与数据版本在清单中分别记录，不把切换程序文件描述成
-  已恢复数据库与用户资料。
+- 可安全回滚的单元是**数据快照**；程序文件版本由版本控制系统（Git）/ 发布
+  管理承担，不在本模块的安全回滚范围内。本模块只负责发布前数据保护与数据
+  恢复：**数据快照回滚不等同于程序版本回滚**，清单与回滚记录不宣称已恢复
+  程序文件版本；程序版本与数据版本在清单中分别记录，不把切换程序文件描述成
+  已恢复数据库与用户资料。本仓库当前没有独立的隔离程序发布 / 版本管理实现，
+  程序回滚不在 F5 范围。
 - 审计复用既有 ``AuditService``；生产可信上下文挂账①未接通，本服务不向生产可信
   入口开放，隔离测试形态装配不伪造生产上下文。
 - 既有 ``core/backup_storage.py`` 的 Protocol 与 Placeholder 保留不动；本模块为
@@ -55,6 +58,51 @@ KEY_TABLES = (
     "security_audit_events",
     "audit_intents",
 )
+
+# ---- 软件回滚数据范围分组（方案 2：软件数据 / 资料正文拆分）----
+# 软件运行状态表：软件发布回滚可从快照合并覆盖。当前隔离库内属于软件运行
+# 状态、可纳入软件回滚范围的仅模式状态单行表；规则 / 配置来自代码常量，不
+# 落库，因此不在下列表内。
+SOFTWARE_STATE_TABLES = (
+    "mode_state",
+)
+
+# 用户资料数据表：软件回滚必须保留当前数据，不得覆盖、删除或抹除发布后
+# 新增的 Book / BookFile 等用户资料元数据。
+USER_DATA_TABLES = (
+    "books",
+    "book_files",
+    "book_versions",
+    "book_archive_entries",
+    "book_distinct_pairs",
+    "metadata_op_records",
+    "review_tasks",
+    "review_items",
+    "credential_entries",
+    "vault_meta",
+    "credential_migration_runs",
+    "remote_identity_links",
+    "auth_grants",
+    "auth_grant_objects",
+    "candidates",
+)
+
+# 操作 / 审计记录表：软件回滚必须保留当前，避免抹掉发布后产生的真实授权、
+# 审计事件与任务操作记录。
+OPERATION_LOG_TABLES = (
+    "security_audit_events",
+    "audit_intents",
+    "tasks",
+    "task_events",
+    "task_logs",
+    "task_results",
+    "upload_tasks",
+    "delete_tasks",
+    "clean_tasks",
+)
+
+# 软件回滚必须保留当前（用户资料 + 操作 / 审计记录）的表白名单。
+PRESERVED_ON_SOFTWARE_ROLLBACK = USER_DATA_TABLES + OPERATION_LOG_TABLES
 
 
 # --------------------------------------------------------------------------- #
@@ -418,7 +466,9 @@ class LocalSnapshotBackup:
                                   restore_body=restore_body)
 
             # 5. 重新打开核对关键表与身份摘要。
-            check_db = self._reopen_and_check(manifest)
+            check_db = self._reopen_and_check(
+                manifest, restore_body=restore_body,
+                protect_summary=protect_summary, stage_dir=stage_dir)
 
             # 切换后持久化连接已关闭；把服务与审计服务重绑到重开的库。
             self._db = check_db
@@ -489,17 +539,26 @@ class LocalSnapshotBackup:
 
         阶段推进：关闭活动引擎 → 替换 DB 快照（``db_replaced``）→ 替换 Library
         （``lib_replaced``）。任一步失败，调用方据 ``state`` 判断已完成阶段并回退。
-        ``restore_body=False`` 时跳过 Library 替换，正文保持当前用户数据。
+
+        完整批次（``restore_body=True``）：DB 整库替换，Library 一并替换。
+        软件独立回滚（``restore_body=False``）：**不整库替换 DB**，只把软件
+        运行状态表从快照合并进当前库；用户资料表与操作 / 审计记录表保留当前
+        数据，Library 正文保持当前用户数据不变。
         """
         # 关闭当前活动连接，避免替换文件时句柄占用。
         self._db.close()
 
-        # 阶段一：替换 DB 快照。
+        # 阶段一：DB 快照。
         target_db = Path(self._paths.db_path)
         target_db.parent.mkdir(parents=True, exist_ok=True)
         staged_db = restore_stage / DB_REL
         if staged_db.exists():
-            os.replace(staged_db, target_db)
+            if restore_body:
+                # 完整灾难恢复：整库替换（DB + Library 全部回到快照时点）。
+                os.replace(staged_db, target_db)
+            else:
+                # 软件独立回滚：按软件状态表合并，不整库覆盖资料 / 操作记录。
+                self._merge_software_state(staged_db, target_db)
         state["phase"] = "db_replaced"
 
         # 阶段二：替换 Library 资料目录（仅完整批次）。
@@ -514,6 +573,51 @@ class LocalSnapshotBackup:
         elif target_lib.exists():
             shutil.rmtree(target_lib)
         state["phase"] = "lib_replaced"
+
+    def _merge_software_state(self, staged_db: Path, target_db: Path) -> None:
+        """软件单元回滚：只合并软件运行状态表，保留用户资料与操作 / 审计记录。
+
+        快照库（``staged_db``）仍为整库备份存档；恢复时只读取
+        :data:`SOFTWARE_STATE_TABLES` 内的状态表，在当前库单事务内覆盖这些表。
+        用户资料表、授权 / 审计 / 任务操作记录表的当前行一律不删除、不覆盖，
+        避免软件回滚抹掉发布后新增的 Book / BookFile 元数据与真实操作记录。
+        """
+        target_conn = sqlite3.connect(str(target_db))
+        try:
+            snap_conn = sqlite3.connect(str(staged_db))
+            try:
+                for table in SOFTWARE_STATE_TABLES:
+                    self._merge_table(target_conn, snap_conn, table)
+                target_conn.commit()
+            except sqlite3.Error:
+                target_conn.rollback()
+                raise
+            finally:
+                snap_conn.close()
+        except sqlite3.Error as exc:
+            raise SnapshotError(f"软件状态表合并失败: {exc}") from exc
+        finally:
+            target_conn.close()
+
+    @staticmethod
+    def _merge_table(target: sqlite3.Connection, snap: sqlite3.Connection,
+                     table: str) -> None:
+        """在当前库事务内用快照行覆盖单张软件状态表。
+
+        表结构以当前库为准（结构版本已在恢复入口校验一致）；表缺失或无列则
+        跳过，不臆造结构。表名取自模块内固定白名单常量，非外部输入。
+        """
+        cols = [r[1] for r in target.execute(
+            f"PRAGMA table_info({table})").fetchall()]
+        if not cols:
+            return
+        col_sql = ", ".join(cols)
+        rows = snap.execute(f"SELECT {col_sql} FROM {table}").fetchall()
+        target.execute(f"DELETE FROM {table}")
+        if rows:
+            ph = ", ".join("?" for _ in cols)
+            target.executemany(
+                f"INSERT INTO {table} ({col_sql}) VALUES ({ph})", rows)
 
     def list_backups(self) -> list[dict[str, Any]]:
         """只读列出校验通过的有效备份。"""
@@ -711,7 +815,7 @@ class LocalSnapshotBackup:
         except Exception:
             return 0
 
-    def _collect_pairing(self) -> list[dict[str, Any]]:
+    def _collect_pairing(self, db_entry: Any = None) -> list[dict[str, Any]]:
         """采集正文 ↔ 数据库元数据关联清单。
 
         每条对应一条 ``book_files`` 记录：书标识、源路径、正文文件名、
@@ -721,8 +825,9 @@ class LocalSnapshotBackup:
         from ..library.orm import BookFileRow
 
         lib_root = Path(self._paths.library)
+        entry = db_entry if db_entry is not None else self._db
         pairing: list[dict[str, Any]] = []
-        with self._db.session() as s:
+        with entry.session() as s:
             for f in s.scalars(select(BookFileRow)).all():
                 rel = ""
                 try:
@@ -864,14 +969,22 @@ class LocalSnapshotBackup:
         return protect_dir
 
     def _reopen_and_check(self, manifest: BackupManifest,
-                          *, restore_body: bool = True) -> Any:
+                          *, restore_body: bool = True,
+                          protect_summary: Optional[dict[str, Any]] = None,
+                          stage_dir: Optional[Path] = None) -> Any:
         """重新打开恢复后的库，核对关键表可查、身份摘要、记录数量与备份一致。
 
         核对通过后再做一次关键读写自检（写一条探针行 → 读回 → 删除，不留残留）；
         返回重开的数据库入口交由调用方重绑；核对失败时关闭并抛错。
 
-        完整批次（``restore_body=True``）额外核对正文 ↔ DB 关联清单：DB 指向的
-        正文文件存在且指纹 / 大小一致；软件独立回滚不核对 Library 正文。
+        完整批次（``restore_body=True``）：按快照摘要核对书籍身份 / 数量，并核对
+        正文 ↔ DB 配对清单与实际文件、指纹逐项一致。
+
+        软件独立回滚（``restore_body=False``）：资料表与操作记录表保留当前，
+        不按快照摘要回退书籍身份；改为核对：① 软件状态表与快照一致；② 软件
+        回滚必须保留的用户资料 / 操作记录表数量未减少；③ 以当前 DB 现算配对
+        清单，双向核对 DB 记录 ↔ 当前 Library 正文（存在性、大小、哈希、文件名），
+        不允许 DB 指向的正文缺失或留下无记录的静默孤儿。
         """
         db_path = Path(self._paths.db_path)
         self._open_key_tables(db_path)
@@ -886,16 +999,114 @@ class LocalSnapshotBackup:
                     {"book_id": b.book_id, "title": b.title, "author": b.author}
                     for b in s.scalars(select(BookRow)).all()
                 ]
-            if books != manifest.summary.get("books", []):
-                raise RestoreVerificationError("恢复后书籍身份摘要与备份不一致")
-            self._check_counts(check_db, manifest.summary)
-            if restore_body and manifest.pairing:
-                self._verify_pairing(check_db, manifest.pairing)
+            if restore_body:
+                if books != manifest.summary.get("books", []):
+                    raise RestoreVerificationError("恢复后书籍身份摘要与备份不一致")
+                self._check_counts(check_db, manifest.summary)
+                if manifest.pairing:
+                    self._verify_pairing(check_db, manifest.pairing)
+            else:
+                stage_db = stage_dir / DB_REL if stage_dir else None
+                self._check_software_rollback(
+                    check_db, stage_db, protect_summary)
             self._post_restore_io_check(check_db)
         except Exception:
             self._close_entry(check_db)
             raise
         return check_db
+
+    def _check_software_rollback(
+        self, db_entry: Any, stage_db: Path,
+        protect_summary: Optional[dict[str, Any]]) -> None:
+        """软件独立回滚后的核对：软件状态表对齐快照、保留表未减少、双向配对一致。"""
+        # 1. 软件状态表与快照一致（模式状态等可回滚状态）。
+        self._check_software_state_against_snapshot(stage_db)
+        # 2. 必须保留的用户资料 / 操作记录表数量不得少于切换前。
+        if protect_summary is not None:
+            self._check_preserved_counts(db_entry, protect_summary)
+        # 3. 以当前 DB 现算配对清单，双向核对当前 Library 正文。
+        pairing = self._collect_pairing(db_entry)
+        self._verify_pairing(db_entry, pairing)
+        # 4. 反向扫描：Library 实际正文必须都有对应 DB 记录，不留孤儿正文。
+        self._verify_body_orphans(db_entry)
+
+    def _verify_body_orphans(self, db_entry: Any) -> None:
+        """扫描 Library 实际文件，比对 DB 资料记录；多出的正文 fail-closed。
+
+        软件回滚保留当前用户资料：若某正文文件在 Library 存在但 DB 已无对应
+        记录（孤儿正文），说明 DB 与正文脱节，必须阻断，不留下静默孤儿。
+        """
+        from sqlalchemy import select
+        from ..library.orm import BookFileRow
+
+        lib_root = Path(self._paths.library)
+        live_rel: set[str] = set()
+        with db_entry.session() as s:
+            for f in s.scalars(select(BookFileRow)).all():
+                try:
+                    live_rel.add(Path(f.source_path).relative_to(lib_root).as_posix())
+                except ValueError:
+                    live_rel.add(f.original_name)
+        actual = self._library_inventory(lib_root)
+        orphan = sorted(set(actual) - live_rel)
+        if orphan:
+            raise RestoreVerificationError(
+                f"Library 存在无 DB 记录的孤儿正文: {orphan}，fail-closed")
+
+    def _check_software_state_against_snapshot(self, stage_db: Path) -> None:
+        """核对软件状态表内容与快照一致。快照库已在展开阶段校验可打开。"""
+        target_path = Path(self._paths.db_path)
+        for table in SOFTWARE_STATE_TABLES:
+            expected = self._table_rows_sqlite(stage_db, table)
+            actual = self._table_rows_sqlite(target_path, table)
+            if expected != actual:
+                raise RestoreVerificationError(
+                    f"软件状态表 {table} 与快照不一致，回滚 fail-closed")
+
+    @staticmethod
+    def _table_rows_sqlite(db_path: Path, table: str) -> list[tuple[Any, ...]]:
+        """按列名排序读取单表全部行；表缺失返回空列表。表名取自模块白名单。"""
+        if not db_path.exists():
+            return []
+        conn = sqlite3.connect(str(db_path))
+        try:
+            cols = [r[1] for r in conn.execute(
+                f"PRAGMA table_info({table})").fetchall()]
+            if not cols:
+                return []
+            col_sql = ", ".join(cols)
+            rows = conn.execute(
+                f"SELECT {col_sql} FROM {table} ORDER BY {col_sql}").fetchall()
+            return sorted(tuple(r) for r in rows)
+        except sqlite3.Error:
+            return []
+        finally:
+            conn.close()
+
+    def _check_preserved_counts(self, db_entry: Any,
+                                protect_summary: dict[str, Any]) -> None:
+        """核对软件回滚必须保留的表记录数量未减少。"""
+        expected = protect_summary.get("preserved", {})
+        target_path = Path(self._paths.db_path)
+        for table, before in expected.items():
+            after = self._sqlite_count_path(target_path, table)
+            if after < before:
+                raise RestoreVerificationError(
+                    f"软件回滚抹除了保留表 {table} 的记录: 切换前 {before}, "
+                    f"回滚后 {after}，fail-closed")
+
+    @staticmethod
+    def _sqlite_count_path(db_path: Path, table: str) -> int:
+        if not db_path.exists():
+            return 0
+        conn = sqlite3.connect(str(db_path))
+        try:
+            return int(conn.execute(
+                f"SELECT count(*) FROM {table}").fetchone()[0] or 0)
+        except sqlite3.Error:
+            return 0
+        finally:
+            conn.close()
 
     def _verify_pairing(self, db_entry: Any,
                         pairing: list[dict[str, Any]]) -> None:
@@ -1104,9 +1315,14 @@ class LocalSnapshotBackup:
                 "auth_grants": self._sqlite_count(conn, "auth_grants"),
                 "mode_state": self._sqlite_count(conn, "mode_state"),
             }
+            # 软件回滚必须保留的用户资料 / 操作记录表切换前数量，供回滚后核对
+            # 不得被抹除或减少。
+            preserved = {table: self._sqlite_count(conn, table)
+                         for table in PRESERVED_ON_SOFTWARE_ROLLBACK}
         finally:
             conn.close()
         return {"books": books, "book_files": file_count, "counts": counts,
+                "preserved": preserved,
                 "library": self._library_inventory(protect_dir / "library")}
 
     @staticmethod
@@ -1232,30 +1448,54 @@ class LocalSnapshotBackup:
             "manifest_sha256": manifest.manifest_sha256,
         }
 
+    def _require_audit(self) -> None:
+        """危险操作入口前置校验：必须装配可靠审计服务，否则在任何副作用前阻断。
+
+        审计入口缺失（``None``）不允许进入备份 / 恢复 / 发布失败标记 / 发布
+        回滚等破坏性操作；不得用内存日志或返回值冒充持久化审计。
+        """
+        if self._audit is None:
+            raise SnapshotError(
+                "危险操作要求可靠审计服务：审计入口缺失，阻断副作用")
+
     def _audit_ready(self, handle: Any) -> None:
         """执行前审计未可靠持久化时 fail-closed，拒绝进入任何破坏性操作。"""
-        if self._audit is None or handle is None:
-            return
-        if not getattr(handle, "persisted", True):
+        self._require_audit()
+        if handle is None:
+            raise SnapshotError("执行前审计意图句柄缺失，拒绝进入破坏性操作")
+        if not getattr(handle, "persisted", False):
             raise SnapshotError("执行前审计未可靠持久化，拒绝进入破坏性操作")
 
     def _begin_audit(self, *, action: str, label: str, ref: str) -> Any:
-        if self._audit is None:
-            return None
-        return self._audit.begin_intent(
-            source="snapshot_backup", action=action, category="F5",
-            object_summary={"label": label, "ref": ref},
-        )
+        self._require_audit()
+        try:
+            handle = self._audit.begin_intent(
+                source="snapshot_backup", action=action, category="F5",
+                object_summary={"label": label, "ref": ref},
+            )
+        except Exception as exc:  # noqa: BLE001 - 审计登记不可用按 fail-closed 收口
+            raise SnapshotError(
+                f"执行前审计登记失败，阻断副作用: {type(exc).__name__}: {exc}") from exc
+        # 库与 journal 均不可靠时返回 persisted=False / 空 intent_id；此时必须
+        # 在副作用发生前阻断，不留伪造的已持久化意图。
+        if handle is None or not getattr(handle, "persisted", False):
+            raise SnapshotError(
+                "执行前审计未可靠持久化，拒绝进入破坏性操作")
+        return handle
 
     def _mark_started(self, handle: Any) -> bool:
-        if self._audit is None or handle is None:
-            return True
-        return self._audit.mark_started(handle.intent_id)
+        self._require_audit()
+        if handle is None:
+            raise SnapshotError("审计意图句柄缺失，拒绝推进 STARTED")
+        if not self._audit.mark_started(handle.intent_id):
+            raise SnapshotError("STARTED 未可靠持久化，拒绝进入副作用阶段")
+        return True
 
     def _complete_audit(self, handle: Any, *, success: bool, action: str,
                         ref: str, detail: Any = None, reason: str = "") -> None:
-        if self._audit is None or handle is None:
-            return
+        self._require_audit()
+        if handle is None:
+            raise SnapshotError("审计意图句柄缺失，无法闭环审计记录")
         from ..security.result import Outcome
         self._audit.complete_intent(
             handle.intent_id,
@@ -1299,14 +1539,16 @@ class LocalSnapshotBackup:
 
     def _audit_event(self, *, action: str, ref: str, success: bool,
                      detail: Any = None) -> None:
-        if self._audit is None:
-            return
+        self._require_audit()
         from ..security.result import Outcome
-        self._audit.record_event(
+        _event_id, persisted = self._audit.record_event(
             "EXEC_SUCCESS" if success else "EXEC_FAILURE",
             action=action, target=ref, result=Outcome.SUCCESS.value if success
             else Outcome.FAILED.value, detail=detail,
         )
+        if not persisted:
+            raise SnapshotError(
+                "审计结果事件未可靠持久化，按 fail-closed 拒绝继续")
 
     @staticmethod
     def _cleanup_stage(stage_dir: Path) -> None:

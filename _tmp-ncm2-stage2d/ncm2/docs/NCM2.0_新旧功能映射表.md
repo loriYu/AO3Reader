@@ -1,155 +1,263 @@
-# NCM 2.0 新旧功能映射表
+# NCM 2.0 新旧功能映射表（全量核对刷新版）
 
-> 对照：旧版 v0.4.207（`F:\NCM\app\novelcloud`）→ 新版 M0–M6 已实现落点 → 待开发业务落点。
-> 功能 ID 沿用 r4d 03 迁移矩阵编号（P01–P14 / D1–D18 / A01–A22 / H01–H16 / B01–B06）；旧版位置见证据索引 5.2。
-> 状态分类：**基础已备**（M0–M6 已有底层可复用）/ **部分实现** / **待开发**（业务能力尚未落地）/ **待确认**（行为未实测或归属待拍板）。
-> 本表只做映射，不把待开发功能标成完成；未在旧版定位到入口的能力列入"待确认"，不虚构。
+> 对照基线：NCM 1.0 v0.4.207（`F:\NCM\app\novelcloud`，固定 SHA `eaa3665830a91b8944e3c68ff9f96152f7ec4eb4`，源码 `_tmp-ncm1-source-audit/`）→ NCM 2.0 当前 HEAD `89ed27edf0c2b3297a95feacefb3681b1822d982`。
+> 功能 ID 沿用 r4d 03 迁移矩阵编号（P01–P14 / D1–D18 / A01–A22 / H01–H16 / B01–B06）；旧版位置见各行"旧版位置"。
+> 本表为总迁移矩阵；配套缺口清单、依赖关系与下一批候选见 `docs/stage2d-impl_D8-4_全量迁移矩阵核对_缺口与下一批规划.md`。
+
+## 状态分档（六档，核对 NCM2 实际源码与已验收交付记录，不以文档"已完成"标记为准）
+
+| 档 | 含义 | 判定口径 |
+|---|---|---|
+| **S1 已迁入·有证据** | NCM1 能力在 NCM2 有真实隔离库/隔离目录实现，页面或服务接线完成，并有隔离测试留证 | 服务/页面在 `src/ncm2/` 落地，对应 `tests/` 用例通过；D8-1 / D8-2 / D8-3 C1 及 D4–D7 已验收批次计入 |
+| **S2 已实现·未充分验证** | 服务/编排已落地，但后端为 Mock、未接真实传输，或未端到端验证，或仅服务层无 UI | 代码存在但无真实链路证据；不得标 S1 |
+| **S3 仅 UI / 占位** | 有页面骨架、接口协议或占位类，业务闭环未实现 | 接口/壳存在，缺业务逻辑 |
+| **S4 尚未迁入** | NCM1 存在对应能力，NCM2 无模块、无表、无入口 | 源码检索无落点 |
+| **S5 暂缓** | 有明确依赖待核实/待拍板，范围梳理已排除；非不支持 | 列入后续候选，前置未满足 |
+| **S6 明确不支持** | 安全校验未通过的后端，或独立例外通道，后端维持 unsupported | 不接通、不假装支持 |
+
+> 证据列填 NCM2 源码落点 + 对应测试文件；未标测试者为服务层/基础能力已落地但业务端到端证据见对应批次台账。遗留问题、依赖、建议批次见配套规划文档对应条目。
 
 ## A. 主页面（P01–P14）
 
-| ID | 旧版页面（位置） | 业务职责 | 新版落点 | 状态 | 迁移备注 |
+| ID | 旧版位置（NCM1） | 业务职责 | NCM2 落点 | 状态 | 证据 / 遗留 |
 |---|---|---|---|---|---|
-| P01 | 全部资料 LibraryPage `pages.py:389` | 浏览/搜索/筛选/排序/多选/批量动作主视图 | 09·资料管理/资料列表；02 台账只读模型；03 任务中心 | **待开发**（基础已备：数据层/调度器/入口） | 列表模式非网格；动作按三层入口与模式归属重排；主表不承载全部动作；首批只读浏览 |
-| P02 | 导入队列 ImportPage `pages.py:2960` | 文件/文件夹/本包正则/百度分享入队；监控目录；批次结果回看 | 09·导入与整理；03 任务中心；05 云端下载例外 | **待开发** | 本地导入入口留办公；百度分享下载为独立历史例外，办公默认禁止，不并入临时授权通道 |
-| P03 | 任务进度 TasksPage `pages.py:3298` | 后台任务观察/取消/重试/密码续跑/详情/清理记录 | 09·任务中心；03 任务中心调度器/仓储（M6 已备） | **部分实现**：调度/状态/恢复已落地；页面与分组视图待开发 | 拆本地/云端/待确认/被阻止分组；拦截事件独立展示；首批接 M6 只读展示 |
-| P04 | 待整理 ConfirmPage `pages.py:5224` | 待确认资料逐本/批量核对、版本对比定版、拆本、退回/回收站 | 09·导入与整理/待整理确认；02 台账；07 版本对比 | **待开发** | 列表/版本对比双视图保留；识别类动作统一作用域入口；属办公本地链路 |
-| P05 | 归档备份 ArchivePage `pages.py:6703` | 本地 ZIP 成品库浏览、完整性校验、回刷条目、清理归档暂存 | 09·归档管理；07 版本/归档校验；M4 ArchiveStorage 已备 | **部分实现**：归档暂存/回读/校验/替换已备；页面与条目索引/回刷待开发 | 浏览/校验/回刷/清理集中本区；归档页不动网盘；校验只检测不修复 |
-| P06 | 最近删除 TrashPage `pages.py:6396` | 书级回收站：移入/恢复/彻底删除/清空 | 06 删除工作流（可恢复类）；09·存储管理/最近删除 | **待开发** | 可恢复动作不套用高风险不可恢复确认流程；与待删区/队列语义独立 |
-| P07 | 待删除 PendingDeletePage `pages.py:6972` | 本地副本待删条目查看、清理失效记录、打开位置 | 06 删除工作流（副本级）；02 台账 | **待开发** | 对象是本地副本待删区，非书级回收站；居家集中处理，办公可见 |
-| P08 | 待删队列 PurgeQueuePage `pages.py:10035` | 残次定级扫描入队、批量清除、失败重入队 | 06 队列三层归属拆分；03 任务中心；09·存储管理/待删队列 | **待开发** | 定级与删除解耦；队列不等于可直接物理删；联动范围【待确认】 |
-| P09 | 云盘账户 AccountsPage `pages.py:9202` | 账户凭据维护、只读连接检查/写入探针、云端目录浏览、副本维护 | 08 凭据；05 云端适配；04 闸门；09·存储管理/云盘账户 | **待开发** | 凭据维护与云端副本维护分列；只读检查与写入探针分离；探针行为【待实测】 |
-| P10 | 云端对账 CloudReconcilePage `pages.py:9742` | 本地/云端/归档/台账一致性核对与失败分类 | 05 核验；02 台账；09·数据核查/云端对账 | **待开发** | 只读核对为主；自动修复边界【待确认】；与同步体检/三方对账统一核查区 |
-| P11 | 密码库 PasswordPage `pages.py:7113` | 压缩包密码条目增删改、排序、置顶置底、复制、解锁 | 08 凭据 Vault；09·系统设置/密码库 | **待开发** | 条目与试密码顺序保留；解锁态边界【待确认】 |
-| P12 | 规则与词库 RulesPage `pages.py:7358` | 标签词、正则规则、广告关键词维护/启停/测试 | 09·系统设置/规则词库；本地规则文件经网关收口 | **待开发** | 页内分区标签词与正则规则，两类不合并；规则是否入库全局【待确认】 |
-| P13 | 运行日志 LogsPage `pages.py:7675` | 审计日志级别筛选、导出诊断、打开目录 | 02 审计日志表；03 任务日志；09·数据核查/审计日志 | **待开发** | 归属核查还是系统设置【待拍板】；导出走本地网关；保留审计证据不被任务清理连带删除 |
-| P14 | 设置 SettingsPage `pages.py:7747` | 配置项、软件备份、清理维护、外观模式入口 | 09·系统设置；M4 BackupStorage 协议（占位未实现）；08 配置 | **待开发** | 配置/备份清理/外观分组收纳；sysbackup 经专用 BackupStorage |
+| P01 | 全部资料 LibraryPage `pages.py:389` | 浏览/搜索/筛选/排序/多选/批量动作主视图 | 资料页 `ui/pages/library_page.py`；`library/reader.py` `LibraryReader` | **S1** | 列表/关键字/多字段筛选/升降序/分页/列显隐/列序/列宽/统计穿透；证据 `test_library_reader_d82.py`、`test_ui_library_d82.py`、`test_library_reader.py`。遗留：区间筛选服务层已支持、工具栏未铺上下限控件；FTS 全文检索未迁；统计首页/仪表盘卡片未建 |
+| P02 | 导入队列 ImportPage `pages.py:2960` | 文件/文件夹/本包正则/百度分享入队；监控目录；批次结果回看；忽略目录/文件名清单 | 导入页 `ui/pages/import_page.py`；`library/ingest/service.py` `IngestService` + `ingest/handler.py` | **S1（本地 TXT/ZIP 链路）** | 文件/文件夹递归枚举、ZIP 受理、批次结果只读回看、最近任务表；证据 `test_ui_import_d83.py`、`test_ingest_pipeline.py`、`test_d7_f1_local_ingest_chain.py`。遗留：忽略目录/文件名清单 NCM1 已有（`constants.py` IGNORED_DIR_NAMES/IGNORED_FILE_NAMES）、NCM2 待迁（见 J.1）；按包正则导入、百度分享/账号、监控目录 watcher、RAR/7z/EPUB 等见 S5/S6 |
+| P03 | 任务进度 TasksPage `pages.py:3298` | 后台任务观察/取消/重试/密码续跑/详情/清理记录 | 任务中心页 `ui/pages/tasks_page.py`；`library/tasks_reader.py` `TaskReader`；`tasks/` 仓储/调度器 | **S1（只读观察）**；取消/重试/续跑/清理记录 **S4** | 任务列表/状态/进度/结果只读回看已接线；证据 `test_tasks.py`、`test_scheduler.py`、`test_task_entry_integration.py`。遗留：分组（本地/云端/待确认/被阻止）字段未铺；取消/重试/等待人工确认续跑、记录清理入口未接 |
+| P04 | 待整理 ConfirmPage `pages.py:5224` | 待确认逐本/批量核对、版本对比定版、拆本、退回/回收站 | 待整理页 `ui/pages/pending_page.py`；`library/pending_service.py` `PendingService` | **S1（确认/决议/版本对照展示）**；四项高级版本动作 **S4** | 待确认列表/原因与完结筛选/单条+批量确认/候选同书·不同书决议/版本区大小·字数·章节·末章；证据 `test_pending_service.py`、`test_ui_pending.py`。遗留：一键定版、拆书、跨书撞名判定、偏好旧版记忆未迁；待整理页内联编辑元数据未接 |
+| P05 | 归档备份 ArchivePage `pages.py:6703` | 本地 ZIP 成品库浏览、完整性校验、回刷条目、清理归档暂存 | 服务 `library/archive_service.py`；条目 `book_archive_entries`；`core/archive_storage.py`；**无归档浏览页** | **S2（服务已备，页面未接）** | 归档前置核验/版本判定/副本落盘/回读校验；证据 `test_archive_service.py`、`test_archive_task.py`、`test_archive.py`、`test_archive_probe_c2r1.py`。遗留：归档包列表/条目明细/校验展示/回刷预览/暂存清理清单均无 UI；归档后原始正文自动删除未做 |
+| P06 | 最近删除 TrashPage `pages.py:6396` | 书级回收站：移入/恢复/彻底删除/清空 | 无对应页面/服务；`cloud/delete_service.py` 为云端删除 Mock 编排，非本地回收站 | **S4** | 无 trash/restore 书级工作流；无软删标记流转；删除工作流归属 06 专题，见规划文档 E3 |
+| P07 | 待删除 PendingDeletePage `pages.py:6972` | 本地副本待删条目查看、清理失效记录、打开位置 | 无 | **S4** | 无副本级待删区模型与页面 |
+| P08 | 待删队列 PurgeQueuePage `pages.py:10035` | 残次定级扫描入队、批量清除、失败重入队 | 无 `purge_queue` 表/服务/页面；`purge` 仅出现在快照备份 | **S4** | 定级与删除解耦的队列三层归属未落地 |
+| P09 | 云盘账户 AccountsPage `pages.py:9202` | 账户凭据维护、只读连接检查/写入探针、云端目录浏览、副本维护 | `security/vault.py` 凭据条目存储（加密）；云端 `cloud/` 服务为 Mock；无账户 CRUD 页 | **S2（Vault 条目服务）/ S4（云端账户管理）** | 凭据加密条目生命周期已落地；证据 `test_d7_e4_crypto_vault.py`、`test_d7_e4r1_vault_unlock.py`。遗留：WebDAV/Cloudreve/S3 账户 CRUD、连接探测、目录浏览、副本维护无实现；传输为内存 Mock |
+| P10 | 云端对账 CloudReconcilePage `pages.py:9742` | 本地/云端/归档/台账一致性核对与失败分类 | 引擎 `cloud/reconcile.py` `ReconcileEngine`；`cloud/read_service.py`；**无对账页** | **S2（只读引擎，Mock 传输，无页面）** | 证据 `test_d7_e1_cloud_reconcile.py`、`test_d7_e1_r1_cloud_read_assembly.py`。遗留：真实 HTTP 传输未接；幽灵/不一致/错位/重复分类展示、修复操作未接 |
+| P11 | 密码库 PasswordPage `pages.py:7113` | 压缩包密码条目增删改、排序、置顶置底、复制、解锁 | `security/vault.py` + `credential_entries`；**无密码库页** | **S2（服务已备，页面未接）** | 加密条目隔离维度/版本共存；证据 `test_d7_e4_crypto_vault.py`。遗留：条目排序/置顶/复制/解锁态 UI、按序试密码链路未接 |
+| P12 | 规则与词库 RulesPage `pages.py:7358` | 标签词、正则规则、广告关键词维护/启停/测试 | 无 `RuleStore`/`rules.json`/`adlexicon` 对应物；无规则词库页 | **S4**（C2 候选，未授权） | 见规划文档候选 C2；规则持久化口径（本地 rules.json vs 入库全局）待拍板 |
+| P13 | 运行日志 LogsPage `pages.py:7675` | 审计日志级别筛选、导出诊断、打开目录 | 审计事件表 `security_audit_events` / `audit_intents` 已落；**无审计日志浏览页**；`records_page.py` 为元数据操作记录 | **S4（浏览页）/ S2（事件已留痕）** | 审计落库证据见 `test_d6_audit_chain.py`、`test_d6_audit_service.py`。遗留：级别筛选/导出/目录浏览、任务清理连带保留审计证据的界面未做 |
+| P14 | 设置 SettingsPage `pages.py:7747` | 配置项、软件备份、清理维护、外观模式入口 | `config.py` 仅隔离路径；`core/backup_storage.py` 接口占位；`core/snapshot_backup.py` F5 本地快照编排；无设置页 | **S3（路径配置 + 备份占位）/ S4（设置项 UI）** | 软件备份（DB+规则+配置不含正文）完整业务未做；并发/保留天数/通知/备份节奏/外观切换无配置项 |
 
 ## B. 对话框（D1–D18）
 
-| ID | 旧版对话框（位置） | 业务职责 | 新版落点 | 状态 | 迁移备注 |
+| ID | 旧版位置（NCM1） | 业务职责 | NCM2 落点 | 状态 | 证据 / 遗留 |
 |---|---|---|---|---|---|
-| D1 | VaultDialog `dialogs.py:52` | 派生密钥加密凭据/解锁会话 | 08 Vault；09 解锁上下文 | **待开发** | 加密边界安全流程；校验与错误提示【待实测】 |
-| D2 | DeviceRelocateDialog `dialogs.py:177` | 新文件批次归位；已入库逐本选择 | 09·资料/存储管理；02 台账 | **待开发** | 批次/逐本两种选择模式保留；交互【待实测】 |
-| D3 | BookDetailDialog `dialogs.py:315` | 正文/番外/版本/候选/副本位置只读汇总 | 09·资料详情；02 台账；07 副本状态 | **待开发** | 模态框升级为常驻详情视图；补齐跨副本汇总；只读不变 |
-| D4 | ConfirmBookDialog `dialogs.py:381` | 原名/提取字段/候选对照 + 原文预览 + 拆本/规则入库 | 09·待整理确认；02 台账；本地正文经网关 | **待开发** | 业务链路复杂，不压成普通表单；按钮置灰【待实测】 |
-| D5 | ArchivePasswordDialog `dialogs.py:948` | 手动输入密码续跑解压/任务 | 03 等待人工确认；08 密码条目 | **待开发** | 记住/尝试选项与错误提示【待实测】 |
-| D6 | PasswordEntryDialog `dialogs.py:970` | 密码/备注/来源录入 | 08 凭据表单 | **待开发** | 字段校验规则【待实测】 |
-| D7 | DeleteBookDialog `dialogs.py:998` | 删除前对象/云端记录提示与确认 | 06 删除确认；04 闸门；09 公共对话框 | **待开发** | 拆为"可恢复移入"与"不可恢复删除"两类确认框；必列影响清单；云端勾选默认态【待实测】 |
-| D8 | NameRuleDialog `dialogs.py:1108` | 规则表单 + 本地样本测试 | 09·规则/本包正则 | **待开发** | 本包正则是否入库全局【待确认】 |
-| D9 | ReidentifyDialog `dialogs.py:1276` | 改前对照，勾选应用识别改动 | 09·识别归组；02 台账 | **待开发** | 选中/全部/单包三作用域统一入口；落盘结果【待实测】 |
-| D10 | RegexCleanDialog `dialogs.py:1452` | 正则批量改名/来源，预览后应用 | 09·资料管理；本地改名经网关 | **待开发** | 总规则/手写正则边界【待实测】 |
-| D11 | SameBookDialog `dialogs.py:1691` | 分组对照；放入待确认/标记不同书 | 09·资料/数据核查；02 候选/免查重对 | **待开发** | 标记不同书后的查重排除口径【待确认】 |
-| D12 | ImportConfirmDialog `dialogs.py:1869` | 批次结果页签（留库/待确认/重复/失败） | 09·导入队列；03 任务结果 | **待开发** | 只读/写模式切换条件【待实测】 |
-| D13 | EditBookDialog `dialogs.py:2127` | 元数据/完结/版本/分类/简介表单；本地/云端状态；服务端改名选项 | 09·资料编辑；02 台账；05 云端 MOVE（后置） | **待开发** | 书级属性只改库；本地改名办公，服务端 MOVE 居家；编辑后是否自动触发云端改名【待确认】 |
-| D14 | SplitBookDialog `dialogs.py:2293` | 同记录两版本拆成两本独立记录 | 09·待整理确认；02 台账 | **待开发** | 其余确认字段与按钮【待实测】 |
-| D15 | SerialUpdateDialog `dialogs.py:2552` | 新旧版本对比与保留策略（留新/留旧/两版都留） | 07 版本一致性；09·导入整理 | **待开发** | 留新/留旧对旧副本处置范围【待确认】；不静默丢失旧版本 |
-| D16 | CompletionScanDialog `dialogs.py:2715` | 结尾判定对照；勾选写入完结/送待处理 | 09·资料/整理；02 台账 | **待开发** | 完结/残缺截断双页签；置信度口径【待确认】 |
-| D17 | AccountDialog `pages.py:8263` | 按类型录入 WebDAV/Cloudreve/S3 凭据与角色 | 08 凭据；05 后端账户 | **待开发** | 类型切换字段联动【待实测】 |
-| D18 | BaiduAccountDialog `pages.py:2800` | 百度 Cookie 凭据录入 | 08 凭据（百度独立通道） | **待开发** | 授权态与连通性【未联网核实】；不并入临时授权通道，办公默认禁止 |
+| D1 | VaultDialog `dialogs.py:52` | 派生密钥加密凭据/解锁会话 | `security/vault.py` + `core/crypto.py`；无解锁对话框 | **S2（服务）/ S4（会话解锁 UI）** | 加解密/锁定状态服务层已备；解锁会话交互未接 |
+| D2 | DeviceRelocateDialog `dialogs.py:177` | 新文件批次归位；已入库逐本选择 | 无 | **S4** | 批次/逐本归位选择模式未迁 |
+| D3 | BookDetailDialog `dialogs.py:315` | 正文/番外/版本/候选/副本位置只读汇总 | 详情页 `ui/pages/detail_page.py`；`LibraryReader.get_detail` / `HistoryReader` | **S1（只读详情）** | 证据 `test_library_reader.py`。遗留：跨副本位置汇总、番外/正文分组页签按现有数据能力收敛 |
+| D4 | ConfirmBookDialog `dialogs.py:381` | 原名/提取字段/候选对照 + 原文预览 + 拆本/规则入库 | 待整理页内嵌确认/决议；无原文预览与拆本/规则入库对话框 | **S2（对照/决议）/ S4（预览·拆本·规则入库）** | 候选对照与决议服务层已落地；正文预览、拆本、规则入库未做 |
+| D5 | ArchivePasswordDialog `dialogs.py:948` | 手动输入密码续跑解压/任务 | 无等待密码续跑链路；`credential_entries` 为条目库 | **S4** | 加密包按密码库尝试、错误提示、记住选项未迁 |
+| D6 | PasswordEntryDialog `dialogs.py:970` | 密码/备注/来源录入 | Vault 条目服务；无录入表单 | **S2（服务）/ S4（表单）** | 字段校验规则未接 |
+| D7 | DeleteBookDialog `dialogs.py:998` | 删除前对象/云端记录提示与确认 | `cloud/delete_service.py` 高风险确认编排 Mock；无删除确认对话框 | **S2（编排 Mock）/ S4（UI 与真实链路）** | 可恢复/不可恢复两类确认框未分；影响清单/云端勾选默认态未接 |
+| D8 | NameRuleDialog `dialogs.py:1108` | 规则表单 + 本地样本测试 | 无 | **S4** | 本包正则是否入库全局待确认 |
+| D9 | ReidentifyDialog `dialogs.py:1276` | 改前对照，勾选应用识别改动 | 无 | **S4** | 选中/全部/单包三作用域未接 |
+| D10 | RegexCleanDialog `dialogs.py:1452` | 正则批量改名/来源，预览后应用 | Writer 仅支持元数据字段写回；无正则批量改名对话框 | **S4** | 本地改名经网关的批量正则链路未迁 |
+| D11 | SameBookDialog `dialogs.py:1691` | 分组对照；放入待确认/标记不同书 | 候选决议 `PendingService.resolve_candidate` 单本/单候选；无分组对照视图 | **S2（免查重对决议）/ S4（分组对照）** | 免查重对表 `book_distinct_pairs` 已存在；分组扫描对照属 D11，未授权 |
+| D12 | ImportConfirmDialog `dialogs.py:1869` | 批次结果页签（留库/待确认/重复/失败） | 导入结果回看 `ImportResultDialog`（`ui/pages/import_page.py`） | **S1** | 按真实任务结果状态分组，未知状态原样展示；证据 `test_ui_import_d83.py`。遗留：只读/写模式切换条件未涉及 |
+| D13 | EditBookDialog `dialogs.py:2127` | 元数据/完结/版本/分类/简介表单；本地/云端状态；服务端改名选项 | Writer `library/writer.py`（title/author/completion/tags/summary/rating）；编辑入口在资料/记录页按准入门禁呈现 | **S1（本地元数据写回）**；服务端改名/MOVE **S4** | 证据 `test_writer_metadata.py`、`test_writer_batch_scope.py`、`test_writer_batch_task.py`。遗留：版本/分类/来源平台表单字段、云端改名选项未接 |
+| D14 | SplitBookDialog `dialogs.py:2293` | 同记录两版本拆成两本独立记录 | 无 | **S4** | 分组重建属破坏性写操作，需授权/审计/回滚保护 |
+| D15 | SerialUpdateDialog `dialogs.py:2552` | 新旧版本对比与保留策略（留新/留旧/两版都留） | 版本区只读展示；无留版决策对话框与版本更新链路 | **S4** | 留新/留旧对旧副本处置范围待确认；不静默丢失旧版本 |
+| D16 | CompletionScanDialog `dialogs.py:2715` | 结尾判定对照；勾选写入完结/送待处理 | `ingest/completion.py` 入库期完结探测；无独立扫描对话框 | **S2（入库探测）/ S4（后台扫描任务/回写确认 UI）** | 证据 `test_ingest_innext_a.py`。遗留：整库扫描、判定依据对照、勾选回写、不确定送待处理未做 |
+| D17 | AccountDialog `pages.py:8263` | 按类型录入 WebDAV/Cloudreve/S3 凭据与角色 | Vault 条目服务；无账户类型切换表单 | **S2（服务）/ S4（表单·后端）** | 类型字段联动未接 |
+| D18 | BaiduAccountDialog `pages.py:2800` | 百度 Cookie 凭据录入 | 无 | **S6** | 独立历史例外通道，办公默认禁止；授权态与连通性未联网核实 |
 
 ## C. 动作清单（A01–A22）
 
-| ID | 旧版文案 | 业务职责 | 新版落点 | 状态 | 迁移备注 |
+| ID | 旧版文案 | 业务职责 | NCM2 落点 | 状态 | 证据 / 遗留 |
 |---|---|---|---|---|---|
-| A01 | rename 批量重命名 | 正则批量改名/来源，预览后应用 | 09·资料管理；本地改名经网关 | **待开发** | 预览先行；可回退 |
-| A02 | dedupe 重复检查 | 扫同名主体列疑似重复；只读不合并 | 09·资料/核查；02 候选 | **待开发** | 结果进 D11；本地查重办公 |
-| A03 | complete 标记完成 | 一起改完结状态，只改本地记录 | 02 台账写；09 上下文动作 | **待开发** | 只改 DB，不排云端上传/MOVE |
-| A04 | tail_complete 扫结尾判完结 | 读结尾段判完结，清单勾选写入 | 09·整理；02 台账 | **待开发** | 扫描可后台（经任务中心）；进 D16 |
-| A05 | archive 本地 ZIP 归档 | 正文压入归档字母包；本地副本到期清理 | 07 归档；M4 ArchiveStorage；06 本地清理 | **部分实现**：归档写入/校验/替换已备；压包编排与到期清理规则待开发 | 归档成功≠可删原始正文；删除前须校验 ZIP 完整性/条目对应/内容校验/台账状态 |
-| A06 | clean_sync 自动清洗并同步 | 取回→清洗→重传→替换归档→旧版处置闭环 | 07 版本一致性；05 上传；06 副本处置；04 闸门；03 任务 | **待开发** | 保留能力但不无条件继承原地覆盖/历史版本丢失/旧副本删除；须阶段状态可见、身份校验、冲突停止、失败留场、回读哈希、幂等、旧副本前置齐备、不静默丢旧版 |
-| A07 | body_review 精洗复核 | 人工对照勾选后写回正本；备份盘写入；旧本记清单 | 07 版本；05 备份盘；03 人工复核 | **待开发** | 人工复核链路不变；旧本默认不自动删 |
-| A08 | classify 识别分类 | 正文标签行+文件名认分类，回填标签 | 02 台账；09 资料管理 | **待开发** | 只改标签 |
-| A09 | intro_preview 重刷简介预览 | 重抽简介对照，只预览不回填 | 09·资料；02 候选 | **待开发** | 不回填 |
-| A10 | open 打开目录 | 打开本地资料目录 | 本地文件浏览；网关路径守卫 | **待开发** | 无写操作；路径经 PathGuard |
-| A11 | csv 导出 CSV | 导出当前清单为 CSV | 09·资料；本地导出经网关；04 脱敏 | **待开发** | 选保存位置；不升级高风险；导出内容按当前模式脱敏 |
-| A12 | json 导出 JSON | 导出当前清单为 JSON | 同上 | **待开发** | 同上 |
-| A13 | trash 移入最近删除 | 选中进回收站，可恢复 | 06 可恢复类；09 上下文 | **待开发** | 非直接删；不套用高风险不可恢复确认框 |
-| A14 | upload_selected 上传选中到主网盘 | 选中上传；已校验跳过；默认不覆盖 | 05 云端上传；04 闸门；03 云端任务 | **待开发** | 标明主网盘对象；居家（办公走临时例外） |
-| A15 | upload_pending 上传全部待上传 | 所有待上传项入队列 | 05 云端上传；03 任务 | **待开发** | 与 A14 区分对象；全量规模 |
-| A16 | backup_mirror 同步备份盘 | 主盘已校验正本补缺到备份盘；只补缺不重传已有；本地已清理从主盘回源再传 | 05 备份盘补缺；05 编排/协议拆分 | **待开发** | 原版位于账户页"同步备份盘"；与主盘上传区分 |
-| A17 | reidentify 按文件名识别 | 改前对照，勾哪本改哪本 | 与 D9 统一 | **待开发** | 三作用域 |
-| A18 | device_sync 同步/归位设备共享 | 新文件批次归位；已入库逐本选择 | 与 D2 统一 | **待开发** | 失败回滚【待确认】 |
-| A19 | device_quarantine 清空已判重区 | 清理设备共享判重留档重复文件 | 06 本地暂存清理；09 清理维护 | **待开发** | 按对象拆分清理类别（`.tmp.zip`/`_tmp`/判重留档/到期本地副本/正式归档 ZIP 不同类）；办公可做明确允许的本地暂存清理，不因此获得删归档/云端权限 |
-| A20 | stale_cleanup 处理旧名副本 | 云端旧名对象挪 `_旧版/书名` 留档（不删）；台账去重 | 05 云端 MOVE 留档；04 闸门 | **待开发** | 只留档不删；居家云端 MOVE |
-| A21 | mobile 导出手机脚本 | 导出 Scriptable 脚本到 Mobile 目录 | 09·产物发布；本地生成/云端发布拆分 | **待开发** | 本地生成不上传；随索引发布居家 |
-| A22 | publish 发布目录 | 生成索引 JSONL.GZ + HTML，依次传网盘；不改正文 | 05 索引产物发布；09 数据核查 | **待开发** | 区分正文与索引产物；本地生成阶段不涉云端 |
+| A01 | rename 批量重命名 | 正则批量改名/来源，预览后应用 | 无（Writer 仅字段写回） | **S4** | 预览先行、可回退的批量正则改名链路未迁 |
+| A02 | dedupe 重复检查 | 扫同名主体列疑似重复；只读不合并 | `ingest/dedupe.py` 仅入库期候选标记；无独立扫描入口/分组对照 | **S4**（D11，未授权） | 本地查重办公侧；结果进 D11 分组对照 |
+| A03 | complete 标记完成 | 一起改完结状态，只改本地记录 | Writer `completion` 字段写回 | **S1** | 只改隔离库记录；证据 `test_writer_metadata.py`。不排云端上传/MOVE |
+| A04 | tail_complete 扫结尾判完结 | 读结尾段判完结，清单勾选写入 | `ingest/completion.py` 入库探测；无后台扫描任务 | **S2** | 扫描后台化、勾选回写未做 |
+| A05 | archive 本地 ZIP 归档 | 正文压入归档字母包；本地副本到期清理 | `library/archive_service.py`；`core/archive_storage.py` | **S2** | 归档写入/校验/替换已备；压包编排、条目索引、到期清理规则未完整落地；归档成功≠可删原始正文 |
+| A06 | clean_sync 自动清洗并同步 | 取回→清洗→重传→替换归档→旧版处置闭环 | `library/clean_service.py` 编排（注入内存 Mock，默认本地事务） | **S2（编排 Mock）** | 证据 `test_d7_e4_clean_service.py`。遗留：真实清洗规则、云端重传/替换归档/旧版处置未接通；触发条件、LocalMode 例外、授权动作范围待拍板，不得擅自确定 |
+| A07 | body_review 精洗复核 | 人工对照勾选后写回正本；备份盘写入；旧本记清单 | `library/review_service.py` | **S2（服务持久化）/ S4（复核 UI）** | 证据 `test_d7_e4r1_1_review_persist_redact.py`、`test_d7_e4r1_review_service.py`。遗留：人工复核界面、备份盘写入、旧本自动删除未接 |
+| A08 | classify 识别分类 | 正文标签行+文件名认分类，回填标签 | Writer `tags` 字段；`library/tags.py` 解析归一 | **S2** | 标签解析/归一已备；正文识别分类回填链路未完整 |
+| A09 | intro_preview 重刷简介预览 | 重抽简介对照，只预览不回填 | 无 | **S4** | 简介重抽服务未迁 |
+| A10 | open 打开目录 | 打开本地资料目录 | 无目录浏览入口；路径守卫 `core/path_guard.py` 已备 | **S4** | 无写操作；待页面接入 |
+| A11 | csv 导出 CSV | 导出当前清单为 CSV | 无 | **S4** | 选保存位置、脱敏导出未做 |
+| A12 | json 导出 JSON | 导出当前清单为 JSON | 无 | **S4** | 同上 |
+| A13 | trash 移入最近删除 | 选中进回收站，可恢复 | 无 | **S4** | 非直接删；可恢复类确认框未接 |
+| A14 | upload_selected 上传选中到主网盘 | 选中上传；已校验跳过；默认不覆盖 | `cloud/upload_service.py` Mock 编排；`CLOUD_UPLOAD` 未开放 | **S2（编排 Mock）/ S6（真实传输）** | 证据 `test_d7_e2_upload_service.py`。真实 HTTP 未接；居家授权、对象范围、审计未接 |
+| A15 | upload_pending 上传全部待上传 | 所有待上传项入队列 | 同上，Mock | **S2（编排 Mock）/ S6（真实传输）** | 与 A14 对象区分、全量规模未做 |
+| A16 | backup_mirror 同步备份盘 | 主盘已校验正本补缺到备份盘；只补缺不重传已有 | 无对应服务 | **S4** | 备份盘补缺跟随规则待 05 专题 |
+| A17 | reidentify 按文件名识别 | 改前对照，勾哪本改哪本 | 无 | **S4** | 三作用域未接 |
+| A18 | device_sync 同步/归位设备共享 | 新文件批次归位；已入库逐本选择 | 无 `devicesync` 对应物 | **S4** | 失败回滚待确认 |
+| A19 | device_quarantine 清空已判重区 | 清理设备共享判重留档重复文件 | 无 | **S4** | 临时目录/判重留档/到期副本/正式归档 ZIP 分类清理未接 |
+| A20 | stale_cleanup 处理旧名副本 | 云端旧名对象挪 `_旧版/书名` 留档（不删）；台账去重 | 无；`CLOUD_MOVE` 未开放 | **S4** | 只留档不删；居家云端 MOVE |
+| A21 | mobile 导出手机脚本 | 导出 Scriptable 脚本到 Mobile 目录 | 无 | **S4** | 本地生成不上传；随索引发布居家 |
+| A22 | publish 发布目录 | 生成索引 JSONL.GZ + HTML，依次传网盘；不改正文 | 无 `publish`/`opds`/`library_index` 对应物 | **S4** | 本地生成阶段与云端发布拆分未做 |
 
 ## D. 右键菜单 / 抽屉 / 托盘 / 隐藏入口（H01–H16）
 
-| ID | 旧版入口（位置） | 业务职责 | 新版落点 | 状态 | 迁移备注 |
+| ID | 旧版位置 | 业务职责 | NCM2 落点 | 状态 | 证据 / 遗留 |
 |---|---|---|---|---|---|
-| H01 | 行右键·分级打星 `pages.py:1524` | 改 `books.rating` | 02 台账；09 上下文菜单 | **待开发** | 只改库；星级不授云端操作/删除/覆盖/迁移/清理/自动同步权限 |
-| H02 | 行右键·自动清洗并同步（N 本） | 同 A06 | 同 A06 | **待开发** | 同 A06 |
-| H03 | 行右键·精洗复核（N 本） | 同 A07 | 同 A07 | **待开发** | 同 A07 |
-| H04 | 列头右键·列显隐/恢复默认/筛选此列 `library_widgets.py:444-463` | 表格视觉布局与筛选 | 09 列表组件；视图配置 | **待开发** | 纳入列配置 |
-| H05 | 待整理右键/更多菜单 `pages.py:6153-6174` | 待整理各动作 | 09·待整理归组 | **待开发** | 识别三作用域统一；动作不重复陈列 |
-| H06 | 待整理"更多…"下拉 `pages.py:5294-5298` | 与 H05 重合 | 收敛为唯一主入口 | **待开发** | 同一动作唯一入口 |
-| H07 | 托盘右键（显示主窗/退出） | 托盘恢复/退出 | 09 全局；应用生命周期 | **待开发** | 退出路径纳入全局退出 |
-| H08 | "更多操作"抽屉（17 可拖拽+自定义排序）`library_widgets.py:694` | 低频动作收纳与顺序定制 | 09 三层入口模型；视图配置 | **待开发** | 顺序/显隐持久化保留 |
-| H09 | 状态栏"发布目录"按钮 `main_window.py:173-181` | 同 A22 | 同 A22；06 首页待办 | **待开发** | 不再仅弱提示 |
-| H10 | 双击行（主表/待整理表） | 打开编辑/逐本确认 | 09 详情/确认 | **待开发** | 保留双击 + 显式按钮 |
-| H11 | 表格 Ctrl+A | 全选当前筛选结果 | 09 列表选择辅助 | **待开发** | 选择辅助 |
-| H12 | 拖拽列头 | 换视觉列顺序 | 09 列配置 | **待开发** | 逻辑列号不变 |
-| H13 | 密码库表格内部拖拽排序 `pages.py:7135-7140` | 整块调整试密码顺序 | 08 密码库 | **待开发** | — |
-| H14 | 启动后定时检查 `main_window.py:223-229` | 后台 tick 检查待确认/版本更新/规则同步 | 03 定时只读检查；09 待办 | **待确认** | 是否自动触发云端动作【待核实/P0】 |
-| H15 | 监控目录自动导入 | 后台 watcher 自动落盘触发 | 03 后台任务；09 导入队列 | **待确认** | 监控状态可见；是否夹带云端触发【待核实/P0】 |
-| H16 | 工厂函数确认/输入框 `dialogs.py:1073/1091` | 通用确认/输入 | 09 公共对话框组件 | **待开发** | 实际形态【待实测】 |
+| H01 | 行右键·分级打星 `pages.py:1524` | 改 `books.rating` | Writer `rating` 字段写回；星级枚举 0/2/3（1 为程序定级标记） | **S1** | 证据 `test_writer_metadata.py`。星级不授云端/删除/覆盖/迁移/清理/自动同步权限 |
+| H02 | 行右键·自动清洗并同步（N 本） | 同 A06 | 同 A06 | **S2** | 同 A06 |
+| H03 | 行右键·精洗复核（N 本） | 同 A07 | 同 A07 | **S2** | 同 A07 |
+| H04 | 列头右键·列显隐/恢复默认/筛选此列 `library_widgets.py:444-463` | 表格视觉布局与筛选 | 资料页列显隐/列序/列宽持久化（`core/ui_state.py`） | **S1** | 证据 `test_ui_library_d82.py`。遗留：恢复默认、筛选此列未铺 |
+| H05 | 待整理右键/更多菜单 `pages.py:6153-6174` | 待整理各动作 | 待整理页确认/决议按钮；其余动作未接 | **S2** | 识别三作用域统一入口未做 |
+| H06 | 待整理"更多…"下拉 `pages.py:5294-5298` | 与 H05 重合 | 待收敛唯一主入口 | **S4** | 同一动作唯一入口未落地 |
+| H07 | 托盘右键（显示主窗/退出） | 托盘恢复/退出 | 无托盘；`context.py` 生命周期骨架 | **S4** | 退出路径纳入全局退出 |
+| H08 | "更多操作"抽屉（17 可拖拽+自定义排序）`library_widgets.py:694` | 低频动作收纳与顺序定制 | 无抽屉 | **S4** | 顺序/显隐持久化保留待做 |
+| H09 | 状态栏"发布目录"按钮 `main_window.py:173-181` | 同 A22 | 无 | **S4** | 不再仅弱提示 |
+| H10 | 双击行（主表/待整理表） | 打开编辑/逐本确认 | 资料/待整理行切入详情/确认；编辑表单未完整 | **S2** | 保留双击 + 显式按钮 |
+| H11 | 表格 Ctrl+A | 全选当前筛选结果 | 无选择辅助 | **S4** | 选择范围待接 |
+| H12 | 拖拽列头 | 换视觉列顺序 | 列序拖拽持久化已备 | **S1** | 逻辑列号不变；证据 `test_ui_library_d82.py` |
+| H13 | 密码库表格内部拖拽排序 `pages.py:7135-7140` | 整块调整试密码顺序 | 无 | **S4** | — |
+| H14 | 启动后定时检查 `main_window.py:223-229` | 后台 tick 检查待确认/版本更新/规则同步 | 无定时任务 | **S5** | 是否自动触发云端动作待核实（P0）；只读检查优先 |
+| H15 | 监控目录自动导入 | 后台 watcher 自动落盘触发 | 无 watcher | **S5** | 是否夹带云端触发待核实（P0）；本地链路优先 |
+| H16 | 工厂函数确认/输入框 `dialogs.py:1073/1091` | 通用确认/输入 | `ui/dialogs.py` 基础组件 | **S3** | 实际形态待实测收敛 |
 
 ## E. 后台行为（B01–B06）
 
-| ID | 后台行为 | 旧版来源（事实） | 新版落点 | 状态 | 迁移约束 / 待确认 |
+| ID | 后台行为 | 旧版来源（事实） | NCM2 落点 | 状态 | 遗留 / 待确认 |
 |---|---|---|---|---|---|
-| B01 | 启动恢复中断任务 | `AppContext.start_services()` 恢复中断、启动 TaskCenter | 03 恢复（M6-4 已备 reconcile/待复核）；04 闸门复查 | **部分实现**：恢复机制已备；模式/授权复查与类别约束待接 | 办公启动不得自动恢复常规云端任务；本地任务按规则恢复；恢复类别与云端任务是否需重新授权【待确认/P0】 |
-| B02 | 定时检查弹窗 | `main_window.py:223-229` 两秒 tick | 03 定时只读任务；09 待办 | **待开发** | 只读检查优先；不得由定时检查自动排云端写；是否自动排云端动作【待确认/P0】 |
-| B03 | 失败自动重试 | TaskCenter 失败重试入队 | 03 重试；04 授权复查 | **待开发** | 云端任务重试遵守同步规则与确认；临时授权任务重试须重新验证授权；是否自动/是否需重新授权【待确认/P1】 |
-| B04 | 监控目录触发导入 | watcher 监控目录自动落盘 | 03 后台任务；09 导入队列 | **待开发** | 本地链路；不夹带云端上传；是否触发云端动作【待核实/P0】 |
-| B05 | 退出处理 | `AppContext.shutdown()` 停 watcher/任务中心、锁库关连接 | 应用生命周期；03 任务留痕 | **待开发** | 退出时中断任务留痕，重启走 B01；半成品与台账一致性【待确认/P1】 |
-| B06 | 任务续跑（等待密码/确认） | 等待密码/确认任务续跑（D5、任务中心） | 03 等待人工确认；08 密码条目；04 授权复查 | **待开发** | 临时授权任务续跑必须重新验证授权有效性与范围，不继承已失效授权；续跑授权继承规则【待确认/P0】 |
+| B01 | 启动恢复中断任务 | `AppContext.start_services()` 恢复中断、启动 TaskCenter | `tasks/recovery.py` 恢复 reconcile/待复核；`tasks/recovery_recheck.py` | **S2** | 恢复机制已备；模式/授权复查与类别约束待接；办公启动不得自动恢复常规云端任务 |
+| B02 | 定时检查弹窗 | `main_window.py:223-229` 两秒 tick | 无定时任务 | **S5** | 只读检查优先；不得由定时检查自动排云端写 |
+| B03 | 失败自动重试 | TaskCenter 失败重试入队 | 调度器/状态机已备；业务重试策略未接 | **S2** | 云端任务重试遵守同步规则与确认；临时授权重试须重新验证授权；是否自动/是否重新授权待确认（P1） |
+| B04 | 监控目录触发导入 | watcher 监控目录自动落盘 | 无 watcher | **S5** | 本地链路；不夹带云端上传；是否触发云端动作待核实 |
+| B05 | 退出处理 | `AppContext.shutdown()` 停 watcher/任务中心、锁库关连接 | `context.py` 生命周期；无 watcher | **S3** | 退出时中断任务留痕，重启走 B01；半成品与台账一致性待确认（P1） |
+| B06 | 任务续跑（等待密码/确认） | 等待密码/确认任务续跑（D5、任务中心） | 无续跑授权继承链路 | **S4** | 临时授权任务续跑必须重新验证授权有效性与范围，不继承已失效授权；继承规则待确认（P0） |
 
 ## F. 台账表映射（旧版 16 表 → 新版落点）
 
-| 旧版表 | 类 | 新版落点 | M0–M6 状态 | 迁移备注 |
+| 旧版表 | 旧版类 | NCM2 落点（`library/orm.py` / `tasks/models.py` / `db/base.py`） | 状态 | 遗留备注 |
 |---|---|---|---|---|
-| `schema_meta` | SchemaMeta | 02 数据层版本元数据 | **基础已备**：`db/base.py SchemaMeta` + `SCHEMA_VERSION="3"` | 迁移框架待 02 补 |
-| `vault_meta` | VaultMeta | 08 凭据 Vault 元数据 | **待开发** | 模式/迭代/盐/锁定状态 |
-| `password_entries` | PasswordEntry | 08 凭据条目 | **待开发** | 加密存储；试密码顺序 |
-| `accounts` | Account | 05 云端账户；08 凭据 | **待开发** | 主盘/备份盘角色；后端类型 |
-| `baidu_accounts` | BaiduAccount | 08 百度独立通道 | **待开发** | Cookie 凭据；不并入临时授权 |
-| `books` | Book | 02 书主表；09 列表/详情/编辑 | **待开发** | 字段以 `models.py:108–154` 为准；首批只读子集 |
-| `book_contents` | BookContent | 02 正文/番外分册 | **待开发** | 与 book 关联 |
-| `book_files` | BookFile | 02 文件表；07 版本身份 | **待开发** | `is_current`/解析状态；版本标识待 07 补 |
-| `file_locations` | FileLocation | 02 副本台账；05 核验状态；06 副本状态 | **待开发** | kind/state/upload_state 三态关系按审计 4.3 补审口径区分 |
-| `book_archive_marks` | ArchiveMark | 02 归档索引镜像 | **待开发** | 归档索引刷新整表重写思路沿用 |
-| `book_distinct_pairs` | BookDistinctPair | 02 人工免查重对 | **待开发** | 查重排除口径 |
-| `candidates` | Candidate | 02 识别候选 | **待开发** | 书名/作者/简介多来源与可信度 |
-| `tasks` | TaskRecord | 03 任务主表（M6 已建） | **部分实现**：`tasks` 四表已建；类别/模式/拦截事件字段待补 | 旧版状态机字段向 M6 九态映射 |
-| `logs` | LogRecord | 02 审计日志；03 任务日志 | **部分实现**：`task_logs` 已备；独立审计日志表待补 | 敏感脱敏；保留策略 |
-| `changes` | ChangeRecord | 05 云端外部变更 | **待开发** | 采集链路是否启用【待核实】 |
-| `purge_queue` | PurgeQueue | 06 队列三层归属拆分 | **待开发** | 持久化→数据层；调度→任务层；删除决策→业务工作流 |
+| `schema_meta` | SchemaMeta | `db/base.py` `SchemaMeta` + schema 版本元数据（`schema_version` 14） | **S1** | 迁移框架（备份/中断恢复/校验/回滚/报告）仍待 02 专题 |
+| `vault_meta` | VaultMeta | `vault_meta`（`VaultMetaRow`） | **S1** | 模式/迭代/盐/锁定状态随 Vault 服务落地 |
+| `password_entries` | PasswordEntry | `credential_entries`（`CredentialEntryRow`，PBKDF2+Fernet 加密） | **S1** | 试密码顺序、条目排序/置顶 UI 未接 |
+| `accounts` | Account | 无独立云端账户表；`credential_entries` 通用凭据化 | **S4** | 主盘/备份盘角色、后端类型、连接探测未建模 |
+| `baidu_accounts` | BaiduAccount | 无 | **S6** | 百度独立通道，未迁入 |
+| `books` | Book | `books`（`BookRow`） | **S1** | 字段以 `orm.py:81–104` 为准；FTS 检索未建 |
+| `book_contents` | BookContent | 无 | **S4** | 正文/番外分册分组模型未迁 |
+| `book_files` | BookFile | `book_files`（`BookFileRow`） | **S1** | 版本标识/解析状态随 `book_versions` 补齐 |
+| `file_locations` | FileLocation | `remote_identity_links`（`RemoteIdentityLinkRow`）身份关联留痕 | **S2** | kind/state/upload_state 三态完整位置关系未建模；当前仅已关联/未知/link_state 透传，不代表云端实际到位 |
+| `book_archive_marks` | ArchiveMark | `book_archive_entries`（`ArchiveEntryRow`） | **S1** | 归档条目索引镜像；浏览/回刷页面未接 |
+| `book_distinct_pairs` | BookDistinctPair | `book_distinct_pairs`（`DistinctPairRow`） | **S1** | 查重排除口径随 D11 分组对照完善 |
+| `candidates` | Candidate | `candidates`（`CandidateRow`） | **S1** | 多来源候选与置信度展示随待整理页 |
+| `tasks` | TaskRecord | `tasks` / `task_events` / `task_logs` / `task_results`（`tasks/models.py`） | **S1** | 类别/模式/拦截事件字段待补；分组视图未铺 |
+| `logs` | LogRecord | `security_audit_events` + `audit_intents` + `metadata_op_records` | **S2** | 独立审计日志浏览/导出/保留策略未接；敏感脱敏已在服务层 |
+| `changes` | ChangeRecord | 无 | **S4** | 外部变更采集链路是否启用待核实 |
+| `purge_queue` | PurgeQueue | 无 | **S4** | 持久化→数据层、调度→任务层、删除决策→业务工作流三层未拆 |
 
-## G. 业务模块域映射（`modules/` 50 个业务模块）
+> NCM2 额外表（非 NCM1 直接对应，属安全/任务编排）：`auth_grants`、`auth_grant_objects`、`confirm_credentials`、`book_versions`、`mode_state`、`upload_tasks`、`delete_tasks`、`credential_migration_runs`、`clean_tasks`、`review_tasks`、`review_items`、`metadata_op_records`。
 
-| 旧版域 | 模块 | 新版归属 | 状态 |
+## G. 业务模块域映射（`modules/` 56 模块 → NCM2 归属）
+
+| 旧版域 | 旧版模块（NCM1） | NCM2 归属 | 状态 |
 |---|---|---|---|
-| 账户/云端后端 | `accounts.py` `webdav.py` `s3.py` `cloudreve_api.py` `cloudreve_mount.py` `baidu_auth.py` `baidu_pan.py` `baidu_share.py` | 05 云端适配层（统一远端对象抽象 + 后端能力声明）；08 凭据；百度独立通道 | **待开发**（M5b 入口/许可已备作调用约束） |
-| 上传/版本/对账 | `upload.py` `version_update.py` `reconcile.py` `consistency.py` `sync_audit.py` `backup_mirror.py` `sysbackup.py` | 05 上传核验/补缺/对账；07 版本；M4 BackupStorage（占位）；编排归业务服务，协议归适配层 | **待开发** |
-| 导入/识别/清洗 | `importer.py` `pipeline.py` `identify.py` `library.py` `library_index.py` `body_clean.py` `intro_clean.py` `adclean.py` `adlexicon.py` `titleclean.py` `byline.py` `mojibake.py` `rating_scan.py` `completion_scan.py` `dedupe.py` `dup_scan.py` | 02 台账业务服务；09 整理页面；07 清洗版本一致性；规则/词库归本地配置 | **待开发**（`library.py` 192KB 按职责拆分到服务与删除工作流） |
-| 归档/打包 | `archive.py` `archiver.py` `merge.py` `merger.py` | 07 归档；M4 ArchiveStorage 已备；合并编排归业务服务 | **部分实现**：归档写入/校验/替换已备；编排/条目索引/合并待开发 |
-| 标签/规则/密码 | `tagging.py` `rules.py` `passwords.py` `source_platform.py` `naming.py` `ad_gen.py` | 02 台账标签；09 规则词库；08 凭据；本地规则文件经网关收口 | **待开发** |
-| 发布/产物 | `mobile_script.py` `opds.py` `publish.py` `preview.py` | 05 索引产物发布；本地生成/云端发布拆分 | **待开发** |
-| 删除/待删 | `purge_queue.py` | 06 删除工作流三层归属 | **待开发** |
-| 设备同步 | `devicesync.py` | 09 资料/存储管理；02 台账 | **待开发** |
+| 账户/云端后端 | `accounts.py` `webdav.py` `s3.py` `cloudreve_api.py` `cloudreve_mount.py` `baidu_auth.py` `baidu_pan.py` `baidu_share.py` | `cloud/` 适配器抽象（base/cloudreve/s3）；传输为内存 Mock；百度无 | **S2（抽象+Mock）/ S4（真实后端）/ S6（百度）** |
+| 上传/版本/对账 | `upload.py` `version_update.py` `reconcile.py` `consistency.py` `sync_audit.py` `backup_mirror.py` `sysbackup.py` | `cloud/upload_service.py` `cloud/reconcile.py` `cloud/read_service.py`；版本留痕 `ingest/versioning.py` `library/identity.py`；软件备份 `core/snapshot_backup.py` `core/backup_storage.py` | **S2（Mock 编排/本地快照）**；真实上传核验、备份盘补缺、三方对账、同步体检、sysbackup 完整业务 **S4** |
+| 导入/识别/清洗 | `importer.py` `pipeline.py` `identify.py` `library.py` `library_index.py` `body_clean.py` `intro_clean.py` `adclean.py` `adlexicon.py` `titleclean.py` `byline.py` `mojibake.py` `rating_scan.py` `completion_scan.py` `dedupe.py` `dup_scan.py` | `library/ingest/`（service/pipeline/metadata/normalize/encoding/clean/completion/dedupe/versioning）；`library/reader.py` `pending_service.py` `clean_service.py` `review_service.py` | **S1**：导入流水线、入库元数据提取、编码回收、候选标记、完结探测、版本留痕；**S2**：基础清洗骨架、标签解析、识别归一；**S4**：完整广告规则/夹心片段判定、简介重抽、书名建议、署名提取、乱码文件名补救完善、分级打星扫描、查重分组对照 |
+| 归档/打包 | `archive.py` `archiver.py` `merge.py` `merger.py` | `library/archive_service.py`；`ingest/archive/zip_extractor.py`；`core/archive_storage.py` | **S2**：归档写入/校验/替换；**S4**：合并编排、条目索引浏览、成品库打包 |
+| 标签/规则/密码 | `tagging.py` `rules.py` `passwords.py` `source_platform.py` `naming.py` `ad_gen.py` | `library/tags.py`；`security/vault.py`；`ingest/normalize.py` 平台别名归一 | **S2**：标签结构、凭据加密、平台别名；**S4**：规则词库持久化、规则启停/优先级/导入导出、广告规则生成、命名规范、规则测试实验室 |
+| 发布/产物 | `mobile_script.py` `opds.py` `publish.py` `preview.py` | 无 | **S4** |
+| 删除/待删 | `purge_queue.py` | 无独立工作流；`cloud/delete_service.py` Mock | **S4**（本地删除/回收站/待删队列）/ **S2**（云端删除编排 Mock） |
+| 设备同步 | `devicesync.py` | 无 | **S4** |
 
 ## H. 基础层已具备、直接复用的能力（不重复实现）
 
-| 能力 | 新版落点 | 复用于 |
-|---|---|---|
-| 隔离库连接/会话/事务/版本元数据 | `db/database.py`、`db/base.py` | 02 台账模型 |
-| 路径守卫（边界/穿越/符号链接/重解析点） | `core/path_guard.py` | 所有本地路径操作 |
-| 原始字节 SHA256 | `core/hash_service.py` | 版本留痕/核验/归档校验 |
-| 受控本地读写/复制/改名/删除/覆盖替换 | `core/local_gateway.py` | 业务文件读写 |
-| 归档暂存/回读/校验/安全替换 | `core/archive_storage.py` | 归档链路 |
-| 统一执行入口 + 许可签发/验真/消费/撤销 | `security/entry_point.py` 等 | 05/06/07 受保护副作用 |
-| 任务登记/状态机/调度/并发/互斥/取消/恢复 | `tasks/` 全模块 | 全部后台业务 handler |
-| 执行结局分类（成功/拒绝/失败/不确定） | `security/result.py` | 任务结果与业务结果 |
-| 备份入口协议（占位） | `core/backup_storage.py` | 08/sysbackup 专用备份实现 |
+| 能力 | NCM2 落点 | 复用于 | 状态 |
+|---|---|---|---|
+| 隔离库连接/会话/事务/版本元数据 | `db/database.py`、`db/base.py` | 02 台账模型 | **S1** |
+| 路径守卫（边界/穿越/符号链接/重解析点） | `core/path_guard.py` | 所有本地路径操作 | **S1** |
+| 原始字节 SHA256 | `core/hash_service.py` | 版本留痕/核验/归档校验 | **S1** |
+| 受控本地读写/复制/改名/删除/覆盖替换 | `core/local_gateway.py`、`core/metadata_gateway.py` | 业务文件读写 | **S1** |
+| 归档暂存/回读/校验/安全替换 | `core/archive_storage.py` | 归档链路 | **S1** |
+| 统一执行入口 + 许可签发/验真/消费/撤销 | `security/entry_point.py` 等 | 05/06/07 受保护副作用 | **S1** |
+| 任务登记/状态机/调度/并发/互斥/取消/恢复 | `tasks/` 全模块 | 全部后台业务 handler | **S1** |
+| 执行结局分类（成功/拒绝/失败/不确定） | `security/result.py` | 任务结果与业务结果 | **S1** |
+| 备份入口协议 | `core/backup_storage.py` | sysbackup 专用备份实现 | **S3（占位）** |
+| 本地数据快照备份/恢复/发布回滚 | `core/snapshot_backup.py` | F5 数据快照保护 | **S2** |
+
+## I. 待确认事项（不补全事实，待项目负责人拍板）
+
+- 规则持久化口径：本地 `rules.json` vs 入库全局；规则变更与手机脚本联动归属。
+- 批量选择作用域（选中 / 全部 / 单包）与既有 Writer 批次 scope、删除队列作用域口径统一。
+- LocalMode 例外与办公/居家授权动作范围；临时授权绑定对象/操作/目标/范围/有效期/次数/哈希模型（挂账①）。
+- watcher 监控目录、定时检查是否夹带云端触发；任务续跑授权继承规则。
+- 外部变更 `changes` 采集是否启用；FTS 全文检索是否按旧版拼音键思路重建。
+- 未在隔离环境实测的旧版行为（云端探针、备份失败回滚、百度连通性、挂载盘缓存误判），以对应批次隔离测试核实后再定论。
+
+## J. BookOrbit 设计借鉴对照（仅设计参考，不引入其源码/组件）
+
+> 来源：已结束的专项研究 `research/bookorbit/NCM2.0_BookOrbit专项调研报告.md`（固定 commit `55b93f66276596337b985efc26140bdd4ac302a8`；未运行其实例、未执行其测试套件）。
+> 定位：BookOrbit 仅作机制借鉴，不直接复制其源码、数据结构或组件；不引入其服务端 Postgres / 多用户 Web / 封面墙形态。NCM 2.0 原定"完整替代 NCM 1.0"的范围不因借鉴项缩减。
+> 判定口径：**已有对应·不重复规划**（NCM1 已有且 NCM2 已迁入，或属 NCM1 既有功能待迁缺口，归 §2 对应域）／**借鉴增量·纳入待迁移**（NCM1、NCM2 均无，BookOrbit 提供可借机制）／**仅研究**／**明确不采用**。
+
+### J.1 入库暂存区（对照 BookOrbit Library Dock）
+
+| 借鉴点 | NCM 1.0 现状 | NCM 2.0 现状 | 判定 | 档 | 优先级 | 依赖 / 备注 |
+|---|---|---|---|---|---|---|
+| 暂存区状态链（文件落暂存→人工确认→正式入库，默认不自动放行） | `ImportPage` 导入队列 + `ConfirmPage` 待整理；候选未决议前不自动合并/覆盖/定版 | `library/pending_service.py` + `candidates`/`book_versions`/`needs_confirm`；同一人工确认口径 | **已有对应·不重复规划**：不新建"暂存区"概念，复用 Pending | S1 | — | 与 D8-1 已验收口径一致；不得改成默认自动入库 |
+| 停放原因码 + 详情（固定枚举，可筛选/统计/批量恢复） | 原因靠界面推导与自由文本提示 | 无结构化原因码；`candidates` 有匹配依据标记但无 hold reason 枚举 | **借鉴增量·纳入待迁移**（A1） | S4 | P0 | 落点 `pending_service.py`/`candidates` + 待整理列表列；枚举一次定稳；原因码固定 CHECK 约束 |
+| 入库前预检顺序固定（目标→库接受→重复→权限→路径冲突），先出"会被什么挡住"清单再确认 | 确认动作在 `ConfirmBookDialog` 内现场判定 | 确认/决议服务已落地；无前置预检结果清单结构 | **借鉴增量·纳入待迁移**（A2） | S4 | P1 | 落点确认前校验链 + 预览；预览与执行必须同源，不得两套逻辑 |
+| 全局暂停/恢复持久化（重启仍暂停） | 任务中心有暂停/取消语义 | 任务中心无持久化暂停态 | **借鉴增量·纳入待迁移**（B4） | S4 | P2 | 状态落配置/任务表，启动读取；不影响九态合法转换 |
+| 忽略目录/文件名清单 | **NCM1 已有**：`constants.py` `IGNORED_DIR_NAMES={__macosx,.git,.svn}`、`IGNORED_FILE_NAMES={thumbs.db,desktop.ini,.ds_store}`；`importer.py:_ignored()` 复用 | 导入流水线无对应忽略清单（`ingest/` 未检索到忽略规则） | **NCM1 既有功能待迁缺口**（BookOrbit 清单可补充回收站/快照/AppleDouble 条目） | S4 | P2 | 落点文件夹/ZIP 扫描枚举；先迁 NCM1 既有清单，BookOrbit 条目作扩展；属 C1 余项 |
+| 失败隔离（处理失败留暂存，不半截进正式库）+ 重扫/重取/重试 | 失败条目留导入/待处理队列 | 任务终态 `FAILED/INTERRUPTED`；失败条目不自动入库 | **已有对应·部分缺口**：隔离原则已具备；重扫/重试入口见 §2.2 | S2 | P2 | 续跑与重试语义见 J.2 |
+
+### J.2 后台任务中心（对照 BookOrbit Jobs）
+
+| 借鉴点 | NCM 1.0 现状 | NCM 2.0 现状 | 判定 | 档 | 优先级 | 依赖 / 备注 |
+|---|---|---|---|---|---|---|
+| 统一任务内核（统一任务表 + 状态机 + 事件/日志/结果） | `TasksPage` 观察/取消/重试 | `tasks/` 统一表 + 九态机 + `task_events/task_logs/task_results`；终态不可重入 | **已有对应·不重复规划**：不照搬 BookOrbit"各类型自建状态+前端聚合" | S1 | — | 其聚合层结构与 NCM 冻结的三类独立记录冲突，不可引入 |
+| `needs-you` 一等视图（等人决定的任务独立于失败/排队） | 待确认在独立 ConfirmPage | 任务与待整理是两层；无任务 id↔候选 id 显式互链 | **借鉴增量·纳入待迁移**（B6 视图语义） | S4 | P1 | 落点任务中心视图分组；显式互链候选；不改变业务对象状态 |
+| `retry`（重跑失败执行）与 `continue`（断点续跑）分离 + 续跑游标 | 失败重试入队；无断点游标 | 状态机有 `RECOVERING/INTERRUPTED`；无进度游标字段；续跑不重复已提交副作用的语义未落地 | **借鉴增量·纳入待迁移**（B6 动作语义） | S4 | P2 | 落点任务记录进度游标；续跑幂等；临时授权续跑须重新验证授权（见 §2.6/B06） |
+| 单账号/主体未完成上限（防堆积，超限拒绝并审计） | 无显式阈值 | 无批量未完成上限 | **借鉴增量·纳入待迁移**（B5） | S4 | P4 | 超限拒绝计入审计，可追溯；阈值计入批量导入/清洗 |
+| keyset 跨类型分页 | 任务列表分页 | 任务列表分页 | **借鉴增量·低优先**（B6） | S4 | P4 | 仅视图层；不改动现有列表业务排序 |
+
+### J.3 自定义字段（对照 BookOrbit Custom Metadata）
+
+| 借鉴点 | NCM 1.0 现状 | NCM 2.0 现状 | 判定 | 档 | 优先级 | 依赖 / 备注 |
+|---|---|---|---|---|---|---|
+| 固定元数据字段 | 书名/作者/简介/标签/评分/完结/来源平台 | Writer 可写 `title/author/completion/tags/summary/rating` | **已有对应·保留**，不得因自定义字段缩减固定字段 | S1 | — | 见 D13/A03/A08/H01 |
+| 自定义字段体系（文本/数字/日期/布尔；类型化值列；至多一个非空；归档不删；按库启用） | NCM1 无自定义字段体系 | NCM2 无 | **借鉴增量·纳入待迁移**（B1） | S4 | P4 | 表格扩展列；先 1–2 个试点字段；值列分开存+约束；字段归档不删历史值；单机单库，"按库启用"先简化 |
+| 字段锁定（锁定后清洗/合并/自动识别不得覆盖） | NCM1 无（其 `lock` 为线程/DB 写锁，非字段锁） | NCM2 无锁定字段概念 | **借鉴增量·纳入待迁移**（B2，配套 A4） | S4 | P1（随 A4） | 落点字段规格表；人工 override > 锁 > 目标非空 > 空值才补 |
+| 按字段族拆批量接口（评级/状态/标签/锁/自定义字段），各自审计 | 批量改星级/标签/完结分散在菜单 | Writer 批量写回已落地；按字段族拆分接口未做 | **借鉴增量·纳入待迁移**（B3） | S4 | P4 | 不做万能批量更新；每类单独审计；作用域口径待拍板（§I） |
+
+### J.4 智能筛选 / 保存视图（对照 BookOrbit Smart Scopes）
+
+| 借鉴点 | NCM 1.0 现状 | NCM 2.0 现状 | 判定 | 档 | 优先级 | 依赖 / 备注 |
+|---|---|---|---|---|---|---|
+| 临时列头/字段筛选与排序 | 列头筛选、升降序 | `BookQuery` 服务层多字段筛选/排序/分页 | **已有对应·不重复规划** | S1 | — | 见 P01 |
+| 持久化条件集合（条件树 + 默认排序 + 查询时求值 + 白名单校验） | 无保存视图；筛选不持久化 | 无 scope/保存视图表；无规则树 | **借鉴增量·纳入待迁移**（A6） | S4 | P1 | 落点资料列表"保存视图"；求值统一在服务层，保证计数/导出/批量同源；字段白名单限 NCM2 既有列，操作符白名单，嵌套深度上限；不物化成员 |
+| 公开/分享视图、封面比例、外部设备同步 | NCM1 无 | NCM2 无 | **明确不采用**：单机单人，公开默认 false；Kobo/OPDS 同步与场景无关 | S6 | — | 见 D 类排除 |
+
+### J.5 重复文件与版本管理（对照 BookOrbit Duplicates / Editions / File Write）
+
+| 借鉴点 | NCM 1.0 现状 | NCM 2.0 现状 | 判定 | 档 | 优先级 | 依赖 / 备注 |
+|---|---|---|---|---|---|---|
+| 内容哈希判重 | SHA256 命中既有文件 → duplicate 幂等跳过 | `ingest/dedupe.py` 第 1 档：哈希命中 `duplicate` | **已有对应·一致** | S1 | — | 强键/模糊键分层见下 |
+| 判重三层键：精确键可自动判定，题名+作者仅落候选 | 哈希 + 题名作者两档；无强键中间档 | `dedupe.py` 两档：hash `duplicate` / title_author `candidate`；无"强键"中间档 | **借鉴增量·纳入待迁移**（A5） | S4 | P1 | 强键=书名+作者+完结+章节数+字节数；TXT 重名率高，必须保留人工翻案通道；模糊索引化归后续检索专题（D11） |
+| 合并/退役引用重映射规则表 + 守卫测试（新外键未登记即测试失败） | 合并/退役无显式引用规则表 | 无退役流程；`book_files`/`book_versions`/`candidates`/归档条目/任务记录/云端身份引用无显式规则 | **借鉴增量·纳入待迁移**（A3） | S4 | P0 | 先做外键清单，再定 repoint/newer-wins/survivor-wins/drop/primary 规则；守卫测试防漏；高价值防数据丢失 |
+| 字段挑选规则（锁定不覆盖、目标非空优先、空值才补、携带列成组搬） | 无确定性挑选规则 | 有 `metadata_op_records` before/after 快照可撤销；无锁定/空值才补规则 | **借鉴增量·纳入待迁移**（A4） | S4 | P0 | 与 A3 合并流程配套；人工 override > 锁 > 非空 > 补空 |
+| 原子替换 + 替换后指纹回写 + 哈希历史 | 写回/替换文件 | `core/archive_storage.py` 暂存/回读/校验/安全替换；`core/snapshot_backup.py` 本地快照；无"替换前快照+替换后 SHA256/大小/mtime 回写+历史"闭环 | **借鉴增量·纳入待迁移**（A8） | S4 | P2 | 落点清洗替换正本/元数据写回；Windows 覆盖 rename 语义与 POSIX 不同，须 Windows 实测（未验证项） |
+| 作品/版本/文件三层身份（以 version 为合并单位，不以 file 为单位） | 版本留痕 | `books`+`book_files`+`book_versions`（book_id+sha256+size 唯一）+ `identity.py` 五级身份 | **已有对应·方向更完整**：不建独立 editions/works 实体 | S2 | — | 文档化三层身份；`format/role` 与同作品关系为后续可选扩展（C3 仅研究） |
+| 模糊相似索引化匹配 | 精确相等 + 归一 | 精确相等 + 归一；百万级 FTS/索引归后续专题 | **暂缓·归 D11/检索专题** | S5 | 后置 | 不并入 D8-3；见 §2.1 与查重 D11 |
+
+### J.6 数据迁移预览与回滚（对照 BookOrbit Migration）
+
+| 借鉴点 | NCM 1.0 现状 | NCM 2.0 现状 | 判定 | 档 | 优先级 | 依赖 / 备注 |
+|---|---|---|---|---|---|---|
+| 迁移计划工件（源快照哈希 + 配置/计划哈希 + 干跑 + unresolved 人工决议 + 阶段幂等 + 失败续跑） | NCM1 为被迁移对象，无跨版本迁移 | `snapshot_backup.py` 本地快照备份/恢复/回滚；`db/base.py` schema 迁移框架；无 NCM1→2 迁移计划工件 | **借鉴增量·纳入待迁移**（A7，仅骨架） | S4 | P3 | 落点迁移专题；前置 A3 身份规则、A8 指纹回写；干跑计划与源快照/配置绑定，变更即哈希变 |
+| 迁移失败回滚（迁移副本 + 逐条校验 + 可回退） | — | 本地快照可回滚；跨版本迁移回退未建 | **NCM 自建·不可借 BookOrbit**：BookOrbit 迁移无回滚，不可照搬 | S4 | P3 | 迁移高风险区；必须自带快照+逐条校验+回退，不能只靠幂等 |
+| 迁移执行范围（书目/文件/哈希/位置/状态/云端关联/任务/配置完整保留） | — | 台账子集已落地；完整 locations 关系未建 | **NCM 自建**：BookOrbit 只迁叠加数据、不建书目/哈希，不可作为模板 | S4 | P3 | 见 §2.6 file_locations 缺口 |
+
+### J.7 其余建议（B 类后置 / C 类仅研究 / D 类不采用）
+
+| 编号 | 内容 | 判定 | 说明 |
+|---|---|---|---|
+| B7 | 导入忽略目录清单扩展（回收站/快照/AppleDouble） | 借鉴增量·随 J.1 忽略清单 | 先迁 NCM1 既有清单，条目扩展另议 |
+| B9 | 库级操作闸门（同库合并/恢复串行化，抢不到 deferred） | 借鉴增量·后置（P4） | NCM 单机单库；未来多库时参考；不引入多用户权限模型 |
+| B8 | API Key 模型（哈希存储/读写级/权限数组/库限定/admin 互斥/过期吊销/最后使用 IP） | 仅研究·P5 | 仅未来开放自动化接口时启用；高风险动作仍须 ONCE，长寿命 token 不得承担高风险 |
+| C1 | 自动归档 autoFinalize（阈值+权限+自动并入） | **仅研究** | NCM 人工确认是冻结口径；只研究阈值公式与闸门顺序，不启用自动入库 |
+| C2 | 在线元数据多 provider 排序与字段级合并 | **仅研究** | 与本地优先、默认不联网有张力；先定联网抓简介边界与回退 |
+| C3 | Editions 轻模型（同作品键+别名）补充版本关系 | **仅研究** | NCM 已有 book_versions，再引 work/edition 实体有过度建模风险 |
+| C4 | KOReader/OPDS/Kobo 同步与哈希匹配 | **不采用（与场景无关）** | 仅作外部设备哈希识别参考 |
+| C5 | 有声书/漫画（cbz/cbr/cb7）流程 | **不采用（与场景无关）** | NCM 以 TXT 为主 |
+| D1 | 审计 best-effort（队列满丢弃、失败只记日志） | **明确不采用** | 违反 NCM"审计不可用必须阻断"（`audit_service.py` fail-closed） |
+| D2 | 只迁叠加数据、不建书目/哈希的迁移范围 | **明确不采用** | 不满足 NCM 迁移保留要求 |
+| D3 | HTTP 请求直接执行 finalize/merge | **明确不采用** | 必须挂 NCM 统一执行入口 + ONCE 许可 |
+| D4 | 服务端 Postgres + 多用户 Web 作为 NCM 主体 | **明确不采用** | 破坏本地优先与桌面 PySide6/SQLite 形态 |
+| D5 | 封面墙/阅读统计/连续天数/阅读洞察作核心界面 | **明确不采用** | 与 NCM 文字列表/信息表格口径相反 |
+| D6 | 长寿命 API Token 承担高风险动作 | **明确不采用** | 与 ONCE/max_uses=1 冲突 |
+| D7 | 合并时直接移动/删除文件不留外部快照 | **明确不采用** | NCM 要求先快照后副作用 + 可靠审计 |

@@ -258,6 +258,19 @@ def test_fresh_init_table_set_matches_upgraded(tmp_path: Path):
     assert fresh_tables == upgraded_tables
 
 
+def test_pending_version_compare_columns_present(tmp_path: Path):
+    """第一批：book_files / book_versions 落字数 / 章节数 / 末章展示线索列。"""
+    db = Database(tmp_path / "cols.db")
+    db.create_all()
+    inspector = inspect(db.engine)
+    file_cols = {c["name"] for c in inspector.get_columns("book_files")}
+    version_cols = {c["name"] for c in inspector.get_columns("book_versions")}
+    for col in ("chars", "chapter_count", "last_chapter"):
+        assert col in file_cols
+        assert col in version_cols
+    db.close()
+
+
 def test_legacy_db_uses_isolated_path(tmp_path: Path):
     """迁移测试库位于隔离 tmp_path，路径为绝对路径且在临时目录下。"""
     db = Database(tmp_path / "iso" / "ncm2.db")

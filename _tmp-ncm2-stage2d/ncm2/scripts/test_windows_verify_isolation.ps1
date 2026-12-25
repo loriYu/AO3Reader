@@ -131,6 +131,40 @@ function Compare-AclRules {
     return (($a -join '||') -eq ($b -join '||'))
 }
 
+# W1 目录访问探测：真正执行目录枚举（Get-ChildItem），而非只读目录元数据（Get-Item）。
+# 只读元数据在 Read Deny 下仍能成功，无法证明内容访问被拒绝；枚举目录内容才需要 ListDirectory/Read 权限。
+# 四态严格分类（不得把 Present / 普通 IO 错误 / 未知异常伪装成 Inaccessible）：
+#   Present       —— 枚举成功（含空目录）；
+#   Missing       —— ItemNotFoundException / DirectoryNotFoundException，确认路径不存在；
+#   Inaccessible  —— 仅 UnauthorizedAccessException（访问拒绝）；
+#   Indeterminate —— 其他 IO / 未知异常，身份不可确认，fail-closed 但不计为访问拒绝。
+# Enumerator 为可注入委托（签名: param([string]$Path)）；生产路径不传，默认真实 Get-ChildItem 枚举。
+function Test-W1DirectoryAccess {
+    param(
+        [string]$Path,
+        [scriptblock]$Enumerator = { param($P) Get-ChildItem -LiteralPath $P -Force -ErrorAction Stop }
+    )
+    try {
+        $null = & $Enumerator $Path
+        return @{ State = 'Present'; Item = $null; Reason = '目录枚举成功' }
+    } catch {
+        $ex = $_.Exception
+        if ($null -ne $ex) {
+            $exType = $ex.GetType().FullName
+            $exMsg  = $ex.Message
+            if ($ex -is [System.Management.Automation.ItemNotFoundException] -or $ex -is [System.IO.DirectoryNotFoundException]) {
+                return @{ State = 'Missing'; Item = $null; Reason = '确认不存在: ' + $exType + ' :: ' + $exMsg }
+            }
+            if ($ex -is [System.UnauthorizedAccessException]) {
+                return @{ State = 'Inaccessible'; Item = $null; Reason = '访问被拒绝: UnauthorizedAccessException :: ' + $exMsg }
+            }
+        } else {
+            $exType = '<unknown>'; $exMsg = '<unknown>'
+        }
+        return @{ State = 'Indeterminate'; Item = $null; Reason = '非访问拒绝异常，不可判为 Inaccessible: ' + $exType + ' :: ' + $exMsg }
+    }
+}
+
 # 内存替身 ACL（仅故障回归用）：模拟 FileSecurity 的 Access 规则集合与 AddAccessRule 方法，
 # 使编排/分类/恢复触发逻辑在无 Windows ACL 平台也能被真实调用；不参与祖先链判定。
 function New-AclSham {
@@ -284,7 +318,7 @@ function Invoke-W1TallyFaultSelfTest {
 }
 
 # W1 受控 ACL 夹具构造 → 真实拒绝验证 → 原始 ACL 恢复 的可注入编排。
-# Reader/Writer/Presence 为可注入委托；生产路径用真实 Get-Acl/Set-Acl/Test-AncestorPathPresence，
+# Reader/Writer/Presence 为可注入委托；生产路径用真实 Get-Acl/Set-Acl/Test-W1DirectoryAccess（目录枚举探测），
 # 故障回归注入替身，覆盖“Set-Acl 成功后读取失败”“Set-Acl 调用异常、修改状态无法确认”两类。
 # 状态分四步记录：原始已保存、首次 Set-Acl 已尝试、首次 Set-Acl 已成功、夹具读取完成。
 # 返回结构化结果：OriginalSaved/Attempted/Applied/FixtureRead/VerifyOk/RestoreAttempted/RestoreOk/Classified/Reason。
@@ -294,7 +328,7 @@ function Invoke-W1AclFixture {
         [string]$Me,
         [scriptblock]$Reader = { param($Path) Get-Acl -LiteralPath $Path },
         [scriptblock]$Writer = { param($Path, $Acl) Set-Acl -LiteralPath $Path -AclObject $Acl },
-        [scriptblock]$Presence = { param($Path) Test-AncestorPathPresence -Path $Path },
+        [scriptblock]$Presence = { param($Path) Test-W1DirectoryAccess -Path $Path },
         [scriptblock]$RuleFactory = { param($Identity, $Rights, $Type) New-Object System.Security.AccessControl.FileSystemAccessRule($Identity, $Rights, $Type) },
         [switch]$SkipVerify
     )
@@ -333,7 +367,8 @@ function Invoke-W1AclFixture {
             $denyAcl.AddAccessRule($deny)
             & $Writer $Target $denyAcl
             $pres = & $Presence $Target
-            if ($pres.State -eq 'Inaccessible' -and $pres.Reason -match '访问被拒绝或无法读取') {
+            # 仅 UnauthorizedAccessException 判定为访问拒绝（Inaccessible）；Missing / Indeterminate / Present 均不得放行。
+            if ($pres.State -eq 'Inaccessible' -and $pres.Reason -match 'UnauthorizedAccessException') {
                 $r.VerifyOk = $true
             } else {
                 $r.Reason = "验证未拒绝: $($pres.State) $($pres.Reason)"; $r.Classified = 'Fail'
@@ -350,8 +385,15 @@ function Invoke-W1AclFixture {
             if ($null -ne $fixtureAcl) { & $Writer $Target $fixtureAcl }
             & $Writer $Target $originalAcl
             $after = & $Reader $Target
-            if (Compare-AclRules -A $after -B $originalAcl) { $r.RestoreOk = $true }
-            else { $r.Reason = '恢复后 ACL 与原始规则集合不一致' }
+            if (Compare-AclRules -A $after -B $originalAcl) {
+                $r.RestoreOk = $true
+                # 规则集合一致后，再真实枚举一次：恢复后目录必须可枚举（Present），否则仍判恢复未完成。
+                $afterPres = & $Presence $Target
+                if ($afterPres.State -ne 'Present') {
+                    $r.Reason = "恢复后重新枚举未成功: $($afterPres.State) $($afterPres.Reason)"
+                    $r.RestoreOk = $false
+                }
+            } else { $r.Reason = '恢复后 ACL 与原始规则集合不一致' }
         } catch {
             $r.Reason = $_.Exception.Message; $r.RestoreOk = $false
         }
@@ -1366,18 +1408,29 @@ try {
         [pscustomobject]@{ IdentityReference=$Identity; FileSystemRights=$Rights; AccessControlType=$Type }
     }
     $w1Inaccessible = {
-        param($Path) [pscustomobject]@{ State='Inaccessible'; Reason='访问被拒绝或无法读取（W1 替身）' }
+        param($Path) @{ State='Inaccessible'; Reason='访问被拒绝: UnauthorizedAccessException :: 模拟访问拒绝（W1 替身）' }
     }
 
     # W1c：真实拒绝验证成功且原始 ACL 完整恢复 → 必须 Pass（非 Skip / 非 Fail）。
+    # Presence 时序：第 1 次为阶段三拒绝验证（Inaccessible）；第 2 次为阶段四恢复后重新枚举（Present）。
     $w1cTarget = New-ExternalTarget 'w1c'
+    $script:w1cPresenceN = 0
     $w1cReader = { param($Path) New-AclSham }
     $w1cWriter = { param($Path, $Acl) }
-    $w1c = Invoke-W1AclFixture -Target $w1cTarget -Me 'W1C-ME' -Reader $w1cReader -Writer $w1cWriter -Presence $w1Inaccessible -RuleFactory $w1RuleSham
+    $w1cPresence = {
+        param($Path)
+        $script:w1cPresenceN++
+        if ($script:w1cPresenceN -eq 1) {
+            return @{ State='Inaccessible'; Reason='访问被拒绝: UnauthorizedAccessException :: 模拟访问拒绝（W1c 替身）' }
+        }
+        return @{ State='Present'; Item=$null; Reason='恢复后枚举成功（W1c 替身）' }
+    }
+    $w1c = Invoke-W1AclFixture -Target $w1cTarget -Me 'W1C-ME' -Reader $w1cReader -Writer $w1cWriter -Presence $w1cPresence -RuleFactory $w1RuleSham
     Assert-That ($w1c.Classified -eq 'Pass') "W1c 验证成功且恢复成功记 PASS（非 Skip/非 Fail）"
     Assert-That $w1c.VerifyOk "W1c 真实拒绝验证通过"
     Assert-That $w1c.RestoreOk "W1c 原始 ACL 完整恢复并核验成功"
     Assert-That ($w1c.OriginalSaved -and $w1c.Attempted -and $w1c.Applied -and $w1c.FixtureRead -and $w1c.RestoreAttempted) "W1c 各必要状态位均为 true"
+    Assert-That ($script:w1cPresenceN -eq 2) "W1c 拒绝验证与恢复后枚举各调用一次 Presence 探测"
 
     # W1d：真实拒绝验证成功，但 ACL 恢复失败 → 必须 Fail（不得因 VerifyOk=true 记 Pass）。
     $w1dTarget = New-ExternalTarget 'w1d'
@@ -1414,6 +1467,35 @@ try {
             }
         }
     }
+
+    # ---- W1f 目录访问探测分类回归：真实枚举 + 注入异常四态严格归类 ----
+    # Present=枚举成功；Inaccessible=仅 UnauthorizedAccessException；Missing=确认不存在；
+    # Indeterminate=其他 IO/未知异常（不得把 Present/普通 IO 错误/未知异常伪装成 Inaccessible）。
+    $w1fTarget = New-ExternalTarget 'w1f'
+
+    # P1 真实目录枚举成功 → Present。
+    $p1 = Test-W1DirectoryAccess -Path $w1fTarget
+    Assert-That ($p1.State -eq 'Present') "W1f-P1 正常目录枚举判定 Present"
+
+    # P2 访问拒绝 → Inaccessible，原因明确标注 UnauthorizedAccessException。
+    $enumUnauth = { param($P) throw [System.UnauthorizedAccessException]::new('simulated access denied') }
+    $p2 = Test-W1DirectoryAccess -Path $w1fTarget -Enumerator $enumUnauth
+    Assert-That ($p2.State -eq 'Inaccessible') "W1f-P2 UnauthorizedAccessException 判定 Inaccessible"
+    Assert-That ($p2.Reason -match 'UnauthorizedAccessException') "W1f-P2 拒绝原因标注 UnauthorizedAccessException"
+
+    # P3 普通 IO 异常 → Indeterminate，不得记为 Inaccessible。
+    $enumIo = { param($P) throw [System.IO.IOException]::new('simulated io failure') }
+    $p3 = Test-W1DirectoryAccess -Path $w1fTarget -Enumerator $enumIo
+    Assert-That ($p3.State -eq 'Indeterminate') "W1f-P3 IOException 判定 Indeterminate（非 Inaccessible）"
+    Assert-That ($p3.State -ne 'Inaccessible') "W1f-P3 IO 异常不得伪装成访问拒绝"
+
+    # P4 路径不存在 → Missing，不得记为 Inaccessible。
+    $enumMissing = { param($P) throw [System.Management.Automation.ItemNotFoundException]::new('simulated missing') }
+    $p4 = Test-W1DirectoryAccess -Path $w1fTarget -Enumerator $enumMissing
+    Assert-That ($p4.State -eq 'Missing') "W1f-P4 ItemNotFoundException 判定 Missing"
+    Assert-That ($p4.State -ne 'Inaccessible') "W1f-P4 不存在不得伪装成访问拒绝"
+
+    Invoke-W1TargetCleanup -Target $w1fTarget | Out-Null
 
     # ---- Compare-AclRules 规则字段：IsInherited 纳入比对 ----
     $mkShamRule = {

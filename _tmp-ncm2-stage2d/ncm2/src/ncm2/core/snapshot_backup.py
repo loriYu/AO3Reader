@@ -104,6 +104,12 @@ OPERATION_LOG_TABLES = (
 # 软件回滚必须保留当前（用户资料 + 操作 / 审计记录）的表白名单。
 PRESERVED_ON_SOFTWARE_ROLLBACK = USER_DATA_TABLES + OPERATION_LOG_TABLES
 
+# 审计落库维度（与 ``ncm2.security.audit_service`` 常量同值；局部字符串避免
+# core → security 包级导入环，取值不得改动 D6 既有三态语义）。
+_AUDIT_STATE_RECORDED = "recorded"
+_AUDIT_STATE_PENDING_REPAIR = "pending_repair"
+_AUDIT_STATE_MISSING = "missing"
+
 
 # --------------------------------------------------------------------------- #
 # 错误类型
@@ -354,9 +360,14 @@ class LocalSnapshotBackup:
             return record
         except Exception as exc:
             self._cleanup_stage(stage_dir)
-            self._complete_audit(audit_handle, success=False,
-                                 action="backup", ref=backup_id,
-                                 reason=f"{type(exc).__name__}: {exc}")
+            try:
+                self._complete_audit(audit_handle, success=False,
+                                     action="backup", ref=backup_id,
+                                     reason=f"{type(exc).__name__}: {exc}")
+            except Exception:
+                # 失败闭环本身不可靠时不叠加新异常掩盖原始失败原因；意图保留
+                # 待 D6 恢复核对幂等补写。
+                pass
             raise
 
     # ------------------------------------------------------------------ #
@@ -478,9 +489,16 @@ class LocalSnapshotBackup:
             shutil.rmtree(stage_dir, ignore_errors=True)
             record = self._record_from_manifest(manifest)
             record["restored_at"] = _now().isoformat()
-            # 切换后意图记录已随快照回滚；在重开的库上显式补记结果事件。
-            self._audit_event(action=audit_action, ref=ref, success=True,
-                              detail={"ref": ref, "restore_body": restore_body})
+            # 闭环本次执行意图：完整批次整库替换后原始意图可能已随快照库回滚，
+            # 在重开库补记可追溯闭环记录；结果事件由 complete_intent 落库并
+            # 回写 event_id 关联。
+            closed_handle = self._reconcile_after_switch(
+                audit_handle, audit_action, ref, restore_body)
+            self._complete_audit(
+                closed_handle, success=True, action=audit_action, ref=ref,
+                detail={"ref": ref, "restore_body": restore_body,
+                        "original_intent_id": audit_handle.intent_id,
+                        "reconciled": closed_handle is not audit_handle})
             success = True
             return record
         except Exception as exc:
@@ -518,9 +536,14 @@ class LocalSnapshotBackup:
                         audit_handle, audit_action, ref,
                         reason=f"{type(exc).__name__}: {exc}")
                     raise
-            self._complete_audit(audit_handle, success=False,
-                                 action=audit_action, ref=ref,
-                                 reason=f"{type(exc).__name__}: {exc}")
+            try:
+                self._complete_audit(audit_handle, success=False,
+                                     action=audit_action, ref=ref,
+                                     reason=f"{type(exc).__name__}: {exc}")
+            except Exception:
+                # 失败闭环本身不可靠时不叠加新异常掩盖原始失败原因；意图保留
+                # 待 D6 恢复核对幂等补写。
+                pass
             raise
         finally:
             # 隔离暂存目录无论成功 / 失败都清理；保护副本仅在成功、回退成功或
@@ -642,37 +665,63 @@ class LocalSnapshotBackup:
 
         复制备份快照的实体文件（DB + Library）到 Releases/<version>，清单
         版本标识改为 version_id 并重签自哈希；程序文件版本不在此单元范围。
+
+        登记属于有文件系统副作用的操作：执行前必须取得可靠审计意图，STARTED
+        未持久化前不复制文件、不创建发布单元；失败 / 中断清理半成品发布目录。
         """
         version_id = self._safe_rel_name(version_id)
-        src_dir = self._backup_root / source_backup_id
-        if not src_dir.exists():
-            raise BackupNotFoundError(f"源备份快照不存在: {source_backup_id}")
+        audit_handle = self._begin_audit(
+            action="register_release", label=version_id, ref=source_backup_id)
+        self._audit_ready(audit_handle)
         dst_dir = self._release_root / version_id
-        if dst_dir.exists():
-            raise BackupConflictError(f"发布单元已存在: {version_id}")
+        try:
+            src_dir = self._backup_root / source_backup_id
+            if not src_dir.exists():
+                raise BackupNotFoundError(f"源备份快照不存在: {source_backup_id}")
+            if dst_dir.exists():
+                raise BackupConflictError(f"发布单元已存在: {version_id}")
 
-        src_manifest = self._load_manifest(src_dir, require_files=True)
-        if src_manifest is None:
-            raise RestoreVerificationError(f"源备份快照清单无效: {source_backup_id}")
+            src_manifest = self._load_manifest(src_dir, require_files=True)
+            if src_manifest is None:
+                raise RestoreVerificationError(f"源备份快照清单无效: {source_backup_id}")
 
-        # 复制实体文件（DB 快照 + Library 资料），稍后覆盖清单。
-        shutil.copytree(src_dir, dst_dir)
-        new_manifest = BackupManifest(
-            backup_id=version_id,
-            label="release",
-            created_at=_now().isoformat(),
-            app_version=src_manifest.app_version,
-            schema_version=src_manifest.schema_version,
-            entries=src_manifest.entries,
-            summary=src_manifest.summary,
-            snapshot_id=src_manifest.snapshot_id or source_backup_id,
-            unit=src_manifest.unit,
-            pairing=src_manifest.pairing,
-        )
-        new_manifest.sign(self._hash)
-        self._write_manifest(dst_dir, new_manifest)
-        self._verify_manifest(dst_dir, new_manifest, require_files=True)
-        return self._record_from_manifest(new_manifest)
+            # 破坏性复制前推进 STARTED：未可靠持久化则拒绝创建发布单元，
+            # 不先复制文件再补审计。
+            if not self._mark_started(audit_handle):
+                raise SnapshotError("STARTED 未可靠持久化，拒绝创建发布单元")
+
+            # 复制实体文件（DB 快照 + Library 资料），稍后覆盖清单。
+            shutil.copytree(src_dir, dst_dir)
+            new_manifest = BackupManifest(
+                backup_id=version_id,
+                label="release",
+                created_at=_now().isoformat(),
+                app_version=src_manifest.app_version,
+                schema_version=src_manifest.schema_version,
+                entries=src_manifest.entries,
+                summary=src_manifest.summary,
+                snapshot_id=src_manifest.snapshot_id or source_backup_id,
+                unit=src_manifest.unit,
+                pairing=src_manifest.pairing,
+            )
+            new_manifest.sign(self._hash)
+            self._write_manifest(dst_dir, new_manifest)
+            self._verify_manifest(dst_dir, new_manifest, require_files=True)
+            self._complete_audit(
+                audit_handle, success=True, action="register_release",
+                ref=source_backup_id,
+                detail={"version_id": version_id,
+                        "source_backup_id": source_backup_id})
+            return self._record_from_manifest(new_manifest)
+        except Exception as exc:
+            # 清理半成品发布目录，不留被误认为有效的发布单元。
+            if dst_dir.exists():
+                shutil.rmtree(dst_dir, ignore_errors=True)
+            self._complete_audit(
+                audit_handle, success=False, action="register_release",
+                ref=source_backup_id,
+                reason=f"{type(exc).__name__}: {exc}")
+            raise
 
     def mark_release_failed(self, version_id: str) -> dict[str, Any]:
         """标记发布单元失败（留痕，不做回滚动作）。"""
@@ -1492,16 +1541,56 @@ class LocalSnapshotBackup:
         return True
 
     def _complete_audit(self, handle: Any, *, success: bool, action: str,
-                        ref: str, detail: Any = None, reason: str = "") -> None:
+                        ref: str, detail: Any = None, reason: str = "") -> str:
+        """闭环执行意图，返回审计落库维度（``recorded`` / ``pending_repair`` / ``missing``）。
+
+        - 成功业务动作：只有 ``RECORDED`` 才视为审计闭环成功；结果事件落库失败
+          （``PENDING_REPAIR``）或意图缺失（``MISSING``）时，业务动作虽已落地，
+          也不得谎报成功——按 fail-closed 抛出，意图保留待受控核对后幂等补写，
+          不自动重复执行副作用。
+        - 失败业务动作：闭环本身未可靠落库时不叠加新异常掩盖原始失败原因，
+          返回状态交由调用方 / 兜底闭环留痕，待 D6 恢复核对补写。
+        """
         self._require_audit()
         if handle is None:
             raise SnapshotError("审计意图句柄缺失，无法闭环审计记录")
         from ..security.result import Outcome
-        self._audit.complete_intent(
+        state = self._audit.complete_intent(
             handle.intent_id,
             Outcome.SUCCESS if success else Outcome.FAILED,
             detail=detail, reason=reason,
         )
+        if success and state != _AUDIT_STATE_RECORDED:
+            raise SnapshotError(
+                f"业务动作已完成但审计未闭环（audit_state={state}），待受控核对后"
+                "幂等补写，不自动重复执行副作用")
+        return state
+
+    def _intent_exists(self, intent_id: str) -> bool:
+        """在当前绑定库只读核对某意图是否仍存在（完整批次整库替换后用于跨库对账）。"""
+        if not intent_id or self._db is None:
+            return False
+        from ..library.orm import AuditIntentRow
+        with self._db.session() as s:
+            return s.get(AuditIntentRow, intent_id) is not None
+
+    def _reconcile_after_switch(self, handle: Any, action: str, ref: str,
+                                restore_body: bool) -> Any:
+        """切换后确定闭环用意图句柄。
+
+        软件回滚（``restore_body=False``）未替换 DB，原始意图仍在当前库，直接复用。
+        完整灾难恢复整库替换 DB 后，原始意图可能已随快照库回滚而不在重开库；
+        此时在重开库补记一条可追溯的闭环意图（引用原始 ``intent_id``），避免
+        本次恢复执行意图被静默丢弃。
+        """
+        if not restore_body:
+            return handle
+        if self._intent_exists(handle.intent_id):
+            return handle
+        reconciled = self._begin_audit(action=action, label=ref, ref=ref)
+        self._audit_ready(reconciled)
+        self._mark_started(reconciled)
+        return reconciled
 
     def _close_failed_audit_loop(self, handle: Any, action: str, ref: str,
                                  reason: str) -> None:
@@ -1537,14 +1626,16 @@ class LocalSnapshotBackup:
             # 恢复审计入口为进入前对象，不把临时 / 不可用连接留在服务上。
             self._audit._db = saved_audit_db
 
-    def _audit_event(self, *, action: str, ref: str, success: bool,
-                     detail: Any = None) -> None:
+    def _audit_event(self, *, handle: Any = None, action: str, ref: str,
+                     success: bool, detail: Any = None) -> None:
         self._require_audit()
         from ..security.result import Outcome
+        intent_id = getattr(handle, "intent_id", "") if handle is not None else ""
         _event_id, persisted = self._audit.record_event(
             "EXEC_SUCCESS" if success else "EXEC_FAILURE",
             action=action, target=ref, result=Outcome.SUCCESS.value if success
             else Outcome.FAILED.value, detail=detail,
+            intent_id=intent_id,
         )
         if not persisted:
             raise SnapshotError(

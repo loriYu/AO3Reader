@@ -1,0 +1,38 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.11, pytest-9.2.0, pluggy-1.7.0 -- /opt/python3.12/bin/python3
+cachedir: .pytest_cache
+rootdir: /home/user/Doubao/chats/38457041479142402/AO3Mirror-repo/_tmp-ncm2-stage2d/ncm2
+plugins: anyio-4.16.0, libtmux-0.70.0, platformdirs-4.16.0
+collecting ... collected 29 items
+
+tests/test_library_reader_d82.py::test_column_schema_has_thirteen_fields PASSED [  3%]
+tests/test_library_reader_d82.py::test_fields_populated_from_version_aggregates PASSED [  6%]
+tests/test_library_reader_d82.py::test_missing_aggregates_render_unknown_not_fabricated PASSED [ 10%]
+tests/test_library_reader_d82.py::test_filters_by_choice_and_text PASSED [ 13%]
+tests/test_library_reader_d82.py::test_range_filters_on_aggregates PASSED [ 17%]
+tests/test_library_reader_d82.py::test_combination_filter PASSED         [ 20%]
+tests/test_library_reader_d82.py::test_sort_asc_desc PASSED              [ 24%]
+tests/test_library_reader_d82.py::test_pagination_spans_pages_and_count PASSED [ 27%]
+tests/test_library_reader_d82.py::test_empty_keyword_and_unknown_metadata PASSED [ 31%]
+tests/test_library_reader_d82.py::test_current_value_overrides_larger_history PASSED [ 34%]
+tests/test_library_reader_d82.py::test_no_current_falls_back_to_latest_observed PASSED [ 37%]
+tests/test_library_reader_d82.py::test_no_current_fallback_sort_consistent PASSED [ 41%]
+tests/test_library_reader_d82.py::test_sort_uses_current_value_not_history_max PASSED [ 44%]
+tests/test_library_reader_d82.py::test_pagination_order_by_current_value_is_stable PASSED [ 48%]
+tests/test_ui_library_d82.py::test_table_has_thirteen_columns PASSED     [ 51%]
+tests/test_ui_library_d82.py::test_table_renders_real_rows PASSED        [ 55%]
+tests/test_ui_library_d82.py::test_keyword_filter_updates_table PASSED   [ 58%]
+tests/test_ui_library_d82.py::test_completion_filter PASSED              [ 62%]
+tests/test_ui_library_d82.py::test_column_hidden_persisted_and_restored PASSED [ 65%]
+tests/test_ui_library_d82.py::test_column_width_persisted PASSED         [ 68%]
+tests/test_ui_library_d82.py::test_column_order_persisted PASSED         [ 72%]
+tests/test_ui_library_d82.py::test_apply_filters_penetration PASSED      [ 75%]
+tests/test_ui_library_d82.py::test_empty_library_state PASSED            [ 79%]
+tests/test_ui_library_d82.py::test_open_library_with_filters_via_window PASSED [ 82%]
+tests/test_ui_library_d82.py::test_stat_strip_chips_come_from_real_statistics PASSED [ 86%]
+tests/test_ui_library_d82.py::test_click_completion_chip_filters_list PASSED [ 89%]
+tests/test_ui_library_d82.py::test_click_source_chip_filters_list PASSED [ 93%]
+tests/test_ui_library_d82.py::test_stat_strip_consistent_after_refresh PASSED [ 96%]
+tests/test_ui_library_d82.py::test_empty_stat_strip_shows_zero PASSED    [100%]
+
+============================== 29 passed in 4.53s ==============================

@@ -2352,3 +2352,80 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 - 迁移只覆盖本批新增六列；其他历史批次表结构差异沿用既有 create_all + DROP 旧表补建口径。
 - Windows 未运行：证据均为 Linux offscreen，不以 Linux 结果替代；既有 Windows 未运行记录继续保留。
 - 高级动作仍在映射表待后续整合；状态：停在待 ChatGPT 独立复核，不宣布本批 / D8 整体通过，不自行销账 UV-5，不进入 D8-2。
+
+### 6.34 NCM 2.0 D8-2 资料管理核心能力迁入（真实隔离库驱动，待独立复核）
+
+**6.34.1 本轮目标与边界**
+
+复核指出：D8-1 待整理已关闭，本轮把 NCM1 成熟资料列表（LibraryPage）迁入 NCM2，建立真实数据驱动、可筛选 / 排序 / 分页 / 列管理 / 搜索穿透的资料页。固定基线 `6617ce4e8df1a5de5f0a9fabdeed44bfd7bef0b2`；NCM1 参考基线 `eaa3665830a91b8944e3c68ff9f96152f7ec4eb4`（`_tmp-ncm1-source-audit/`）。先核对两侧实际源码后再实施；不改 D4–D7 安全机制，不连正式库 / 正式资料 / 真实云盘，只用隔离 SQLite、临时目录、虚构数据。
+
+**6.34.2 实现要点**
+
+- `models.LIBRARY_COLUMNS` 固定 13 列（key/label/kind，顺序对齐 NCM1）；`BookSummary` 扩派生字段 `tag_text/chars/size/seq/chapters/sync_status/file_format`，缺省安全值。
+- `reader.LibraryReader`：`BookQuery` 扩筛选（tag/file_format/sync_status/字符·大小·条目·版本区间）与排序键；`count()` + `list_page()`（SQL COUNT + LIMIT/OFFSET，先查总数再取当页 ID）；`_aggregate()` 批量按 book_id 聚合 versions/files/links，只取标量统计与路径扩展名，不读正文；`_to_summary()` 组装派生字段；既有 `search()` 兼容保留。
+- 新增 `core/ui_state.UiStateStore`：JSON 偏好持久化，读容错、写原子替换；只存界面偏好，不存正文 / 元数据 / 安全决策。
+- `LibraryPage` 重写为 13 列 `QTableWidget`：筛选 / 排序 / 分页 / 列显隐 / 拖拽顺序 / 列宽持久化 / `apply_filters` 穿透 / 空态与错误兜底；既有信号与准入按钮保留。
+- `MainWindow` 透传 `state_store`，新增 `open_library_with_filters(filters)`；`app.py` 装配 `UiStateStore`（保持原 CRLF 行尾）。
+- **本批不新增数据库列、不做 schema 迁移**：13 字段由既有列 + 路径扩展名 + 留痕聚合派生；`schema_version` 保持 14，不改动 D8-1 已通过的 13→14 迁移逻辑。
+
+**6.34.3 测试与环境**
+
+- 环境：vm Ubuntu 22.04.5；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；SQLite 3.49.1；`QT_QPA_PLATFORM=offscreen`。
+- D8-2 定向（服务 9 + UI 10）：**19 passed / 0 failed**（3.61s）。
+- D8-1 及既有适配回归（pending 服务/UI、schema 迁移、既有 reader、UI 装配、隐私脱敏遍历）：**86 passed / 0 failed**（11.96s）。
+- 全量回归：**1244 passed / 2 skipped / 0 failed**（147.17s）；上一轮 1225 passed / 2 skipped，本轮新增 19 例，合计吻合；2 个 skipped 为既有 Windows 专用用例，非本批引入。
+- 既有 3 份测试仅随表格接口调整取数方式与桩方法名，断言未删、未放宽。
+
+**6.34.4 交付文件指纹（内容 SHA-256，`git show` HEAD blob 为准）**
+
+源码（笔 1 `b5ae729`）：
+
+| 文件 | 字节 | SHA-256 |
+|---|---:|---|
+| `src/ncm2/library/models.py` | 12349 | `157597cc3be6c7b64074439593f8a712b3a42f959c513b92ab6f1d9969f064df` |
+| `src/ncm2/library/reader.py` | 19948 | `4c7437f27bfc98de8ceedb6b76489e0b40dcfa335a3ffb07e45b4c7833a29987` |
+| `src/ncm2/core/ui_state.py` | 2068 | `153e15c7476d54999e2f4633257bce260bb5b83ed0629fdcc617b7da3480487d` |
+| `src/ncm2/ui/pages/library_page.py` | 21027 | `997c5c11c0506ba648bb719fa496e9b311e7017123aeed27385a2ab3f396b4fb` |
+| `src/ncm2/ui/main_window.py` | 17711 | `2b0e9104a89c8efe0e25326ab574907c999c27bbb0341fcfa776d1c83df3a4a9` |
+| `src/ncm2/ui/app.py` | 8109 | `322415a55cd7cb39419cf37afd8613b8fbebaf1c86fad4211a7541816c67d8c6` |
+
+测试（笔 2 `c969996`）：
+
+| 文件 | 字节 | SHA-256 |
+|---|---:|---|
+| `tests/test_library_reader_d82.py` | 9152 | `1969a0dce9abf2dfe99a11c8aa85ca04b0c34caabf93a95c8e1ab47fe9d53e62` |
+| `tests/test_ui_library_d82.py` | 7610 | `36718ed7a67568af8aafc55648724ea30d1f081069a0998173fae080138af64c` |
+| `tests/test_ui_app.py` | 3943 | `9861dbcd3cee5b80f717f9b26e7d06cba76aaee4b4e5334665053da815de7203` |
+| `tests/test_d6_d_ui_presentation.py` | 14138 | `d57bcadc15edf8e5701dbdc741481bcc08794efdfdce15ea7fe3cc9b8c8b826b` |
+| `tests/test_d6_d_privacy_leak_closure.py` | 19668 | `5df3aab0c79fb081f551571518711be0d20c00d9d852f3cd91ec8628df5073bd` |
+
+文档 / 日志（笔 3 `3bb944e`）：
+
+| 文件 | 字节 | SHA-256 |
+|---|---:|---|
+| `docs/stage2d-impl_D8-2_资料管理_交付说明.md` | 12546 | `f2b58b4b0912c08dc402086a4971ce8a234afb715698658eca35f374932df69d` |
+| `docs/stage2d-impl_D8-2_资料管理_功能映射.md` | 15564 | `13f6503256e343527b6824a01526984039f491ac33e2add206efebb254bce18c` |
+| `docs/stage2d-impl_D8-2_资料管理_Linux定向_result.txt` | 2052 | `ea204c401fba8a6f28a5c03000f55643bf1404f7ed8c1db7eaed061031224a3a` |
+| `docs/stage2d-impl_D8-2_资料管理_full_regression.txt` | 2683 | `f159b3cc447c8c60e7a359c44a8136ea2163481d77bda4f2975cffff13632961` |
+| `docs/stage2d-impl_D8-2_资料管理_windows_未运行记录.txt` | 4171 | `4f8bb97d757376324c0eb8bd11e58ac791e1116af26181692c549d6d207e76ef` |
+
+**6.34.5 提交链与 Raw（连续父子，台账自身哈希不回填）**
+
+| 笔 | 类型 | 提交 SHA | 父 SHA | 文件范围 |
+|---|---|---|---|---|
+| 基线 | — | `6617ce4e8df1a5de5f0a9fabdeed44bfd7bef0b2` | — | 推送前 origin/main |
+| 1 | 源码 | `b5ae72916cd79e1b85df5dc5ffe0c05183936ec3` | `6617ce4e8df1a5de5f0a9fabdeed44bfd7bef0b2` | 6 个源码文件 |
+| 2 | 测试 | `c96999680df02cc198d5c59125e768821fa536b8` | `b5ae72916cd79e1b85df5dc5ffe0c05183936ec3` | 2 个新增测试 + 3 个既有适配测试 |
+| 3 | 文档 | `3bb944e28882f97d21489d90476a6b284323e725` | `c96999680df02cc198d5c59125e768821fa536b8` | 交付说明 / 功能映射 / 定向与全量日志 / Windows 记录 |
+| 4 | 台账回填（本笔） | 提交后生成，不在台账内自引用 | `3bb944e28882f97d21489d90476a6b284323e725` | 台账 1 文件 |
+
+Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；ASCII 路径不编码，中文路径段按百分号编码；固定 SHA 核验以 `git show <sha>:<rel>` 字节数与 SHA-256 比对为准。
+
+**6.34.6 不兼容 / 边界与停止条件**
+
+- 不兼容：`seq` 在 NCM2 为版本条目数，非 NCM1 `update_seq` 更号；同步状态仅映射既有身份关联留痕，不代表云端 / 备份实际到位；格式由路径扩展名派生；完成状态词表沿用既有「已完结/未完结/未知」。
+- 部分实现：统计数字点击穿透的窗口接口就绪并测试，但现有导航无统计卡片挂载点；区间筛选服务层支持、工具栏控件未铺；大数据量分页未压测。
+- 本批未迁入：重复查重、四项高级版本动作、导入、广告清洗、批量写操作、真实云端操作。缤纷 S3 继续暂停，当前阶段新上传只走小蓝云盘，本批不触发真实云端。
+- 未改 D4–D7 安全机制；未放宽授权、审计、一次性许可或 fail-closed；未连真实云盘、未操作正式数据库与正式资料目录。
+- Windows 未运行：证据均为 Linux offscreen，不以 Linux 结果替代；既有 Windows 未运行记录继续保留。
+- 状态：停在待 ChatGPT 独立复核，不宣布本批 / D8 整体通过，不自行销账 UV-5，不进入 D8-3。

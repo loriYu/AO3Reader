@@ -118,3 +118,36 @@
 - 未修改业务源码、测试代码与数据库结构；未连正式资料库、正式资料目录或真实云盘；未启动 L2 本地写回或 L3 云端闭环。
 - 未改动已关闭批次；未重复编写总体规划；未把文档/UI/测试数量当作功能迁移进度。
 - 状态：本登记回执待 ChatGPT 独立复核；复核并由项目负责人授权后，再按 §4 顺序进入对应批次实施。
+
+---
+
+## 8. 提交记录与固定 SHA 留证
+
+### 8.1 提交链
+
+| 项 | 值 |
+| --- | --- |
+| 上游基线（P2 范围报告最终 HEAD） | `2c898e4fe1e3dc03e5eb8ee79f87fd04795dc3f1` |
+| 本批首笔（矩阵登记 + 回执正文固定版） | `6cdb1e9f10d0a86d3e5e82bae036c650f28afca1` |
+| 首笔父提交 | `2c898e4fe1e3dc03e5eb8ee79f87fd04795dc3f1` |
+| NCM1 参考固定 SHA | `eaa3665830a91b8944e3c68ff9f96152f7ec4eb4` |
+
+### 8.2 固定 SHA 页面与 Raw（首笔 `6cdb1e9`）
+
+| 文档 | 页面 | Raw |
+| --- | --- | --- |
+| 新旧功能映射表（A25） | [blob](https://github.com/loriYu/AO3Reader/blob/6cdb1e9f10d0a86d3e5e82bae036c650f28afca1/_tmp-ncm2-stage2d/ncm2/docs/NCM2.0_%E6%96%B0%E6%97%A7%E5%8A%9F%E8%83%BD%E6%98%A0%E5%B0%84%E8%A1%A8.md) | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/6cdb1e9f10d0a86d3e5e82bae036c650f28afca1/_tmp-ncm2-stage2d/ncm2/docs/NCM2.0_%E6%96%B0%E6%97%A7%E5%8A%9F%E8%83%BD%E6%98%A0%E5%B0%84%E8%A1%A8.md) |
+| 第二阶段专题覆盖矩阵（07 补注） | [blob](https://github.com/loriYu/AO3Reader/blob/6cdb1e9f10d0a86d3e5e82bae036c650f28afca1/_tmp-ncm2-stage2d/ncm2/docs/NCM2.0_%E7%AC%AC%E4%BA%8C%E9%98%B6%E6%AE%B5%E4%B8%93%E9%A2%98%E8%A6%86%E7%9B%96%E7%9F%A9%E9%98%B5.md) | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/6cdb1e9f10d0a86d3e5e82bae036c650f28afca1/_tmp-ncm2-stage2d/ncm2/docs/NCM2.0_%E7%AC%AC%E4%BA%8C%E9%98%B6%E6%AE%B5%E4%B8%93%E9%A2%98%E8%A6%86%E7%9B%96%E7%9F%A9%E9%98%B5.md) |
+| 第二阶段业务实施顺序（批次 B/E4） | [blob](https://github.com/loriYu/AO3Reader/blob/6cdb1e9f10d0a86d3e5e82bae036c650f28afca1/_tmp-ncm2-stage2d/ncm2/docs/NCM2.0_%E7%AC%AC%E4%BA%8C%E9%98%B6%E6%AE%B5%E4%B8%9A%E5%8A%A1%E5%AE%9E%E6%96%BD%E9%A1%BA%E5%BA%8F.md) | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/6cdb1e9f10d0a86d3e5e82bae036c650f28afca1/_tmp-ncm2-stage2d/ncm2/docs/NCM2.0_%E7%AC%AC%E4%BA%8C%E9%98%B6%E6%AE%B5%E4%B8%9A%E5%8A%A1%E5%AE%9E%E6%96%BD%E9%A1%BA%E5%BA%8F.md) |
+| 本回执 | [blob](https://github.com/loriYu/AO3Reader/blob/6cdb1e9f10d0a86d3e5e82bae036c650f28afca1/_tmp-ncm2-stage2d/ncm2/docs/roadmap-p2-scope_%E5%B9%BF%E5%91%8A%E6%B8%85%E6%B4%97%E9%97%AD%E7%8E%AF%E9%9C%80%E6%B1%82%E7%BA%B3%E5%85%A5%E7%9F%A9%E9%98%B5%E7%99%BB%E8%AE%B0%E5%9B%9E%E6%89%A5.md) | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/6cdb1e9f10d0a86d3e5e82bae036c650f28afca1/_tmp-ncm2-stage2d/ncm2/docs/roadmap-p2-scope_%E5%B9%BF%E5%91%8A%E6%B8%85%E6%B4%97%E9%97%AD%E7%8E%AF%E9%9C%80%E6%B1%82%E7%BA%B3%E5%85%A5%E7%9F%A9%E9%98%B5%E7%99%BB%E8%AE%B0%E5%9B%9E%E6%89%A5.md) |
+
+### 8.3 指纹与 Raw 逐字节比对（首笔固定版）
+
+| 文档 | blob SHA1 | 字节 | SHA-256 | Raw 核验 |
+| --- | --- | --- | --- | --- |
+| 新旧功能映射表 | `636fedd9a5de114b20d7092038e1f788d2a3f5d9` | 47429 | `ab9143b33d6213389fec4353539b2feb5c59e3ee4609c1304e0758e01f8bd888` | HTTP 200；长度/字节/SHA-256 一致；逐字节相同 PASS |
+| 专题覆盖矩阵 | `915ba64dded56a37d07f7504b5c81fd85f60ebf1` | 35631 | `0045e8873e691bc4982a514cfcae3fd5e9dc691c1f09f26dac129101909e30dc` | HTTP 200；长度/字节/SHA-256 一致；逐字节相同 PASS |
+| 业务实施顺序 | `c90a216d4f2692138faffd56c7cff5a4001a9a39` | 12192 | `1d50525b9f3390c541ccf00a39ac98972a1b250958ad0492038e7c034612b438` | HTTP 200；长度/字节/SHA-256 一致；逐字节相同 PASS |
+| 本回执 | `54cbcf2b11c455d3cee4fd31d2e1df87fb00b87a` | 13805 | `686f05d318fd420c9585212a4baaa00fd1819a5c6a9b136e81cd767b6f1b1fcd` | HTTP 200；长度/字节/SHA-256 一致；逐字节相同 PASS |
+
+> 自指口径：收口笔在本小节回填提交链/链接/指纹后，其回执 blob 哈希随正文变化；指纹表只记录首笔固定版（`6cdb1e9`），收口笔自身 blob 不列入上表。本轮未跑业务回归（纯矩阵登记），P1-B/P2 既有测试基线以各自台账留证为准。

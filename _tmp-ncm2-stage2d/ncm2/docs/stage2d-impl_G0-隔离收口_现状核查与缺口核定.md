@@ -2025,3 +2025,55 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm1
 
 - 远端核验：笔 10 推送为 fast-forward（`eaa36658..1c2bf4d` main -> main）；README、MANIFEST 经 Raw 链接以 `1c2bf4d55b56cde4672e1bd532b49327f9310d95` 下载，字节数与 SHA-256 本地一致（2/2）。
 - 边界：本轮未改 NCM1 目录内任何功能源码、测试、证据文件（仅 README 记录与 MANIFEST 重生成）；未连真实库/云盘，未执行真实写操作；状态仍停在待 ChatGPT 独立复核，不宣布 UI 第一轮验收通过，不进入下一轮开发。
+
+### 6.28 NCM 2.0 D7-F · F5 备份/恢复/发布回滚 方案 2 软件/正文拆分备份（待独立复核）
+
+**6.28.1 本轮目标与边界**
+
+任务：在固定基线 `bd4dea28d8a716d616c1a16e61523510eabfa055` 上，按用户裁定方案 2 调整 F5 备份边界——软件运行数据与资料正文拆分为不同备份单元；既有 F5 主体（基线六笔提交落地）与既有通过测试保留，不推倒重做、不删减既有测试。本轮只做 F5，不改 F1–F4、D4–D7 既有安全机制，不动 UI、导航、主题，不解除生产门禁。
+
+基线 HEAD（推送前本地与 origin/main 一致）：`bd4dea28d8a716d616c1a16e61523510eabfa055`。
+
+**6.28.2 方案 2 口径与实现**
+
+- 软件备份单元：数据库元数据、规则、配置、必要任务状态；不含 Library 正文文件条目。
+- 资料数据备份单元：Library 正文 + 文件清单 / 哈希 / 版本关联，随完整批次采集并写入配对清单。
+- 软件发布回滚只恢复软件单元，不覆盖用户新增或更新的正文；完整灾难恢复按同一快照编号恢复软件 + 正文并验证关联完整性。
+- 清单扩展 `snapshot_id`（批次统一快照编号）、`unit`（full/software/body）、`pairing`（正文 ↔ DB 关联清单）；旧清单缺字段按默认值兼容解析。
+- 新增 `backup_software()`（软件独立备份）、`restore_software()`（软件独立恢复，只替换 DB）；`_verify_pairing()` 完整恢复后双向核对正文存在性 / 大小 / SHA-256 / 文件名，不符 fail-closed；`rollback_release` 按目标单元类型决定是否恢复正文。
+- `core/backup_storage.py` 的 Protocol 与 Placeholder 保留不动；既有保护副本复制化、Library 逐文件核对、STARTED 门禁、重开异常收口、失败兜底审计闭环、读写自检探针等机制未放宽。
+
+**6.28.3 测试与环境**
+
+- 环境：vm Ubuntu 22.04.5；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；cryptography 51.0.1；PySide6 6.12.1；`QT_QPA_PLATFORM=offscreen`。
+- F5 定向组：`tests/test_d7_f5_backup_restore_rollback.py`，36 passed / 0 failed（13.85s）；既有 31 例保留未删未放宽，本轮新增 5 例（软件备份不含正文/配对、软件回滚保正文、发布回滚保正文、full 恢复配对一致性、配对不符 fail-closed）。
+- 全量回归：`pytest tests/ -q`，1172 passed / 2 skipped / 0 failed（219.66s）；2 个 skipped 为既有 Windows 专用路径用例（`test_d6_audit_service.py:391/396`），Linux 下按设计跳过，非本轮引入。
+- Windows 未运行：本轮证据均为 Linux offscreen，不以 Linux 结果替代 Windows 结果。
+
+**6.28.4 交付文件指纹（HEAD `8bc20eda`，内容 SHA-256，提交后以 `git show` 为准）**
+
+| 文件 | 字节（LF） | SHA-256 |
+|---|---:|---|
+| `_tmp-ncm2-stage2d/ncm2/src/ncm2/core/snapshot_backup.py` | 61276 | `d454e4a16782ad8793994e5cd4a1d686ad7800426f3262c9738d0f07e0eb7619` |
+| `_tmp-ncm2-stage2d/ncm2/tests/test_d7_f5_backup_restore_rollback.py` | 55851 | `dd2b4927f3785911663282e63a792ce15482c82f97fdfd9d90949d2220885ac1` |
+| `_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_D7-F5_软件正文拆分备份交付说明.md` | 8051 | `a310ef82aeadff1d5bb1fefba03e376f354318f343819f465e3018f83d8e1b5b` |
+| `_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_D7-批次F5_备份恢复回滚_方案2_Linux_result.txt` | 10441 | `60f1acf0800636947ad72ac2382e6caccc0e9387aa7bfee5c7bd9ed6d6ec8f31` |
+| `_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_D7-批次F5_备份恢复回滚_方案2_full_regression.txt` | 1426 | `974874309aaec15f544cd076afab4dd9da1d053ff75bb2b0d4010f9a8afbff19` |
+| `_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_D7-F_集成验收_范围清单与能力映射.md` | 20608 | `a0f21559f2999b485b1ea6a239cc300b06f899bc06293e48e1fa7491bcb3a4c6` |
+
+**6.28.5 提交链与 Raw（连续父子，台账自身哈希不回填）**
+
+| 笔 | 类型 | 提交 SHA | 父 SHA | 文件范围 |
+|---|---|---|---|---|
+| 基线 | — | `bd4dea28d8a716d616c1a16e61523510eabfa055` | — | 推送前 origin/main |
+| 1 | 源码 | `ab44d01079835aab68b9e6bc6de78b9d1151f1c5` | `bd4dea28d8a716d616c1a16e61523510eabfa055` | `src/ncm2/core/snapshot_backup.py` |
+| 2 | 测试 | `00e7f241415e802cae0d9e471f7fca47691eba09` | `ab44d01079835aab68b9e6bc6de78b9d1151f1c5` | `tests/test_d7_f5_backup_restore_rollback.py` |
+| 3 | 文档 | `8bc20eda908e814962dabc952c6e6d22090da760` | `00e7f241415e802cae0d9e471f7fca47691eba09` | 交付说明 + 两份结果日志 + D7-F 映射回填 |
+| 4 | 台账回填（本笔） | 提交后生成，不在台账内自引用 | `8bc20eda908e814962dabc952c6e6d22090da760` | 台账 1 文件 |
+
+Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；ASCII 路径不编码，中文路径段按百分号编码；固定 SHA 核验以 `curl -sL` 下载字节与 SHA-256 比对为准。台账自身 Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_G0-隔离收口_现状核查与缺口核定.md`。
+
+**6.28.6 边界与停止条件**
+
+本轮未修改正式源码以外的已验收机制；未连接真实小蓝云盘 / 缤纷云 / 小蓝 S4，未使用真实凭据，未操作正式数据库与正式资料目录，未执行真实上传 / 下载 / 删除 / 覆盖 / 迁移 / 恢复；未新增演示数据以外的业务对象。`UNIT_BODY` 正文独立单元类型为预留，正文独立备份 / 恢复方法本轮未单独暴露，完整灾难恢复由 full 批次承载。状态：停在待 ChatGPT 独立复核；不宣布 D7-F 整体通过，不自行销账 UV-5，不进入下一批，不开始功能整合开发。
+

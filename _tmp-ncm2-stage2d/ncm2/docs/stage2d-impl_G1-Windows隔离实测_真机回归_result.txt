@@ -1,0 +1,172 @@
+================================================================================
+G1 · Windows 11 真机隔离实测记录（待独立复核，未验收，不宣布 G0/G1 通过）
+采集环境：本机真实 Windows（KEFIRA），隔离临时目录 + 隔离 venv；未连云盘、未写正式库。
+================================================================================
+
+=== 1. 运行环境（真机实测，非 Linux 替身）===
+
+OS        : Microsoft Windows NT 10.0.22000.0（Windows 11 22H2，AMD64）
+身份      : KEFIRA\Lori（S-1-5-21-4101211280-799079411-562374847-1001）
+权限      : 非管理员（IsAdmin=False，中等完整性 Medium Mandatory Level）；
+            Administrators 组为 deny-only，未提权；缺 SeCreateSymbolicLinkPrivilege。
+PowerShell: pwsh 7.6.4（回归脚本实测所用）；Windows PowerShell 5.1 可执行文件存在，本轮未实测（见 §6）。
+Git       : 2.56.1.windows.1
+Python    : 3.13.16（pytest 9.2.0，隔离 venv）
+GitHub    : 真机 ls-remote / Raw 可达。
+
+=== 2. 固定版本核验（四脚本真机暂存逐项比对字节 / SHA-256，全部 MATCH）===
+
+业务基线（主脚本 -BaselineSha 默认）：1be266b65994f04c499dcf83f216d40d58144ac5
+工具提交（笔 93，回归脚本 R1c-4 收口）：81c03e880ead7052e5e9fdb576df24ec79d4244c
+
+| 脚本 | 字节 | SHA-256 |
+|---|---|---|
+| scripts/Run-WindowsVerify.ps1 | 28402 | 004f76b9ef68804369d9f73bf37e6e0277d3a19e022930a90e59b76761c66638 |
+| scripts/verify_common.ps1 | 30890 | 538261171c365e231ca4f671c3e54e8762a3cfab0781ad5296b8b28ac559ce94 |
+| scripts/test_windows_verify_isolation.ps1 | 115026 | 30e48af4f4c8261af7025e65e419d7ddb119c76fa579e6c80549acc1af67e830 |
+| scripts/check_windows_script_static.py | 21444 | 242446fc369bfae42bb3265dbadde890cfa3f5e54eb282b73cc5c784a9018e39 |
+
+说明：verify_common.ps1 / Run-WindowsVerify.ps1 / check 脚本为冻结列，字节与哈希与 G0 冻结指纹一致；
+回归脚本为本轮唯一改动文件（R1c-4 平台分支，见 §4.1）。脚本均为 UTF-8 无 BOM。
+
+=== 3. 主脚本 Run-WindowsVerify.ps1 业务 pytest（隔离 venv，基线 1be266b6，pwsh 7.6.4）===
+
+RunId    : 20261225-083613-be303df7
+WorkRoot : C:\Users\123\AppData\Local\Temp\ncm2-win-verify-20261225-083613-be303df7
+处置状态 : not-requested，cleaned=False，retained=True（现场保留，未自动递归删除）。
+
+| 分组 | passed | failed | skipped | 退出码 |
+|---|---|---|---|---|
+| G0_d5_d6_security | 386 | 7 | 1 | 1 |
+| G1_d7_a_to_f | 599 | 3 | 0 | 1 |
+| G2_production_gate | 51 | 0 | 0 | 0 |
+| G3_g0_new | 20 | 0 | 0 | 0 |
+| G4_qt_ui | 97 | 0 | 0 | 0 |
+| G5_full_suite（全量） | 1150 | 10 | 1 | 1 |
+
+整体通过：False。
+
+Linux（vm，Python 3.12.11）对照：全量 1161 passed / 0 failed / 0 skipped。
+总数对齐：1161 = 1150 + 10 + 1，即 Windows 的 10 failed + 1 skipped 全部对应 Linux 上通过的用例；
+基线本身不红，下列失败均为 Windows 平台特有问题。本轮未通过调整预期值、跳过测试或修改正式测试消除任何一项。
+
+=== 3.1 全量 10 个失败用例（保留挂账，根因在冻结列，本轮不修）===
+
+A 类 · 符号链接夹具特权（WinError 1314，缺 SeCreateSymbolicLinkPrivilege；
+夹具在 symlink_to 构造阶段即抛 OSError，被测“拒绝外部软链”逻辑未触达）：
+
+1. test_restore_rejects_symlink_escape — tests/test_d7_f5_backup_restore_rollback.py:321
+2. test_symlink_file_to_outside_root_rejected — tests/test_ingest_pipeline.py:320
+3. test_symlink_dir_to_outside_not_recursed — tests/test_ingest_pipeline.py:338
+
+B 类 · audit journal 目录链 fsync（Windows 目录 fd 不支持 fsync，抛 OSError，
+intent 被降级为 unavailable / persisted=False；tests/test_d6_audit_service.py）：
+
+4. test_db_failure_journal_ok_is_equivalent_pre_audit — :75
+5. test_two_dimensions_separated_success_not_downgraded_on_audit_failure — :101
+6. test_journal_append_only_keeps_prior_snapshot_after_update — :199
+7. test_journal_dir_fsync_on_create_and_append — :243
+8. test_journal_multi_level_new_dir_syncs_parent_entries — :289
+9. test_journal_recovers_prior_intent_after_corrupted_tail — :312
+10. test_mark_started_falls_back_to_journal_when_db_unavailable — :336
+
+1 skipped：test_path_guard.py:81 — 符号链接特权缺失，夹具正确标 SKIP（非失败）。
+
+归因边界：A 类根因在 tests/ 夹具与当前用户特权；B 类根因在 src/ncm2/security/audit_service.py
+目录链 fsync 平台适配。二者均在本轮冻结列，本轮未改源码、未改正式测试，继续挂账。
+
+=== 4. 回归脚本 test_windows_verify_isolation.ps1 · 真机 pwsh 7.6.4 实测 ===
+
+命令：pwsh -NoProfile -ExecutionPolicy Bypass -File test_windows_verify_isolation.ps1
+完整原始日志保留于真机临时目录（非交付物）：
+  C:\Users\123\AppData\Local\Temp\ncm2-g1-regr-pwsh7-r1.log      （正常轮）
+  C:\Users\123\AppData\Local\Temp\ncm2-g1-regr-pwsh7-self.log   （反向自检轮）
+
+正常轮结果：PASS=244  FAIL=1  SKIP=9 ，退出码 1。
+
+=== 4.1 R1c-4 平台分支（本轮唯一脚本改动，已收口）===
+
+改动：R1c-4「目录无法枚举」原为 Linux 专用模拟（id -u 判断 root、chmod 000/755 调整权限位），
+在 Windows 上 chmod/id 命令不存在导致进程崩溃。现按 Test-IsWindowsPlatform 判平台：
+- Windows 判真：直接 Assert-Skip，不调用任何 Linux 命令；SKIP 真实计入全局计数，原因明确记录。
+- Linux：保留原有 root 判断 + chmod 探测逻辑，逐字未改。
+
+真机实测 SKIP 原文：
+[SKIP] R1c-4 无法枚举目录：Windows 平台无 Linux id/chmod 权限位模型，不可用该方式模拟目录不可枚举（Linux 专用模拟项跳过；Windows ACL 拒绝路径由 W1 段另行验证）
+
+其余测试的 PASS/FAIL/SKIP 语义未改。
+
+=== 4.2 正常轮唯一未抵消的真实 FAIL（C10-W 真机 ACL 拒绝验证，挂账待收口）===
+
+[FAIL] W1 Windows 夹具/验证/恢复未通过: 验证未拒绝: Present
+
+过程与归因（真机最小复现取证，非脚本臆测）：
+- 夹具真实执行 Get-Acl 保存原始 ACL → 加 Write Deny → Set-Acl 成功 → 加 Read Deny → Set-Acl 成功；
+- Presence 探测走 Test-AncestorPathPresence（默认 Get-Item -Force），返回 Present；
+- 最小复现证实：Deny Read 规则确实生效——Get-ChildItem 枚举被拒（UnauthorizedAccessException:
+  Access to the path '...' is denied），但 Get-Item -Force 仅读取目录元数据，不读目录内容，
+  Deny Read 对其不抛错，故仍返回 Present。夹具 Presence 探测方式与 Windows ACL 行为不匹配，
+  VerifyOk=false，分类 Fail。
+- ACL 恢复核验成功（RestoreOk=true；否则 Get-W1CleanupDecision 不会判定可清理），
+  夹具目录按决策已清理；未出现“恢复后 ACL 与原始规则集合不一致”记录。
+
+边界判定：该缺口位于回归脚本夹具的 Presence 探测方式（Get-Item 元数据探测），
+不在本轮授权范围（本轮仅允许收口 R1c-4 平台分支）。未改夹具探测、未调预期、未跳过该项；
+记真实 FAIL 并挂账，待后续授权评估改用目录枚举类探测后再验。不得将该 W1 拒绝验证项记为通过。
+
+=== 4.3 正常轮 SKIP 构成（汇总口径 SKIP=9）===
+
+- R1c-4 Windows 平台 SKIP 1 条（§4.1）。
+- 符号链接构造特权不足 SKIP 6 条：“当前环境无法创建符号链接: Administrator privilege required for this operation.”
+- C8 不可枚举/类型未知 1 条（环境不可靠构造，静态规则 + 代码审查覆盖）。
+- C9 处置前竞态复核 1 条（单次调用内全后代重扫，外部无法在检查→处置窗口替换，代码审查 + C2/C4/C5 覆盖）。
+
+日志中另有 2 条 “W1 Windows 受控 ACL 构造失败（环境不可构造，尚未改动 ACL）: 构造失败”
+为 T 段生产模式注入票，已按 Undo-W1InjectedTally 抵消，不计入汇总 SKIP。
+
+=== 4.4 反向自检轮（W1_TALLY_FAULT_SELFTEST=1）===
+
+结果：PASS=264  FAIL=5  SKIP=9 ，退出码 1。
+
+FAIL=5 构成：
+- C10-W 真机段真实 FAIL 1 条（§4.2，未抵消）；
+- w1r1 / w1r2 / w1r3 / w1r4 各 1 条“可控错误预期必须产生一条断言 FAIL”（故意制造的断言失败）。
+
+保留性证据：四条自检均通过“断言 FAIL 抵消注入后仍保留在汇总”核对；注入的生产 PASS/SKIP/FAIL
+票在抵消后清零，未污染最终汇总。断言失败不被回滚、注入票不进汇总，口径成立。
+
+=== 5. 覆盖情况如实标注 ===
+
+已在真机执行：平台判断纯函数、R1/R1b/R1c/R1d/R1e 结果隔离与完整性、R2 工作区完整性、
+R3 两轮复用、C0/C1/C2/C3/C4/C5 链接拒绝、C10 祖先链四态与端到端阻断、C10-W 真实 ACL 编排
+（拒绝验证未通过，见 §4.2）、W1a/W1b/W1c/W1d/W1e 替身与三态分类、F1–F5 生产分流集成、
+T1–T5 双模式记账、S1–S4 TEMP/TMP 重叠、C6/C7 身份与结构拒绝、Tally 反向自检。
+
+未取得通过证据、不得记为通过：
+- W1 真实 ACL 拒绝被成功识别为不可访问（§4.2 探测局限，挂账）；
+- 其余依赖 SeCreateSymbolicLinkPrivilege 的符号链接真机用例（特权不足，SKIP）。
+
+=== 6. PowerShell 5.1 · 本轮未实测（明确记录原因）===
+
+未运行 5.1 回归。原因：verify_common.ps1 与回归脚本为 UTF-8 无 BOM，Windows PowerShell 5.1
+按系统 ANSI(GBK) 解码中文注释/字符串产生 mojibake，解析阶段即 ParserError（Unexpected token '}'，
+Not all parse errors were reported），无法进入执行。
+本轮授权冻结 verify_common.ps1（公共模块），不修改、不绕过该编码问题。5.1 可执行文件存在于
+C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe，待后续授权评估公共模块补 UTF-8 BOM
+后再验 5.1 兼容性。
+
+=== 7. 现场与临时目录 ===
+
+- 主脚本隔离根 retained=True / cleaned=False，现场保留供人工处置；未自动递归删除。
+- 回归脚本自有样例目录按脚本收尾逻辑清理；诊断临时目录已在取证后清理。
+- 真机临时副本为实测目录，非交付物；交付以 vm 仓库固定 commit 为准。
+
+=== 8. 安全边界（本轮未越界）===
+
+未连接小蓝云盘 / 缤纷云 / OneDrive / WebDAV；未使用真实云端凭据；未接触正式书库与正式数据库；
+未执行真实上传/下载/删除/覆盖/迁移；未解除任何 fail-closed。
+未修改 src/ncm2/、tests/、verify_common.ps1、Run-WindowsVerify.ps1、check_windows_script_static.py；
+回归脚本仅改 R1c-4 平台分支。未进入 G2/G3；未部署；未新增 D8。
+UV-10 / D5-2 / UV-7 / C1–C4 等历史挂账按原登记保留，不销账。
+状态：停在 G1 实测取证阶段，存在上述真实 FAIL 与未实测项，交 ChatGPT 独立复核；
+不宣布 G1 通过、不宣布 G0 通过、不进入正式启用、不解除任何安全限制。

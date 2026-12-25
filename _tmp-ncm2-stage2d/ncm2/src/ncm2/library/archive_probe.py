@@ -65,6 +65,16 @@ class ArchiveProbe:
 
     def probe_entries(self, book_id: str) -> list[ArchiveProbeResult]:
         """核验某书全部归档条目；返回逐条只读核验结果（不回写库）。"""
+        return self.probe_entries_with_progress(book_id)
+
+    def probe_entries_with_progress(
+        self, book_id: str, progress_cb=None,
+    ) -> list[ArchiveProbeResult]:
+        """核验某书全部归档条目；逐条只读核验后回调进度 ``progress_cb(done, total)``。
+
+        进度回调为只读观察用途，不回写库、不改动历史记录状态；
+        ``progress_cb`` 为 ``None`` 时行为与 :meth:`probe_entries` 一致。
+        """
         if not book_id:
             return []
         with self._db.session() as s:
@@ -75,7 +85,13 @@ class ArchiveProbe:
                     .order_by(ArchiveEntryRow.created_at.asc(), ArchiveEntryRow.entry_id.asc())
                 ).all()
             )
-        return [self._probe(r) for r in rows]
+        total = len(rows)
+        results: list[ArchiveProbeResult] = []
+        for index, row in enumerate(rows, start=1):
+            results.append(self._probe(row))
+            if progress_cb is not None:
+                progress_cb(index, total)
+        return results
 
     def probe_entry(self, entry_id: str) -> ArchiveProbeResult | None:
         """核验单条归档条目（只核验该条，不连带同书其他条目）。

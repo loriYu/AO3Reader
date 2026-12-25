@@ -101,6 +101,8 @@ class _ProbeWorker(QObject):
     """后台只读核验 worker：在独立线程跑只读探针，结果经信号回主线程。"""
 
     finished = Signal(str, str, object, object)
+    # 进度信号：(scope, target, done, total)；仅本次会话观察，不落库。
+    progress = Signal(str, str, int, int)
 
     def __init__(self, probe, scope: str, target: str) -> None:
         super().__init__()
@@ -113,9 +115,14 @@ class _ProbeWorker(QObject):
         error = None
         try:
             if self._scope == "entry":
+                self.progress.emit("entry", self._target, 0, 1)
                 result = self._probe.probe_entry(self._target)
+                self.progress.emit("entry", self._target, 1, 1)
             else:
-                result = self._probe.probe_entries(self._target)
+                def _on_progress(done: int, total: int) -> None:
+                    self.progress.emit("book", self._target, done, total)
+
+                result = self._probe.probe_entries_with_progress(self._target, _on_progress)
         except Exception as exc:  # noqa: BLE001 - 观察失败不吞掉，交主线程展示
             error = exc
         self.finished.emit(self._scope, self._target, result, error)
@@ -145,6 +152,10 @@ class ArchivePage(QWidget):
         # 本次会话内存中的只读观察结果：entry_id -> ArchiveProbeResult；不落库。
         self._probes: dict[str, object] = {}
         self._probing = False
+        # 最近一次进度 (done, total)，仅本次会话内存；核验结束清空。
+        self._last_progress: tuple[int, int] | None = None
+        # 本次会话进度轨迹：(scope, done, total)；仅内存留痕，不落库、不写文件。
+        self._progress_history: list[tuple[str, int, int]] = []
         # 测试可注入同步 runner；生产路径走 QThread 异步。
         self._probe_runner = None
         self._thread = None
@@ -192,6 +203,10 @@ class ArchivePage(QWidget):
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.itemSelectionChanged.connect(self._on_select)
         root.addWidget(self.table, stretch=1)
+
+        self.progress_label = QLabel("")
+        self.progress_label.setObjectName("Stat")
+        root.addWidget(self.progress_label)
 
         self.stat_label = QLabel("")
         self.stat_label.setObjectName("Stat")
@@ -351,12 +366,24 @@ class ArchivePage(QWidget):
         self._thread = QThread(self)
         self._worker.moveToThread(self._thread)
         self._thread.started.connect(self._worker.run)
+        self._worker.progress.connect(self._on_progress)
         self._worker.finished.connect(self._thread.quit)
         self._worker.finished.connect(self._on_probe_done)
         self._thread.start()
 
+    def _on_progress(self, scope: str, target: str, done: int, total: int) -> None:
+        # 进度信号经队列连接回到 UI 线程；记录仅本次会话内存，不落库。
+        self._last_progress = (done, total)
+        self._progress_history.append((scope, done, total))
+        if scope == "entry":
+            self.progress_label.setText("正在核验本条…")
+        else:
+            self.progress_label.setText(f"正在核验整本：{done}/{total}")
+
     def _on_probe_done(self, scope: str, target: str, result, error) -> None:
         self._probing = False
+        self._last_progress = None
+        self.progress_label.setText("")
         self.probe_entry_btn.setEnabled(True)
         self.probe_book_btn.setEnabled(True)
         if error is not None:

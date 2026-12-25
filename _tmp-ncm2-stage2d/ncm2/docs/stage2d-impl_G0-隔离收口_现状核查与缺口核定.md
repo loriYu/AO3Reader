@@ -1964,9 +1964,9 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 | 文件 | 字节（LF） | SHA-256 |
 |---|---:|---|
 | `_tmp-ncm1-source-audit/README.md` | 8303 | `089449e172ed6162c1aef585e189e21f8c3694eda95e7093a0048ec713a169ed` |
-| `_tmp-ncm1-source-audit/MANIFEST.sha256` | 23531 | `85089fecce9e1fffb970a7b84eb7490608e005fccde529e9a0d39fc726202ef2` |
+| `_tmp-ncm1-source-audit/MANIFEST.sha256` | 23531 | `4351941ee506664daaccd5107b7e0fc30774fed26f701933852c60f56f380e34` |
 | `_tmp-ncm1-source-audit/inventory/NCM1_FEATURE_INVENTORY.md` | 29706 | `f8b5a6c7d8732e45850f06f26e592fc882b90dece6fbdb9a776b1e8b3fb8293b` |
-| `_tmp-ncm1-source-audit/evidence/diff-report.md` | 8678 | `02e9a38acff6d19ccbb15e28e6f5a3abfaea4810f43b9b07a11e3eabcaf6d91c` |
+| `_tmp-ncm1-source-audit/evidence/diff-report.md` | 9002 | `95cfef6c6c289d0153ebdb2dadea8977ea745f19f1bb8c5c9468a4bfe7345e35` |
 | `_tmp-ncm1-source-audit/config-template/config.example.json` | 1621 | `24b1bcbd5748681601e3f791a50c3f339c7873b3674b5949ff5561d3d3fa6312` |
 | `_tmp-ncm1-source-audit/database-schema/SCHEMA.md` | 6874 | `7aeb5885aff147e195de2da1b5eca3cc731c9da2a8df3d2ee60bd44bcb8f1d13` |
 | `_tmp-ncm1-source-audit/database-schema/models.py` | 19749 | `63c60ebc2118c6d2a70b5a611dcc453a86b1cee70e4fef0bffbf762f60d897b4` |
@@ -1996,7 +1996,9 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 | 4 | 模板 / 表结构 | `7e97eb1281ab8865b7c7542d76e691860d994fb9` | `dc6f143911c5c031712d4f068a93e89a050ce7ba` | `config-template/`、`database-schema/` | 4 |
 | 5 | 盘点 / 证据 / 清单 | `7cb04295d847e7b4d9a9e146c57254c641ec7a3d` | `7e97eb1281ab8865b7c7542d76e691860d994fb9` | `inventory/`、`evidence/`、`README.md`、`MANIFEST.sha256` | 6 |
 | 6 | 文档回填 | `e5b413095cbb3d7847def5a169bec2f908c1960e` | `7cb04295d847e7b4d9a9e146c57254c641ec7a3d` | `README.md`、`MANIFEST.sha256` | 2 |
-| 7 | 台账（本笔） | 提交后生成，不在台账内自引用 | `e5b413095cbb3d7847def5a169bec2f908c1960e` | 台账 1 文件 | — |
+| 7 | 台账 | `8ee54a114da49261246817e5b88b21df95ef65d6` | `e5b413095cbb3d7847def5a169bec2f908c1960e` | 台账 1 文件 | — |
+| 8 | 证据完善 | `a70c200964f6c75bb0049e56767a618695e98ea3` | `8ee54a114da49261246817e5b88b21df95ef65d6` | `evidence/diff-report.md`、`MANIFEST.sha256` | 2 |
+| 9 | 台账回填（本笔） | 提交后生成，不在台账内自引用 | `a70c200964f6c75bb0049e56767a618695e98ea3` | 台账 1 文件 | — |
 
 Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm1-source-audit/<rel>`；ASCII 路径不编码，中文路径段按百分号编码；固定 SHA 核验以 `curl -sL` 下载字节与 SHA-256 比对为准。台账自身 Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_G0-隔离收口_现状核查与缺口核定.md`。
 

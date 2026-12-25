@@ -400,22 +400,29 @@ def test_reboot_records_pending_repair_from_db(tmp_path: Path):
     reopened._db.close()
 
 
+class _FakeFunc:
+    """替身 ctypes 函数：可挂 restype/argtypes（对齐 ``_CFuncPtr`` 接口），按注入值返回。"""
+
+    def __init__(self, return_value: Any, on_call: Any = None) -> None:
+        self._return_value = return_value
+        self._on_call = on_call
+        self.restype: Any = None
+        self.argtypes: list[Any] = []
+
+    def __call__(self, *args: Any) -> Any:
+        if self._on_call is not None:
+            self._on_call(*args)
+        return self._return_value
+
+
 class _FakeKernel32:
     """替身 kernel32：记录句柄关闭，按注入结果模拟打开 / flush 成败。"""
 
     def __init__(self, open_ret: Any, flush_ret: int) -> None:
-        self._open_ret = open_ret
-        self._flush_ret = flush_ret
         self.closed: list[Any] = []
-
-    def CreateFileW(self, *args: Any) -> Any:
-        return self._open_ret
-
-    def FlushFileBuffers(self, handle: Any) -> int:
-        return self._flush_ret
-
-    def CloseHandle(self, handle: Any) -> None:
-        self.closed.append(handle)
+        self.CreateFileW = _FakeFunc(open_ret)
+        self.FlushFileBuffers = _FakeFunc(flush_ret)
+        self.CloseHandle = _FakeFunc(0, on_call=lambda h: self.closed.append(h))
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows 目录句柄 FlushFileBuffers 专用路径")
@@ -481,6 +488,7 @@ def test_fsync_dir_dispatches_to_windows_impl_on_win32(
     assert len(win_calls) == 1
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX 目录 fd 路径仅非 Windows 可用")
 def test_fsync_dir_keeps_posix_path_on_non_windows(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

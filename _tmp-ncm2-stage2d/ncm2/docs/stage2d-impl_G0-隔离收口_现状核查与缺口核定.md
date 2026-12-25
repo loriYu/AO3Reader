@@ -3154,10 +3154,10 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 |---|---|---|---|---|
 | 基线 | — | `3691725857bad06d0f3858aaf24c3a559a6fa3a1` | `b691633c515270314d448fec06e0cc591064bc9a` | D8-5 R1.2 最终 HEAD |
 | 1 | test 屏障到达标记 | `3fa4dcde762fa51b9d66178ada3f8a8e71956d08` | `3691725857bad06d0f3858aaf24c3a559a6fa3a1` | test_ui_archive_d85.py |
-| 2 | 台账回填 | （本笔，提交后回填） | `3fa4dcde762fa51b9d66178ada3f8a8e71956d08` | 台账 1 文件 |
-| 3 | Raw 核验记录（预期值） | （提交后回填） | （笔 2） | 核验记录 1 文件 |
-| 4 | Raw 核验记录（远端实测回填） | （提交后回填） | （笔 3） | 核验记录 1 文件 |
-| 5 | 台账补链 | （本笔） | （笔 4） | 台账 1 文件（回填笔 2/3/4 SHA） |
+| 2 | 台账回填 | `2dc82c0ea017cfc6e6076e35b45a61e887dca0cd` | `3fa4dcde762fa51b9d66178ada3f8a8e71956d08` | 台账 1 文件 |
+| 3 | Raw 核验记录（预期值） | `3a982232187b2b3589e88b85c82c1282b020018e` | `2dc82c0ea017cfc6e6076e35b45a61e887dca0cd` | 核验记录 1 文件 |
+| 4 | Raw 核验记录（远端实测回填） | `daec10164961ec0d2cddf360f6f3b9c10d57fe05` | `3a982232187b2b3589e88b85c82c1282b020018e` | 核验记录 1 文件 |
+| 5 | 台账补链 | （本笔） | `daec10164961ec0d2cddf360f6f3b9c10d57fe05` | 台账 1 文件（回填笔 2/3/4 SHA） |
 
 Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；ASCII 路径段不编码，中文路径段按百分号编码；固定 SHA 核验以 `git show <sha>:<rel>` 字节数与 SHA-256 比对为准。
 

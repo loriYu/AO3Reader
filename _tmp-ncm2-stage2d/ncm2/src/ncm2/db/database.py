@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import NullPool
@@ -22,6 +22,22 @@ from sqlalchemy.pool import NullPool
 from .base import Base, SchemaMeta
 
 SCHEMA_VERSION = "14"  # 第一批：book_files/book_versions 追加字数/章节数/末章展示线索列
+
+# Schema 13 → 14：对既有表补齐版本比较线索列。
+# 结构：{表名: {列名: ADD COLUMN DDL 定义}}。ADD COLUMN 的 NOT NULL 列必须带非空
+# 默认值，与 ORM 定义兼容：chars/chapter_count 默认 0，last_chapter 默认空串。
+_COLUMN_ADDITIONS: dict[str, dict[str, str]] = {
+    "book_files": {
+        "chars": "INTEGER DEFAULT 0 NOT NULL",
+        "chapter_count": "INTEGER DEFAULT 0 NOT NULL",
+        "last_chapter": "VARCHAR(400) DEFAULT '' NOT NULL",
+    },
+    "book_versions": {
+        "chars": "INTEGER DEFAULT 0 NOT NULL",
+        "chapter_count": "INTEGER DEFAULT 0 NOT NULL",
+        "last_chapter": "VARCHAR(400) DEFAULT '' NOT NULL",
+    },
+}
 
 
 def _sqlite_pragmas(dbapi_connection, _record) -> None:
@@ -81,18 +97,64 @@ class Database:
                 s.close()
 
     def create_all(self) -> None:
-        """建出本批已注册的表，并写入 / 校正 schema 版本号。"""
+        """建出本批已注册的表，补齐既有表缺失列，并在迁移成功后校正 schema 版本号。
+
+        迁移口径（Schema 13 → 14）：
+        - ``Base.metadata.create_all`` 只补建尚不存在的新表，不会给既有表加列；
+          既有表的缺列由 :meth:`_migrate_column_additions` 按实际列结构逐条 ALTER；
+        - 缺列才加，已存在的列跳过，重复执行幂等；
+        - 六列全部确认存在后才把 ``schema_version`` 推进到当前版本；中途失败保持
+          旧版本号，不得谎报为 Schema 14，再次启动可安全重试；
+        - 迁移只补列、不改写既有行，不重建表、不清空数据、不覆盖旧记录。
+        """
         # 显式加载 ORM 模型模块，保证全部业务表注册到 Base.metadata，
         # 不依赖调用方是否已先 import reader / writer / seed。
         from ..library import orm as _orm  # noqa: F401
 
         Base.metadata.create_all(self.engine)
+        self._migrate_column_additions()
         with self.session() as s:
             row = s.get(SchemaMeta, "schema_version")
             if row is None:
                 s.add(SchemaMeta(key="schema_version", value=SCHEMA_VERSION))
             else:
                 row.value = SCHEMA_VERSION
+
+    def _migrate_column_additions(self) -> None:
+        """对既有表补齐 ``_COLUMN_ADDITIONS`` 中缺失的列。
+
+        逐条 ALTER TABLE ADD COLUMN；先按 inspector 实际列结构计算缺列集合，
+        加列后二次校验六列全部存在。任何一步抛异常都向上抛出，此时版本号尚未
+        推进；调用方重试时已存在的列会被跳过，不会重复加列。
+        """
+        inspector = inspect(self.engine)
+        existing_tables = set(inspector.get_table_names())
+        for table, columns in _COLUMN_ADDITIONS.items():
+            if table not in existing_tables:
+                # 全新库已由 create_all 建出且含全部列，无需补列。
+                continue
+            existing = {c["name"] for c in inspector.get_columns(table)}
+            missing = [name for name in columns if name not in existing]
+            if not missing:
+                continue
+            with self.engine.begin() as conn:
+                for name in missing:
+                    conn.execute(
+                        text(f"ALTER TABLE {table} ADD COLUMN {name} {columns[name]}")
+                    )
+        # 二次校验：六列全部确认存在，才允许上层把版本号推进到 14。
+        inspector = inspect(self.engine)
+        existing_tables = set(inspector.get_table_names())
+        for table, columns in _COLUMN_ADDITIONS.items():
+            if table not in existing_tables:
+                continue
+            existing = {c["name"] for c in inspector.get_columns(table)}
+            for name in columns:
+                if name not in existing:
+                    raise RuntimeError(
+                        f"Schema 迁移失败：{table}.{name} 缺失，版本号不推进到 "
+                        f"{SCHEMA_VERSION}"
+                    )
 
     def close(self) -> None:
         with self._lock:

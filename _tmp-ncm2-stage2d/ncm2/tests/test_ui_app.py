@@ -43,14 +43,16 @@ def assembled(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 def test_window_starts_with_navigation(assembled, qapp):
     _, _, _, window = assembled
     assert window.isVisible() is False  # 未 show；控件已构造
-    assert window.nav.count() == 2
+    assert window.nav.count() == 3  # 资料 / 导入 / 任务中心
     assert window.page_index() == 0  # 默认资料页
 
 
 def test_navigation_switches_pages(assembled, qapp):
     _, _, _, window = assembled
-    window.nav.setCurrentRow(1)  # 任务中心
+    window.nav.setCurrentRow(2)  # 任务中心
     assert window.page_index() == 2
+    window.nav.setCurrentRow(1)  # 导入
+    assert window.import_page is not None
     window.nav.setCurrentRow(0)  # 资料
     assert window.page_index() == 0
 

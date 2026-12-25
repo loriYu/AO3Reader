@@ -1,0 +1,113 @@
+# NCM2 C1 动态广告规则词库持久化与管理 —— 交付台账
+
+> 任务编号：NCM2-C1-IMPL
+> 仓库：https://github.com/loriYu/AO3Reader
+> NCM1 固定参考 SHA：`eaa3665830a91b8944e3c68ff9f96152f7ec4eb4`
+> P1-B 最终 HEAD：`43e21c39e642fd72a53f7d5ccc1a8583ce97c722`
+> 工作起点 HEAD：`e6252529f473fee863eb448a393218e69bb671d5`（P2 关闭后，与 `origin/main` 一致）
+
+## 1. 基线与同步状态
+
+| 项 | 值 |
+| --- | --- |
+| 起点基线 | `e6252529f473fee863eb448a393218e69bb671d5`，与 `origin/main` 一致；无他人未合入提交 |
+| 远端核对 | 开工前 `fetch origin`，远端 `main` 同为 `e625252`；未覆盖或回退他人提交 |
+| 工作区 | 本批 tracked 文件已提交；`__pycache__/`、`dev/`、`logs/` 为未跟踪本地产物，未入库 |
+
+## 2. 提交链
+
+| 序号 | 提交 SHA | 父提交 | 说明 |
+| --- | --- | --- | --- |
+| C1-1 | `c191714381ff79cf3ad29d7c33dd180297f2d1d3` | `e6252529f473fee863eb448a393218e69bb671d5` | feat(ncm2-c1): 动态广告规则词库持久化与管理（隔离库 ad_rules + CRUD/启停 + 诊断接入）；补仓储/校验/快照/服务接入/fail-closed/页面隔离测试 24 例 |
+| C1-2 | 待回填 | `c191714381ff79cf3ad29d7c33dd180297f2d1d3` | docs(ncm2-c1): 回填实施/迁移核对/测试/安全四份报告与矩阵状态 |
+| C1-3 | 待回填 | C1-2 | docs(ncm2-c1): 台账自指收口，回填 Raw 逐字节核验 PASS 结论 |
+
+## 3. 修改文件清单
+
+### 3.1 业务源码（C1-1）
+
+- `src/ncm2/library/orm.py`：新增 `AdRuleRow`（`ad_rules` 表）与类型/范围常量；补 `timezone` 导入。
+- `src/ncm2/db/database.py`：`SCHEMA_VERSION` 14→15；新表由 `create_all` 建立，无补列迁移。
+- `src/ncm2/rules/rule_store.py`：新增规则仓储 `AdRuleStore` / `RuleView` / `RuleStoreError`（CRUD、校验、诊断快照装配、fail-closed）。
+- `src/ncm2/rules/service.py`：`RuleDiagnosisService` 可选注入 `rule_store`，启用规则并入快照与摘要。
+- `src/ncm2/rules/__init__.py`：导出 `rule_store`。
+- `src/ncm2/context.py`：新增 `rule_store` 槽位与 `attach_rule_store`。
+- `src/ncm2/ui/app.py`：装配 `AdRuleStore` 并传入主窗口。
+- `src/ncm2/ui/main_window.py`：条件挂载规则词库页与导航；隐私刷新遍历。
+- `src/ncm2/ui/pages/__init__.py`：导出 `RulesLibraryPage`。
+- `src/ncm2/ui/pages/rules_library_page.py`：规则管理页。
+
+### 3.2 测试（C1-1）
+
+- `tests/test_ncm2_c1_rule_store.py`：仓储/校验/快照/服务接入/fail-closed 21 例。
+- `tests/test_ncm2_c1_rule_ui.py`：页面渲染/启停删除/主窗口条件挂载 3 例。
+
+### 3.3 交付文档（C1-2）
+
+- `roadmap-c1-impl_规则词库持久化_迁移核对表.md`
+- `roadmap-c1-impl_规则词库持久化_实施报告.md`
+- `roadmap-c1-impl_规则词库持久化_测试报告.md`
+- `roadmap-c1-impl_规则词库持久化_安全核查报告.md`
+- `NCM2.0_新旧功能映射表.md`：P12 / A25(C1) 状态回填；I 区持久化口径挂账拍板为入库 SQLite
+- 本台账
+
+## 4. 测试结果
+
+| 项 | 结果 |
+| --- | --- |
+| C1 定向（store + UI） | **24 passed**（store 21 + UI 3） |
+| 全量回归 | **1436 passed, 2 skipped, 0 failed** |
+| 2 skipped | Windows 专用用例，Linux 如实跳过 |
+| 基线对照 | P2 关闭时 1411 passed / 1 failed（归档并发偶发，复跑通过）/ 2 skipped；本批新增 24 例，全量无回归 |
+| 环境 | Debian/Ubuntu Linux x86_64，Python 3.12.11，pytest 9.2.0，offscreen Qt |
+| Windows | **本批未运行 Windows 测试**，Linux 结果不冒充 Windows |
+
+## 5. 审核材料链接（固定 SHA，不随 main 漂移）
+
+### 5.1 四份报告（C1-2，SHA 待回填）
+
+| 材料 | blob | Raw |
+| --- | --- | --- |
+| 迁移核对表 | 待回填 | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/<C1-2>/_tmp-ncm2-stage2d/ncm2/docs/roadmap-c1-impl_%E8%A7%84%E5%88%99%E8%AF%8D%E5%BA%93%E6%8C%81%E4%B9%85%E5%8C%96_%E8%BF%81%E7%A7%BB%E6%A0%B8%E5%AF%B9%E8%A1%A8.md) |
+| 实施报告 | 待回填 | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/<C1-2>/_tmp-ncm2-stage2d/ncm2/docs/roadmap-c1-impl_%E8%A7%84%E5%88%99%E8%AF%8D%E5%BA%93%E6%8C%81%E4%B9%85%E5%8C%96_%E5%AE%9E%E6%96%BD%E6%8A%A5%E5%91%8A.md) |
+| 测试报告 | 待回填 | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/<C1-2>/_tmp-ncm2-stage2d/ncm2/docs/roadmap-c1-impl_%E8%A7%84%E5%88%99%E8%AF%8D%E5%BA%93%E6%8C%81%E4%B9%85%E5%8C%96_%E6%B5%8B%E8%AF%95%E6%8A%A5%E5%91%8A.md) |
+| 安全核查报告 | 待回填 | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/<C1-2>/_tmp-ncm2-stage2d/ncm2/docs/roadmap-c1-impl_%E8%A7%84%E5%88%99%E8%AF%8D%E5%BA%93%E6%8C%81%E4%B9%85%E5%8C%96_%E5%AE%89%E5%85%A8%E6%A0%B8%E6%9F%A5%E6%8A%A5%E5%91%8A.md) |
+
+### 5.2 源码与测试（C1-1 `c191714`）
+
+| 文件 | blob SHA1 | 字节 | SHA-256 前 16 | Raw |
+| --- | --- | --- | --- | --- |
+| `rules/rule_store.py` | `fed1a7f3ae032eb4552a911ff4cd859599efb07a` | 9132 | `547be1dcc4390b36` | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/c191714381ff79cf3ad29d7c33dd180297f2d1d3/_tmp-ncm2-stage2d/ncm2/src/ncm2/rules/rule_store.py) |
+| `rules/service.py` | `bb8f569fb8c9a436839d4aca21a508eb5fa0e42b` | 6550 | `e84d1b20179d3661` | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/c191714381ff79cf3ad29d7c33dd180297f2d1d3/_tmp-ncm2-stage2d/ncm2/src/ncm2/rules/service.py) |
+| `library/orm.py` | `f3cfbd46ce3bbe0910c9481a846f9dead3297084` | 50274 | `1dcccbf2ed1c6e7a` | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/c191714381ff79cf3ad29d7c33dd180297f2d1d3/_tmp-ncm2-stage2d/ncm2/src/ncm2/library/orm.py) |
+| `db/database.py` | `11bd7d86a2e19db54fb9f2ccec0bd3e34d8e927a` | 7243 | `8782969c48faee30` | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/c191714381ff79cf3ad29d7c33dd180297f2d1d3/_tmp-ncm2-stage2d/ncm2/src/ncm2/db/database.py) |
+| `rules/__init__.py` | `d4087ddf2f69dc03448a9496e8b0ee4decb2cd2b` | 1150 | `48e26563ddede5db` | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/c191714381ff79cf3ad29d7c33dd180297f2d1d3/_tmp-ncm2-stage2d/ncm2/src/ncm2/rules/__init__.py) |
+| `context.py` | `c901b9c4808f2ed9a5621085fbed1a6e4185a927` | 18394 | `164515e50060af39` | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/c191714381ff79cf3ad29d7c33dd180297f2d1d3/_tmp-ncm2-stage2d/ncm2/src/ncm2/context.py) |
+| `ui/app.py` | `a6f274ad6dd1f4dc19695378f6f6688f5fb476be` | 8403 | `9f5f43f1ecc30ba9` | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/c191714381ff79cf3ad29d7c33dd180297f2d1d3/_tmp-ncm2-stage2d/ncm2/src/ncm2/ui/app.py) |
+| `ui/main_window.py` | `43c3e127790c42ca797b6960f3087c98a88a819c` | 19850 | `52775fcb218ceaf2` | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/c191714381ff79cf3ad29d7c33dd180297f2d1d3/_tmp-ncm2-stage2d/ncm2/src/ncm2/ui/main_window.py) |
+| `ui/pages/__init__.py` | `350ce946495945c9af4bb72233e5abdbd43e4180` | 560 | `02e7f321017334c9` | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/c191714381ff79cf3ad29d7c33dd180297f2d1d3/_tmp-ncm2-stage2d/ncm2/src/ncm2/ui/pages/__init__.py) |
+| `ui/pages/rules_library_page.py` | `b57c5791f4b7b215d71ee25fe8909649f0397345` | 10304 | `feeafef6b5fef5e2` | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/c191714381ff79cf3ad29d7c33dd180297f2d1d3/_tmp-ncm2-stage2d/ncm2/src/ncm2/ui/pages/rules_library_page.py) |
+| `test_ncm2_c1_rule_store.py` | `795ac6d52a52b6ee79c123c472c875e97b845fe1` | 9272 | `a5bf40c4cdaf201b` | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/c191714381ff79cf3ad29d7c33dd180297f2d1d3/_tmp-ncm2-stage2d/ncm2/tests/test_ncm2_c1_rule_store.py) |
+| `test_ncm2_c1_rule_ui.py` | `e966fbcbd066270ec695ea7b6f08719664cef349` | 2767 | `fcbeb44317cbab64` | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/c191714381ff79cf3ad29d7c33dd180297f2d1d3/_tmp-ncm2-stage2d/ncm2/tests/test_ncm2_c1_rule_ui.py) |
+
+## 6. 安全边界
+
+- 规则只参与只读诊断 / 扫描，不自动改写任何已入库资料；本批不提供重扫、预览、清洗写回入口。
+- 持久化走隔离 SQLite；损坏 / 缺表 fail-closed，不伪装空表、不静默丢用户规则。
+- 不缓存跨会话可变词表，不退回模块级全局可变状态；复用 P1-B 不可变快照与规则摘要。
+- 未连接正式资料库 / 正式资料目录 / 真实云端；未削弱既有授权、审计、路径守卫与写入保护。
+
+## 7. 未解决事项（后续批次）
+
+1. C2 已入库资料按选单只读重扫（单本 / 多选 / 批量，命中规则 + 片段留痕）。
+2. C3 清洗预览与人工确认（原文 / 预览 / 命中规则 / 片段对照，逐本 / 批次确认）。
+3. C4 单本 / 批量清洗写回（04 闸门 + 07 版本身份 + 审计约束下逐本真实写回）。
+4. C5 原始内容保护与恢复（清洗前留痕、版本关系、规则 + 确认记录、误删恢复、幂等识别）。
+5. 规则词典增删、导入 / 导出、测试实验室；误判反馈回流规则表。
+6. Windows / NTFS 行为待专项实测。
+
+## 8. 本轮是否修改业务源码 / 测试 / 数据库
+
+- 业务源码：见 §3.1，未扩出规则持久化与管理范围。
+- 测试代码：见 §3.2，仅本批新增两份隔离测试。
+- 数据库：新增 `ad_rules` 表（schema 14→15）；未写正式库；未执行真实资料处理。

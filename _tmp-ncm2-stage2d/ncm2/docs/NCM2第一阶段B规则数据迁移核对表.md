@@ -1,8 +1,8 @@
 # NCM2 第一阶段 B 规则数据迁移核对表
 
-> 任务编号：NCM2-P1-B-IMPLEMENT；复核整改：NCM2-P1-B-REVIEW-FIX
+> 任务编号：NCM2-P1-B-IMPLEMENT；复核整改：NCM2-P1-B-REVIEW-FIX、NCM2-P1-B-REVIEW-FIX-2
 > NCM1 固定 SHA：`eaa3665830a91b8944e3c68ff9f96152f7ec4eb4`（`modules/rules.py`、`modules/adlexicon.py`）
-> NCM2 整改基线：`b06174a8091fd5314bcb064ef837ccfb60b5696f`
+> NCM2 REVIEW-FIX-2 整改基线：`9bcf101f54073a076eae32557ef7b74257d58cdb`
 > 核对口径：规则数量、ID、名称、目标、表达式、替换值、优先级、启用语义逐项比对；词典条目逐条比对；不以"完全一致"概括，给出可复核字段。
 
 ## 1. 规则数量核对
@@ -11,7 +11,7 @@
 | --- | --- | --- | --- |
 | 内建规则条数 | 7 | 7 | 一致 |
 | 规则集版本 | `RuleStore` 内建默认（持久化到 rules.json） | `rules-p1-b-1`（代码内建只读常量） | 版本留痕口径沿用，完整内容摘要可重复计算 |
-| 完整内容摘要 | `rules.json` 持久化 | `rule_digest()`（规则版本标识 + 规则七字段 + 三类词典完整条目的 SHA-256） | 一致口径，确定性序列化 |
+| 完整内容摘要 | `rules.json` 持久化 | `rule_digest()`（规则版本标识 + 规则七字段 + 三类词典 + 本次诊断额外广告词/正则〔表达式 + flags〕的 SHA-256） | 一致口径，确定性序列化 |
 
 ## 2. 规则逐条字段核对
 
@@ -143,12 +143,12 @@
 | 5 | adlexicon 会话状态 | NCM1 模块级可变列表 `_EXTRA`/`_EXTRA_PATTERNS` 进程内注入一次 | 复核整改删除模块级可变列表，额外词/正则经调用参数显式传入，无跨调用/并发污染 | 复核整改已消除 |
 | 6 | 规则持久化 | `RuleStore` load/save/export/import/upsert/delete，rules.json 落盘 | 未实现 | L2 范围，本批不做持久化编辑 |
 | 7 | 自定义章节标题正则 | `chapter_title_patterns` 取 target=chapter_title 启用规则 | 未迁入 | 依赖持久化规则，归 L2 |
-| 8 | 规则摘要覆盖范围 | NCM1 摘要随 rules.json 持久化 | 复核整改改为规则版本标识 + 规则七字段 + 三类词典完整条目的确定性摘要 | 复核整改已对齐完整内容口径 |
+| 8 | 规则摘要覆盖范围 | NCM1 摘要随 rules.json 持久化 | REVIEW-FIX-2 改为规则版本标识 + 规则七字段 + 三类词典 + 本次诊断额外广告词/正则（表达式 + flags）的确定性摘要；入口不可变快照四处复用 | 复核整改已对齐完整内容口径 |
 
 ## 7. 留痕数据（本轮实际计算）
 
 - 规则集版本：`rules-p1-b-1`
 - 规则 ID 清单：`r_site_suffix, r_site_bracket, r_pipe_category_prefix, r_favorites_prefix, r_genre_bracket_head, r_genre_bracket_tail, r_chapter_space`
-- 完整内容摘要（rule_digest，版本标识 + 规则七字段 + 三类词典）：`f3f6b11d9ae750cb18acbd686493a439200a65658346724f0cf055dab51238d7`
+- 完整内容摘要（rule_digest，版本标识 + 规则七字段 + 三类词典；无额外上下文）：`6da3a7df960a4a5600a8d11b8a88297401568c05dc73d9ebae0f1d59f3c608aa`
 - 词典计数：version=17，status=9，quality=6
-- 内建默认广告词：空 `()`
+- 内建默认广告词：空 `()`；额外词/正则经诊断上下文传入，纳入本次摘要，不持久化

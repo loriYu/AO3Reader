@@ -1,15 +1,15 @@
 # NCM2 第一阶段 B 只读诊断安全核查报告
 
-> 任务编号：NCM2-P1-B-IMPLEMENT；复核整改：NCM2-P1-B-REVIEW-FIX
+> 任务编号：NCM2-P1-B-IMPLEMENT；复核整改：NCM2-P1-B-REVIEW-FIX、NCM2-P1-B-REVIEW-FIX-2
 > 仓库：https://github.com/loriYu/AO3Reader
-> 整改基线：`b06174a8091fd5314bcb064ef837ccfb60b5696f`
+> REVIEW-FIX-2 整改基线：`9bcf101f54073a076eae32557ef7b74257d58cdb`
 > 核查性质：证明本批识别/预览链路保持只读，不产生文件、数据库、云端副作用。
 
 ## 1. 核查结论一览
 
 | 核查项 | 结论 | 证据 |
 | --- | --- | --- |
-| 纯函数无 IO | 通过 | 纯函数层（engine/adlexicon/ad_diagnosis/suggestion）不引入 DB/Qt/网络/文件系统模块；adlexicon 已消除模块级可变状态，额外词/正则经显式上下文传入，单会话/跨会话/并发隔离测试通过 |
+| 纯函数无 IO | 通过 | 纯函数层（engine/adlexicon/ad_diagnosis/suggestion）不引入 DB/Qt/网络/文件系统模块；adlexicon 已消除模块级可变状态，额外词/正则经不可变快照上下文显式传入，单会话/跨会话/并发隔离测试通过 |
 | 预览无文件写入 | 通过 | 服务只读读取选定本地资料；诊断前后临时样例文件 SHA-256 不变；无覆盖/删除/重命名路径 |
 | 预览无数据库写入 | 通过 | 诊断编排不引入 writer/clean_service 写回方法；不写 `books`/`clean_tasks` 等表 |
 | 无真实云端调用 | 通过 | 代码路径不引用云盘/上传/下载/对账模块；H4 云端闭环保持 fail-closed |
@@ -24,7 +24,7 @@
 模块：`rules/constants.py`、`rules/engine.py`、`rules/adlexicon.py`、`rules/ad_diagnosis.py`、`rules/suggestion.py`。
 
 - 不导入数据库、Qt、网络、文件系统模块；
-- 不持有跨调用共享可变状态：复核整改已删除 adlexicon 模块级 `_EXTRA_AD_KEYWORDS`/`_EXTRA_AD_PATTERNS` 可变列表，额外词/正则由调用参数显式传入；单会话隔离、跨会话隔离、并发隔离与重复诊断稳定性测试固化在 `test_ncm2_p1b_ad_diagnosis.py`；
+- 不持有跨调用共享可变状态：复核整改已删除 adlexicon 模块级 `_EXTRA_AD_KEYWORDS`/`_EXTRA_AD_PATTERNS` 可变列表，额外词/正则由入口 `build_context` 规范化为不可变快照、经调用参数显式传入；一次诊断四处复用同一快照，不重复消费生成器；单会话隔离、跨会话隔离、并发隔离与重复诊断稳定性测试固化在 `test_ncm2_p1b_ad_diagnosis.py` 与 `test_ncm2_p1b_service.py`；
 - 相同输入与规则版本得到确定性结果。
 
 ### 2.2 编排服务层（只读 IO）
@@ -72,9 +72,10 @@
 
 ### 3.6 规则版本与旧预览隔离
 
-- 诊断结果携带 `rule_set_version` 与 `rule_digest`；摘要由规则版本标识 + 规则七字段（id/name/target/pattern/replacement/enabled/priority）+ 三类词典完整条目按确定性序列化计算，可重复复现。
-- 规则表达式、替换值、优先级、目标、启用状态或词典条目变化时摘要随之变化；旧预览不得沿旧版本结果直接执行（G2 口径）。
-- 本批规则集版本：`rules-p1-b-1`；完整内容摘要：`f3f6b11d9ae750cb18acbd686493a439200a65658346724f0cf055dab51238d7`。
+- 诊断结果携带 `rule_set_version` 与 `rule_digest`；摘要由规则版本标识 + 规则七字段（id/name/target/pattern/replacement/enabled/priority）+ 三类词典完整条目 + 本次诊断实际使用的额外广告词与额外正则（表达式内容 + 编译 flags）按确定性序列化计算，可重复复现。
+- 规则表达式、替换值、优先级、目标、启用状态、词典条目，或本次额外广告词/正则的增删改、flags 变化时摘要随之变化；旧预览不得沿旧版本结果直接执行（G2 口径）。
+- 额外词/正则仅参与单向哈希计算，明文不写入诊断结果、日志或普通审计记录；摘要本身不造成隐私泄露。
+- 本批规则集版本：`rules-p1-b-1`；无额外上下文时的完整内容摘要：`6da3a7df960a4a5600a8d11b8a88297401568c05dc73d9ebae0f1d59f3c608aa`。
 
 ## 4. 禁止事项遵守情况
 

@@ -1,9 +1,9 @@
 # NCM2 第一阶段 B 规则识别引擎实施报告
 
-> 任务编号：NCM2-P1-B-IMPLEMENT（方案 B，项目负责人已授权编码）；复核整改：NCM2-P1-B-REVIEW-FIX
+> 任务编号：NCM2-P1-B-IMPLEMENT（方案 B，项目负责人已授权编码）；复核整改：NCM2-P1-B-REVIEW-FIX、NCM2-P1-B-REVIEW-FIX-2
 > 仓库：https://github.com/loriYu/AO3Reader
 > 本批交付最终 HEAD：`b06174a8091fd5314bcb064ef837ccfb60b5696f`；本批实际功能提交：`55834fc5f47c0c525ecf9baf58582d82d55722c4`
-> 复核整改基线：`b06174a8091fd5314bcb064ef837ccfb60b5696f`（本地 main 与 origin/main 一致，未覆盖他人提交、未回退已关闭批次）
+> REVIEW-FIX-2 整改基线：`9bcf101f54073a076eae32557ef7b74257d58cdb`（本地 main 与 origin/main 一致，未覆盖他人提交、未回退已关闭批次）
 > NCM1 参考源码固定 SHA：`eaa3665830a91b8944e3c68ff9f96152f7ec4eb4`
 > 性质：L1 识别/建议层只读闭环；本批不写回、不接云端、不做规则持久化编辑。
 
@@ -15,7 +15,7 @@
 
 具体落地：
 
-1. **内建规则数据（只读常量）**：迁入 NCM1 `DEFAULT_RULES` 7 条正则规则、`DEFAULT_LEXICON` 三类词典（version 17 / status 9 / quality 6）；内建默认广告词表为空（与 NCM1 `RuleStore.ad_keywords = []` 一致）。规则集版本与完整内容摘要沿用既有留痕口径：摘要纳入规则集版本标识、每条规则的 id/name/target/pattern/replacement/enabled/priority 以及三类词典完整条目，按确定性序列化（固定字段序、列表保序、`ensure_ascii=False`）计算，相同规则内容得到相同摘要，任一规则表达式、替换值、优先级、目标、启用状态或词典条目变化摘要必然变化。
+1. **内建规则数据（只读常量）**：迁入 NCM1 `DEFAULT_RULES` 7 条正则规则、`DEFAULT_LEXICON` 三类词典（version 17 / status 9 / quality 6）；内建默认广告词表为空（与 NCM1 `RuleStore.ad_keywords = []` 一致）。规则集版本与完整内容摘要沿用既有留痕口径：摘要纳入规则集版本标识、每条规则的 id/name/target/pattern/replacement/enabled/priority、三类词典完整条目，以及本次诊断实际使用的额外广告词与额外正则（正则含表达式内容与编译 flags）；按确定性序列化（固定字段序、列表保序、`ensure_ascii=False`）计算，相同规则内容、相同顺序得到相同摘要，任一规则表达式、替换值、优先级、目标、启用状态、词典条目，或本次额外广告词/正则的增删改、flags 变化摘要必然变化。额外词/正则仅参与单向哈希计算，明文不写入结果、日志或普通审计记录。
 2. **规则引擎纯函数**：规则匹配、按 `(priority, id)` 稳定排序、逐条替换、`max_len` 截断保护、正则合法性与 ReDoS 校验、启用状态与目标类型语义、章节标题识别边界、单条规则异常隔离、空/损坏规则安全默认。纯函数不访问数据库/文件系统/Qt/网络，无跨调用共享可变状态，相同输入结果确定。
 3. **广告识别与诊断纯函数**：书头广告（含停止边界与纯符号装饰行判定）、正文广告规则族、强信号、作者引流与联系方式、导航/推广/群号/谐音拆字、句内网址/圈号/标签串；作话保留、长句剧情保护、高/低置信度分类、简介广告识别与夹心简介建议、不足 6 字边界。诊断结构含 `line_no / rule / confidence / line / context`。
 4. **只读候选建议**：复用既有 `metadata / normalize / tags / completion` 模块，产出文件名拆分、归一、标签抽取、简介诊断、书名线索候选；原始 `title / author / platform` 不被覆盖，建议与原值分列；不改 `detect_completion` 三值行为。
@@ -54,6 +54,14 @@
 3. **书头纯符号行识别补回**：对齐 NCM1 `adclean.is_ad_line` 与 `_symbol_ratio`，新增 `symbol_deco` 规则族（high 置信度），判定顺序为纯符号 → 来源标签 → 书头广告 → 额外词；补充正向纯符号样例与章节标题/短标题/普通剧情反例保护，停止边界回归保持通过。
 4. **简介 changed 语义对齐**：按 NCM1 `clean_summary` 完整短路逻辑维护 `dropped/trimmed` 计数，覆盖无广告、仅剥前缀、广告删除、夹心清理、短简介、空简介场景；补充逐项对照测试，只产出诊断与建议，不执行回写。
 
+### 2.3 REVIEW-FIX-2 自定义规则摘要与诊断上下文一致性
+
+本轮仅补 REVIEW-FIX 遗留的一致性缺口，未扩大功能：
+
+1. **摘要纳入本次诊断额外上下文**：`compute_rule_digest` 在版本标识、规则七字段、三类词典之外，纳入本次诊断实际使用的额外广告词（保序去重后条目）与额外正则（每条表达式内容 + 编译 flags 整数）；增加/删除/修改广告词或正则、flags 变化均使摘要变化；相同内容重复计算摘要一致。
+2. **一次诊断固定同一份不可变快照**：`diagnose_text` 入口用 `adlexicon.build_context` 把传入的广告词/正则统一规范化为不可变元组快照，正文、书头、简介、候选建议四处复用同一份快照，不重复消费生成器、各步骤不拿到不同词表；摘要基于同一份快照计算；并发诊断各自携带独立上下文，互不污染。
+3. **隔离与一致性测试**：补充不传词 vs 传词、同词重复一致、改词、正则增/改/删、flags 不同、规则 name 变异等摘要断言；生成器输入时正文/书头/简介共用完整词表；并发两会话不同词表结果与摘要各自正确。
+
 ## 3. 新增和修改的代码文件
 
 ### 3.1 新增源码（`src/ncm2/rules/`）
@@ -85,11 +93,11 @@
 
 | 文件 | 覆盖验收项 |
 | --- | --- |
-| `test_ncm2_p1b_rules_data.py` | A1–A5 规则数据/顺序/词典/广告词；摘要完整性（确定性、pattern/replacement/priority/target/enabled/词典变异、同 ID 不同表达式） |
+| `test_ncm2_p1b_rules_data.py` | A1–A5 规则数据/顺序/词典/广告词；摘要完整性（确定性、规则字段/name/词典变异、额外词/正则增删改、正则 flags 变异、同 ID 不同表达式） |
 | `test_ncm2_p1b_engine.py` | B1–B5 引擎；F1–F4 异常隔离 |
 | `test_ncm2_p1b_ad_diagnosis.py` | C1–C5 广告诊断；G1 幂等；F1 边界；额外词上下文隔离/并发隔离；纯符号正反样例；简介 changed 逐项对照 |
 | `test_ncm2_p1b_suggestion.py` | D1–D3 候选建议 |
-| `test_ncm2_p1b_service.py` | E2 只读边界；G1 幂等；版本留痕 |
+| `test_ncm2_p1b_service.py` | E2 只读边界；G1 幂等；版本留痕；生成器输入快照一致性；并发不同词表隔离与摘要正确性 |
 | `test_ncm2_p1b_ui.py` | E1 预览一致性；H1/H2 隔离；I1 脱敏；G2 版本留痕 |
 
 ## 4. 核心调用链
@@ -158,6 +166,6 @@ suggestion.suggest(filename, body, existing_summary, existing_tags, existing_pla
 
 ## 8. 测试与回归结论
 
-- 定向规则用例：84 passed（rules_data 9 / engine 25 / ad_diagnosis 31 / suggestion 7 / service 5 / ui 7）。
-- 全量回归：1369 passed, 2 skipped（2 skipped 为 Windows 专用用例，Linux 环境如实标注）。
+- 定向规则用例：90 passed（rules_data 13 / engine 25 / ad_diagnosis 31 / suggestion 7 / service 7 / ui 7）。
+- 全量回归：1375 passed, 2 skipped（2 skipped 为 Windows 专用用例，Linux 环境如实标注）。
 - 既有已关闭批次（D8-1/D8-2/D8-3 C1/D8-5 R1）与入库链路（metadata/normalize/tags/completion/clean）用例随全量回归通过。

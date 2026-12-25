@@ -1,8 +1,8 @@
 # NCM2 第一阶段 B 规则引擎与诊断测试报告
 
-> 任务编号：NCM2-P1-B-IMPLEMENT；复核整改：NCM2-P1-B-REVIEW-FIX
+> 任务编号：NCM2-P1-B-IMPLEMENT；复核整改：NCM2-P1-B-REVIEW-FIX、NCM2-P1-B-REVIEW-FIX-2
 > 仓库：https://github.com/loriYu/AO3Reader
-> 整改基线：`b06174a8091fd5314bcb064ef837ccfb60b5696f`
+> REVIEW-FIX-2 整改基线：`9bcf101f54073a076eae32557ef7b74257d58cdb`
 
 ## 1. 测试环境
 
@@ -32,24 +32,24 @@ QT_QPA_PLATFORM=offscreen PYTHONPATH=src pytest -q
 
 | 验收组 | 验收项 | 测试文件 | 用例数 | 结果 |
 | --- | --- | --- | --- | --- |
-| A | A1 版本/摘要留痕；A2 清单顺序；A3 规则字段；A4 词典；A5 广告词；摘要完整性（确定性/字段变异/词典变异） | `test_ncm2_p1b_rules_data.py` | 9 | 9 passed |
+| A | A1 版本/摘要留痕；A2 清单顺序；A3 规则字段；A4 词典；A5 广告词；摘要完整性（确定性/规则字段与 name 变异/词典变异/额外词变异/正则增改删/flags 变异） | `test_ncm2_p1b_rules_data.py` | 13 | 13 passed |
 | B | B1 排序；B2 命中/不命中；B3 截断；B4 合法性/ReDoS；B5 章节边界 | `test_ncm2_p1b_engine.py` | 25 | 25 passed |
 | C | C1 书头停止边界；C2 正文规则族；C3 置信度；C4 简介 6 字；C5 结构只读；额外词上下文/并发隔离；纯符号正反样例；简介 changed 对照 | `test_ncm2_p1b_ad_diagnosis.py` | 31 | 31 passed |
 | D | D1 拆分；D2 不覆盖原值；D3 旧标签 JSON 容错 | `test_ncm2_p1b_suggestion.py` | 7 | 7 passed |
-| E | E1 预览一致性；E2 预览不落文件/库 | `test_ncm2_p1b_service.py` / `test_ncm2_p1b_ui.py` | 5 + 7 | 12 passed |
+| E | E1 预览一致性；E2 预览不落文件/库；生成器快照一致性；并发不同词表隔离与摘要正确性 | `test_ncm2_p1b_service.py` / `test_ncm2_p1b_ui.py` | 7 + 7 | 14 passed |
 | F | F1 空/空白/非法；F2 单规则隔离；F3 损坏规则；F4 重入确定性 | `test_ncm2_p1b_engine.py` / `test_ncm2_p1b_ad_diagnosis.py` | 见对应文件 | passed |
 | G | G1 重复诊断一致；G2 版本/摘要留痕 | `test_ncm2_p1b_service.py` / `test_ncm2_p1b_ui.py` | 见对应文件 | passed |
 | H | H1 纯函数无 IO；H2 隔离路径 | `test_ncm2_p1b_ui.py` | 见对应文件 | passed |
 | I | I1 展示脱敏；I2 无日志/打印敏感输出 | `test_ncm2_p1b_ui.py`（静态检查） | 见对应文件 | passed |
 | J | J1 全量；J2 已关闭批次；J3 入库链路 | 全量 pytest | — | 见 §5 |
 
-本批定向用例合计：**84**（复核整改新增 16 例：摘要完整性 4 例、上下文/并发隔离 3 例、纯符号正反与边界 4 例、简介 changed 6 例、A5 上下文改写 1 例；计数以分文件统计为准）。
+本批定向用例合计：**90**（REVIEW-FIX-2 新增 6 例：额外词/正则/flags 摘要变异 4 例、生成器快照一致性 1 例、并发不同词表隔离与摘要正确性 1 例；计数以分文件统计为准）。
 
 ## 4. 关键断言与预期值
 
 ### 4.1 规则数据（A 组）
 
-- A1：`RULE_SET_VERSION` 非空；`rule_digest()` 两次计算相等；摘要非空；同 ID 不同 pattern/replacement/priority/target/enabled/词典条目得到不同摘要；完全相同内容重复计算一致。
+- A1：`RULE_SET_VERSION` 非空；`rule_digest()` 两次计算相等；摘要非空；同 ID 不同 pattern/replacement/priority/target/enabled/name/词典条目得到不同摘要；本次额外广告词增/改/删、额外正则增/改/删、正则 flags 不同均得到不同摘要；完全相同内容（含相同额外上下文）重复计算一致。
 - A2：规则 ID 清单与常量声明顺序逐位相等：`r_site_suffix, r_site_bracket, r_pipe_category_prefix, r_favorites_prefix, r_genre_bracket_head, r_genre_bracket_tail, r_chapter_space`。
 - A3：7 条规则 `id/name/target/pattern/replacement/enabled/priority` 与 NCM1 基准逐字段相等。
 - A4：词典计数 version=17、status=9、quality=6，条目逐字相等。
@@ -84,24 +84,25 @@ QT_QPA_PLATFORM=offscreen PYTHONPATH=src pytest -q
 
 - E1：页面疑点表格规则/置信度与纯函数 `diagnose_body+diagnose_head` 结果逐项一致。
 - E2：临时样例文件诊断前后 SHA-256 不变；不产生新库记录。
+- E3（快照一致性）：传入生成器时，正文/书头/简介复用同一份不可变快照，不重复消费词表；并发两会话携带不同词表，各自命中与摘要互不污染，摘要与单次直算一致。
 - H1：纯函数层 import 语句不引入 Qt/DB/网络/文件系统模块；不接入日志模块、不标准输出打印。
 - H2：诊断服务读取路径来自调用方传入的隔离路径，不引用正式数据目录。
 - I1：展示文本经 `redact_extended` 出口；敏感凭据明文不出现在表格/候选区。
 
 ## 5. 三轮定向与全量回归结果
 
-### 5.1 定向回归（本批 84 用例）
+### 5.1 定向回归（本批 90 用例）
 
 | 轮次 | 结果 |
 | --- | --- |
-| 整改后定向 | 84 passed in 1.49s（rules_data 9 / engine 25 / ad_diagnosis 31 / suggestion 7 / service 5 / ui 7） |
+| REVIEW-FIX-2 整改后定向 | 90 passed in 2.34s（rules_data 13 / engine 25 / ad_diagnosis 31 / suggestion 7 / service 7 / ui 7） |
 
 ### 5.2 全量回归（J1）
 
 | 项 | 结果 |
 | --- | --- |
-| 全量 pytest | **1369 passed, 2 skipped**, 104 warnings |
-| 耗时 | 约 210.85s |
+| 全量 pytest | **1375 passed, 2 skipped**, 104 warnings |
+| 耗时 | 约 234.60s |
 | 跳过用例 | 2 个（Windows 专用，Linux 环境跳过，既有基线一致） |
 
 ### 5.3 既有批次回归（J2/J3）

@@ -262,16 +262,16 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 | 1 | `tests/test_ui_archive_d85.py` | `3fa4dcde762fa51b9d66178ada3f8a8e71956d08` | 21568 | `85072293e17989b323526aa6b0e73cd240791a85e56c487f314bbd0b36964152` |
 | 2 | `docs/stage2d-impl_G0-隔离收口_现状核查与缺口核定.md` | `2dc82c0ea017cfc6e6076e35b45a61e887dca0cd` | 428730 | `b2473afe7ca68a2cbf269b72acf5a53e353876f4217633e01666d6e9bce85848` |
 
-## 三十四、R1.3 远端 Raw 实测回填（2/2，待实测回填）
+## 三十四、R1.3 远端 Raw 实测回填（2/2 通过）
 
 | # | 文件 | 提交 SHA | HTTP | Content-Length | 下载字节 | 预期字节 | 下载 SHA-256 | 预期 SHA-256 | 下载 == Git blob | 结果 |
 |---:|---|---|---:|---:|---:|---:|---|---|---|---|
-| 1 | `tests/test_ui_archive_d85.py` | `3fa4dcde762fa51b9d66178ada3f8a8e71956d08` |  |  |  | 21568 |  | `85072293e17989b323526aa6b0e73cd240791a85e56c487f314bbd0b36964152` |  |  |
-| 2 | `docs/stage2d-impl_G0-隔离收口_现状核查与缺口核定.md` | `2dc82c0ea017cfc6e6076e35b45a61e887dca0cd` |  |  |  | 428730 |  | `b2473afe7ca68a2cbf269b72acf5a53e353876f4217633e01666d6e9bce85848` |  |  |
+| 1 | `tests/test_ui_archive_d85.py` | `3fa4dcde762fa51b9d66178ada3f8a8e71956d08` | 200 | 21568 | 21568 | 21568 | `85072293e17989b323526aa6b0e73cd240791a85e56c487f314bbd0b36964152` | `85072293e17989b323526aa6b0e73cd240791a85e56c487f314bbd0b36964152` | 逐字节一致；下载 SHA == Git blob SHA | PASS |
+| 2 | `docs/stage2d-impl_G0-隔离收口_现状核查与缺口核定.md` | `2dc82c0ea017cfc6e6076e35b45a61e887dca0cd` | 200 | 428730 | 428730 | 428730 | `b2473afe7ca68a2cbf269b72acf5a53e353876f4217633e01666d6e9bce85848` | `b2473afe7ca68a2cbf269b72acf5a53e353876f4217633e01666d6e9bce85848` | 逐字节一致；下载 SHA == Git blob SHA | PASS |
 
 Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；ASCII 路径段不编码，中文路径段按百分号编码。
 
 ## 三十五、R1.3 结论
 
-- 预期值 2 个文件待远端 Raw 实测回填；实测后须确认 HTTP 200、`Content-Length` 与实际下载字节、预期字节三者一致，下载 SHA-256 与预期一致，下载内容与对应 Git blob 逐字节一致。
+- 2 个文件：HTTP 200，`Content-Length` 与实际下载字节、预期字节三者一致；下载 SHA-256 与预期一致；下载内容与对应 Git blob 逐字节一致。无不一致项，未发现截断、替换或篡改；预期值未被改写。
 - 本轮仅修 R1.3 测试启动竞态；R2 未做，未将 D8-5 或 NCM 2.0 标记为整体通过；状态：待 ChatGPT 独立复核及项目负责人确认。

@@ -2952,10 +2952,12 @@ ChatGPT 确认 R1 的按需异步核验、DB 分页、规则顺序约束已补�
 |---|---|---|---|---|
 | 基线 | — | `c8a54ffb5790f17da24defcc14ceea993f662a62` | `fa6571f5660d8739257fb3b8433c454dcc3dc461` | D8-5 R1 最终 HEAD |
 | 1 | 规划文档 | `8619834d3286d118ee878c84030fa0c499b6969c` | `c8a54ffb5790f17da24defcc14ceea993f662a62` | D8-5 规划文档 1 文件 |
-| 2 | 台账回填 | （待回填） | （待回填） | 台账 1 文件 |
-| 3 | Raw 核验记录（预期值） | （待回填） | （待回填） | 核验记录 1 文件 |
-| 4 | Raw 核验记录（远端实测回填） | （待回填） | （待回填） | 核验记录 1 文件 |
-| 5 | 台账补链 | （本笔） | （待回填） | 台账 1 文件（回填笔 2/3/4 SHA） |
+| 2 | 台账回填 | `fb0a6be7e959f7fcff089b01c3b72c4651f0955d` | `8619834d3286d118ee878c84030fa0c499b6969c` | 台账 1 文件 |
+| 3 | Raw 核验记录（预期值） | `159c2d8be9fde2e0669a5df629dfe3191f238ee6` | `fb0a6be7e959f7fcff089b01c3b72c4651f0955d` | 核验记录 1 文件 |
+| 4 | Raw 核验记录（远端实测回填） | `7e060587d6dd1bf37c6443d1e90fc33e91ac97eb` | `159c2d8be9fde2e0669a5df629dfe3191f238ee6` | 核验记录 1 文件 |
+| 5 | 台账补链 | （本笔） | `7e060587d6dd1bf37c6443d1e90fc33e91ac97eb` | 台账 1 文件（回填笔 2/3/4 SHA） |
+
+核验记录文档最终 HEAD（笔 4 `7e06058`）blob 指纹：9083 字节 / `c3da8cff9e8e5d038c9fa45bfef5f7ff6c200ded83e5fa7a6e766b1ef8e497a8`；台账与核验记录自身 blob 哈希不回填台账。
 
 Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；ASCII 路径不编码，中文路径段按百分号编码；固定 SHA 核验以 `git show <sha>:<rel>` 字节数与 SHA-256 比对为准。
 

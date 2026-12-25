@@ -1,37 +1,52 @@
-"""资料列表页（批次 A3 只读浏览；批次 B5 增加勾选与编辑 / 批量整理入口）。
+"""资料列表页（D8-2：真实数据驱动的表格 / 筛选 / 排序 / 分页 / 列管理）。
 
-搜索、条件筛选、排序、列表模式切换与基本统计来自 ``LibraryReader``；
-页面不直连数据库，写回 / 批量操作经信号上交主窗口，由 writer 编排并走统一执行入口。
+搜索、条件筛选、排序、分页与统计来自 ``LibraryReader``；页面不直连数据库，
+写回 / 批量操作经信号上交主窗口，由 writer 编排并走统一执行入口。
+
+本页只做只读浏览与筛选展示，不新增批量修改 / 删除 / 覆盖入口；既有编辑 / 批量
+整理按钮沿用 D6-D 准入门禁呈现。
 """
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Any, Optional
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
-    QListWidget,
-    QListWidgetItem,
+    QMenu,
     QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
-from ...library.models import COMPLETION_VALUES, RATING_LABELS, RATING_VALUES
+from ...library.models import (
+    COMPLETION_VALUES,
+    LIBRARY_COLUMNS,
+    RATING_LABELS,
+    RATING_VALUES,
+)
 from ...library.reader import (
     SORT_AUTHOR,
+    SORT_CHAPTERS,
+    SORT_CHARS,
+    SORT_COMPLETION,
     SORT_CREATED,
     SORT_RATING,
+    SORT_SEQ,
+    SORT_SIZE,
     SORT_TITLE,
-    SORT_UPDATED,
     BookQuery,
     LibraryReader,
 )
 from ...security import Action, Category, Scope
+from ...core.ui_state import UiStateStore
 from ..presentation import (
     ENTRY_UNAVAILABLE,
     is_entry_enabled,
@@ -41,6 +56,34 @@ from ..presentation import (
 # 列表行内携带 book_id 的角色。
 _ROLE_BOOK_ID = Qt.UserRole + 1
 
+# 列内部键与表头顺序（对齐 models.LIBRARY_COLUMNS，避免两处漂移）。
+_COLUMN_KEYS: tuple[str, ...] = tuple(c["key"] for c in LIBRARY_COLUMNS)
+_COLUMN_LABELS: dict[str, str] = {c["key"]: c["label"] for c in LIBRARY_COLUMNS}
+
+_SORT_OPTIONS = (
+    (SORT_TITLE, "名称"),
+    (SORT_AUTHOR, "来源"),
+    (SORT_COMPLETION, "完成状态"),
+    (SORT_CHARS, "字符数"),
+    (SORT_SIZE, "文件大小"),
+    (SORT_SEQ, "版本"),
+    (SORT_CHAPTERS, "条目数"),
+    (SORT_CREATED, "导入日期"),
+    (SORT_RATING, "星级"),
+)
+
+_SYNC_OPTIONS = (
+    ("全部", None),
+    ("未知", "未知"),
+    ("已关联", "已关联"),
+    ("mismatch", "mismatch"),
+    ("missing", "missing"),
+    ("read_failed", "read_failed"),
+    ("failed", "failed"),
+)
+
+_CLEANED_OPTIONS = (("全部", None), ("已清理", True), ("未清理", False))
+
 
 def _apply_entry(button: QPushButton, state: str) -> None:
     """按准入呈现态设置按钮可见 / 可用；闸门未装配保持现状（挂账①）。"""
@@ -49,16 +92,24 @@ def _apply_entry(button: QPushButton, state: str) -> None:
     button.setVisible(is_entry_visible(state))
     button.setEnabled(is_entry_enabled(state))
 
-_SORT_OPTIONS = (
-    (SORT_TITLE, "标题"),
-    (SORT_AUTHOR, "作者"),
-    (SORT_UPDATED, "更新时间"),
-    (SORT_CREATED, "创建时间"),
-    (SORT_RATING, "星级"),
-)
 
-_MODE_STANDARD = "标准"
-_MODE_COMPACT = "紧凑"
+def _fmt_size(size: int) -> str:
+    if size <= 0:
+        return "—"
+    if size < 1024:
+        return f"{size} B"
+    if size < 1024 * 1024:
+        return f"{size / 1024:.1f} KB"
+    return f"{size / (1024 * 1024):.2f} MB"
+
+
+def _fmt_time(value: Any) -> str:
+    if value is None:
+        return "—"
+    try:
+        return value.strftime("%Y-%m-%d %H:%M")
+    except (AttributeError, ValueError):
+        return str(value)
 
 
 class LibraryPage(QWidget):
@@ -72,14 +123,23 @@ class LibraryPage(QWidget):
         reader: LibraryReader,
         parent: QWidget | None = None,
         presentation: object | None = None,
+        state_store: UiStateStore | None = None,
     ) -> None:
         super().__init__(parent)
         self._reader = reader
         self._pres = presentation
+        self._state_store = state_store
         self._books: list = []
+        self._total: int = 0
+        self._page: int = 0
+        self._page_size: int = 20
+        self._suppress_persist: bool = False
         self._build_ui()
+        self._restore_column_layout()
         self._apply_search_echo()
         self.refresh()
+
+    # ---- 准入 / 脱敏 ----
 
     def refresh_presentation(self) -> None:
         """隐私模式 / 准入结论变化后由主窗口触发刷新（D6-D）。"""
@@ -108,45 +168,63 @@ class LibraryPage(QWidget):
         bar.setSpacing(8)
         self.search_edit = QLineEdit()
         self.search_edit.setPlaceholderText("按名称 / 作者 / 系列 / 简介筛选")
-        self.search_edit.textChanged.connect(self.refresh)
+        self.search_edit.textChanged.connect(self._on_filter_changed)
         bar.addWidget(self.search_edit, stretch=3)
 
         self.completion_combo = QComboBox()
         self.completion_combo.addItem("完结：全部", None)
         for value in COMPLETION_VALUES:
             self.completion_combo.addItem(value, value)
-        self.completion_combo.currentIndexChanged.connect(self.refresh)
+        self.completion_combo.currentIndexChanged.connect(self._on_filter_changed)
         bar.addWidget(self.completion_combo)
 
         self.rating_combo = QComboBox()
         self.rating_combo.addItem("星级：全部", None)
         for value in RATING_VALUES:
             self.rating_combo.addItem(f"星级：{RATING_LABELS[value]}", value)
-        self.rating_combo.currentIndexChanged.connect(self.refresh)
+        self.rating_combo.currentIndexChanged.connect(self._on_filter_changed)
         bar.addWidget(self.rating_combo)
 
         self.platform_combo = QComboBox()
         self.platform_combo.addItem("来源：全部", None)
-        self.platform_combo.currentIndexChanged.connect(self.refresh)
+        self.platform_combo.currentIndexChanged.connect(self._on_filter_changed)
         bar.addWidget(self.platform_combo)
+
+        self.tag_edit = QLineEdit()
+        self.tag_edit.setPlaceholderText("分类包含…")
+        self.tag_edit.setMaximumWidth(120)
+        self.tag_edit.textChanged.connect(self._on_filter_changed)
+        bar.addWidget(self.tag_edit)
+
+        self.format_edit = QLineEdit()
+        self.format_edit.setPlaceholderText("格式…")
+        self.format_edit.setMaximumWidth(90)
+        self.format_edit.textChanged.connect(self._on_filter_changed)
+        bar.addWidget(self.format_edit)
+
+        self.status_combo = QComboBox()
+        for label, value in _SYNC_OPTIONS:
+            self.status_combo.addItem(label, value)
+        self.status_combo.currentIndexChanged.connect(self._on_filter_changed)
+        bar.addWidget(self.status_combo)
+
+        self.cleaned_combo = QComboBox()
+        for label, value in _CLEANED_OPTIONS:
+            self.cleaned_combo.addItem(label, value)
+        self.cleaned_combo.currentIndexChanged.connect(self._on_filter_changed)
+        bar.addWidget(self.cleaned_combo)
 
         self.sort_combo = QComboBox()
         for key, label in _SORT_OPTIONS:
             self.sort_combo.addItem(label, key)
-        self.sort_combo.currentIndexChanged.connect(self.refresh)
+        self.sort_combo.currentIndexChanged.connect(self._on_filter_changed)
         bar.addWidget(self.sort_combo)
 
         self.dir_combo = QComboBox()
         self.dir_combo.addItem("升序", False)
         self.dir_combo.addItem("降序", True)
-        self.dir_combo.currentIndexChanged.connect(self.refresh)
+        self.dir_combo.currentIndexChanged.connect(self._on_filter_changed)
         bar.addWidget(self.dir_combo)
-
-        self.mode_combo = QComboBox()
-        self.mode_combo.addItem(_MODE_STANDARD)
-        self.mode_combo.addItem(_MODE_COMPACT)
-        self.mode_combo.currentIndexChanged.connect(self.refresh)
-        bar.addWidget(self.mode_combo)
 
         root.addLayout(bar)
 
@@ -158,15 +236,153 @@ class LibraryPage(QWidget):
         action_bar.addWidget(self.edit_btn)
         action_bar.addWidget(self.batch_btn)
         action_bar.addStretch(1)
+
+        self.prev_btn = QPushButton("上一页")
+        self.prev_btn.clicked.connect(self._on_prev_page)
+        self.next_btn = QPushButton("下一页")
+        self.next_btn.clicked.connect(self._on_next_page)
+        self.page_label = QLabel("")
+        action_bar.addStretch(1)
+        action_bar.addWidget(self.prev_btn)
+        action_bar.addWidget(self.page_label)
+        action_bar.addWidget(self.next_btn)
         root.addLayout(action_bar)
 
         self.stat_label = QLabel("")
         self.stat_label.setObjectName("Stat")
         root.addWidget(self.stat_label)
 
-        self.list_widget = QListWidget()
-        self.list_widget.itemClicked.connect(self._on_item_clicked)
-        root.addWidget(self.list_widget, stretch=1)
+        self.table = QTableWidget(0, len(_COLUMN_KEYS))
+        self.table.setHorizontalHeaderLabels([_COLUMN_LABELS[k] for k in _COLUMN_KEYS])
+        self.table.verticalHeader().setVisible(False)
+        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.table.setSelectionMode(QTableWidget.SingleSelection)
+        self.table.setAlternatingRowColors(True)
+        self.table.setSortingEnabled(False)
+        header = self.table.horizontalHeader()
+        header.setSectionsMovable(True)
+        header.setSectionResizeMode(QHeaderView.Interactive)
+        header.setStretchLastSection(True)
+        self.table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self._show_column_menu)
+        header.sectionMoved.connect(self._persist_column_layout)
+        header.sectionResized.connect(self._persist_column_layout)
+        self.table.itemClicked.connect(self._on_item_clicked)
+        root.addWidget(self.table, stretch=1)
+
+    # ---- 列布局持久化 ----
+
+    def _persist_column_layout(self, *_: Any) -> None:
+        if self._state_store is None or self._suppress_persist:
+            return
+        header = self.table.horizontalHeader()
+        order: list[str] = []
+        hidden: list[str] = []
+        widths: dict[str, int] = {}
+        for visual in range(self.table.columnCount()):
+            logical = header.logicalIndex(visual)
+            key = _COLUMN_KEYS[logical]
+            order.append(key)
+            if header.isSectionHidden(logical):
+                hidden.append(key)
+            widths[key] = self.table.columnWidth(logical)
+        self._state_store.set(
+            "library_columns",
+            {"order": order, "hidden": hidden, "widths": widths},
+        )
+
+    def _restore_column_layout(self) -> None:
+        if self._state_store is None:
+            return
+        saved = self._state_store.get("library_columns") or {}
+        hidden = saved.get("hidden") or []
+        widths = saved.get("widths") or {}
+        saved_order = saved.get("order") or []
+        self._suppress_persist = True
+        try:
+            for logical, key in enumerate(_COLUMN_KEYS):
+                self.table.setColumnHidden(logical, key in hidden)
+                if key in widths and int(widths[key]) > 0:
+                    self.table.setColumnWidth(logical, int(widths[key]))
+            if saved_order and len(saved_order) == len(_COLUMN_KEYS):
+                for visual, key in enumerate(saved_order):
+                    logical = _COLUMN_KEYS.index(key)
+                    self.table.horizontalHeader().moveSection(
+                        self.table.horizontalHeader().visualIndex(logical), visual
+                    )
+        finally:
+            self._suppress_persist = False
+
+    def _show_column_menu(self, pos: Any) -> None:
+        menu = QMenu(self)
+        for logical, key in enumerate(_COLUMN_KEYS):
+            label = _COLUMN_LABELS[key]
+            action = menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(not self.table.isColumnHidden(logical))
+            action.triggered.connect(
+                lambda checked, l=logical: self._toggle_column(l, checked)
+            )
+        menu.exec(self.table.viewport().mapToGlobal(pos))
+
+    def _toggle_column(self, logical: int, checked: bool) -> None:
+        self.table.setColumnHidden(logical, not checked)
+        self._persist_column_layout()
+
+    # ---- 筛选 / 分页 ----
+
+    def _on_filter_changed(self) -> None:
+        self._page = 0
+        self.refresh()
+
+    def _on_prev_page(self) -> None:
+        if self._page > 0:
+            self._page -= 1
+            self.refresh()
+
+    def _on_next_page(self) -> None:
+        if (self._page + 1) * self._page_size < self._total:
+            self._page += 1
+            self.refresh()
+
+    def apply_filters(self, filters: dict[str, Any]) -> None:
+        """外部页面穿透：按给定条件应用筛选并刷新（保留当前查询条件）。"""
+        self._suppress_persist = True
+        try:
+            if "keyword" in filters:
+                self.search_edit.setText(str(filters["keyword"] or ""))
+            if "completion" in filters:
+                self._select_by_data(self.completion_combo, filters["completion"])
+            if "rating" in filters:
+                self._select_by_data(self.rating_combo, filters["rating"])
+            if "source_platform" in filters:
+                self._select_by_data(self.platform_combo, filters["source_platform"])
+            if "tag" in filters:
+                self.tag_edit.setText(str(filters["tag"] or ""))
+            if "file_format" in filters:
+                self.format_edit.setText(str(filters["file_format"] or ""))
+            if "sync_status" in filters:
+                self._select_by_data(self.status_combo, filters["sync_status"])
+            if "body_cleaned" in filters:
+                self._select_by_data(self.cleaned_combo, filters["body_cleaned"])
+            if "sort_key" in filters:
+                self._select_by_data(self.sort_combo, filters["sort_key"])
+            if "sort_desc" in filters:
+                self._select_by_data(self.dir_combo, bool(filters["sort_desc"]))
+        finally:
+            self._suppress_persist = False
+        self._page = 0
+        self.refresh()
+
+    @staticmethod
+    def _select_by_data(combo: QComboBox, value: Any) -> None:
+        if value is None:
+            combo.setCurrentIndex(0)
+            return
+        for i in range(combo.count()):
+            if combo.itemData(i) == value:
+                combo.setCurrentIndex(i)
+                return
 
     # ---- 数据刷新 ----
 
@@ -175,18 +391,17 @@ class LibraryPage(QWidget):
         self._reload_platforms()
         try:
             query = self._build_query()
-            self._books = self._reader.search(query)
-            stats = self._reader.statistics()
+            self._total, self._books = self._reader.list_page(query)
         except Exception as exc:  # noqa: BLE001 - 界面层兜底，避免异常直接崩溃
             self._books = []
-            self.list_widget.clear()
+            self._total = 0
+            self.table.setRowCount(0)
             if self._pres is not None and self._pres.privacy_enabled:
                 self.stat_label.setText(self._pres.error_text(str(exc)))
             else:
                 self.stat_label.setText(f"读取资料失败：{exc}")
             return
-
-        self._render(stats.total)
+        self._render()
 
     def _reload_platforms(self) -> None:
         # 平台下拉由当前库内取值；刷新时保留已选平台。
@@ -216,30 +431,69 @@ class LibraryPage(QWidget):
             completion=self.completion_combo.currentData(),
             rating=self.rating_combo.currentData(),
             source_platform=self.platform_combo.currentData(),
+            tag=self.tag_edit.text().strip() or None,
+            file_format=self.format_edit.text().strip() or None,
+            sync_status=self.status_combo.currentData(),
+            body_cleaned=self.cleaned_combo.currentData(),
             sort_key=self.sort_combo.currentData(),
             sort_desc=bool(self.dir_combo.currentData()),
+            limit=self._page_size,
+            offset=self._page * self._page_size,
         )
 
-    def _render(self, total: int) -> None:
-        self.list_widget.clear()
-        compact = self.mode_combo.currentText() == _MODE_COMPACT
-        for book in self._books:
-            item = QListWidgetItem()
-            item.setData(_ROLE_BOOK_ID, book.book_id)
-            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
-            item.setCheckState(Qt.Unchecked)
-            if compact:
-                item.setText(self._compact_line(book))
-            else:
-                item.setText(self._standard_title(book))
-                item.setToolTip(self._compact_line(book))
-            self.list_widget.addItem(item)
+    # ---- 渲染 ----
+
+    def _row_values(self, book: Any) -> dict[str, str]:
         if self._pres is not None:
-            self.stat_label.setText(self._pres.stat_line(len(self._books), total))
+            title = self._pres.title(book.title) or "（未命名）"
+            author = self._pres.author(book.author) or "作者待补"
+            platform = self._pres.platform(book.source_platform)
+        else:
+            title = book.title or "（未命名）"
+            author = book.author or "作者待补"
+            platform = book.source_platform or ""
+        return {
+            "title": title,
+            "author": author,
+            "completion": book.completion or "未知",
+            "tag": book.tag_text or "—",
+            "chars": str(book.chars) if book.chars else "0",
+            "size": _fmt_size(book.size),
+            "seq": str(book.seq),
+            "chapters": str(book.chapters) if book.chapters else "0",
+            "sync_status": book.sync_status or "未知",
+            "created_at": _fmt_time(book.created_at),
+            "file_format": book.file_format or "—",
+            "rating": RATING_LABELS.get(book.rating, "未评"),
+            "body_cleaned": "是" if book.body_cleaned else "否",
+            "platform": platform,
+        }
+
+    def _render(self) -> None:
+        self.table.setRowCount(0)
+        for book in self._books:
+            row = self.table.rowCount()
+            self.table.insertRow(row)
+            values = self._row_values(book)
+            for logical, key in enumerate(_COLUMN_KEYS):
+                item = QTableWidgetItem(values.get(key, "—"))
+                item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+                item.setData(_ROLE_BOOK_ID, book.book_id)
+                if logical == 0:
+                    tooltip = " · ".join(
+                        part for part in (values["title"], values["author"], values["platform"]) if part
+                    )
+                    item.setToolTip(tooltip)
+                self.table.setItem(row, logical, item)
+        total_pages = max(1, (self._total + self._page_size - 1) // self._page_size)
+        self.page_label.setText(f"第 {self._page + 1} / {total_pages} 页")
+        self.prev_btn.setEnabled(self._page > 0)
+        self.next_btn.setEnabled((self._page + 1) * self._page_size < self._total)
+        if self._pres is not None:
+            self.stat_label.setText(self._pres.stat_line(len(self._books), self._total))
         else:
             self.stat_label.setText(
-                f"共 {len(self._books)} 条"
-                + (f"（库内 {total} 条）" if total != len(self._books) else "")
+                f"共 {self._total} 条，本页 {len(self._books)} 条"
             )
         self._apply_entry_states()
 
@@ -257,65 +511,44 @@ class LibraryPage(QWidget):
         _apply_entry(self.edit_btn, single)
         _apply_entry(self.batch_btn, batch)
 
-    # ---- 行文案 ----
-
-    def _standard_title(self, book) -> str:
-        if self._pres is not None:
-            title = self._pres.title(book.title) or "（未命名）"
-            author = self._pres.author(book.author) or "作者待补"
-            return f"{title}　·　{author}"
-        title = book.title or "（未命名）"
-        author = book.author or "作者待补"
-        return f"{title}　·　{author}"
-
-    def _compact_line(self, book) -> str:
-        if self._pres is not None:
-            title = self._pres.title(book.title) or "（未命名）"
-            author = self._pres.author(book.author) or "作者待补"
-            series = self._pres.series(book.series)
-            platform = self._pres.platform(book.source_platform)
-            parts = [p for p in (author, series, platform) if p]
-            return f"{title}　—　" + " · ".join(parts)
-        parts = [p for p in (book.author or "作者待补", book.series, book.source_platform,
-                              book.completion, RATING_LABELS.get(book.rating, "")) if p]
-        return f"{book.title or '（未命名）'}　—　" + " · ".join(parts)
-
     # ---- 交互 ----
 
-    def _on_item_clicked(self, item: QListWidgetItem) -> None:
-        book_id = item.data(_ROLE_BOOK_ID)
-        if book_id:
-            self.book_selected.emit(book_id)
+    def _selected_row_id(self) -> Optional[str]:
+        item = self.table.currentItem()
+        return item.data(_ROLE_BOOK_ID) if item is not None else None
 
     def _checked_ids(self) -> list[str]:
+        # 表格以单选为主；勾选状态沿用首列记录，批量整理入口保留既有信号。
         ids: list[str] = []
-        for i in range(self.list_widget.count()):
-            item = self.list_widget.item(i)
-            if item.checkState() == Qt.Checked:
+        for row in range(self.table.rowCount()):
+            item = self.table.item(row, 0)
+            if item is not None and item.checkState() == Qt.Checked:
                 book_id = item.data(_ROLE_BOOK_ID)
                 if book_id:
                     ids.append(book_id)
         return ids
 
+    def _on_item_clicked(self, item: QTableWidgetItem) -> None:
+        book_id = item.data(_ROLE_BOOK_ID)
+        if book_id:
+            self.book_selected.emit(book_id)
+
     def _on_edit_selected(self) -> None:
-        ids = self._checked_ids()
-        if not ids:
-            current = self.list_widget.currentItem()
-            if current is not None:
-                book_id = current.data(_ROLE_BOOK_ID)
-                if book_id:
-                    self.book_selected.emit(book_id)
-            return
-        # 单条编辑走详情页；多条勾选时只取第一条进入详情，批量走批量整理。
-        self.book_selected.emit(ids[0])
+        book_id = self._selected_row_id()
+        if book_id:
+            self.book_selected.emit(book_id)
 
     def _on_batch(self) -> None:
         ids = self._checked_ids()
+        if not ids:
+            current = self._selected_row_id()
+            if current:
+                ids = [current]
         if not ids:
             return
         self.batch_requested.emit(ids)
 
     def select_first(self) -> None:
         """无参进入时可由主窗口调用；批次 A 预留。"""
-        if self.list_widget.count():
-            self.list_widget.setCurrentRow(0)
+        if self.table.rowCount():
+            self.table.setCurrentCell(0, 0)

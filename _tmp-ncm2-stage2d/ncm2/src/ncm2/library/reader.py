@@ -6,12 +6,15 @@
 口径：
 - 只读：本类只提供查询 / 统计方法，不提供新增、修改、删除入口；
 - 隔离：输入为隔离 ``Database``，不得传入正式库连接；
-- 字段子集见 ``orm.py``；不映射旧版回收站、归档、云端位置等后续专题字段。
+- 字段子集见 ``orm.py``；不映射旧版回收站、归档、云端位置等后续专题字段；
+- 分页 / 筛选 / 排序在 SQL 层完成（COUNT + LIMIT/OFFSET），不在 Python 里过滤
+  当前已加载页；聚合元数据列只取标量统计，不读取正文内容。
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Iterable
 
 from sqlalchemy import Select, func, or_, select
@@ -26,7 +29,15 @@ from .models import (
     LibraryStatistics,
     VersionView,
 )
-from .orm import ArchiveEntryRow, BookRow, BookVersionRow, VERSION_STATUS_CURRENT
+from .orm import (
+    ArchiveEntryRow,
+    BookFileRow,
+    BookRow,
+    BookVersionRow,
+    RemoteIdentityLinkRow,
+    VERSION_STATUS_CURRENT,
+)
+from .tags import parse_tags
 
 
 # 允许的排序键；默认按标题拼音排序键。
@@ -35,13 +46,30 @@ SORT_AUTHOR = "author"
 SORT_UPDATED = "updated_at"
 SORT_CREATED = "created_at"
 SORT_RATING = "rating"
+SORT_COMPLETION = "completion"
+SORT_CHARS = "chars"
+SORT_SIZE = "size"
+SORT_SEQ = "seq"
+SORT_CHAPTERS = "chapters"
 SORT_KEYS: tuple[str, ...] = (
     SORT_TITLE,
     SORT_AUTHOR,
+    SORT_COMPLETION,
+    SORT_CHARS,
+    SORT_SIZE,
+    SORT_SEQ,
+    SORT_CHAPTERS,
     SORT_UPDATED,
     SORT_CREATED,
     SORT_RATING,
 )
+
+# 资料列表默认每页条数（D8-2：禁止一次性加载全部资料正文）。
+DEFAULT_PAGE_SIZE = 20
+MAX_PAGE_SIZE = 200
+
+# 同步状态展示取值（仅做既有远端关联留痕的如实映射；无关联记未知）。
+SYNC_UNKNOWN = "未知"
 
 
 @dataclass(frozen=True)
@@ -55,6 +83,18 @@ class BookQuery:
     body_cleaned: bool | None = None
     needs_confirm: bool | None = None
     confirmed: bool | None = None
+    # D8-2 逐列筛选。
+    tag: str | None = None
+    file_format: str | None = None
+    sync_status: str | None = None
+    chars_min: int | None = None
+    chars_max: int | None = None
+    size_min: int | None = None
+    size_max: int | None = None
+    chapters_min: int | None = None
+    chapters_max: int | None = None
+    seq_min: int | None = None
+    seq_max: int | None = None
     sort_key: str = SORT_TITLE
     sort_desc: bool = False
     limit: int | None = None
@@ -67,11 +107,36 @@ def _like_any(column_values: Iterable[Any], term: str) -> Any:
     return or_(*[col.like(pattern) for col in column_values])
 
 
+def _ext_of(path: str, original_name: str) -> str:
+    """从文件路径 / 原名提取小写扩展名；无扩展名返回空串（不伪造格式）。"""
+    name = original_name or path or ""
+    suffix = Path(name).suffix.lower().lstrip(".")
+    return suffix
+
+
 class LibraryReader:
     """隔离库台账只读查询入口。"""
 
     def __init__(self, db: Database) -> None:
         self._db = db
+
+    # ---- 聚合标量子查询（按 book_id 关联，只取标量统计，不取正文）----
+
+    @staticmethod
+    def _version_max(col: Any) -> Any:
+        return (
+            select(func.max(col))
+            .where(BookVersionRow.book_id == BookRow.book_id)
+            .scalar_subquery()
+        )
+
+    @staticmethod
+    def _version_count() -> Any:
+        return (
+            select(func.count(BookVersionRow.version_id))
+            .where(BookVersionRow.book_id == BookRow.book_id)
+            .scalar_subquery()
+        )
 
     # ---- 构造查询 ----
 
@@ -99,31 +164,170 @@ class LibraryReader:
             stmt = stmt.where(BookRow.needs_confirm.is_(q.needs_confirm))
         if q.confirmed is not None:
             stmt = stmt.where(BookRow.confirmed.is_(q.confirmed))
+        if q.tag:
+            stmt = stmt.where(BookRow.tags.like(f"%{q.tag}%"))
+
+        # 聚合列区间筛选：在 SQL 层按版本留痕聚合值比较，不 Python 过滤当前页。
+        if q.chars_min is not None:
+            stmt = stmt.where(self._version_max(BookVersionRow.chars) >= q.chars_min)
+        if q.chars_max is not None:
+            stmt = stmt.where(self._version_max(BookVersionRow.chars) <= q.chars_max)
+        if q.chapters_min is not None:
+            stmt = stmt.where(self._version_max(BookVersionRow.chapter_count) >= q.chapters_min)
+        if q.chapters_max is not None:
+            stmt = stmt.where(self._version_max(BookVersionRow.chapter_count) <= q.chapters_max)
+        if q.size_min is not None:
+            stmt = stmt.where(self._version_max(BookVersionRow.size) >= q.size_min)
+        if q.size_max is not None:
+            stmt = stmt.where(self._version_max(BookVersionRow.size) <= q.size_max)
+        if q.seq_min is not None:
+            stmt = stmt.where(self._version_count() >= q.seq_min)
+        if q.seq_max is not None:
+            stmt = stmt.where(self._version_count() <= q.seq_max)
+
+        # 格式筛选：既有版本 / 文件留痕的来源路径扩展名命中（真实路径后缀，不伪造）。
+        if q.file_format:
+            ext = q.file_format.strip().lower().lstrip(".")
+            if ext:
+                like = f"%.{ext}"
+                has_version = select(BookVersionRow.version_id).where(
+                    BookVersionRow.book_id == BookRow.book_id,
+                    or_(
+                        BookVersionRow.source_path.like(like),
+                        BookVersionRow.original_name.like(like),
+                    ),
+                ).exists()
+                has_file = select(BookFileRow.file_id).where(
+                    BookFileRow.book_id == BookRow.book_id,
+                    or_(
+                        BookFileRow.source_path.like(like),
+                        BookFileRow.original_name.like(like),
+                    ),
+                ).exists()
+                stmt = stmt.where(or_(has_version, has_file))
+
+        # 同步状态：仅映射既有远端关联留痕；无关联记未知。EXISTS 子查询判定，
+        # 不把未 join 的链接表列直接挂到 books 条件上。
+        if q.sync_status:
+            link_exists = select(RemoteIdentityLinkRow.link_state).where(
+                RemoteIdentityLinkRow.book_id == BookRow.book_id,
+            )
+            if q.sync_status == SYNC_UNKNOWN:
+                stmt = stmt.where(~link_exists.exists())
+            elif q.sync_status == "已关联":
+                stmt = stmt.where(link_exists.exists())
+            else:
+                matched = select(RemoteIdentityLinkRow.link_state).where(
+                    RemoteIdentityLinkRow.book_id == BookRow.book_id,
+                    RemoteIdentityLinkRow.link_state == q.sync_status,
+                ).exists()
+                stmt = stmt.where(matched)
         return stmt
 
-    def _apply_order(self, stmt: Select[Any], q: BookQuery) -> Select[Any]:
-        column = {
+    def _order_expressions(self, q: BookQuery) -> list[Any]:
+        """返回排序表达式列表；聚合列走版本留痕标量子查询。"""
+        by_key = {
             SORT_TITLE: BookRow.sort_title,
             SORT_AUTHOR: BookRow.sort_author,
+            SORT_COMPLETION: BookRow.completion,
             SORT_UPDATED: BookRow.updated_at,
             SORT_CREATED: BookRow.created_at,
             SORT_RATING: BookRow.rating,
-        }.get(q.sort_key, BookRow.sort_title)
-        ordered = column.desc() if q.sort_desc else column.asc()
+            SORT_CHARS: self._version_max(BookVersionRow.chars),
+            SORT_SIZE: self._version_max(BookVersionRow.size),
+            SORT_SEQ: self._version_count(),
+            SORT_CHAPTERS: self._version_max(BookVersionRow.chapter_count),
+        }
+        primary = by_key.get(q.sort_key, BookRow.sort_title)
+        ordered = primary.desc() if q.sort_desc else primary.asc()
         # 末位加 book_id 兜底，保证同键排序稳定（对齐旧版复合索引口径）。
-        return stmt.order_by(ordered, BookRow.book_id.asc())
+        return [ordered, BookRow.book_id.asc()]
+
+    def _apply_order(self, stmt: Select[Any], q: BookQuery) -> Select[Any]:
+        return stmt.order_by(*self._order_expressions(q))
 
     # ---- 对外查询 ----
 
-    def search(self, query: BookQuery | None = None) -> list[BookSummary]:
+    def count(self, query: BookQuery | None = None) -> int:
+        """返回当前筛选条件下的资料总数（SQL COUNT，不分页）。"""
         q = query or BookQuery()
+        stmt = self._apply_filters(select(func.count(BookRow.book_id)), q)
+        with self._db.session() as s:
+            return int(s.scalar(stmt) or 0)
+
+    def list_page(self, query: BookQuery | None = None) -> tuple[int, list[BookSummary]]:
+        """分页查询：返回 (筛选总数, 当页行)。COUNT + LIMIT/OFFSET 在 SQL 层完成。"""
+        q = query or BookQuery()
+        total = self.count(q)
+        if total == 0:
+            return 0, []
+        limit = q.limit if q.limit is not None else DEFAULT_PAGE_SIZE
+        limit = max(1, min(MAX_PAGE_SIZE, int(limit)))
+        offset = max(0, int(q.offset))
+        if offset >= total:
+            return total, []
         stmt = self._apply_filters(select(BookRow), q)
-        stmt = self._apply_order(stmt, q)
-        if q.limit is not None:
-            stmt = stmt.limit(q.limit).offset(q.offset)
+        stmt = self._apply_order(stmt, q).limit(limit).offset(offset)
         with self._db.session() as s:
             rows = list(s.scalars(stmt).all())
-        return [self._to_summary(r) for r in rows]
+            agg = self._aggregate(s, [r.book_id for r in rows])
+            return total, [self._to_summary(r, agg.get(r.book_id)) for r in rows]
+
+    # ---- 批量聚合（只取标量统计与路径扩展名，不读正文内容）----
+
+    @staticmethod
+    def _aggregate(s: Session, book_ids: list[str]) -> dict[str, dict[str, Any]]:
+        if not book_ids:
+            return {}
+        versions = list(s.scalars(
+            select(BookVersionRow).where(BookVersionRow.book_id.in_(book_ids))
+        ).all())
+        files = list(s.scalars(
+            select(BookFileRow).where(BookFileRow.book_id.in_(book_ids))
+        ).all())
+        links = list(s.scalars(
+            select(RemoteIdentityLinkRow).where(RemoteIdentityLinkRow.book_id.in_(book_ids))
+        ).all())
+
+        agg: dict[str, dict[str, Any]] = {bid: {} for bid in book_ids}
+        by_version: dict[str, list[BookVersionRow]] = {}
+        for v in versions:
+            by_version.setdefault(v.book_id, []).append(v)
+        for bid, vlist in by_version.items():
+            current = next((v for v in vlist if v.status == VERSION_STATUS_CURRENT), None)
+            base = current or vlist[0]
+            agg[bid] = {
+                "chars": int(base.chars or 0),
+                "chapters": int(base.chapter_count or 0),
+                "size": int(base.size or 0),
+                "seq": len(vlist),
+                "format": _ext_of(base.source_path or "", base.original_name or ""),
+            }
+        for f in files:
+            entry = agg.setdefault(f.book_id, {})
+            entry.setdefault("chars", int(f.chars or 0))
+            entry.setdefault("chapters", int(f.chapter_count or 0))
+            entry.setdefault("size", int(f.size or 0))
+            entry.setdefault("seq", entry.get("seq", 0))
+            if not entry.get("format"):
+                entry["format"] = _ext_of(f.source_path or "", f.original_name or "")
+        for link in links:
+            states = agg.setdefault(link.book_id, {}).setdefault("_link_states", [])
+            states.append(link.link_state or "")
+        for bid in book_ids:
+            states = agg[bid].get("_link_states") or []
+            if not states:
+                agg[bid]["sync_status"] = SYNC_UNKNOWN
+            elif "matched" in states:
+                agg[bid]["sync_status"] = "已关联"
+            else:
+                agg[bid]["sync_status"] = states[0]
+        return agg
+
+    def search(self, query: BookQuery | None = None) -> list[BookSummary]:
+        """兼容既有接口：返回当前页行（默认一页）。"""
+        _, rows = self.list_page(query)
+        return rows
 
     def get_detail(self, book_id: str) -> BookDetail | None:
         if not book_id:
@@ -175,7 +379,10 @@ class LibraryReader:
     # ---- 映射 ----
 
     @staticmethod
-    def _to_summary(r: BookRow) -> BookSummary:
+    def _to_summary(r: BookRow, agg: dict[str, Any] | None = None) -> BookSummary:
+        agg = agg or {}
+        tag_items = parse_tags(r.tags)
+        tag_text = "、".join(item["t"] for item in tag_items)
         return BookSummary(
             book_id=r.book_id,
             title=r.title or "",
@@ -192,6 +399,13 @@ class LibraryReader:
             tags=r.tags or "",
             created_at=r.created_at,
             updated_at=r.updated_at,
+            tag_text=tag_text,
+            chars=int(agg.get("chars", 0) or 0),
+            size=int(agg.get("size", 0) or 0),
+            seq=int(agg.get("seq", 0) or 0),
+            chapters=int(agg.get("chapters", 0) or 0),
+            sync_status=str(agg.get("sync_status", SYNC_UNKNOWN) or SYNC_UNKNOWN),
+            file_format=str(agg.get("format", "") or ""),
         )
 
 

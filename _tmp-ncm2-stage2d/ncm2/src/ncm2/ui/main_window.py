@@ -61,6 +61,7 @@ class MainWindow(QMainWindow):
         mode_switch=None,
         presentation: PresentationController | None = None,
         pending_service=None,
+        state_store=None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -119,7 +120,9 @@ class MainWindow(QMainWindow):
         layout.addWidget(nav_container)
 
         self.stack = QStackedWidget()
-        self.library_page = LibraryPage(library_reader, presentation=self._pres)
+        self.library_page = LibraryPage(
+            library_reader, presentation=self._pres, state_store=state_store,
+        )
         self.detail_page = DetailPage(presentation=self._pres)
         self.tasks_page = TasksPage(task_reader, presentation=self._pres)
         self.records_page = (
@@ -215,6 +218,15 @@ class MainWindow(QMainWindow):
     def _back_to_library(self) -> None:
         self.stack.setCurrentIndex(_PAGE_LIBRARY)
         self.library_page.refresh()
+
+    def open_library_with_filters(self, filters: dict | None = None) -> None:
+        """其他页面统计 / 入口穿透：切到资料页并自动应用对应筛选条件（D8-2）。"""
+        self.stack.setCurrentIndex(_PAGE_LIBRARY)
+        self.nav.setCurrentRow(0)
+        if filters:
+            self.library_page.apply_filters(filters)
+        else:
+            self.library_page.refresh()
 
     # ---- 编辑 / 批量 / 记录（批次 B5）----
 

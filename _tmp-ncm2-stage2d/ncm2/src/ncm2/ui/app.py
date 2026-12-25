@@ -18,6 +18,7 @@ from PySide6.QtWidgets import QApplication
 from ..context import AppContext
 from ..core.hash_service import HashService
 from ..core.path_guard import PathGuard
+from ..core.ui_state import UiStateStore
 from ..library.archive_probe import ArchiveProbe
 from ..library.archive_service import ArchiveService, build_archive_handler
 from ..library.ingest import IngestService, build_import_handler
@@ -120,6 +121,7 @@ class Ncm2Application:
         # 任务找不到处理器。
         self.theme = ThemeController(self.app)
         self.theme.apply("light")
+        self.state_store = UiStateStore(self.context.paths.root / "ui_state.json")
         self.window = MainWindow(
             self.library_reader, self.task_reader,
             writer=self.writer, repo=self.repo, scheduler=self.scheduler,
@@ -128,6 +130,7 @@ class Ncm2Application:
             pending_service=self.pending_service,
             policy_gate=self.context.get("policy_gate"),
             mode_switch=self.mode_switch,
+            state_store=self.state_store,
         )
 
         # 启动恢复：归位未完成任务（PENDING→QUEUED；RUNNING/CANCEL_REQUESTED→

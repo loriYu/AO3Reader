@@ -46,9 +46,33 @@ RATING_LABELS: dict[int, str] = {
 }
 
 
+# 资料列表 13 个展示字段（对齐 NCM 1.0 LibraryPage 列顺序，顺序不可随意调换）。
+# key 为内部字段名，label 为表头文案，kind 标注取值类型（文本 / 数值 / 状态 / 星级）。
+LIBRARY_COLUMNS: tuple[dict[str, str], ...] = (
+    {"key": "title", "label": "名称", "kind": "text"},
+    {"key": "author", "label": "来源", "kind": "text"},
+    {"key": "completion", "label": "完成状态", "kind": "choice"},
+    {"key": "tag", "label": "分类", "kind": "text"},
+    {"key": "chars", "label": "字符数", "kind": "number"},
+    {"key": "size", "label": "文件大小", "kind": "number"},
+    {"key": "seq", "label": "版本", "kind": "number"},
+    {"key": "chapters", "label": "条目数", "kind": "number"},
+    {"key": "sync_status", "label": "同步状态", "kind": "choice"},
+    {"key": "created_at", "label": "导入日期", "kind": "date"},
+    {"key": "file_format", "label": "格式", "kind": "text"},
+    {"key": "rating", "label": "星级", "kind": "choice"},
+    {"key": "body_cleaned", "label": "已清理", "kind": "choice"},
+)
+
+
 @dataclass(frozen=True)
 class BookSummary:
-    """列表行：资料列表所需的最小只读字段。"""
+    """列表行：资料列表所需的只读字段。
+
+    D8-2 补齐 NCM 1.0 十三列展示线索；聚合列（字符数 / 大小 / 条目数 / 版本 /
+    格式 / 同步状态）由既有版本 / 文件留痕派生，缺来源时以空 / 未知呈现，不伪造
+    看似真实的业务默认值。
+    """
 
     book_id: str
     title: str
@@ -65,6 +89,14 @@ class BookSummary:
     tags: str
     created_at: datetime | None
     updated_at: datetime | None
+    # D8-2 派生展示字段（缺省安全值，不代表真实业务值）。
+    tag_text: str = ""
+    chars: int = 0
+    size: int = 0
+    seq: int = 0
+    chapters: int = 0
+    sync_status: str = "未知"
+    file_format: str = ""
 
 
 @dataclass(frozen=True)

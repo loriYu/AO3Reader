@@ -149,6 +149,67 @@ def main():
               f"实际 {lib_total(page)}")
         check("清除全部后无生效徽标", page.locator(".active-filter").count() == 0)
 
+        # 8b. 五条件完整组合：作者 × 标签 × 完结 × 归档 × 云端（期望动态计算）
+        def expect_match(b, f):
+            if f.get("author") and b["author"] != f["author"]: return False
+            if f.get("tag") and f["tag"] not in b["tags"]: return False
+            if f.get("status") and b["status"] != f["status"]: return False
+            if f.get("archived") and b["archived"] != f["archived"]: return False
+            if f.get("cloud") and b["cloud"] != f["cloud"]: return False
+            return True
+
+        F5 = dict(author="林澈", tag="科幻", status="completed",
+                  archived="yes", cloud="yes")
+        page.locator('[data-action="filter"][data-key="author"]').select_option(F5["author"])
+        page.locator('[data-action="filter"][data-key="tag"]').select_option(F5["tag"])
+        page.locator('[data-action="filter"][data-key="status"]').select_option(F5["status"])
+        page.locator('[data-action="filter"][data-key="archived"]').select_option(F5["archived"])
+        page.locator('[data-action="filter"][data-key="cloud"]').select_option(F5["cloud"])
+        page.wait_for_timeout(150)
+
+        exp5 = [b["title"] for b in books if expect_match(b, F5)]
+        five_titles = lib_titles(page)
+        five_authors = lib_authors(page)
+        check("五条件组合：总数与动态期望一致",
+              lib_total(page) == len(exp5) == len(five_titles),
+              f"页面={lib_total(page)} 期望={len(exp5)}")
+        check("五条件组合：书名集合与动态期望一致",
+              sorted(five_titles) == sorted(exp5),
+              f"实际 {five_titles} 期望 {exp5}")
+        check("五条件组合：每行同时满足作者条件",
+              all(a == F5["author"] for a in five_authors), f"实际 {five_authors}")
+        # 逐行对照 NCM_DEMO：每条结果确实同时满足其余四项条件
+        rows_ok = all(expect_match(book_by_title[t], F5) for t in five_titles)
+        check("五条件组合：每条结果同时满足全部五项", rows_ok)
+        badge_texts = page.evaluate(
+            "[...document.querySelectorAll('.active-filter')]"
+            ".map(e => e.textContent.replace('×','').trim())")
+        check("五条件组合：生效徽标 5 个",
+              page.locator(".active-filter").count() == 5,
+              f"实际 {page.locator('.active-filter').count()}")
+        check("五条件组合：徽标文案正确",
+              sorted(badge_texts) == sorted(["林澈", "科幻", "完结", "已归档", "已备份"]),
+              f"实际 {badge_texts}")
+
+        # 8b-1. 单项清除标签条件：其余四项保留，结果收敛到四条件期望
+        page.locator('.filter-x[data-key="tag"]').click()
+        page.wait_for_timeout(150)
+        F4 = {k: v for k, v in F5.items() if k != "tag"}
+        exp4 = [b["title"] for b in books if expect_match(b, F4)]
+        four_titles = lib_titles(page)
+        check("清除标签后徽标剩 4 个", page.locator(".active-filter").count() == 4,
+              f"实际 {page.locator('.active-filter').count()}")
+        check("清除标签后结果与四条件期望一致",
+              sorted(four_titles) == sorted(exp4), f"实际 {four_titles} 期望 {exp4}")
+        check("清除标签后作者条件仍保留",
+              page.locator('[data-action="filter"][data-key="author"]').input_value() == F5["author"])
+        check("清除标签后归档条件仍保留",
+              page.locator('[data-action="filter"][data-key="archived"]').input_value() == F5["archived"])
+        check("清除标签后云端条件仍保留",
+              page.locator('[data-action="filter"][data-key="cloud"]').input_value() == F5["cloud"])
+        page.locator('[data-action="clear-filters"]').click()
+        page.wait_for_timeout(120)
+
         # 9. 空结果：作者陈糯 × 标签悬疑（无交集）
         page.locator('[data-action="filter"][data-key="author"]').select_option("陈糯")
         page.locator('[data-action="filter"][data-key="tag"]').select_option("悬疑")

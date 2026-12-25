@@ -38,6 +38,23 @@ def lib_total(page):
     return int(txt.split("共")[1].split("条")[0])
 
 
+def collect_all_titles(page):
+    """翻页收集当前列表全部书名（演示数据标题唯一），结束后回到第一页。"""
+    titles = []
+    while True:
+        titles += lib_titles(page)
+        nxt = page.locator('[data-action="page"][data-dir="1"]')
+        if nxt.is_disabled():
+            break
+        nxt.click()
+        page.wait_for_timeout(120)
+    prev = page.locator('[data-action="page"][data-dir="-1"]')
+    while not prev.is_disabled():
+        prev.click()
+        page.wait_for_timeout(100)
+    return titles
+
+
 def main():
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path="/usr/local/bin/chromium",
@@ -203,12 +220,27 @@ def main():
               sorted(four_titles) == sorted(exp4), f"实际 {four_titles} 期望 {exp4}")
         check("清除标签后作者条件仍保留",
               page.locator('[data-action="filter"][data-key="author"]').input_value() == F5["author"])
+        check("清除标签后完结条件仍保留",
+              page.locator('[data-action="filter"][data-key="status"]').input_value() == F5["status"])
         check("清除标签后归档条件仍保留",
               page.locator('[data-action="filter"][data-key="archived"]').input_value() == F5["archived"])
         check("清除标签后云端条件仍保留",
               page.locator('[data-action="filter"][data-key="cloud"]').input_value() == F5["cloud"])
+
+        # 8b-2. 五条件组合后“清除全部”：总数 / 书名集合 / 徽标 / 五控件全部复位
         page.locator('[data-action="clear-filters"]').click()
-        page.wait_for_timeout(120)
+        page.wait_for_timeout(150)
+        full_titles = [b["title"] for b in books]
+        all_titles = collect_all_titles(page)
+        check("清除全部后总数恢复为演示数据总数",
+              lib_total(page) == len(books), f"实际 {lib_total(page)} 期望 {len(books)}")
+        check("清除全部后书名集合恢复完整演示数据集合",
+              sorted(all_titles) == sorted(full_titles),
+              f"实际 {len(all_titles)} 期望 {len(full_titles)}")
+        check("清除全部后生效徽标为 0", page.locator(".active-filter").count() == 0)
+        for ctrl in ("author", "tag", "status", "archived", "cloud"):
+            check(f"清除全部后「{ctrl}」控件恢复默认",
+                  page.locator(f'[data-action="filter"][data-key="{ctrl}"]').input_value() == "all")
 
         # 9. 空结果：作者陈糯 × 标签悬疑（无交集）
         page.locator('[data-action="filter"][data-key="author"]').select_option("陈糯")

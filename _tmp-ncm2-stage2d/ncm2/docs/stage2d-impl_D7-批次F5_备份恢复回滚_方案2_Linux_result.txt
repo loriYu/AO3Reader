@@ -1,0 +1,84 @@
+# 批次: D7 批次 F · F5 备份 / 恢复 / 发布回滚 —— 方案 2 软件/正文拆分 Linux offscreen 实测
+# 环境: Linux Ubuntu 22.04.5；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；cryptography 51.0.1；PySide6 6.12.1；QT_QPA_PLATFORM=offscreen
+# 基线: bd4dea28d8a716d616c1a16e61523510eabfa055（推送前本地与 origin/main 一致）
+# 范围: 仅 F5 备份/恢复/发布回滚；在基线六笔已落地主体上按方案 2 拆分软件单元与正文单元；
+#       既有 31 例基线测试保留未删未放宽；本轮新增 5 例跨单元一致性 / 软件独立回滚用例。
+# 口径: 断言以数据库持久化结果与文件系统最终状态为准，不只检查函数返回值；不连真实小蓝云盘 / 缤纷云 / 小蓝 S4，
+#       不持真实凭据，不操作正式资料，不做正式部署；不改 F1–F4、D4–D7 既有安全机制。
+# 边界: 隔离 Mock 与服务层通过不等于真实云端链路已验证；F1–F4 当前隔离范围通过不等于 F 批次整体通过；
+#       完成后停在待 ChatGPT 独立复核，不宣布 D7-F 整体通过，不进入下一批，不开始功能整合开发；UV-5 本轮不自行销账。
+
+# ============ 0. 编译 / 导入检查 ============
+# 命令: python -m py_compile src/ncm2/core/snapshot_backup.py tests/test_d7_f5_backup_restore_rollback.py
+# py_compile: OK（COMPILE_OK）
+# import: OK（IMPORT_OK，无模块循环导入）
+
+# ============ 1. F5 定向组（1 文件 36 例，直查 DB 持久化 + 文件系统最终状态）============
+# 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest tests/test_d7_f5_backup_restore_rollback.py -v
+# 结果: 36 passed in 13.85s（0 failed）
+#
+# 基线保留 31 例（既有通过测试，未删未放宽）:
+#   PASSED test_backup_creates_manifest_and_hashes                       正常备份：清单生成、条目大小 / SHA-256 回读、DB 快照可打开
+#   PASSED test_restore_reopens_db_and_data_consistent                  正常恢复：恢复后库可打开，books 身份摘要与备份一致
+#   PASSED test_restore_rejects_corrupted_file                         备份资料文件损坏 → RestoreVerificationError，当前数据完好
+#   PASSED test_restore_rejects_missing_file                           清单条目缺失文件 → RestoreVerificationError
+#   PASSED test_restore_rejects_hash_mismatch_in_db                     DB 快照哈希不符 → RestoreVerificationError
+#   PASSED test_restore_rejects_path_traversal                         清单条目含路径穿越 → RestoreVerificationError
+#   PASSED test_restore_rejects_symlink_escape                          清单条目对应文件为指向库外的符号链接 → RestoreVerificationError
+#   PASSED test_backup_interrupt_leaves_no_valid_backup                 备份中途失败 / 中断：暂存清理，不留被误认为有效的备份标记
+#   PASSED test_switch_failure_after_db_replaced_rolls_back             DB 已替换、Library 复制阶段失败 → 从保护副本完整回退
+#   PASSED test_switch_failure_mid_library_copy_rolls_back               两个不同文件名 / 内容资料；复制一个后中断第二个，回退后逐文件 rel/size/SHA-256 核对
+#   PASSED test_protect_rollback_lib_failure_retains_full_copy           回退 DB 成功、Library 回退中断：保护目录仍含完整 DB + 全部 Library，fail-closed 不删唯一副本
+#   PASSED test_backup_restore_idempotent                               备份 / 恢复重复执行幂等：不产生重复正式记录
+#   PASSED test_release_failure_then_rollback_to_previous                v1/v2 不同内容快照，v2 失败后真正回滚 v1，重开 DB 与 Library 核对
+#   PASSED test_rollback_target_missing_or_corrupted_fail_closed          回滚目标缺失 / 清单损坏 / 哈希不符 → fail-closed，当前数据不破坏
+#   PASSED test_restore_rejects_incompatible_schema                     结构版本不兼容 → IncompatibleVersionError，拒绝盲目恢复
+#   PASSED test_audit_records_backup_restore_failure_rollback            审计记录反映备份 / 恢复 / 失败 / 回滚：成功 EXEC_SUCCESS、失败 EXEC_FAILURE
+#   PASSED test_backup_intent_lifecycle_persisted_in_db                  备份成功直查 audit_intents：status=recorded / outcome=success，落 EXEC_SUCCESS
+#   PASSED test_started_not_persisted_blocks_backup                      STARTED 未持久化：拒绝提交备份，无有效备份，当前数据不变
+#   PASSED test_started_not_persisted_blocks_switch                      STARTED 未持久化：拒绝切换 DB/Library，受控位置不变，不留半成品
+#   PASSED test_protect_copy_failure_leaves_no_skeleton                  保护副本创建中途失败：不留不完整保护目录，当前数据不受影响
+#   PASSED test_restore_rebinds_service_and_audit_to_reopened_db          恢复成功后服务与审计服务绑定到重开的同一数据库入口
+#   PASSED test_restore_success_event_position_after_switch              恢复成功：结果事件落在切换后重开库；旧 intent 随快照回滚
+#   PASSED test_switch_failure_before_db_replace_reopens_service         close 后、DB 替换前失败：身份摘要与 Library 未变，服务自身重开可用
+#   PASSED test_reopen_failure_before_db_replace_retains_protect          重开失败：保护副本完整保留，DB 可独立打开、关键表可读、Library 逐文件齐全
+#   PASSED test_reopen_key_table_preconnect_failure_wraps_snapshot_error  关键表预检连接失败 → 明确 SnapshotError（含子类），保护副本保留，失败审计闭环
+#   PASSED test_reopen_sqlalchemy_query_failure_wraps_and_closes_entry    SQLAlchemy 查询失败 → 统一 SnapshotError，部分创建入口已关闭，保护副本保留
+#   PASSED test_reopen_failure_audit_persist_failure_fails_closed        重开查询失败 + 审计持久化失败：fail-closed，不伪造成功，无伪造失败事件
+#   PASSED test_backup_summary_records_counts_and_scope                  备份摘要记录关键表数量，并标注 DB 软件数据 / Library 正文数据范围口径
+#   PASSED test_restore_matches_record_counts                           恢复后关键表记录数量与备份摘要一致，读写自检探针不残留
+#   PASSED test_rollback_matches_record_counts                           发布回滚后记录数量与 v1 快照一致，探针不残留
+#   PASSED test_io_probe_write_failure_fails_closed                     读写自检写入失败：fail-closed 抛 SnapshotError，探针不留存，原始数据不变
+#
+# 本轮方案 2 新增 5 例:
+#   PASSED test_software_backup_excludes_body_and_pairing               【新增】软件单元备份：无 library/ 条目、pairing 为空、unit=software；对照 full 批次含正文条目与配对清单
+#   PASSED test_software_restore_keeps_user_body                         【新增】restore_software 只替换 DB：DB 回到软件快照时点，用户新增 / 更新正文仍在 Library
+#   PASSED test_release_rollback_software_unit_keeps_body                【新增】软件单元发布回滚 restore_body=False：v2 新增正文保留，DB 回到 v1 软件快照身份
+#   PASSED test_full_restore_pairing_consistency                         【新增】完整批次恢复后配对清单条数与 DB 记录一致，逐项核对存在性 / 大小 / 哈希
+#   PASSED test_pairing_mismatch_fails_closed                           【新增】配对哈希不符 / 孤儿记录 → RestoreVerificationError；未篡改原配对通过校验
+
+# ============ 2. 方案 2 拆分口径（本轮实现事实）============
+# - 软件备份单元：DB 一致性快照（业务表 / 授权 / 审计记录 / 凭据 Vault 条目 / 任务与身份关系）；不含 Library 正文文件条目与 pairing。
+# - 正文数据单元：Library 正文 + 相对路径 / 大小 / SHA-256，随 full 批次采集并在 pairing 中记录与 DB 元数据的对应关系。
+# - 软件独立回滚：保护副本 / 切换 / 回退均跳过 Library；不复制、不替换、不回退、不核对目标正文。
+# - 跨单元一致性：完整恢复后 _verify_pairing 双向核对 book_files 记录与配对清单，正文存在、非符号链接、大小 / 哈希 / 文件名一致；不符 fail-closed。
+# - 发布回滚按目标单元类型决定是否恢复正文：software 单元只回滚 DB；full 批次连同正文一并恢复。
+# - 清单向后兼容：旧清单缺 snapshot_id / unit / pairing 字段时 from_legacy 按默认值补齐，历史备份记录可读。
+
+# ============ 3. 审计与 fail-closed（沿用基线，本轮未放宽）============
+# - 备份 / 恢复 / 回滚前 begin_intent → 破坏性切换前 mark_started；STARTED 未可靠持久化拒绝切换，不先替换再补审计。
+# - 失败路径 complete_intent(FAILED) 落 EXEC_FAILURE，不同时产生成功事件；审计不可用 / 未持久化 fail-closed，不把内存日志当作持久化成功。
+# - 保护副本回退采用复制不消耗保护文件；回退失败保留唯一可用保护副本，不在 finally 中无条件删除。
+# - 未新增审计事件类型，未绕过挂账①生产可信上下文，未放宽 D5/D6 授权与审计规则。
+
+# ============ 4. 观察项（非本轮引入，不销账）============
+# - SADeprecationWarning: SQLAlchemy 2.1 建议 driver_connection 替代 _ConnectionFairy.connection，非阻断，待后续统一清理。
+# - 既有 zipfile 重复名 UserWarning；既有并发 flaky 单例历史口径保留。
+# - UV-7 跨进程 / 跨机器线性化仍未验证；本轮不实现分布式锁。
+# - Windows 本轮未运行，不计为通过；不以 Linux 结果替代 Windows 结果。
+
+# ============ 5. 架构边界（如实记录，不伪成功）============
+# - 本应用为纯桌面 Python 库管理工具，无安装包 / 分发包 / 程序产物目录；程序文件版本由 Git 管理。可安全回滚的单元 = 数据快照；
+#   程序文件版本回滚不在 F5 安全回滚范围，记为架构边界阻断，不用伪成功测试代替。
+# - 审计表与业务库同文件：恢复切换会把审计历史一并回退到备份时点；恢复 / 回滚结果事件在切换后重开库上补记。
+# - 挂账① / UV-10、UV-5、UV-7、C1–C4、D5 十项及其他既有挂账继续保留。

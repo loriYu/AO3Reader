@@ -1,0 +1,16 @@
+# 批次: D7 批次 F · F5 方案 2 拆分后全量回归（Linux offscreen）
+# 环境: Linux Ubuntu 22.04.5；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；cryptography 51.0.1；PySide6 6.12.1；QT_QPA_PLATFORM=offscreen
+# 基线: bd4dea28d8a716d616c1a16e61523510eabfa055
+# 命令: PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest tests/ -q
+# 结果: 1172 passed, 2 skipped, 75 warnings in 219.66s（0 failed / 0 error）
+# 说明: F5 改动集中在独立编排类 core/snapshot_backup.py 与其 F5 测试文件；未改 D5 授权 / 任务链路、
+#       D6 审计既有机制、E1–E4 既有能力。既有测试全部保留并继续通过。
+
+# skipped（既有 Windows 专用路径用例，Linux 下按设计跳过，非本轮引入）:
+#   SKIPPED tests/test_d6_audit_service.py:391: Windows 目录同步机制缺口 fail-closed 专用路径
+#   SKIPPED tests/test_d6_audit_service.py:396: Windows 目录同步机制缺口 fail-closed 专用路径
+
+# 警告观察项（非本轮引入，不销账）:
+#   - SQLAlchemy 2.1 SADeprecationWarning: _ConnectionFairy.connection 建议改用 driver_connection。
+#   - 既有 zipfile 重复名 UserWarning（test_ingest_archive.py::test_duplicate_exact_name_rejected）。
+# 边界: 未连真实小蓝云盘 / 缤纷云 / 小蓝 S4；未持真实凭据；未操作正式库与正式资料；未做真实上传 / 下载 / 删除 / 覆盖 / 迁移 / 恢复。

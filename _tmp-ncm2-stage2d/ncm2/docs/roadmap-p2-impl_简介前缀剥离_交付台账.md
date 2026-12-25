@@ -20,7 +20,8 @@
 | --- | --- | --- | --- |
 | P2-1 | `e5fda8e7c9c7fe8545c3a59105c783bb0470cd88` | `ea6d27aedf2276885c5123be80301b5d307a22e1` | feat(ncm2-p2): 迁入 NCM1 简介前缀站点元信息剥离（15 条前缀正则 + strip_meta_prefix），接入 diagnose_summary 只读简介诊断链路；补逐条正反/changed/中间前缀/空短/重复前缀/误剥保护/NCM1 快照对照/并发隔离测试 |
 | P2-2 | `41f8755340f9620e8e0a9f2f4c6d4a3f197093d6` | `e5fda8e7c9c7fe8545c3a59105c783bb0470cd88` | docs(ncm2-p2): 回填实施/迁移核对/测试/安全四份报告 |
-| P2-3 | 本台账自指提交 | `41f8755340f9620e8e0a9f2f4c6d4a3f197093d6` | docs(ncm2-p2): 交付台账提交链、固定 SHA 链接与 Raw 指纹明细（自指收口） |
+| P2-3 | `2d3beb8ff425043a0db5c87754f516a5601d10eb` | `41f8755340f9620e8e0a9f2f4c6d4a3f197093d6` | docs(ncm2-p2): 交付台账提交链、固定 SHA 链接与 Raw 指纹明细（自指初版） |
+| P2-4 | 本台账自指收口提交 | `2d3beb8ff425043a0db5c87754f516a5601d10eb` | docs(ncm2-p2): 回填 Raw 逐字节核验 PASS 结论（自指收口；最终 SHA 以推送后 HEAD 为准） |
 
 ## 3. 修改文件清单
 
@@ -78,13 +79,13 @@
 
 | 文件 | git blob SHA1 | 字节数 | SHA-256 前 16 位 | Raw 核验 |
 | --- | --- | --- | --- | --- |
-| `rules/ad_diagnosis.py` | `3b51b40aab16742a5bddfcc8aa737d71a708c53a` | 26146 | `a9ec1786aef05ce4` | 推送后逐字节核验 |
-| `test_ncm2_p1b_ad_diagnosis.py` | `f21fa34f77f87f383d006c69dff6544f02bc2632` | 18324 | `c0b86a2f843d3b9e` | 推送后逐字节核验 |
-| 迁移核对表 | `b669036975634cb47fd1768b2831bf06170373ca` | 5325 | `d26ffd14124d373c` | 推送后逐字节核验 |
-| 实施报告 | `ae51f8c5436343e5d91d49ee92ff254e31258d56` | 5183 | `8fcd1928cd8e7c91` | 推送后逐字节核验 |
-| 测试报告 | `c1a5a624051ead7b2e49924ec07cfa464eca7044` | 4273 | `345305d377b2a917` | 推送后逐字节核验 |
-| 安全核查报告 | `7cf9ca086d66c08ae35a07d211dc2d772cd5b4f5` | 2718 | `ec95ab826b8e0dad` | 推送后逐字节核验 |
-| 交付台账（自指 P2-3） | 以最终交付回复为准 | — | — | 以最终交付回复为准 |
+| `rules/ad_diagnosis.py` | `3b51b40aab16742a5bddfcc8aa737d71a708c53a` | 26146 | `a9ec1786aef05ce4` | PASS（HTTP 200，CL=下载=本地，SHA-256 一致） |
+| `test_ncm2_p1b_ad_diagnosis.py` | `f21fa34f77f87f383d006c69dff6544f02bc2632` | 18324 | `c0b86a2f843d3b9e` | PASS（同上） |
+| 迁移核对表 | `b669036975634cb47fd1768b2831bf06170373ca` | 5325 | `d26ffd14124d373c` | PASS（同上） |
+| 实施报告 | `ae51f8c5436343e5d91d49ee92ff254e31258d56` | 5183 | `8fcd1928cd8e7c91` | PASS（同上） |
+| 测试报告 | `c1a5a624051ead7b2e49924ec07cfa464eca7044` | 4273 | `345305d377b2a917` | PASS（同上） |
+| 安全核查报告 | `7cf9ca086d66c08ae35a07d211dc2d772cd5b4f5` | 2718 | `ec95ab826b8e0dad` | PASS（同上） |
+| 交付台账（自指 P2-4） | 以最终交付回复为准 | 8594+ | `7ac1b033578037f8`（P2-3 版） | 以最终交付回复为准 |
 
 ## 6. 安全边界
 

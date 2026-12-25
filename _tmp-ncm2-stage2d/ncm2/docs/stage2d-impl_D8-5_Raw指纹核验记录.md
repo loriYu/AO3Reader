@@ -209,3 +209,30 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 
 - 核验记录自身 blob 不回填核验记录；上表核验记录行为本节新增前的历史锚定值。
 - 最终 HEAD：`40b51f915a980b85cfb2b8349f69277c665667b7`；提交链 `d99d13a → f23a8e5 → 6547c5e → 9bde762 → 85f31b2 → 073e8f1 → c970559 → 40b51f9`，连续父子。
+
+
+## 二十七、R1.2 核验范围与基线
+
+- R1.2 基线：`c00700ad3fc2019816d1295ba13c102c1ec03870`（D8-5 R1.1 最终 HEAD）。
+- 本轮仅修正真实 QThread 集成测试证据：屏障 + 定时器回调断言运行态；未改业务源码、分页、进度功能、核验范围与只读边界；未连正式库 / 正式资料 / 真实云盘；未接通挂账①，未解除 fail-closed；缤纷 S3 继续暂停；未进入 R2 / C2 / C3 / D11。
+
+## 二十八、R1.2 逐文件核验结果（预期值，远端实测回填见第二十九节）
+
+| # | 文件 | 提交 SHA | 预期字节 | 预期 SHA-256 |
+|---:|---|---|---:|---|
+| 1 | `tests/test_ui_archive_d85.py` | `4d1b694b0e11f627a4e789518be50199cf757ebb` | 20000 | `02f9a5ab761c05f1bef4e0ce99dfd3e3ea3ec6bc3a8e87cf1b00b51c6a94c750` |
+| 2 | `docs/stage2d-impl_G0-隔离收口_现状核查与缺口核定.md` | `bb83a309832145b8fd8e35f4d86fea7455026d61` | 424671 | `93b7ad7daa5a8d57a31ab33f685fc43f85a6659cf423f91fe82b973599d69fdb` |
+
+## 二十九、R1.2 远端 Raw 实测回填（2/2，待实测回填）
+
+| # | 文件 | 提交 SHA | HTTP | Content-Length | 下载字节 | 预期字节 | 下载 SHA-256 | 预期 SHA-256 | 下载 == Git blob | 结果 |
+|---:|---|---|---:|---:|---:|---:|---|---|---|---|
+| 1 | `tests/test_ui_archive_d85.py` | `4d1b694b0e11f627a4e789518be50199cf757ebb` |  |  |  | 20000 |  | `02f9a5ab761c05f1bef4e0ce99dfd3e3ea3ec6bc3a8e87cf1b00b51c6a94c750` |  |  |
+| 2 | `docs/stage2d-impl_G0-隔离收口_现状核查与缺口核定.md` | `bb83a309832145b8fd8e35f4d86fea7455026d61` |  |  |  | 424671 |  | `93b7ad7daa5a8d57a31ab33f685fc43f85a6659cf423f91fe82b973599d69fdb` |  |  |
+
+Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；ASCII 路径段不编码，中文路径段按百分号编码。
+
+## 三十、R1.2 结论
+
+- 预期值 2 个文件待远端 Raw 实测回填；实测后须确认 HTTP 200、`Content-Length` 与实际下载字节、预期字节三者一致，下载 SHA-256 与预期一致，下载内容与对应 Git blob 逐字节一致。
+- 本轮仅修 R1.2 测试证据；R2 未做，未将 D8-5 或 NCM 2.0 标记为整体通过；状态：待 ChatGPT 独立复核及项目负责人确认。

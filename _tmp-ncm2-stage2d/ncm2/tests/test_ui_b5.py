@@ -65,7 +65,7 @@ def test_window_nav_has_records_page(qapp, tmp_path, monkeypatch):
     ctx, db, reader, writer, repo, scheduler, window = _assemble(tmp_path, monkeypatch)
     try:
         labels = [window.nav.item(i).text() for i in range(window.nav.count())]
-        assert labels == ["资料", "导入", "任务中心", "操作记录"]
+        assert labels == ["资料", "导入", "规则诊断", "任务中心", "操作记录"]
         assert window.records_page is not None
     finally:
         scheduler.stop()

@@ -31,6 +31,7 @@ from .pages import (
     LibraryPage,
     PendingPage,
     RecordsPage,
+    RulesDiagnosisPage,
     TasksPage,
 )
 from .presentation import PresentationController
@@ -46,6 +47,7 @@ _NAV_ITEMS = (
     ("导入", "import_page"),
     ("待整理", "pending_page"),
     ("归档", "archive_page"),
+    ("规则诊断", "rules_diagnosis_page"),
     ("任务中心", "tasks_page"),
     ("操作记录", "records_page"),
 )
@@ -158,6 +160,9 @@ class MainWindow(QMainWindow):
             )
             if archive_service is not None else None
         )
+        self.rules_diagnosis_page = RulesDiagnosisPage(
+            presentation=self._pres,
+        )
         self.stack.addWidget(self.library_page)
         self.stack.addWidget(self.detail_page)
         self.stack.addWidget(self.tasks_page)
@@ -168,6 +173,7 @@ class MainWindow(QMainWindow):
         if self.archive_page is not None:
             self.stack.addWidget(self.archive_page)
         self.stack.addWidget(self.import_page)
+        self.stack.addWidget(self.rules_diagnosis_page)
         layout.addWidget(self.stack, stretch=1)
 
         self.library_page.book_selected.connect(self._open_detail)
@@ -198,7 +204,7 @@ class MainWindow(QMainWindow):
             toggle.blockSignals(False)
         for page in (self.library_page, self.detail_page, self.tasks_page,
                      self.records_page, self.pending_page, self.archive_page,
-                     self.import_page):
+                     self.import_page, self.rules_diagnosis_page):
             if page is not None:
                 refresh = getattr(page, "refresh_presentation", None)
                 if callable(refresh):

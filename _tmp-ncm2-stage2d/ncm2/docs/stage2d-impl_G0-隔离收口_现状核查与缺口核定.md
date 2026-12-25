@@ -2630,9 +2630,10 @@ D8-3 范围梳理通过独立审核后，首批仅实施 C1：把 NCM1 导入页
 | 1 | 源码 | `ffdbb94c002b6b07b19c8a518ce6199d4d0a5d90` | `9e46b820071a07ca274501acf657b8ffe8b75934` | 6 个源码文件 |
 | 2 | 测试 | `f6887317e504800d8b8d061b397924d781ee740f` | `ffdbb94c002b6b07b19c8a518ce6199d4d0a5d90` | 3 个测试文件 |
 | 3 | 文档 | `271c444804d0a0cf4d0168166fcc380324964be9` | `f6887317e504800d8b8d061b397924d781ee740f` | 交付说明 / 功能映射 / 定向与全量日志 / Windows 记录 |
-| 4 | 台账回填（本笔） | 提交后生成，不在台账内自引用 | `271c444804d0a0cf4d0168166fcc380324964be9` | 台账 1 文件 |
+| 4 | 台账回填 | `b693cc353df3ba3cc72bfd1efd03cb69ea42318c` | `271c444804d0a0cf4d0168166fcc380324964be9` | 台账 1 文件 |
+| 5 | Raw 核验记录 | `9bc822b68bb8dfef3ca7eb75982f9343ea52846c` | `b693cc353df3ba3cc72bfd1efd03cb69ea42318c` | 核验记录 1 文件（14/14 PASS） |
 
-Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；ASCII 路径不编码，中文路径段按百分号编码；固定 SHA 核验以 `git show <sha>:<rel>` 字节数与 SHA-256 比对为准。
+Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；ASCII 路径不编码，中文路径段按百分号编码；固定 SHA 核验以 `git show <sha>:<rel>` 字节数与 SHA-256 比对为准。核验记录文档自身哈希不回填台账。
 
 **6.37.6 未实现 / 边界与停止条件**
 

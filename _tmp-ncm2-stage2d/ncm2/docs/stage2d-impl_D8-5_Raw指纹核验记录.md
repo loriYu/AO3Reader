@@ -223,16 +223,16 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 | 1 | `tests/test_ui_archive_d85.py` | `4d1b694b0e11f627a4e789518be50199cf757ebb` | 20000 | `02f9a5ab761c05f1bef4e0ce99dfd3e3ea3ec6bc3a8e87cf1b00b51c6a94c750` |
 | 2 | `docs/stage2d-impl_G0-隔离收口_现状核查与缺口核定.md` | `bb83a309832145b8fd8e35f4d86fea7455026d61` | 424671 | `93b7ad7daa5a8d57a31ab33f685fc43f85a6659cf423f91fe82b973599d69fdb` |
 
-## 二十九、R1.2 远端 Raw 实测回填（2/2，待实测回填）
+## 二十九、R1.2 远端 Raw 实测回填（2/2 通过）
 
 | # | 文件 | 提交 SHA | HTTP | Content-Length | 下载字节 | 预期字节 | 下载 SHA-256 | 预期 SHA-256 | 下载 == Git blob | 结果 |
 |---:|---|---|---:|---:|---:|---:|---|---|---|---|
-| 1 | `tests/test_ui_archive_d85.py` | `4d1b694b0e11f627a4e789518be50199cf757ebb` |  |  |  | 20000 |  | `02f9a5ab761c05f1bef4e0ce99dfd3e3ea3ec6bc3a8e87cf1b00b51c6a94c750` |  |  |
-| 2 | `docs/stage2d-impl_G0-隔离收口_现状核查与缺口核定.md` | `bb83a309832145b8fd8e35f4d86fea7455026d61` |  |  |  | 424671 |  | `93b7ad7daa5a8d57a31ab33f685fc43f85a6659cf423f91fe82b973599d69fdb` |  |  |
+| 1 | `tests/test_ui_archive_d85.py` | `4d1b694b0e11f627a4e789518be50199cf757ebb` | 200 | 20000 | 20000 | 20000 | `02f9a5ab761c05f1bef4e0ce99dfd3e3ea3ec6bc3a8e87cf1b00b51c6a94c750` | `02f9a5ab761c05f1bef4e0ce99dfd3e3ea3ec6bc3a8e87cf1b00b51c6a94c750` | 逐字节一致；下载 SHA == Git blob SHA | PASS |
+| 2 | `docs/stage2d-impl_G0-隔离收口_现状核查与缺口核定.md` | `bb83a309832145b8fd8e35f4d86fea7455026d61` | 200 | 424671 | 424671 | 424671 | `93b7ad7daa5a8d57a31ab33f685fc43f85a6659cf423f91fe82b973599d69fdb` | `93b7ad7daa5a8d57a31ab33f685fc43f85a6659cf423f91fe82b973599d69fdb` | 逐字节一致；下载 SHA == Git blob SHA | PASS |
 
 Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；ASCII 路径段不编码，中文路径段按百分号编码。
 
 ## 三十、R1.2 结论
 
-- 预期值 2 个文件待远端 Raw 实测回填；实测后须确认 HTTP 200、`Content-Length` 与实际下载字节、预期字节三者一致，下载 SHA-256 与预期一致，下载内容与对应 Git blob 逐字节一致。
+- 2 个文件：HTTP 200，`Content-Length` 与实际下载字节、预期字节三者一致；下载 SHA-256 与预期一致；下载内容与对应 Git blob 逐字节一致。无不一致项，未发现截断、替换或篡改；预期值未被改写。
 - 本轮仅修 R1.2 测试证据；R2 未做，未将 D8-5 或 NCM 2.0 标记为整体通过；状态：待 ChatGPT 独立复核及项目负责人确认。

@@ -13,8 +13,10 @@
 
 from __future__ import annotations
 
+import sys
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -216,11 +218,31 @@ def test_journal_append_only_keeps_prior_snapshot_after_update(tmp_path: Path):
 
 def test_journal_dir_fsync_on_create_and_append(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """A-1：首次创建与追加都逐级同步目录链；新建目录及其上级目录项可靠落名。"""
-    import os as _os
-    import ncm2.security.audit_service as svc
-
     journal = tmp_path / "journal"
     audit = AuditService(None, journal_dir=journal)
+
+    if sys.platform == "win32":
+        win_calls: list[str] = []
+
+        def spy_windows(path: Path) -> None:
+            win_calls.append(str(path))
+
+        monkeypatch.setattr(AuditService, "_fsync_dir_windows", staticmethod(spy_windows))
+
+        handle = audit.begin_intent(task_id="j-3", action="metadata_write")
+        assert handle.persisted
+        # 首次创建：journal 目录与其父目录（新建目录项落名进父目录）都进入同步链。
+        assert str(journal) in win_calls
+        assert str(tmp_path) in win_calls
+
+        before = len(win_calls)
+        assert audit.mark_started(handle.intent_id, mode_version="1") is True
+        # 追加：再次走目录持久化路径。
+        assert len(win_calls) > before
+        return
+
+    import os as _os
+    import ncm2.security.audit_service as svc
 
     opened_dirs: list[str] = []
     fsync_count: list[int] = [0]
@@ -271,11 +293,33 @@ def test_journal_dir_fsync_failure_marks_intent_unavailable(tmp_path: Path, monk
 
 def test_journal_multi_level_new_dir_syncs_parent_entries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """A-1：多层新建 journal 目录时逐级同步每一级目录项，不只同步最末级。"""
+    deep = tmp_path / "a" / "b" / "c"
+    audit = AuditService(None, journal_dir=deep)
+
+    expect = (
+        str(tmp_path),
+        str(tmp_path / "a"),
+        str(tmp_path / "a" / "b"),
+        str(deep),
+    )
+
+    if sys.platform == "win32":
+        win_calls: list[str] = []
+
+        def spy_windows(path: Path) -> None:
+            win_calls.append(str(path))
+
+        monkeypatch.setattr(AuditService, "_fsync_dir_windows", staticmethod(spy_windows))
+        handle = audit.begin_intent(task_id="j-deep", action="metadata_write")
+        assert handle.persisted
+        # 新建链 a/b/c 每一级 + 已存在祖先 tmp_path 都进入同步链。
+        for item in expect:
+            assert item in win_calls, item
+        return
+
     import os as _os
     import ncm2.security.audit_service as svc
 
-    deep = tmp_path / "a" / "b" / "c"
-    audit = AuditService(None, journal_dir=deep)
     opened_dirs: list[str] = []
     real_open = _os.open
 
@@ -288,13 +332,8 @@ def test_journal_multi_level_new_dir_syncs_parent_entries(tmp_path: Path, monkey
     handle = audit.begin_intent(task_id="j-deep", action="metadata_write")
     assert handle.persisted
     # 新建链 a/b/c 每一级 + 已存在祖先 tmp_path 都进入同步链。
-    for expect in (
-        str(tmp_path),
-        str(tmp_path / "a"),
-        str(tmp_path / "a" / "b"),
-        str(deep),
-    ):
-        assert expect in opened_dirs, expect
+    for item in expect:
+        assert item in opened_dirs, item
 
 
 def test_journal_recovers_prior_intent_after_corrupted_tail(tmp_path: Path):
@@ -359,3 +398,106 @@ def test_reboot_records_pending_repair_from_db(tmp_path: Path):
     pending = reopened.list_pending_repair()
     assert any(p["intent_id"] == handle.intent_id and p["task_id"] == "t-10" for p in pending)
     reopened._db.close()
+
+
+class _FakeKernel32:
+    """替身 kernel32：记录句柄关闭，按注入结果模拟打开 / flush 成败。"""
+
+    def __init__(self, open_ret: Any, flush_ret: int) -> None:
+        self._open_ret = open_ret
+        self._flush_ret = flush_ret
+        self.closed: list[Any] = []
+
+    def CreateFileW(self, *args: Any) -> Any:
+        return self._open_ret
+
+    def FlushFileBuffers(self, handle: Any) -> int:
+        return self._flush_ret
+
+    def CloseHandle(self, handle: Any) -> None:
+        self.closed.append(handle)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows 目录句柄 FlushFileBuffers 专用路径")
+class TestWindowsDirSync:
+    """Windows 专用目录项持久化：真实句柄路径与失败 fail-closed 注入。"""
+
+    def test_real_existing_directory_flushes(self, tmp_path: Path) -> None:
+        """自建目录经读写句柄 FlushFileBuffers 成功，不抛异常。"""
+        AuditService._fsync_dir_windows(tmp_path)
+
+    def test_missing_directory_fails_closed(self, tmp_path: Path) -> None:
+        """目录不存在：打开失败抛 OSError，不伪装持久化成功。"""
+        missing = tmp_path / "nope-not-exist"
+        with pytest.raises(OSError):
+            AuditService._fsync_dir_windows(missing)
+
+    def test_open_failure_fails_closed(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """句柄打开失败：抛 OSError，begin_intent 判 journal 不可用、零伪造记录。"""
+        import ctypes
+
+        invalid = ctypes.wintypes.HANDLE(-1).value
+        fake = _FakeKernel32(open_ret=invalid, flush_ret=0)
+        monkeypatch.setattr(ctypes, "WinDLL", lambda name, use_last_error=False: fake)
+
+        with pytest.raises(OSError):
+            AuditService._fsync_dir_windows(tmp_path)
+
+        audit = AuditService(None, journal_dir=tmp_path / "journal")
+        handle = audit.begin_intent(task_id="w-open", action="metadata_write")
+        assert handle.persisted is False
+        assert handle.medium == "unavailable"
+        assert handle.intent_id == ""
+
+    def test_flush_failure_fails_closed_and_closes_handle(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """flush 失败：抛 OSError，句柄在 finally 关闭；begin_intent 判不可用。"""
+        import ctypes
+
+        fake = _FakeKernel32(open_ret=1, flush_ret=0)
+        monkeypatch.setattr(ctypes, "WinDLL", lambda name, use_last_error=False: fake)
+
+        with pytest.raises(OSError):
+            AuditService._fsync_dir_windows(tmp_path)
+        assert fake.closed == [1]
+
+        audit = AuditService(None, journal_dir=tmp_path / "journal")
+        handle = audit.begin_intent(task_id="w-flush", action="metadata_write")
+        assert handle.persisted is False
+        assert handle.medium == "unavailable"
+        assert handle.intent_id == ""
+
+
+def test_fsync_dir_dispatches_to_windows_impl_on_win32(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """win32 分派到 Windows 专用实现，不走 POSIX 目录 fd 路径。"""
+    win_calls: list[Path] = []
+    monkeypatch.setattr(AuditService, "_fsync_dir_windows", staticmethod(lambda p: win_calls.append(p)))
+    monkeypatch.setattr(sys, "platform", "win32")
+
+    AuditService._fsync_dir(tmp_path)
+    assert len(win_calls) == 1
+
+
+def test_fsync_dir_keeps_posix_path_on_non_windows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """非 Windows 保持原 POSIX 目录 fd 路径，不进入 Windows 实现。"""
+    import os as _os
+
+    win_calls: list[Path] = []
+    monkeypatch.setattr(AuditService, "_fsync_dir_windows", staticmethod(lambda p: win_calls.append(p)))
+    monkeypatch.setattr(sys, "platform", "linux")
+
+    opened: list[str] = []
+    real_open = _os.open
+    monkeypatch.setattr(
+        _os, "open",
+        lambda p, f, *a, **k: opened.append(str(p)) or real_open(p, f, *a, **k),
+    )
+
+    AuditService._fsync_dir(tmp_path)
+    assert win_calls == []
+    assert str(tmp_path) in opened

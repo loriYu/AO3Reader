@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 import threading
 import uuid
 from dataclasses import dataclass
@@ -685,12 +686,15 @@ class AuditService:
 
     @staticmethod
     def _fsync_dir(path: Path) -> None:
-        """对单目录做 fsync；目录打开或同步失败抛 OSError，不静默吞掉。
+        """对单目录做目录项同步；目录打开或同步失败抛 OSError，不静默吞掉。
 
-        目录 fsync 持久化该目录内的目录项；不支持目录同步的平台按失败处理，
+        目录同步持久化该目录内的目录项；不支持目录同步的平台按失败处理，
         调用方据此判持久化不可用，不得伪装成可靠持久化成功。本实现不宣称任意
         硬件 / 文件系统 / 掉电工况下的绝对不丢失保证。
         """
+        if sys.platform == "win32":
+            AuditService._fsync_dir_windows(path)
+            return
         try:
             fd = os.open(str(path), os.O_RDONLY)
         except OSError as exc:
@@ -702,6 +706,68 @@ class AuditService:
             raise OSError(f"journal 目录同步失败: {path}: {exc}")
         else:
             os.close(fd)
+
+    @staticmethod
+    def _fsync_dir_windows(path: Path) -> None:
+        """Windows 专用目录项持久化：读写目录句柄 + ``FlushFileBuffers``。
+
+        依据：
+
+        - MS-FSA §2.1.5.7：DirectoryStream flush 把目录关联的文件系统元数据
+          持久化到稳定存储；
+        - ``FlushFileBuffers`` 句柄必须具备 ``GENERIC_WRITE`` 访问权（MSDN
+          fileapi/FlushFileBuffers），只读句柄返回 ``ERROR_ACCESS_DENIED``(5)；
+        - 目录必须以 ``CreateFileW`` + ``FILE_FLAG_BACKUP_SEMANTICS`` 打开，
+          普通文件句柄路径无法获得目录句柄。
+
+        打开句柄失败或 flush 失败一律抛 ``OSError``（带 Win32 错误码），由
+        调用方判 journal 不可用；不静默吞掉、不降级为空操作，不伪装可靠持久化。
+        """
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        create_file = kernel32.CreateFileW
+        create_file.restype = wintypes.HANDLE
+        create_file.argtypes = [
+            wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+            wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+        ]
+        flush = kernel32.FlushFileBuffers
+        flush.restype = wintypes.BOOL
+        flush.argtypes = [wintypes.HANDLE]
+        close_handle = kernel32.CloseHandle
+        close_handle.argtypes = [wintypes.HANDLE]
+
+        GENERIC_READ = 0x80000000
+        GENERIC_WRITE = 0x40000000
+        FILE_SHARE_ALL = 0x1 | 0x2 | 0x4
+        OPEN_EXISTING = 3
+        FILE_FLAG_BACKUP_SEMANTICS = 0x02000000
+        invalid_handle = wintypes.HANDLE(-1).value
+
+        handle = create_file(
+            str(path),
+            GENERIC_READ | GENERIC_WRITE,
+            FILE_SHARE_ALL,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS,
+            None,
+        )
+        if handle is None or handle == invalid_handle:
+            err = ctypes.get_last_error()
+            raise OSError(
+                f"journal 目录句柄打开失败，无法同步目录项: {path} (WinError {err})"
+            )
+        try:
+            if not flush(handle):
+                err = ctypes.get_last_error()
+                raise OSError(
+                    f"journal 目录同步失败: {path} (WinError {err})"
+                )
+        finally:
+            close_handle(handle)
 
     def _load_journal(self) -> list[dict[str, Any]]:
         """归并追加式 journal：按意图取最后一次状态，逐行容错跳过坏行。

@@ -131,6 +131,7 @@ class Ncm2Application:
             policy_gate=self.context.get("policy_gate"),
             mode_switch=self.mode_switch,
             state_store=self.state_store,
+            paths=self.context.paths,
         )
 
         # 启动恢复：归位未完成任务（PENDING→QUEUED；RUNNING/CANCEL_REQUESTED→

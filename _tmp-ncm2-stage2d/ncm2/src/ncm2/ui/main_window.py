@@ -24,22 +24,28 @@ from ..library.tasks_reader import TaskReader
 from ..security import Action, Category, GrantObject, Scope, Source
 from ..tasks.repository import TaskRepository
 from .dialogs import BatchEditDialog, EditBookDialog
-from .pages import DetailPage, LibraryPage, PendingPage, RecordsPage, TasksPage
+from .pages import (
+    DetailPage,
+    ImportPage,
+    LibraryPage,
+    PendingPage,
+    RecordsPage,
+    TasksPage,
+)
 from .presentation import PresentationController
 
-# 栈内页面索引。
+# 栈内页面索引（详情 / 回退定位用；导航切换按页面对象动态取栈索引）。
 _PAGE_LIBRARY = 0
 _PAGE_DETAIL = 1
 _PAGE_TASKS = 2
-_PAGE_RECORDS = 3
-_PAGE_PENDING = 4
 
-# 导航项 -> 栈索引。
+# 导航项 -> 主窗口上的页面属性名；条件隐藏页在装配为 None 时不挂导航。
 _NAV_ITEMS = (
-    ("资料", _PAGE_LIBRARY),
-    ("待整理", _PAGE_PENDING),
-    ("任务中心", _PAGE_TASKS),
-    ("操作记录", _PAGE_RECORDS),
+    ("资料", "library_page"),
+    ("导入", "import_page"),
+    ("待整理", "pending_page"),
+    ("任务中心", "tasks_page"),
+    ("操作记录", "records_page"),
 )
 
 
@@ -62,6 +68,7 @@ class MainWindow(QMainWindow):
         presentation: PresentationController | None = None,
         pending_service=None,
         state_store=None,
+        paths=None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -77,6 +84,7 @@ class MainWindow(QMainWindow):
         self._history_reader = history_reader
         self._archive_probe = archive_probe
         self._pending_service = pending_service
+        self._paths = paths
         # D-2 准入策略闸门：Provider 绑定可信注册表；未注入（隔离形态）时由服务层 /
         # 执行层兜底闸门，UI 层不伪造模式来源。
         self._policy_gate = policy_gate
@@ -98,13 +106,13 @@ class MainWindow(QMainWindow):
         self.nav.setFixedWidth(176)
         self.nav.setFocusPolicy(Qt.NoFocus)
         nav_items = tuple(
-            (label, index) for label, index in _NAV_ITEMS
-            if not (index == _PAGE_RECORDS and writer is None)
-            and not (index == _PAGE_PENDING and pending_service is None)
+            (label, attr) for label, attr in _NAV_ITEMS
+            if not (attr == "records_page" and writer is None)
+            and not (attr == "pending_page" and pending_service is None)
         )
-        for label, index in nav_items:
+        for label, attr in nav_items:
             item = QListWidgetItem(label)
-            item.setData(Qt.UserRole, index)
+            item.setData(Qt.UserRole, attr)
             self.nav.addItem(item)
         self.nav.currentRowChanged.connect(self._on_nav_changed)
         nav_container = QWidget()
@@ -133,6 +141,11 @@ class MainWindow(QMainWindow):
             PendingPage(pending_service, presentation=self._pres)
             if pending_service is not None else None
         )
+        self.import_page = ImportPage(
+            self._task_reader, scheduler=self._scheduler,
+            grant_tasks=self._grant_tasks, paths=self._paths,
+            presentation=self._pres,
+        )
         self.stack.addWidget(self.library_page)
         self.stack.addWidget(self.detail_page)
         self.stack.addWidget(self.tasks_page)
@@ -140,6 +153,7 @@ class MainWindow(QMainWindow):
             self.stack.addWidget(self.records_page)
         if self.pending_page is not None:
             self.stack.addWidget(self.pending_page)
+        self.stack.addWidget(self.import_page)
         layout.addWidget(self.stack, stretch=1)
 
         self.library_page.book_selected.connect(self._open_detail)
@@ -169,7 +183,7 @@ class MainWindow(QMainWindow):
             toggle.setChecked(enabled)
             toggle.blockSignals(False)
         for page in (self.library_page, self.detail_page, self.tasks_page,
-                     self.records_page, self.pending_page):
+                     self.records_page, self.pending_page, self.import_page):
             if page is not None:
                 refresh = getattr(page, "refresh_presentation", None)
                 if callable(refresh):
@@ -179,12 +193,17 @@ class MainWindow(QMainWindow):
         item = self.nav.item(row)
         if item is None:
             return
-        index = int(item.data(Qt.UserRole))
-        self.stack.setCurrentIndex(index)
-        if index == _PAGE_RECORDS and self.records_page is not None:
+        attr = item.data(Qt.UserRole)
+        page = getattr(self, attr, None)
+        if page is None:
+            return
+        self.stack.setCurrentIndex(self.stack.indexOf(page))
+        if attr == "records_page" and self.records_page is not None:
             self.records_page.refresh()
-        if index == _PAGE_PENDING and self.pending_page is not None:
+        elif attr == "pending_page" and self.pending_page is not None:
             self.pending_page.refresh()
+        elif attr == "import_page":
+            self.import_page.refresh()
 
     def _open_detail(self, book_id: str) -> None:
         detail = self._library_reader.get_detail(book_id)

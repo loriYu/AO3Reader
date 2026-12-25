@@ -6,6 +6,9 @@
 
 from __future__ import annotations
 
+import json
+from typing import Any
+
 from ..db.database import Database
 from ..tasks.repository import TaskRepository
 from .models import TaskView
@@ -35,6 +38,28 @@ class TaskReader:
         except Exception:
             return None
         return self._to_view(record)
+
+    def get_result(self, task_id: str) -> dict[str, Any] | None:
+        """只读读取某任务终态结果（摘要 + 分组明细）；无结果返回 None。
+
+        供导入页批次结果回看；不暴露状态转换 / 执行入口，明细以任务中心
+        实际落库的 ``task_results`` 记录为准，UI 不在此补造分组或状态。
+        """
+        try:
+            result = self._repo.result(task_id)
+        except Exception:
+            return None
+        if result is None:
+            return None
+        try:
+            detail = json.loads(result.detail_json) if result.detail_json else {}
+        except json.JSONDecodeError:
+            detail = {}
+        return {
+            "outcome": result.outcome or "",
+            "summary": result.summary or "",
+            "detail": detail if isinstance(detail, dict) else {},
+        }
 
     # ---- 内部 ----
 

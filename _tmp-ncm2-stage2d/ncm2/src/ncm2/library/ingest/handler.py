@@ -54,7 +54,11 @@ def build_import_handler(svc: Any, repo: Any, grant_tasks: Any = None):
             raw_paths, task_id=task.task_id, cancel_check=_cancel_check,
         )
         results = [asdict(it) for it in report.items]
-        repo.update_progress(task.task_id, done=report.total, total=total)
+        # 文件夹递归枚举后，受理条目数可能多于提交路径数；收尾进度以流水线
+        # 实际受理条目数为准，避免 done 大于初始 total 触发进度校验。
+        repo.update_progress(
+            task.task_id, done=report.total, total=max(total, report.total),
+        )
 
         return {
             "summary": report.summary_text(),

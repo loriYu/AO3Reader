@@ -1,0 +1,23 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.11, pytest-9.2.0, pluggy-1.7.0 -- /opt/python3.12/bin/python3
+cachedir: .pytest_cache
+rootdir: /home/user/Doubao/chats/38457041479142402/AO3Mirror-repo/_tmp-ncm2-stage2d/ncm2
+plugins: anyio-4.16.0, libtmux-0.70.0, platformdirs-4.16.0
+collecting ... collected 14 items
+
+tests/test_schema_migration.py::test_upgrade_preserves_legacy_tables_and_data PASSED [  7%]
+tests/test_schema_migration.py::test_upgrade_creates_d3_tables_and_indexes PASSED [ 14%]
+tests/test_schema_migration.py::test_upgrade_creates_innext_a_tables_and_constraints PASSED [ 21%]
+tests/test_schema_migration.py::test_upgrade_creates_c1_version_table_and_constraints PASSED [ 28%]
+tests/test_schema_migration.py::test_schema_version_advances_to_7 PASSED [ 35%]
+tests/test_schema_migration.py::test_repeated_migration_is_idempotent PASSED [ 42%]
+tests/test_schema_migration.py::test_fresh_init_table_set_matches_upgraded PASSED [ 50%]
+tests/test_schema_migration.py::test_pending_version_compare_columns_present PASSED [ 57%]
+tests/test_schema_migration.py::test_legacy_db_uses_isolated_path PASSED [ 64%]
+tests/test_schema_migration.py::test_sqlite_runs_wal_and_synchronous_full PASSED [ 71%]
+tests/test_schema_migration.py::test_migrate_13_to_14_preserves_data_and_adds_columns PASSED [ 78%]
+tests/test_schema_migration.py::test_migrate_13_to_14_is_idempotent PASSED [ 85%]
+tests/test_schema_migration.py::test_migrate_failure_keeps_version_and_retry_succeeds PASSED [ 92%]
+tests/test_schema_migration.py::test_migrated_db_pending_service_listing_works PASSED [100%]
+
+============================== 14 passed in 2.42s ==============================

@@ -92,7 +92,7 @@
 ## 四、不兼容项与架构边界（如实记录）
 
 1. **原因列模型不同**：NCM1 用 `confirm_reason` 自由文本列 + 九类拆分；NCM2 无该列，原因由 `author_pending / title_flagged / completion / pending 候选` 既有标记位推导，五类归并。迁移不补文本原因列。
-2. **历史既有库新列补全未验证**：`book_files / book_versions` 新增 `chars / chapter_count / last_chapter` 三列；全新隔离库由 `create_all()` 建出；既有项目老库的列补全迁移脚本不在本批验证范围（见交付说明「未决项」）。
+2. **历史既有库新列迁移（已在复核整改补齐）**：`book_files / book_versions` 的 `chars / chapter_count / last_chapter` 六列；全新隔离库由 `create_all()` 建出，既有老库由 `database.py` 的幂等缺列 ALTER 迁移补齐（缺列才加、失败不推进版本号、可重试）。伪旧库口径下的迁移保留 / 幂等 / 失败重试 / 迁移后读路径已隔离验证；真实历史 Schema 13 DDL 逐列一致性仍属未验证边界。
 3. **NCM1 缓存 / 拼音排序未迁入**：NCM1 待确认列表带缓存与拼音键排序；NCM2 本批按 `updated_at desc` 重读，缓存与排序优化列入后续。
 4. **架构边界**：本应用为纯桌面 Python 库管理工具，无安装包 / 分发包；程序文件版本由 Git 管理，应用内不存在「切换程序文件」的发布单元（沿用 F5 核定口径）。本批不涉及程序版本回滚。
 5. **云端策略**：本批不启用任何真实云端操作；缤纷 S3 暂停使用，不新上传 / 分流 / 迁移 / 自动备份 / 对账修复 / 删除已有对象；旧任务账户 ID 不绕过该策略。

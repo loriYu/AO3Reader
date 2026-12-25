@@ -1,0 +1,37 @@
+# 批次: D8-1 复核整改 · Schema 13→14 列迁移 Windows 实测 / 未覆盖记录
+# 取证时间: 2026-12-25（Asia/Shanghai）
+# 修复基线: dcddc241d6a2edc03972b27549244b56bb8561a3
+# 取证环境: 本轮取证时段仅 Linux 云主机（Python 3.12.11 / SQLAlchemy 2.1.9 / PySide6 6.12.1）
+#           在线；Windows 客户端环境未接入（无 Windows 解释器、无隔离副本目录、无桌面通道）。
+# 口径: 不擅自 pip 安装缺依赖；不以 Linux 结果冒充 Windows 通过；未在 Windows 实跑的用例一律
+#       记为 “环境未接入 · 未运行”，不计入 Windows 通过数。本轮实测结果以 Linux offscreen 日志为准
+#       （docs/stage2d-impl_D8-1_复核整改_13to14迁移_result.txt、_Linux_result.txt、_full_regression.txt）。
+
+# ============ 1. 本轮 Windows 可达性取证 ============
+# 环境枚举: 仅 env_id=vm（云主机 / Linux）在线，无 Windows 环境条目。
+# 桌面通道: 当前云主机无 Windows 桌面 GUI 通道，无法在 Windows 侧拉起隔离副本。
+# 结论: 本轮新增 4 例 Schema 13→14 迁移用例未在 Windows 执行；未生成 Windows 实测通过记录。
+
+# ============ 2. 本轮改动文件 · Windows 侧预判（待环境接入后补跑，非实测通过）============
+# 修改源码（1 个）:
+#   - src/ncm2/db/database.py（create_all 增加幂等缺列 ALTER 迁移：inspector 检查 book_files /
+#     book_versions 六列，缺列 ADD COLUMN；二次校验通过后才推进 schema_version=14；失败不推进、可重试）
+# 修改测试（1 个）:
+#   - tests/test_schema_migration.py（新增 4 例：旧库数据保留 + 默认值、幂等不加重复列、
+#     迁移失败版本不推进 + 重试成功、迁移后 PendingService 可读；既有 10 例保留未改）
+# 导入链核对: SQLAlchemy inspector / text / 标准库；无 cryptography 直接调用、无真实云盘 / 正式库访问。
+# 依赖预判: 纯服务层 + SQLAlchemy + 标准库；ALTER TABLE ADD COLUMN 依赖 SQLite 方言，
+#           Windows 侧 SQLite 版本随 Python 3.12 自带，待环境接入后实跑确认。
+# 状态: 环境未接入，未在 Windows 实跑；待 Windows 在线后按既有隔离副本口径补跑确认。
+# 覆盖要点（Linux 已验，Windows 待复跑）:
+#   缺六列旧库构造、六列补齐、旧行 / 指纹 / 大小 / 版本关系保留、新列默认值 0/0/""、
+#   重复迁移幂等、列集合无重复、迁移失败版本仍为 13、解除故障重试成功、迁移后 list_pending /
+#   list_versions_for 不缺列。
+
+# ============ 3. 既有 F1–F4 / D5 / D6 / D7-F5 / D8-1 用例 · Windows 侧口径（本轮未重跑）============
+# 本轮改动: 上述 1 个源码 + 1 个测试 + docs 台账与日志；未删 / 未放宽 / 未改写既有断言。
+# 既有 Windows 口径沿用各自历史 Windows 日志；本轮不沿用作通过证据。
+
+# ============ 4. 保留阻断项（本轮不解除、不销账）============
+# UV-5 在隔离演练证据齐备前保持未验证；挂账① / UV-10、UV-7 继续保留；
+# Windows 未实跑不计通过；不宣布本批 / D8 整体通过，不进入 D8-2，不启用真实云端操作。

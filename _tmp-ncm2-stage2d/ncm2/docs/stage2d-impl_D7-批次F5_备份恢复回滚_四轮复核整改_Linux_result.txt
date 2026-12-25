@@ -1,0 +1,76 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.11, pytest-9.2.0, pluggy-1.7.0 -- /opt/python3.12/bin/python3
+cachedir: .pytest_cache
+rootdir: /home/user/Doubao/chats/38457041479142402/AO3Mirror-repo/_tmp-ncm2-stage2d/ncm2
+plugins: anyio-4.16.0, libtmux-0.70.0, platformdirs-4.16.0
+collecting ... collected 57 items
+
+tests/test_d7_f5_backup_restore_rollback.py::test_backup_creates_manifest_and_hashes PASSED [  1%]
+tests/test_d7_f5_backup_restore_rollback.py::test_restore_reopens_db_and_data_consistent PASSED [  3%]
+tests/test_d7_f5_backup_restore_rollback.py::test_restore_rejects_corrupted_file PASSED [  5%]
+tests/test_d7_f5_backup_restore_rollback.py::test_restore_rejects_missing_file PASSED [  7%]
+tests/test_d7_f5_backup_restore_rollback.py::test_restore_rejects_hash_mismatch_in_db PASSED [  8%]
+tests/test_d7_f5_backup_restore_rollback.py::test_restore_rejects_path_traversal PASSED [ 10%]
+tests/test_d7_f5_backup_restore_rollback.py::test_restore_rejects_symlink_escape PASSED [ 12%]
+tests/test_d7_f5_backup_restore_rollback.py::test_backup_interrupt_leaves_no_valid_backup PASSED [ 14%]
+tests/test_d7_f5_backup_restore_rollback.py::test_switch_failure_after_db_replaced_rolls_back PASSED [ 15%]
+tests/test_d7_f5_backup_restore_rollback.py::test_switch_failure_mid_library_copy_rolls_back PASSED [ 17%]
+tests/test_d7_f5_backup_restore_rollback.py::test_protect_rollback_lib_failure_retains_full_copy PASSED [ 19%]
+tests/test_d7_f5_backup_restore_rollback.py::test_backup_restore_idempotent PASSED [ 21%]
+tests/test_d7_f5_backup_restore_rollback.py::test_release_failure_then_rollback_to_previous PASSED [ 22%]
+tests/test_d7_f5_backup_restore_rollback.py::test_rollback_target_missing_or_corrupted_fail_closed PASSED [ 24%]
+tests/test_d7_f5_backup_restore_rollback.py::test_restore_rejects_incompatible_schema PASSED [ 26%]
+tests/test_d7_f5_backup_restore_rollback.py::test_audit_records_backup_restore_failure_rollback PASSED [ 28%]
+tests/test_d7_f5_backup_restore_rollback.py::test_backup_intent_lifecycle_persisted_in_db PASSED [ 29%]
+tests/test_d7_f5_backup_restore_rollback.py::test_started_not_persisted_blocks_backup PASSED [ 31%]
+tests/test_d7_f5_backup_restore_rollback.py::test_started_not_persisted_blocks_switch PASSED [ 33%]
+tests/test_d7_f5_backup_restore_rollback.py::test_protect_copy_failure_leaves_no_skeleton PASSED [ 35%]
+tests/test_d7_f5_backup_restore_rollback.py::test_restore_rebinds_service_and_audit_to_reopened_db PASSED [ 36%]
+tests/test_d7_f5_backup_restore_rollback.py::test_restore_success_event_position_after_switch PASSED [ 38%]
+tests/test_d7_f5_backup_restore_rollback.py::test_switch_failure_before_db_replace_reopens_service PASSED [ 40%]
+tests/test_d7_f5_backup_restore_rollback.py::test_reopen_failure_before_db_replace_retains_protect PASSED [ 42%]
+tests/test_d7_f5_backup_restore_rollback.py::test_reopen_key_table_preconnect_failure_wraps_snapshot_error PASSED [ 43%]
+tests/test_d7_f5_backup_restore_rollback.py::test_reopen_sqlalchemy_query_failure_wraps_and_closes_entry PASSED [ 45%]
+tests/test_d7_f5_backup_restore_rollback.py::test_reopen_failure_audit_persist_failure_fails_closed PASSED [ 47%]
+tests/test_d7_f5_backup_restore_rollback.py::test_backup_summary_records_counts_and_scope PASSED [ 49%]
+tests/test_d7_f5_backup_restore_rollback.py::test_restore_matches_record_counts PASSED [ 50%]
+tests/test_d7_f5_backup_restore_rollback.py::test_rollback_matches_record_counts PASSED [ 52%]
+tests/test_d7_f5_backup_restore_rollback.py::test_io_probe_write_failure_fails_closed PASSED [ 54%]
+tests/test_d7_f5_backup_restore_rollback.py::test_software_backup_excludes_body_and_pairing PASSED [ 56%]
+tests/test_d7_f5_backup_restore_rollback.py::test_software_restore_keeps_user_body PASSED [ 57%]
+tests/test_d7_f5_backup_restore_rollback.py::test_release_rollback_software_unit_keeps_body PASSED [ 59%]
+tests/test_d7_f5_backup_restore_rollback.py::test_full_restore_pairing_consistency PASSED [ 61%]
+tests/test_d7_f5_backup_restore_rollback.py::test_pairing_mismatch_fails_closed PASSED [ 63%]
+tests/test_d7_f5_backup_restore_rollback.py::test_software_rollback_keeps_new_book_metadata PASSED [ 64%]
+tests/test_d7_f5_backup_restore_rollback.py::test_software_rollback_keeps_updated_body_and_hash PASSED [ 66%]
+tests/test_d7_f5_backup_restore_rollback.py::test_software_rollback_keeps_deleted_body_removed PASSED [ 68%]
+tests/test_d7_f5_backup_restore_rollback.py::test_software_rollback_body_hash_mismatch_fails_closed PASSED [ 70%]
+tests/test_d7_f5_backup_restore_rollback.py::test_software_rollback_orphan_body_fails_closed PASSED [ 71%]
+tests/test_d7_f5_backup_restore_rollback.py::test_dangerous_ops_blocked_without_audit PASSED [ 73%]
+tests/test_d7_f5_backup_restore_rollback.py::test_backup_blocked_when_intent_unpersisted PASSED [ 75%]
+tests/test_d7_f5_backup_restore_rollback.py::test_backup_blocked_when_begin_intent_raises PASSED [ 77%]
+tests/test_d7_f5_backup_restore_rollback.py::test_result_event_persist_failure_fails_closed PASSED [ 78%]
+tests/test_d7_f5_backup_restore_rollback.py::test_register_release_blocked_without_audit PASSED [ 80%]
+tests/test_d7_f5_backup_restore_rollback.py::test_register_release_blocked_when_intent_unpersisted PASSED [ 82%]
+tests/test_d7_f5_backup_restore_rollback.py::test_register_release_blocked_when_started_unpersisted PASSED [ 84%]
+tests/test_d7_f5_backup_restore_rollback.py::test_register_release_closed_with_intent_event_link PASSED [ 85%]
+tests/test_d7_f5_backup_restore_rollback.py::test_register_release_failure_cleans_skeleton PASSED [ 87%]
+tests/test_d7_f5_backup_restore_rollback.py::test_register_release_result_event_persist_failure_fails_closed PASSED [ 89%]
+tests/test_d7_f5_backup_restore_rollback.py::test_register_release_failure_audit_loop_error_keeps_original PASSED [ 91%]
+tests/test_d7_f5_backup_restore_rollback.py::test_complete_audit_pending_repair_fails_closed PASSED [ 92%]
+tests/test_d7_f5_backup_restore_rollback.py::test_complete_audit_missing_state_fails_closed PASSED [ 94%]
+tests/test_d7_f5_backup_restore_rollback.py::test_software_restore_intent_closed_not_started PASSED [ 96%]
+tests/test_d7_f5_backup_restore_rollback.py::test_restore_failure_intent_failed_with_event_link PASSED [ 98%]
+tests/test_d7_f5_backup_restore_rollback.py::test_rollback_release_intent_closed_with_event_link PASSED [100%]
+
+=============================== warnings summary ===============================
+tests/test_d7_f5_backup_restore_rollback.py: 62 warnings
+  /home/user/Doubao/chats/38457041479142402/AO3Mirror-repo/_tmp-ncm2-stage2d/ncm2/src/ncm2/core/snapshot_backup.py:791: SADeprecationWarning: The _ConnectionFairy.connection attribute is deprecated; please use 'driver_connection' (deprecated since: 2.0)
+    src_conn = raw.connection  # sqlite3.Connection
+
+tests/test_d7_f5_backup_restore_rollback.py: 31 warnings
+  /home/user/Doubao/chats/38457041479142402/AO3Mirror-repo/_tmp-ncm2-stage2d/ncm2/src/ncm2/core/snapshot_backup.py:1002: SADeprecationWarning: The _ConnectionFairy.connection attribute is deprecated; please use 'driver_connection' (deprecated since: 2.0)
+    src_conn = raw.connection
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================= 57 passed, 93 warnings in 11.76s =======================

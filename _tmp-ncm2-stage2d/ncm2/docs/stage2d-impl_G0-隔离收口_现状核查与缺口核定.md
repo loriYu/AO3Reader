@@ -1794,3 +1794,52 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 **6.23.7 边界与停止条件**
 
 原型使用独立演示数据，不读取正式书库；不连接小蓝云盘、缤纷云或任何真实云端账户；不执行真实上传、下载、删除、覆盖、迁移、恢复；未修改已通过的 D4 / D5 / D6 / D7 安全机制，未解除 Windows 审计不可用时的 fail-closed 限制；界面按钮不绕过授权、二次确认与审计展示位，演示按钮与真实功能在文案上明确区分。本轮不接入真实后端 / 云盘，不实现真实业务写操作；状态：停在 UI 原型取证阶段，交 ChatGPT 独立复核；不宣布 NCM 2.0 正式可用、不宣布 G1 / G0 通过、不进入正式启用。
+
+### 6.24 NCM 2.0 UI 第一轮修正 · 作者 / 标签统计分布与列表穿透（纯前端演示，待独立复核）
+
+**6.24.1 本轮目标与复核缺口**
+
+独立复核指出：第一轮原型首页「作者」「标签」两张统计卡只显示去重总数，点击后不带筛选条件、进入全部资料列表，不符合「点击作者 / 标签进入对应资料列表」的原始需求；资料列表也缺少作者、标签筛选。本轮只修这一个问题，不扩展其他 UI 工作。
+
+**6.24.2 改动内容**
+
+- 首页「作者」「标签」分布由演示数据动态聚合（`distBy`）：作者按 `author` 计数，标签展开 `tags` 计数，按数量降序、名称升序；每项显示名称与对应资料数量，数量不写死。分布项较多时卡片限高纵向滚动，首页不拥挤。
+- 点击作者 / 标签分布项，携带对应 `author` / `tag` 条件进入资料列表，列表只显示匹配作品。
+- 资料列表新增作者下拉、标签下拉；与既有完结 / 归档 / 云端 / 简介条件 AND 组合生效。
+- 当前生效的筛选条件以可清除徽标展示：可单项点 × 清除，或一键「清除全部」；切换任意筛选条件回到第一页。
+- 既有完结 / 未完结 / 未知 / 归档 / 云端 / 简介 / 总数统计卡与原页面、布局、主题、模式逻辑保持不变。
+
+**6.24.3 自测结果（vm 无头环境，与真机分别记录）**
+
+- 环境：vm Ubuntu 22.04.5，Chromium 146，Python 3.12.11 / Playwright；脚本 `prototype-ui/selftest/selftest.py`，日志 `prototype-ui/selftest/selftest-log.txt`。
+- 结果：101 项检查全部 PASS，0 FAIL。覆盖：作者 / 标签分布计数与演示数据一致；逐个作者点击穿透只显示本人作品、条数一致、下拉选中本人；逐个标签点击穿透只显示含该标签作品、条数一致；作者 × 完结组合筛选一致；生效徽标单项清除、全部清除恢复完整列表；无交集组合空结果；搜索 / 排序 / 分页 / 详情跳转；主题、布局、模式切换；演示 toast 标注未执行真实操作；无页面 JS 报错。
+- 真机（Win11）本轮未上机：原型为纯前端，不依赖真机桌面环境；真机浏览验证留待后续批次。Linux 业务回归本轮未涉及 `src/ncm2/`、`tests/` 改动，未跑正式 pytest 全量。
+
+**6.24.4 交付文件指纹（LF，提交后以 `git show` / `sha256sum` 为准）**
+
+| 文件 | 字节（LF） | SHA-256 |
+|---|---|---|
+| `prototype-ui/assets/app.js` | 33523 | `74e7a5dea7e2ffc6e98b5b56e41e25def00b048adc18861f812802ead0d4ddb8` |
+| `prototype-ui/assets/styles.css` | 9272 | `d1f3c55cc40da2c290835c90da31a2986c893c5e7d37284f459b371b30a619f4` |
+| `prototype-ui/selftest/selftest.py` | 13541 | `d1e7ba907fb63b9236ca02a3e6d14d505f487d8a1d9f5a731e70153c4aecf7b2` |
+| `prototype-ui/README.md` | 6296 | `97336e1a3459071e295cf08b3ec490cdadba2537b2fdf0963a2ea1d93886780b` |
+| `prototype-ui/selftest/selftest-log.txt` | 5910 | `8df0d3a044cd0bd5f7ca9826cecb37a616d99262435d080438c83ccde3545dd1` |
+| `prototype-ui/screenshots/15-home-dist.png` | 86687 | `9739985f911dedf2822fac5bd9b757b0aa685f7f3fe1fb56fcf7bad2569e3b5c` |
+| `prototype-ui/screenshots/16-library-combo.png` | 57100 | `216627a0b4e27420b55483031e9b29ddc9a2854753b6b1a539c5fc90a253d9ce` |
+| `prototype-ui/screenshots/17-library-badges.png` | 57633 | `3244f8afe9137945b9b62de086c1522d41b41500ed596f567c7567fd3d90bf32` |
+
+`prototype-ui/index.html`、`assets/data.js`、`assets/themes.js` 本轮未改，指纹沿用 6.23.5。
+
+**6.24.5 提交链与 Raw（连续父子，台账自身哈希不回填）**
+
+| 笔 | 类型 | 提交 SHA | 父 SHA | 文件 | 备注 |
+|---|---|---|---|---|---|
+| 111 | 代码（前端逻辑 + 样式 + 自测脚本） | `17cbd0e` | `d8823f7e3e71d62567d74cd8fa252af726da3e10` | 3 文件，app.js +79/-3、styles.css +49、selftest.py +138/-14 | 待推送远端 main |
+| 112 | 文档证据（README + 自测日志 + 3 张截图） | `4fb1989` | `17cbd0e` | 5 文件，README +9/-5、selftest-log +77/-1、截图 3 张新增 | 待推送远端 main |
+| 113 | 台账（本笔） | 提交后生成，不在台账内自引用 | `4fb1989` | 1 文件，台账 改 | 台账自身 blob 指纹以提交后 `git show` / `sha256sum` 为准 |
+
+Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/prototype-ui/<rel>`；截图文件名均为 ASCII，路径段不做 URL 编码；固定 SHA 核验以 `curl -sL` 下载字节与 SHA-256 比对为准。
+
+**6.24.6 边界与停止条件**
+
+本轮未修改 `src/ncm2/`、`tests/`、`verify_common.ps1`、`Run-WindowsVerify.ps1`、`check_windows_script_static.py`；未动符号链接测试、PowerShell 5.1 编码问题与 W1 ACL 探测代码；未改 Windows 审计 fail-closed 限制；未连接真实数据库、正式书库或云盘，未使用真实凭据，未执行真实上传 / 下载 / 删除 / 覆盖 / 迁移 / 恢复。演示按钮与真实功能在文案上明确区分，不绕过授权、二次确认与审计展示位。状态：停在 UI 原型取证阶段，交 ChatGPT 独立复核；不自行宣布 UI 第一轮最终验收通过、不宣布 G1 / G0 通过、不接入真实数据与云端。

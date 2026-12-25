@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import copy
+import re
 
 from ncm2.rules import adlexicon, constants
 
@@ -185,3 +186,55 @@ def test_digest_not_only_rule_ids():
     base = constants.rule_digest()
     mutated = _mutated_rules(pattern=r"^(?:another-regex)$")
     assert constants.compute_rule_digest(mutated) != base
+
+
+def test_digest_changes_on_rule_name():
+    """规则 name 变化同样纳入摘要，不只看 ID。"""
+    base = constants.rule_digest()
+    mutated = _mutated_rules(name="改名后规则")
+    assert constants.compute_rule_digest(mutated) != base
+
+
+# ---- 摘要完整性：本次诊断额外广告词 / 正则（表达式 + flags）必须纳入 ----
+
+def test_digest_extra_keyword_variation():
+    """不传词 vs 传词摘要不同；同词重复一致；改词摘要变化；删除回到基线。"""
+    base = constants.rule_digest()
+    with_one = constants.compute_rule_digest(extra_keywords=("QQ群",))
+    assert with_one != base
+
+    again = constants.compute_rule_digest(extra_keywords=("QQ群",))
+    assert again == with_one  # 同词重复诊断摘要一致
+
+    changed = constants.compute_rule_digest(extra_keywords=("微信导流",))
+    assert changed != with_one
+    assert changed != base
+
+    # 删除额外词后回到内建基线摘要。
+    assert constants.compute_rule_digest(extra_keywords=()) == base
+
+
+def test_digest_extra_patterns_add_modify_remove():
+    """正则增加 / 修改 / 删除均改变摘要。"""
+    base = constants.rule_digest()
+    pat_a = re.compile(r"abc-extra", re.I)
+    pat_b = re.compile(r"xyz-extra", re.I)
+
+    one = constants.compute_rule_digest(extra_patterns=(pat_a,))
+    two = constants.compute_rule_digest(extra_patterns=(pat_b,))
+    assert one != base      # 增加
+    assert two != base
+    assert one != two       # 修改表达式
+
+    # 删除正则回到基线。
+    assert constants.compute_rule_digest(extra_patterns=()) == base
+
+
+def test_digest_extra_pattern_flags_variation():
+    """同一表达式、不同编译 flags，摘要必须不同。"""
+    case_insensitive = re.compile(r"abc", re.I)
+    case_sensitive = re.compile(r"abc", 0)
+    assert (
+        constants.compute_rule_digest(extra_patterns=(case_insensitive,))
+        != constants.compute_rule_digest(extra_patterns=(case_sensitive,))
+    )

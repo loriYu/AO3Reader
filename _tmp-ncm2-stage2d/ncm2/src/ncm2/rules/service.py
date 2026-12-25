@@ -96,23 +96,28 @@ class RuleDiagnosisService:
         extra_ad_keywords: Any = (),
         extra_ad_patterns: Any = (),
     ) -> dict[str, Any]:
-        """对纯文本样本跑规则匹配、广告诊断与候选建议，返回只读结果结构。"""
+        """对纯文本样本跑规则匹配、广告诊断与候选建议，返回只读结果结构。
+
+        额外广告词 / 正则在入口统一规范化为一份不可变快照，正文、书头、简介、
+        候选建议共用同一份，不重复消费生成器；摘要基于同一份快照计算。
+        """
         body = str(text or "")
+        ctx = adlexicon.build_context(extra_ad_keywords, extra_ad_patterns)
         body_issues = ad_diagnosis.diagnose_body(
             body,
-            extra_ad_keywords=extra_ad_keywords,
-            extra_ad_patterns=extra_ad_patterns,
+            extra_ad_keywords=ctx.keywords,
+            extra_ad_patterns=ctx.patterns,
         )
         head_issues = ad_diagnosis.diagnose_head(
             body,
-            extra_ad_keywords=extra_ad_keywords,
-            extra_ad_patterns=extra_ad_patterns,
+            extra_ad_keywords=ctx.keywords,
+            extra_ad_patterns=ctx.patterns,
         )
 
         summary_diag = ad_diagnosis.diagnose_summary(
             existing_summary or _first_summary(body),
-            extra_ad_keywords=extra_ad_keywords,
-            extra_ad_patterns=extra_ad_patterns,
+            extra_ad_keywords=ctx.keywords,
+            extra_ad_patterns=ctx.patterns,
         )
         suggestion_result = suggestion.suggest(
             source_name,
@@ -120,13 +125,16 @@ class RuleDiagnosisService:
             existing_summary=existing_summary,
             existing_tags=existing_tags,
             existing_platform=existing_platform,
-            extra_ad_keywords=extra_ad_keywords,
-            extra_ad_patterns=extra_ad_patterns,
+            extra_ad_keywords=ctx.keywords,
+            extra_ad_patterns=ctx.patterns,
         )
 
         return {
             "rule_set_version": constants.RULE_SET_VERSION,
-            "rule_digest": constants.rule_digest(),
+            "rule_digest": constants.compute_rule_digest(
+                extra_keywords=ctx.keywords,
+                extra_patterns=ctx.patterns,
+            ),
             "source_name": source_name,
             "read_error": "",
             "body_issues": body_issues,

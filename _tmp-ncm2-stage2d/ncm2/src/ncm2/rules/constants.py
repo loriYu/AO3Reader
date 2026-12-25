@@ -153,22 +153,46 @@ def _lexicon_payload(lexicon: dict[str, tuple[str, ...]]) -> dict[str, tuple[str
     return {category: tuple(words) for category, words in lexicon.items()}
 
 
+def _patterns_payload(patterns: object) -> list[dict[str, object]]:
+    """额外正则载荷：条目保序，纳入表达式内容与编译 flags（整数）。
+
+    已编译正则取其 ``pattern`` 与 ``flags``；裸字符串兜底取文本、flags=0。
+    """
+    out: list[dict[str, object]] = []
+    for pattern in patterns or ():
+        out.append(
+            {
+                "pattern": getattr(pattern, "pattern", str(pattern)),
+                "flags": int(getattr(pattern, "flags", 0)),
+            }
+        )
+    return out
+
+
 def compute_rule_digest(
     rules: object = DEFAULT_RULES,
     lexicon: dict[str, tuple[str, ...]] = DEFAULT_LEXICON,
     version: str = RULE_SET_VERSION,
+    extra_keywords: object = (),
+    extra_patterns: object = (),
 ) -> str:
-    """规则集完整内容摘要（可注入规则 / 词典 / 版本，供测试与留痕复用）。
+    """规则集完整内容摘要（可注入规则 / 词典 / 版本 / 本次诊断上下文，供留痕复用）。
 
     摘要纳入：规则集版本标识、每条规则的 id/name/target/pattern/replacement/
-    enabled/priority，以及三类固定词典的完整条目。序列化采用确定性 ``json``
-    编码（键序、列表顺序固定，``ensure_ascii=False``）；相同规则内容得到相同摘要，
-    任一规则表达式、替换值、优先级、目标、启用状态或词典条目变化，摘要必然变化。
+    enabled/priority、三类固定词典完整条目，以及本次诊断实际使用的额外广告词
+    与额外正则（正则含表达式内容与 flags）。序列化采用确定性 ``json`` 编码
+    （键序、列表顺序固定，``ensure_ascii=False``）；相同规则内容、相同顺序得到
+    相同摘要，任一规则表达式、替换值、优先级、目标、启用状态、词典条目，或
+    本次额外广告词 / 正则的增删改、flags 变化，摘要必然变化。
+
+    额外词 / 正则仅参与单向哈希计算，明文不写入结果、日志或普通审计记录。
     """
     payload: dict[str, object] = {
         "rule_set_version": version,
         "rules": _rules_payload(rules),
         "lexicon": _lexicon_payload(lexicon),
+        "extra_keywords": tuple(str(word) for word in (extra_keywords or ())),
+        "extra_patterns": _patterns_payload(extra_patterns),
     }
     return HashService.hash_bytes(
         json.dumps(payload, ensure_ascii=False, sort_keys=False, separators=(",", ":")).encode("utf-8")
@@ -176,5 +200,5 @@ def compute_rule_digest(
 
 
 def rule_digest() -> str:
-    """规则集完整内容摘要（与被清洗内容无关），基于内建默认规则与词典。"""
+    """规则集完整内容摘要（与被清洗内容无关），基于内建默认规则与词典，无额外上下文。"""
     return compute_rule_digest()

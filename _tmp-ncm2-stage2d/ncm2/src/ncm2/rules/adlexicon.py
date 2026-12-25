@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from typing import Iterable, Sequence
 
 
@@ -45,6 +46,27 @@ def compile_extra_patterns(patterns: Iterable[object] | None) -> tuple[re.Patter
         except re.error:
             continue
     return tuple(compiled)
+
+
+@dataclass(frozen=True)
+class DiagnosisContext:
+    """一次诊断固定的不可变规则快照。
+
+    额外广告词与编译后正则在诊断入口统一规范化为不可变元组；同一次诊断的
+    正文、书头、简介、候选建议共用同一份快照，不重复消费生成器，跨诊断 /
+    并发之间互不污染。本结构不持久化、不落库。
+    """
+
+    keywords: tuple[str, ...]
+    patterns: tuple[re.Pattern[str], ...]
+
+
+def build_context(
+    words: Iterable[object] | None = None,
+    patterns: Iterable[object] | None = None,
+) -> DiagnosisContext:
+    """在诊断入口把传入的广告词 / 正则规范化为一份不可变快照。"""
+    return DiagnosisContext(clean_extra_keywords(words), compile_extra_patterns(patterns))
 
 
 def hit_extra_ad(

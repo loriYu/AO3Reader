@@ -545,7 +545,9 @@ def test_real_thread_error_recovers(qapp, tmp_path, monkeypatch):
         assert evidence["entered_before_timer"] is True
         assert evidence["timer_ran"] is True
         assert evidence["entered_set"] is True
+        assert evidence["thread_present"] is True
         assert evidence["thread_running"] is True
+        assert evidence["worker_on_background"] is True
         assert evidence["on_main_thread"] is True
 
         # 异常：展示真实错误，按钮恢复，不留进度、不回填结果。

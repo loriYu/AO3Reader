@@ -1687,3 +1687,57 @@ Windows 专用 4 例真机真实执行：`test_real_existing_directory_flushes` 
 **6.21.9 边界与停止条件**
 
 未连接小蓝云盘 / 缤纷云 / OneDrive / WebDAV；未使用真实云端凭据；未接触正式书库与正式数据库；未执行真实上传/下载/删除/覆盖/迁移；未运行真实生产审计写入；未运行 `Run-WindowsVerify.ps1`（仅手动 pytest）；未解除任何 fail-closed；未修改 `src/ncm2/` 其余文件、`tests/` 其余文件、`verify_common.ps1`、`Run-WindowsVerify.ps1`、`check_windows_script_static.py`；未进入 G2/G3；未部署；未新增 D8。状态：停在 G1 真机复测取证阶段，交 ChatGPT 独立复核；不宣布 G1 通过、不宣布 G0 通过、不进入正式启用、不解除任何安全限制。
+### 6.22 G1 Windows 普通用户态审计持久化可行方案 · 技术调研（研究轮，不改正式代码，待独立复核）
+
+**6.22.1 本轮问题与决策口径**
+
+研究轮，不改正式代码：核定普通 Windows 用户权限下是否存在有明确 API 契约、足够证据、能满足 NCM 2.0 审计安全要求的持久化方案（承接 DB 不可用时的审计 intent 兜底 journal）。决策三档：有契约证据 → 出完整方案 + 隔离原型 + 故障注入；仅理论推测 → 维持 fail-closed；找不到普通用户可证明方案 → 明确报告不具备正式启用条件，不降审计要求。
+
+**6.22.2 调研结论（命中第三档：维持 fail-closed）**
+
+- 有文档契约的只有"已存在文件的内容 + 文件自身元数据（大小、MFT 文件记录）"刷新（文件句柄 `FlushFileBuffers` / `os.fsync`→MS `_commit()`）。
+- **新建 / 删除 / 重命名产生的目录项（文件名→MFT 记录映射、父目录索引、位图分配）持久化，普通用户态无文档化、可调用、可证明的 API**：目录句柄 flush 无公开目录项持久化契约且外部断电实测零元数据写入；卷级 flush 需管理员（真机 WinError 5）；TxF 已弃用；MS-FSA DirectoryStream flush 要求到本地 Win32 序列的映射未公开闭环。
+- 候选方案评估：
+  - A 目录句柄 flush：已否决，fail-closed 现状，本轮不恢复。
+  - B 预创建 journal、运行期纯追加：只把目录项屏障前移到初始化期；初始化完成到首条事件之间断电仍丢目录项；`_ensure_journal_dir()` 运行期按需 mkdir 兜底，屏障未消除。不满足"已落盘事件不丢"。
+  - C 注册表 HKCU + `RegFlushKey`：持久化契约存在（MS-RRP 写 backing store、HKCU 普通用户可写），但 HKCU 可被使用者篡改抹除（防抵赖不达标）、覆盖式存储非 append-only、值/键/hive 配额限制长期增长、无标准回放模型；不作替代载体。
+  - D Windows 事件日志：事件源注册需管理员（Vista+ 必须管理凭据），普通用户不可自包含写入。否决。
+  - E TxF：微软弃用、商品盘掉电脆弱期、不能事后补持久化。否决。
+  - F 卷设备 / 卷根句柄 flush：普通用户 ACCESS_DENIED。否决。
+  - G 本地 SQLite 兜底：库文件创建/替换同样走目录项屏障；SQLite 文档承认 Windows flush 原语部分实现可能不可靠、命名空间损坏只能缓解。否决。
+  - H 提权服务 / 系统托管存储：超出本轮普通用户态范围，仅记录为未来单独立项方向，本轮不实现、不评估达标。
+- NTFS `$LogFile` 恢复只保证文件系统一致性，不保证最新内容 / 目录项存活；应用不主动屏障，崩溃 / 断电窗口内未落盘部分不保证存活。
+
+**6.22.3 环境与基线指纹（本轮无代码改动，HEAD `ac4e1f5`）**
+
+| 文件 | 字节（LF） | SHA-256 |
+|---|---|---|
+| `src/ncm2/security/audit_service.py` | 35881 | `f65477ea8552db01ae7fc5b503639b5fb67300a798043b137870f2bbda112686` |
+| `tests/test_d6_audit_service.py` | 18183 | `d729fb82c5c32221736357817d112108e9463438f6c04850f8b27dfd7f248b5e` |
+
+基线与 §6.21 MATCH；本轮未改 `src/ncm2/`、`tests/`、`verify_common.ps1`、`Run-WindowsVerify.ps1`、`check_windows_script_static.py`。
+
+**6.22.4 Linux（vm）回归结果（与真机分别记录）**
+
+- D6 审计组三文件（`test_d6_audit_service.py` / `test_d6_audit_chain.py` / `test_d6_c_confirm.py`，口径同 §6.21）：`64 passed, 2 skipped in 8.13s`（前轮基线 `64 passed, 2 skipped / 8.16s`，无漂移）。
+- 全量：`1163 passed, 2 skipped, 57 warnings in 124.15s`（前轮 `1163 passed, 2 skipped, 0 failed / 125.16s`，无回归）。
+- 静态检查 `check_windows_script_static.py`：结构 / 规则断言 PASS；4 个 FAIL 为 vm 无 pwsh / AST 解析器环境性阻断（基线一致）；测试清单 87 = 87。
+
+**6.22.5 真机状态与挂账（本轮不销账）**
+
+本轮无代码改动，真机隔离副本沿用前轮 `df789e4`，未重新上机；fail-closed 状态、5 例 journal 依赖失败、3 例 symlink WinError 1314、PS 5.1 编码阻断继续挂账，口径同 §6.21。结论适用范围：真机 Win11 22H2 本地 NTFS；ReFS / FAT/exFAT / 网络盘 / 提权环境 / WSL 未取证，不外推。
+
+**6.22.6 提交链与 Raw（连续父子，台账自身哈希不回填）**
+
+| 笔 | 类型 | 提交 SHA | 父 SHA | 文件 | 备注 |
+|---|---|---|---|---|---|
+| 106 | 文档（调研报告） | `bf4b27a996098d903c1c71a9caf4e4a947bb6183` | `ac4e1f5268dc163caa9da2906f0a0cf0bdcfaa90` | 1 文件，调研 txt 新增 | 已推送远端 main |
+| 107 | 台账（本笔） | 提交后生成，不在台账内自引用 | `bf4b27a996098d903c1c71a9caf4e4a947bb6183` | 1 文件，台账 改 | 台账自身 blob 指纹以提交后 `git show` / `sha256sum` 为准 |
+
+| 文件 | 字节（LF） | SHA-256 | Raw |
+|---|---|---|---|
+| `docs/stage2d-impl_G1-Windows普通用户态审计持久化方案调研_result.txt`（笔 106） | 22888 | `89993b13b469a0ff91f4a46d7a08fbdb74f7bf2908fdc473487cd0afa8fa3ce5` | `https://raw.githubusercontent.com/loriYu/AO3Reader/bf4b27a996098d903c1c71a9caf4e4a947bb6183/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_G1-Windows%E6%99%AE%E9%80%9A%E7%94%A8%E6%88%B7%E6%80%81%E5%AE%A1%E8%AE%A1%E6%8C%81%E4%B9%85%E5%8C%96%E6%96%B9%E6%A1%88%E8%B0%83%E7%A0%94_result.txt` |
+
+**6.22.7 边界与停止条件**
+
+未恢复目录句柄 FlushFileBuffers 旧方案；未空操作 / 吞异常 / 伪造 `persisted=True`；未改 append-only、审计格式、事件顺序、失败阻断规则；未改 Linux 目录 fsync 行为；未把 5 个审计失败改 skip 或放宽断言；未改 3 个 symlink 用例或 PS 5.1 验证脚本；未连云盘 / 真实凭据 / 正式数据库 / 正式书库；未运行真实生产审计写入。状态：停在 G1 研究轮取证阶段，交 ChatGPT 独立复核；不宣布 G1 通过、不宣布 G0 通过、不进入正式启用、不解除任何安全限制；Windows 普通用户态审计 journal 维持 fail-closed 不可用判定。

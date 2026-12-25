@@ -2077,3 +2077,49 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 
 本轮未修改正式源码以外的已验收机制；未连接真实小蓝云盘 / 缤纷云 / 小蓝 S4，未使用真实凭据，未操作正式数据库与正式资料目录，未执行真实上传 / 下载 / 删除 / 覆盖 / 迁移 / 恢复；未新增演示数据以外的业务对象。`UNIT_BODY` 正文独立单元类型为预留，正文独立备份 / 恢复方法本轮未单独暴露，完整灾难恢复由 full 批次承载。状态：停在待 ChatGPT 独立复核；不宣布 D7-F 整体通过，不自行销账 UV-5，不进入下一批，不开始功能整合开发。
 
+### 6.29 NCM 2.0 D7-F · F5 复核整改（软件回滚脱节 / 强制审计 / 程序版本边界，待独立复核）
+
+**6.29.1 本轮目标与边界**
+
+任务：在固定基线 `0602587db8a87bed4ecaed08d7dc320f5165b120`（推送前本地与 origin/main 一致）上，只修复上一轮方案 2 交付经独立复核指出的三个缺口，不进入其他批次，不改 F1–F4、D4–D7 已有安全机制，不处理 UI，不解除生产门禁。既有通过测试保留，不删减、不降低断言；只用隔离库 / 临时目录 / 虚构数据 / 模拟发布环境。
+
+**6.29.2 三个缺口与整改**
+
+- 缺口一（软件回滚脱节）：软件独立回滚由整库文件替换改为表级合并。新增数据范围分组常量——`SOFTWARE_STATE_TABLES`（软件状态表，当前仅 `mode_state`）、`USER_DATA_TABLES`（用户资料表）、`OPERATION_LOG_TABLES`（授权 / 审计 / 任务操作记录表）、`PRESERVED_ON_SOFTWARE_ROLLBACK`（资料 + 操作记录）。软件回滚只从快照合并软件状态表，用户资料表与操作 / 审计记录表保留当前，不删除、不覆盖；回滚后核对软件状态表对齐快照、保留表数量未减少、DB ↔ 当前正文双向配对一致，并反向扫描 Library 孤儿正文。完整灾难恢复（full）保持整库回到快照时点的基线语义。
+- 缺口二（审计 None 绕过）：危险操作入口前置 `_require_audit()`；审计入口缺失、意图句柄缺失、`persisted=False`、`begin_intent` 抛异常、`mark_started` 未持久化、结果事件落库 `persisted=False` 均在副作用发生前 fail-closed；不用内存日志冒充持久化审计。D6 三档可靠来源判定与补写恢复机制未改动。
+- 缺口三（程序版本边界）：明确数据快照回滚 ≠ 程序版本回滚；程序文件版本由 Git / 发布管理承担，F5 只做发布前数据保护与数据恢复；全仓核查当前无独立隔离程序发布 / 版本管理实现，不虚构程序回滚能力。
+
+**6.29.3 测试与环境**
+
+- 环境：vm Ubuntu 22.04.5；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；cryptography 51.0.1；PySide6 6.12.1；`QT_QPA_PLATFORM=offscreen`。
+- F5 定向组：`tests/test_d7_f5_backup_restore_rollback.py`，45 passed / 0 failed（15.20s）；既有 36 例保留未删，本轮新增 9 例（缺口一 5 例：新增资料保留、更新正文与哈希保留、已删资料不复活、哈希不符 fail-closed、孤儿正文 fail-closed；缺口二 4 例：无审计五操作阻断、意图未持久化阻断、登记异常阻断、结果事件持久化失败阻断）。上一轮 `test_release_rollback_software_unit_keeps_body` 内“DB 回到 v1 一本”的断言与复核新口径冲突，按裁定改为两本记录都保留并双向配对通过；用例与其余断言保留。
+- 全量回归：`pytest tests/ -q`，1181 passed / 2 skipped / 0 failed（237.95s）；2 个 skipped 为既有 Windows 专用路径用例（`test_d6_audit_service.py:391/396`），Linux 按设计跳过，非本轮引入。
+- 观察记录：全量首跑曾出现 `test_scheduler.py::test_same_type_mutex` 单次失败，单独与整文件重跑均通过，判定为既有调度时序 flaky，与本轮改动无代码路径交集；本轮留证全量为 0 failed。
+
+**6.29.4 交付文件指纹（HEAD `88f7cd86`，内容 SHA-256，`git show` 为准）**
+
+| 文件 | 字节（LF） | SHA-256 |
+|---|---:|---|
+| `_tmp-ncm2-stage2d/ncm2/src/ncm2/core/snapshot_backup.py` | 73107 | `f8bce49ca779453af72e5adec84a58747d5b59c4e4362809a555d4611cc701c1` |
+| `_tmp-ncm2-stage2d/ncm2/tests/test_d7_f5_backup_restore_rollback.py` | 63655 | `328f84350054d20d89b0ba072ffb8259a6490685651c4f757762fd57e08004c0` |
+| `_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_D7-F5_复核整改_软件回滚脱节与强制审计交付说明.md` | 9655 | `9968288fded79761c119af03d9c63890a4a6c9006637e360deff50296c362058` |
+| `_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_D7-批次F5_备份恢复回滚_复核整改_Linux_result.txt` | 6011 | `69ce95c1890826cd9359c645c998d318344a8c8b366a23b0f54bc51c9ccd1077` |
+| `_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_D7-批次F5_备份恢复回滚_复核整改_full_regression.txt` | 2601 | `9e85687a2ed878f7de94fba3d5392f4c72180878084b40413a7b4d2c41171903` |
+| `_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_D7-F_集成验收_范围清单与能力映射.md` | 22402 | `988795f012716a43aa8ec83bd2327fde3c1c993f983c707f1d72d284c0e56d18` |
+
+**6.29.5 提交链与 Raw（连续父子，台账自身哈希不回填）**
+
+| 笔 | 类型 | 提交 SHA | 父 SHA | 文件范围 |
+|---|---|---|---|---|
+| 基线 | — | `0602587db8a716d616c1a16e61523510eabfa055` | — | 推送前 origin/main |
+| 1 | 源码 | `60d92bd085d568bc2da2c80b5e25cc4c00c04d6a` | `0602587db8a716d616c1a16e61523510eabfa055` | `src/ncm2/core/snapshot_backup.py` |
+| 2 | 测试 | `b498b633a306bfe5afae4c10a915b6e6e58ab6cb` | `60d92bd085d568bc2da2c80b5e25cc4c00c04d6a` | `tests/test_d7_f5_backup_restore_rollback.py` |
+| 3 | 文档 | `88f7cd86ebb6ce9cf11d8368ef2594cc8382b17d` | `b498b633a306bfe5afae4c10a915b6e6e58ab6cb` | 交付说明 + 两份结果日志 + D7-F 映射 5.2 回填 |
+| 4 | 台账回填（本笔） | 提交后生成，不在台账内自引用 | `88f7cd86ebb6ce9cf11d8368ef2594cc8382b17d` | 台账 1 文件 |
+
+Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；ASCII 路径不编码，中文路径段按百分号编码；固定 SHA 核验以 `git show <sha>:<rel>` 字节数与 SHA-256 比对为准。台账自身 Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_G0-隔离收口_现状核查与缺口核定.md`。
+
+**6.29.6 边界与停止条件**
+
+本轮未修改 F1–F4、D4–D7 既有安全机制；未放宽授权、审计、一次性许可或 fail-closed 规则；未连真实小蓝云盘 / 缤纷云，未使用真实凭据，未操作正式数据库与正式资料目录，未执行真实上传 / 下载 / 删除 / 覆盖 / 迁移 / 恢复；未新增演示数据以外的业务对象；`core/backup_storage.py` 的 Protocol 与 Placeholder 保留不动。Windows 未运行，证据均为 Linux offscreen，不以 Linux 结果替代。状态：停在待 ChatGPT 独立复核；不宣布 D7-F 整体通过，不自行销账 UV-5，不进入下一批，不开始功能整合开发。
+

@@ -227,5 +227,9 @@
 ## 8. 提交与核验（本轮仅范围文档）
 
 - 本轮交付：本范围梳理文档 1 份；不新增业务源码 / 测试 / 配置。
-- 提交链、文件字节数与 SHA-256、Raw 链接在文档提交推送后回填本节（台账自身哈希不在文档内自引用）。
+- 提交链（连续父子）：
+  - 基线（D8-2 R1 关闭）：`d48b21b1b8d8267f2af0f6be57a0e794fc51496b`；其后并入只读调研修订笔 `9846af8d1dccfc650bfb863ef06e8a29c604d9e6`（父 `d48b21b`，仅一份 BookOrbit 审核修订 md，无源码改动）。
+  - 本轮范围文档笔：`72942e03c41de38b3cd16ba02e6b40170bbc2953`，父 `9846af8d1dccfc650bfb863ef06e8a29c604d9e6`。
+- 首笔文档指纹（`git show 72942e0:<rel>` 与 Raw 下载逐字节比对一致）：26887 字节；SHA-256 `0e5a347b07f7d0be42d2d4f7c67d9e96e540158e84cd267be5e9186293137b80`；HTTP 200，Content-Length 与下载字节一致。
+- Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_D8-3_范围梳理与实施任务书.md`（中文段百分号编码）。文档回填本节后产生的第二笔 blob 哈希不在本文档内自引用。
 - 完成后停在待 ChatGPT 独立审核状态；不宣布 D8 整体通过、不销账 UV-5、不进入 D8-3 实现。

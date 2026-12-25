@@ -247,3 +247,25 @@ def test_empty_stat_strip_shows_zero(tmp_path: Path, qapp):
     page = LibraryPage(reader, state_store=UiStateStore(tmp_path / "s.json"))
     assert "全部  0" in [c.text() for c in page._stat_chips]
     db.close()
+
+
+def test_click_unknown_completion_chip_filters_list(tmp_path: Path, qapp):
+    db = Database(tmp_path / "unk.db")
+    db.create_all()
+    now = datetime.now(timezone.utc)
+    with db.session() as s:
+        s.add(BookRow(
+            book_id="u1", title="未知本", author="", sort_title="未知本",
+            sort_author="", summary="", tags="[]", completion="未知", rating=0,
+            source_platform="", body_cleaned=False, confirmed=False, needs_confirm=False,
+            title_flagged=False, author_pending=False, created_at=now, updated_at=now,
+        ))
+    reader = LibraryReader(db)
+    page = LibraryPage(reader, state_store=UiStateStore(tmp_path / "s.json"))
+    chip = _chip(page, "未知")
+    assert chip is not None
+    assert "未知  1" in chip.text()
+    chip.click()
+    assert page.table.rowCount() == 1
+    assert page.table.item(0, 0).text() == "未知本"
+    db.close()

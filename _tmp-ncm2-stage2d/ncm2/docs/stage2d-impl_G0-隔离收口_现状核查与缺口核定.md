@@ -2694,8 +2694,9 @@ C1 复核指出两项缺陷：① 结果回看只遍历固定已知状态顺序�
 | 1 | 源码 | `a3d0caa0f40192f8f7c0bde40024f65d20760225` | `227cc6b39fc6f6e2f2fe4752ecea8f86d7a221c6` | import_page.py |
 | 2 | 测试 | `fac4559dafceff17ade974f95c6ec3b969ae8955` | `a3d0caa0f40192f8f7c0bde40024f65d20760225` | test_ui_import_d83.py |
 | 3 | 文档 | `1aafdf88eb603dd0a0340d7c8cbf152eff955041` | `fac4559dafceff17ade974f95c6ec3b969ae8955` | 交付说明 / 定向与全量日志 / Windows 记录 |
-| 4 | 台账回填（本笔） | 提交后生成，不在台账内自引用 | `1aafdf88eb603dd0a0340d7c8cbf152eff955041` | 台账 1 文件 |
-| 5 | Raw 核验记录 | 提交后生成，不在台账内自引用 | 笔 4 台账回填 | 核验记录 1 文件 |
+| 4 | 台账回填 | `e619e3108b12f2f3d6695c7b706e9cad25fca408` | `1aafdf88eb603dd0a0340d7c8cbf152eff955041` | 台账 1 文件 |
+| 5 | Raw 核验记录 | `920a3bdeca07d65135adb94f855427891aec8ce9` | `e619e3108b12f2f3d6695c7b706e9cad25fca408` | 核验记录 1 文件（6/6 PASS） |
+| 6 | 台账补链 | 提交后生成，不在台账内自引用 | `920a3bdeca07d65135adb94f855427891aec8ce9` | 台账 1 文件（回填笔 4/5 SHA） |
 
 Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；ASCII 路径不编码，中文路径段按百分号编码；固定 SHA 核验以 `git show <sha>:<rel>` 字节数与 SHA-256 比对为准。核验记录文档自身哈希不回填台账。
 

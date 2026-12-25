@@ -311,12 +311,12 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 
 | # | 文件 | 提交 SHA | HTTP | Content-Length | 下载字节 | 预期字节 | 下载 SHA-256 | 预期 SHA-256 | 下载 == Git blob | 结果 |
 |---:|---|---|---:|---:|---:|---:|---|---|---|---|
-| 1 | `tests/test_ui_archive_d85.py` | `7c677776c4e06b0616795e150e123fcaa206ee90` | 待回填 | 待回填 | 待回填 | 21674 | 待回填 | `08f8723452177320bdd88301db39b7fff23689439d03993a16be023ee368a670` | 待回填 | 待回填 |
-| 2 | `docs/stage2d-impl_G0-隔离收口_现状核查与缺口核定.md` | `a6cbeda137e28af2d874381273dd01ae4fed6982` | 待回填 | 待回填 | 待回填 | 432426 | 待回填 | `ab7f981714a02aadb6d8b2a5f17f4bb45ad592f78378bb4e49b9569125a9375d` | 待回填 | 待回填 |
+| 1 | `tests/test_ui_archive_d85.py` | `7c677776c4e06b0616795e150e123fcaa206ee90` | 200 | 21674 | 21674 | 21674 | `08f8723452177320bdd88301db39b7fff23689439d03993a16be023ee368a670` | `08f8723452177320bdd88301db39b7fff23689439d03993a16be023ee368a670` | 逐字节一致；下载 SHA == Git blob SHA | PASS |
+| 2 | `docs/stage2d-impl_G0-隔离收口_现状核查与缺口核定.md` | `a6cbeda137e28af2d874381273dd01ae4fed6982` | 200 | 432426 | 432426 | 432426 | `ab7f981714a02aadb6d8b2a5f17f4bb45ad592f78378bb4e49b9569125a9375d` | `ab7f981714a02aadb6d8b2a5f17f4bb45ad592f78378bb4e49b9569125a9375d` | 逐字节一致；下载 SHA == Git blob SHA | PASS |
 
 Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；ASCII 路径段不编码，中文路径段按百分号编码。
 
 ## 四十一、R1.3.1 结论
 
-- 预期 2 个文件：`Content-Length` 与实际下载字节、预期字节三者一致；下载 SHA-256 与预期一致；下载内容与对应 Git blob 逐字节一致。远端实测结果回填见第四十节。
+- 2 个文件：HTTP 200，`Content-Length` 与实际下载字节、预期字节三者一致；下载 SHA-256 与预期一致；下载内容与对应 Git blob 逐字节一致。无不一致项，未发现截断、替换或篡改；预期值未被改写。
 - 本轮仅补 R1.3.1 异常线程测试两条显式断言；R2 未做，未将 D8-5 或 NCM 2.0 标记为整体通过；状态：待 ChatGPT 独立复核及项目负责人确认。

@@ -332,3 +332,15 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 
 - 核验记录自身 blob 不回填核验记录；上表核验记录行为本节新增前的历史锚定值。
 - 最终 HEAD：`995be884698b210c209a6a4745cd96e3d5e1ae49`；提交链 `8a3bb3e5 → 7c677776 → a6cbeda1 → 6e51ebc8 → 7b530c29 → 995be884`，连续父子。
+
+## 四十三、D8-5 R1 批次关闭台账收尾笔 blob 复核（预期值，远端实测回填见下）
+
+D8-5 R1 经 ChatGPT 独立复核通过、批次关闭；台账新增 6.49 收尾小节，收尾笔及其台账 blob 预期值如下（远端实测结果回填见本节末表）：
+
+| 文件 | 锚定提交 | 预期字节 | 预期 SHA-256 |
+|---|---|---:|---|
+| `docs/stage2d-impl_G0-隔离收口_现状核查与缺口核定.md` | `311fb4d00e39460321440c6aaef6e5d1376a4398` | 435702 | `9c230216ae0e5be09ea345ccb52a0ca7d7d4c6325429dd79e7eb1bcf69af0aae` |
+| `docs/stage2d-impl_D8-5_Raw指纹核验记录.md`（本节新增前） | `66cf97dd925d40570fc2b61caf426916becd7e80` | 31823 | `9ee5f2b28a1a9b901ad7ee9681a5aa77e559be4f9313c9fc52c23e404b83de29` |
+
+- 核验记录自身 blob 不回填核验记录；上表核验记录行为本节新增前的历史锚定值。
+- 复核通过时点最终 HEAD：`66cf97dd925d40570fc2b61caf426916becd7e80`；台账收尾笔 `311fb4d00e39460321440c6aaef6e5d1376a4398` 父为 `66cf97dd…`，连续父子。

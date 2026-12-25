@@ -2500,3 +2500,70 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 - 未改 D4–D7 安全机制；未放宽授权、审计、一次性许可或 fail-closed；未连真实云盘、未操作正式数据库与正式资料目录。
 - Windows 未运行：证据均为 Linux offscreen，不以 Linux 结果替代；既有 Windows 未运行记录继续保留。
 - 状态：停在待 ChatGPT 独立复核，不宣布本批 / D8 整体通过，不自行销账 UV-5，不进入 D8-3。
+
+### 6.36 NCM 2.0 D8-2 R1 最终复核：聚合回退选择顺序确定化（待独立复核）
+
+**6.36.1 本轮目标与边界**
+
+复核指出：聚合回退的多条候选记录选择次序不确定——SQL 子查询与 Python 聚合均存在无 `ORDER BY` 的取首条，依赖数据库未声明顺序。任务书固定基线 `4befdf4cbb18590f06e258ebd5a78c2bbff0fe6f`；其间并入只读调研笔 `a183f7c21bc0866f281d87521f03b0536e097bd5`（仅一份调研报告 md，不含源码 / 测试改动），本轮实际父提交为该笔。本轮只修选择确定性，不扩展功能；不改 D4–D7 安全机制，不改 D8-1 Schema 13→14 迁移，不连正式库 / 正式资料 / 真实云盘。
+
+**6.36.2 定序规则（SQL 与 Python 同一套）**
+
+- **多条 CURRENT 版本**：按 `created_at` 降序、`version_id` 降序取首条；仅在展示 / 取值上定序，不回写、不改写既有版本状态、历史记录与用户决定。
+- **多条文件留痕**：按 `created_at` 降序、`file_id` 降序取首条；`created_at` 相同时以 `file_id` 兜底。
+- **latest 回退**：沿用 `created_at` 降序、`version_id` 降序首条。
+- SQL `_current_value()` 三层子查询（current / latest / file_sub）均带上述稳定 `ORDER BY`；Python `_aggregate()` 版本行、文件留痕按同一倒序取首条；两侧规则一致，不依赖未声明顺序。
+
+**6.36.3 测试与环境**
+
+- 环境：vm Ubuntu 22.04.5；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；SQLite 3.49.1；`QT_QPA_PLATFORM=offscreen`。
+- D8-2 定向（reader 17 + UI 16）：**33 passed / 0 failed**（4.93s）。
+- D8-1 迁移 / 待整理 + 既有 reader / UI 装配 / 隐私脱敏适配回归：**86 passed / 0 failed**（11.29s）。
+- 全量回归：**1258 passed / 2 skipped / 0 failed**（141.32s）；2 个 skipped 为既有 Windows 专用用例，非本轮引入。
+- 新增定序用例：无版本记录多文件留痕取较新文件（展示 + 筛选 + 排序）；多条 CURRENT 取较新版本（展示 + 筛选 + 排序）；文件留痕同刻按 file_id 兜底；重复查询结果一致。历史版本优先、无 current 回退、三字段升降序、跨分页稳定等既有用例全部保留未删。
+
+**6.36.4 交付文件指纹（内容 SHA-256，`git show` HEAD blob 为准）**
+
+源码（笔 1 `c378965`）：
+
+| 文件 | 字节 | SHA-256 |
+|---|---:|---|
+| `src/ncm2/library/reader.py` | 22765 | `c388facd2c9505877bbfc7bbf4b12df5ff560116f25874cb32be815ac55f3679` |
+| `src/ncm2/ui/pages/library_page.py` | 22991 | `870ccde6d6255ab6bc92f19f5c015321bca08ca658221765584f16f1b62517c1`（本轮未改） |
+
+测试（笔 2 `b4e737b`）：
+
+| 文件 | 字节 | SHA-256 |
+|---|---:|---|
+| `tests/test_library_reader_d82.py` | 20145 | `703cbac2ff5214dd2b8e72ddc10a8b74aa5f3184fb683efab4e20aba38c70a6d` |
+| `tests/test_ui_library_d82.py` | 10271 | `d658f960bf4a23ae5312f24adb984553cd1bffd1cde3ec702e0e536811da636b`（本轮未改） |
+
+文档 / 日志（笔 3 `54ff4a2`）：
+
+| 文件 | 字节 | SHA-256 |
+|---|---:|---|
+| `docs/stage2d-impl_D8-2-R1_聚合口径与统计穿透_交付说明.md` | 10335 | `6007ea2cc0d24b4937eebcb82ac4790c5c2b19773e6b93d53cab17ea9861de4b` |
+| `docs/stage2d-impl_D8-2-R1_聚合口径与统计穿透_Linux定向_result.txt` | 3301 | `6c38f063bc0b59a58e2ca474149dd484c7a68f8e4927f82f710517bc70c9ddab` |
+| `docs/stage2d-impl_D8-2-R1_聚合口径与统计穿透_full_regression.txt` | 2683 | `5266105c2454fcc034e7f6882b9820f92e7835bdce3288fce122aa2544d14ce0` |
+| `docs/stage2d-impl_D8-2-R1_聚合口径与统计穿透_windows_未运行记录.txt` | 4225 | `abce74e27a6dee1cedbb73a1974640dbc577e147801eaba731c4722aa56944e9` |
+
+**6.36.5 提交链与 Raw（连续父子，台账自身哈希不回填）**
+
+| 笔 | 类型 | 提交 SHA | 父 SHA | 文件范围 |
+|---|---|---|---|---|
+| 基线 | — | `4befdf4cbb18590f06e258ebd5a78c2bbff0fe6f` | `8f72d549fd6b0f1b37a554b442eb455f90b8f0e7` | 任务书固定基线 |
+| 并入只读调研 | 文档 | `a183f7c21bc0866f281d87521f03b0536e097bd5` | `4befdf4cbb18590f06e258ebd5a78c2bbff0fe6f` | BookOrbit 调研报告 1 份（无源码改动） |
+| 1 | 源码 | `c378965b0e8ef092a5db2d47be91b6a647e8f060` | `a183f7c21bc0866f281d87521f03b0536e097bd5` | reader.py |
+| 2 | 测试 | `b4e737bcacc288b99ab9969426ef2b8d718f7dec` | `c378965b0e8ef092a5db2d47be91b6a647e8f060` | test_library_reader_d82.py |
+| 3 | 文档 | `54ff4a2099913427f1d881d1da8490c80488b42a` | `b4e737bcacc288b99ab9969426ef2b8d718f7dec` | 交付说明 / 定向与全量日志 / Windows 记录 |
+| 4 | 台账回填（本笔） | 提交后生成，不在台账内自引用 | `54ff4a2099913427f1d881d1da8490c80488b42a` | 台账 1 文件 |
+
+Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；ASCII 路径不编码，中文路径段按百分号编码；固定 SHA 核验以 `git show <sha>:<rel>` 字节数与 SHA-256 比对为准。
+
+**6.36.6 未实现 / 边界与停止条件**
+
+- 本轮仅收敛聚合回退选择次序，未新增功能、未改字段语义；`seq` 仍为版本条目数。
+- 未迁入重复查重、四项高级版本动作、导入、广告清洗、批量写操作、真实云端操作。缤纷 S3 继续暂停；当前阶段新上传只走小蓝云盘，本轮不触发真实云端。
+- 未改 D4–D7 安全机制；未放宽授权、审计、一次性许可或 fail-closed；未连真实云盘、未操作正式数据库与正式资料目录。
+- Windows 未运行：证据均为 Linux offscreen，不以 Linux 结果替代；既有 Windows 未运行记录继续保留。
+- 状态：停在待 ChatGPT 最终复核，不宣布本批 / D8 整体通过，不自行销账 UV-5，不进入 D8-3。

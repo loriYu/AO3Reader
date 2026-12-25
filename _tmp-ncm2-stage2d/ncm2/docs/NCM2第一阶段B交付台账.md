@@ -12,7 +12,7 @@
 | --- | --- |
 | REVIEW-FIX-2 基线 SHA | `9bcf101f54073a076eae32557ef7b74257d58cdb`（本地 main 与 origin/main 一致，未落后/未推送；未覆盖或回退他人提交、未回退已关闭批次） |
 | 基线核对 | 提交前本地 HEAD = `9bcf101`，origin/main = `9bcf101`，基线为 HEAD 祖先 |
-| 最终 HEAD SHA | 见 §2 末行（台账自指提交；台账 blob 与 Raw 以最终交付回复为准） |
+| 最终 HEAD SHA | `841c17d9c27c75e1178ddfd46810e81adaf86553`（台账自指提交；台账 blob 与 Raw 以最终交付回复为准） |
 | 远端同步 | 推送后 `origin/main` = 本地 HEAD，逐笔推送，未覆盖他人提交 |
 | 工作区状态 | 本批 tracked 已提交；`__pycache__/`、`dev/`、`logs/` 为未跟踪本地产物，未入库 |
 
@@ -24,7 +24,7 @@
 | --- | --- | --- | --- |
 | FIX-2-1 | `8c5e3e171339a105286e8cef8c4ecb905ab2cdeb` | `9bcf101f54073a076eae32557ef7b74257d58cdb` | fix(ncm2-p1-b): 摘要纳入本次诊断额外广告词/正则（表达式+flags），入口不可变快照四处复用；补额外词/正则/flags/name 摘要变异、生成器快照一致性、并发隔离测试 |
 | FIX-2-2 | `a8d1f700b2f0b5ebd5d50b40d960a57badc70e41` | `8c5e3e171339a105286e8cef8c4ecb905ab2cdeb` | docs(ncm2-p1-b): 回填 REVIEW-FIX-2 摘要口径、快照一致性与 90/1375 回归结果（实施/核对/测试/安全四份报告） |
-| FIX-2-3 | 见末行 | `a8d1f700b2f0b5ebd5d50b40d960a57badc70e41` | docs(ncm2-p1-b): 回填台账提交链、固定 SHA 链接与 Raw 核验指纹明细（自指） |
+| FIX-2-3 | `841c17d9c27c75e1178ddfd46810e81adaf86553` | `a8d1f700b2f0b5ebd5d50b40d960a57badc70e41` | docs(ncm2-p1-b): 回填台账提交链、固定 SHA 链接与 Raw 核验指纹明细（自指） |
 
 ## 3. 修改文件清单
 
@@ -98,7 +98,7 @@
 | 规则数据迁移核对表 | [blob](https://github.com/loriYu/AO3Reader/blob/a8d1f700b2f0b5ebd5d50b40d960a57badc70e41/_tmp-ncm2-stage2d/ncm2/docs/NCM2%E7%AC%AC%E4%B8%80%E9%98%B6%E6%AE%B5B%E8%A7%84%E5%88%99%E6%95%B0%E6%8D%AE%E8%BF%81%E7%A7%BB%E6%A0%B8%E5%AF%B9%E8%A1%A8.md) | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/a8d1f700b2f0b5ebd5d50b40d960a57badc70e41/_tmp-ncm2-stage2d/ncm2/docs/NCM2%E7%AC%AC%E4%B8%80%E9%98%B6%E6%AE%B5B%E8%A7%84%E5%88%99%E6%95%B0%E6%8D%AE%E8%BF%81%E7%A7%BB%E6%A0%B8%E5%AF%B9%E8%A1%A8.md) |
 | 测试报告 | [blob](https://github.com/loriYu/AO3Reader/blob/a8d1f700b2f0b5ebd5d50b40d960a57badc70e41/_tmp-ncm2-stage2d/ncm2/docs/NCM2%E7%AC%AC%E4%B8%80%E9%98%B6%E6%AE%B5B%E8%A7%84%E5%88%99%E5%BC%95%E6%93%8E%E4%B8%8E%E8%AF%8A%E6%96%AD%E6%B5%8B%E8%AF%95%E6%8A%A5%E5%91%8A.md) | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/a8d1f700b2f0b5ebd5d50b40d960a57badc70e41/_tmp-ncm2-stage2d/ncm2/docs/NCM2%E7%AC%AC%E4%B8%80%E9%98%B6%E6%AE%B5B%E8%A7%84%E5%88%99%E5%BC%95%E6%93%8E%E4%B8%8E%E8%AF%8A%E6%96%AD%E6%B5%8B%E8%AF%95%E6%8A%A5%E5%91%8A.md) |
 | 安全核查报告 | [blob](https://github.com/loriYu/AO3Reader/blob/a8d1f700b2f0b5ebd5d50b40d960a57badc70e41/_tmp-ncm2-stage2d/ncm2/docs/NCM2%E7%AC%AC%E4%B8%80%E9%98%B6%E6%AE%B5B%E5%8F%AA%E8%AF%BB%E8%AF%8A%E6%96%AD%E5%AE%89%E5%85%A8%E6%A0%B8%E6%9F%A5%E6%8A%A5%E5%91%8A.md) | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/a8d1f700b2f0b5ebd5d50b40d960a57badc70e41/_tmp-ncm2-stage2d/ncm2/docs/NCM2%E7%AC%AC%E4%B8%80%E9%98%B6%E6%AE%B5B%E5%8F%AA%E8%AF%BB%E8%AF%8A%E6%96%AD%E5%AE%89%E5%85%A8%E6%A0%B8%E6%9F%A5%E6%8A%A5%E5%91%8A.md) |
-| 交付台账 | [blob](见最终 HEAD) | [raw](见最终 HEAD) |
+| 交付台账 | [blob](https://github.com/loriYu/AO3Reader/blob/841c17d9c27c75e1178ddfd46810e81adaf86553/_tmp-ncm2-stage2d/ncm2/docs/NCM2%E7%AC%AC%E4%B8%80%E9%98%B6%E6%AE%B5B%E4%BA%A4%E4%BB%98%E5%8F%B0%E8%B4%A6.md) | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/841c17d9c27c75e1178ddfd46810e81adaf86553/_tmp-ncm2-stage2d/ncm2/docs/NCM2%E7%AC%AC%E4%B8%80%E9%98%B6%E6%AE%B5B%E4%BA%A4%E4%BB%98%E5%8F%B0%E8%B4%A6.md) |
 
 ### 5.2 本轮整改修改源码（固定 SHA 页面）
 
@@ -139,7 +139,7 @@
 | 迁移核对表 | `360ab4316e6ff37b6cbdf59ecc12f70a26d2b1c9` | 10141 | `24f2505317bf98ed` | PASS |
 | 测试报告 | `ef89dfac6f3a012333877456f443960d8ea40089` | 9076 | `db709fe0b3f498f0` | PASS |
 | 安全核查报告 | `72de0275d99f74340f0a3aadd57d7bd7b6a5c04c` | 6945 | `e5c0e6d654c129b7` | PASS |
-| 交付台账（自指，FIX-2-3 版） | 见最终 HEAD | 见最终 HEAD | 见最终 HEAD | PASS |
+| 交付台账（自指，FIX-2-3 版 `841c17d`） | `89395c2b8abc6ee08c622797ca71584e23f648f8` | 14746 | `2246112ef4b8b79c` | PASS |
 
 ## 6. 安全边界
 

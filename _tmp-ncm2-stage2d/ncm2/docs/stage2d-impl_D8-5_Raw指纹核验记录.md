@@ -182,18 +182,18 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 | 3 | `tests/test_ui_archive_d85.py` | `6547c5e44212a3b2343a2ef9f58080a7ebec5556` | 17085 | `12be26cdf99e9d023061072a52efac747bbbfd60f515142971434323c951e9d3` |
 | 4 | `docs/stage2d-impl_G0-隔离收口_现状核查与缺口核定.md` | `9bde7621bdaf97c45110efec0afcf7f01df4d48e` | 420523 | `95b7fc6b839b24a08ab1590c382bb914e288dbe74d03642400919a90d1005386` |
 
-## 二十四、R1.1 远端 Raw 实测回填（4/4，待实测回填）
+## 二十四、R1.1 远端 Raw 实测回填（4/4 通过）
 
 | # | 文件 | 提交 SHA | HTTP | Content-Length | 下载字节 | 预期字节 | 下载 SHA-256 | 预期 SHA-256 | 下载 == Git blob | 结果 |
 |---:|---|---|---:|---:|---:|---:|---|---|---|---|
-| 1 | `src/ncm2/library/archive_probe.py` | `6547c5e44212a3b2343a2ef9f58080a7ebec5556` |  |  |  | 8885 |  | `6c3164a9d2c8c42aeebe9efb8e3e595049443993a19e44660786941e9cd43807` |  |  |
-| 2 | `src/ncm2/ui/pages/archive_page.py` | `6547c5e44212a3b2343a2ef9f58080a7ebec5556` |  |  |  | 17410 |  | `bf975f9ca57cd4be6759bd44be5d336eefcb9372042fcefc62e2ac6ce68e97a9` |  |  |
-| 3 | `tests/test_ui_archive_d85.py` | `6547c5e44212a3b2343a2ef9f58080a7ebec5556` |  |  |  | 17085 |  | `12be26cdf99e9d023061072a52efac747bbbfd60f515142971434323c951e9d3` |  |  |
-| 4 | `docs/stage2d-impl_G0-隔离收口_现状核查与缺口核定.md` | `9bde7621bdaf97c45110efec0afcf7f01df4d48e` |  |  |  | 420523 |  | `95b7fc6b839b24a08ab1590c382bb914e288dbe74d03642400919a90d1005386` |  |  |
+| 1 | `src/ncm2/library/archive_probe.py` | `6547c5e44212a3b2343a2ef9f58080a7ebec5556` | 200 | 8885 | 8885 | 8885 | `6c3164a9d2c8c42aeebe9efb8e3e595049443993a19e44660786941e9cd43807` | `6c3164a9d2c8c42aeebe9efb8e3e595049443993a19e44660786941e9cd43807` | 逐字节一致；下载 SHA == Git blob SHA | PASS |
+| 2 | `src/ncm2/ui/pages/archive_page.py` | `6547c5e44212a3b2343a2ef9f58080a7ebec5556` | 200 | 17410 | 17410 | 17410 | `bf975f9ca57cd4be6759bd44be5d336eefcb9372042fcefc62e2ac6ce68e97a9` | `bf975f9ca57cd4be6759bd44be5d336eefcb9372042fcefc62e2ac6ce68e97a9` | 逐字节一致；下载 SHA == Git blob SHA | PASS |
+| 3 | `tests/test_ui_archive_d85.py` | `6547c5e44212a3b2343a2ef9f58080a7ebec5556` | 200 | 17085 | 17085 | 17085 | `12be26cdf99e9d023061072a52efac747bbbfd60f515142971434323c951e9d3` | `12be26cdf99e9d023061072a52efac747bbbfd60f515142971434323c951e9d3` | 逐字节一致；下载 SHA == Git blob SHA | PASS |
+| 4 | `docs/stage2d-impl_G0-隔离收口_现状核查与缺口核定.md` | `9bde7621bdaf97c45110efec0afcf7f01df4d48e` | 200 | 420523 | 420523 | 420523 | `95b7fc6b839b24a08ab1590c382bb914e288dbe74d03642400919a90d1005386` | `95b7fc6b839b24a08ab1590c382bb914e288dbe74d03642400919a90d1005386` | 逐字节一致；下载 SHA == Git blob SHA | PASS |
 
 Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；ASCII 路径段不编码，中文路径段按百分号编码。
 
 ## 二十五、R1.1 结论
 
-- 预期值 4 个文件待远端 Raw 实测回填；实测后须确认 HTTP 200、`Content-Length` 与实际下载字节、预期字节三者一致，下载 SHA-256 与预期一致，下载内容与对应 Git blob 逐字节一致。
+- 4 个文件：HTTP 200，`Content-Length` 与实际下载字节、预期字节三者一致；下载 SHA-256 与预期一致；下载内容与对应 Git blob 逐字节一致。无不一致项，未发现截断、替换或篡改；预期值未被改写。
 - 本轮仅修 R1.1 两项问题；R2 未做，未将 D8-5 或 NCM 2.0 标记为整体通过；状态：待 ChatGPT 独立复核及项目负责人确认。

@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -123,12 +124,44 @@ class LibraryReader:
     # ---- 聚合标量子查询（按 book_id 关联，只取标量统计，不取正文）----
 
     @staticmethod
-    def _version_max(col: Any) -> Any:
-        return (
-            select(func.max(col))
-            .where(BookVersionRow.book_id == BookRow.book_id)
+    def _current_value(col: Any, fallback_file_col: Any | None = None) -> Any:
+        """当前版本优先的标量取值子查询，与展示层 ``_aggregate`` 同口径。
+
+        取值顺序：
+        1. 取 ``status=current`` 的版本行；
+        2. 无 current 版本时，回退到最新观测版本（``created_at``、``version_id`` 降序首条）；
+        3. 仍无版本行时，回退到文件留痕首条（若提供回退列）；
+        4. 都没有则 0。
+        """
+        current = (
+            select(col)
+            .where(
+                BookVersionRow.book_id == BookRow.book_id,
+                BookVersionRow.status == VERSION_STATUS_CURRENT,
+            )
+            .limit(1)
             .scalar_subquery()
         )
+        latest = (
+            select(col)
+            .where(BookVersionRow.book_id == BookRow.book_id)
+            .order_by(
+                BookVersionRow.created_at.desc(),
+                BookVersionRow.version_id.desc(),
+            )
+            .limit(1)
+            .scalar_subquery()
+        )
+        expr: Any = func.coalesce(current, latest, 0)
+        if fallback_file_col is not None:
+            file_sub = (
+                select(fallback_file_col)
+                .where(BookFileRow.book_id == BookRow.book_id)
+                .limit(1)
+                .scalar_subquery()
+            )
+            expr = func.coalesce(current, latest, file_sub, 0)
+        return expr
 
     @staticmethod
     def _version_count() -> Any:
@@ -167,19 +200,19 @@ class LibraryReader:
         if q.tag:
             stmt = stmt.where(BookRow.tags.like(f"%{q.tag}%"))
 
-        # 聚合列区间筛选：在 SQL 层按版本留痕聚合值比较，不 Python 过滤当前页。
+        # 聚合列区间筛选：在 SQL 层按当前版本优先口径取值比较（与展示值一致），不 Python 过滤当前页。
         if q.chars_min is not None:
-            stmt = stmt.where(self._version_max(BookVersionRow.chars) >= q.chars_min)
+            stmt = stmt.where(self._current_value(BookVersionRow.chars, BookFileRow.chars) >= q.chars_min)
         if q.chars_max is not None:
-            stmt = stmt.where(self._version_max(BookVersionRow.chars) <= q.chars_max)
+            stmt = stmt.where(self._current_value(BookVersionRow.chars, BookFileRow.chars) <= q.chars_max)
         if q.chapters_min is not None:
-            stmt = stmt.where(self._version_max(BookVersionRow.chapter_count) >= q.chapters_min)
+            stmt = stmt.where(self._current_value(BookVersionRow.chapter_count, BookFileRow.chapter_count) >= q.chapters_min)
         if q.chapters_max is not None:
-            stmt = stmt.where(self._version_max(BookVersionRow.chapter_count) <= q.chapters_max)
+            stmt = stmt.where(self._current_value(BookVersionRow.chapter_count, BookFileRow.chapter_count) <= q.chapters_max)
         if q.size_min is not None:
-            stmt = stmt.where(self._version_max(BookVersionRow.size) >= q.size_min)
+            stmt = stmt.where(self._current_value(BookVersionRow.size, BookFileRow.size) >= q.size_min)
         if q.size_max is not None:
-            stmt = stmt.where(self._version_max(BookVersionRow.size) <= q.size_max)
+            stmt = stmt.where(self._current_value(BookVersionRow.size, BookFileRow.size) <= q.size_max)
         if q.seq_min is not None:
             stmt = stmt.where(self._version_count() >= q.seq_min)
         if q.seq_max is not None:
@@ -233,10 +266,10 @@ class LibraryReader:
             SORT_UPDATED: BookRow.updated_at,
             SORT_CREATED: BookRow.created_at,
             SORT_RATING: BookRow.rating,
-            SORT_CHARS: self._version_max(BookVersionRow.chars),
-            SORT_SIZE: self._version_max(BookVersionRow.size),
+            SORT_CHARS: self._current_value(BookVersionRow.chars, BookFileRow.chars),
+            SORT_SIZE: self._current_value(BookVersionRow.size, BookFileRow.size),
             SORT_SEQ: self._version_count(),
-            SORT_CHAPTERS: self._version_max(BookVersionRow.chapter_count),
+            SORT_CHAPTERS: self._current_value(BookVersionRow.chapter_count, BookFileRow.chapter_count),
         }
         primary = by_key.get(q.sort_key, BookRow.sort_title)
         ordered = primary.desc() if q.sort_desc else primary.asc()
@@ -295,7 +328,12 @@ class LibraryReader:
             by_version.setdefault(v.book_id, []).append(v)
         for bid, vlist in by_version.items():
             current = next((v for v in vlist if v.status == VERSION_STATUS_CURRENT), None)
-            base = current or vlist[0]
+            latest = sorted(
+                vlist,
+                key=lambda v: (v.created_at or datetime.min, v.version_id or ""),
+                reverse=True,
+            )[0]
+            base = current or latest
             agg[bid] = {
                 "chars": int(base.chars or 0),
                 "chapters": int(base.chapter_count or 0),
@@ -362,7 +400,7 @@ class LibraryReader:
         return LibraryStatistics(
             total=int(total),
             by_completion={str(k or "未知"): int(v) for k, v in completion_rows},
-            by_rating={int(k): int(v) for k, v in rating_rows},
+            by_rating={int(k or 0): int(v) for k, v in rating_rows},
             by_platform={str(k): int(v) for k, v in platform_rows},
         )
 

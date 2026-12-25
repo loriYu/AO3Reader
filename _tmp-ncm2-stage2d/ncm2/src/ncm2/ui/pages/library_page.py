@@ -164,6 +164,12 @@ class LibraryPage(QWidget):
         title.setObjectName("Title")
         root.addWidget(title)
 
+        # 统计概览条：真实来自 LibraryReader.statistics()，可点击进入对应筛选列表。
+        self._stat_layout = QHBoxLayout()
+        self._stat_layout.setSpacing(8)
+        self._stat_chips: list[QPushButton] = []
+        root.addLayout(self._stat_layout)
+
         bar = QHBoxLayout()
         bar.setSpacing(8)
         self.search_edit = QLineEdit()
@@ -388,6 +394,7 @@ class LibraryPage(QWidget):
 
     def refresh(self) -> None:
         """按当前控件条件重新查询；读取失败时展示空状态，不抛到界面外。"""
+        self._refresh_stat_strip()
         self._reload_platforms()
         try:
             query = self._build_query()
@@ -402,6 +409,43 @@ class LibraryPage(QWidget):
                 self.stat_label.setText(f"读取资料失败：{exc}")
             return
         self._render()
+
+    def _refresh_stat_strip(self) -> None:
+        """刷新顶部统计概览条；统计值全部来自真实查询，点击套用对应筛选。"""
+        while self._stat_layout.count():
+            item = self._stat_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        self._stat_chips = []
+        try:
+            stats = self._reader.statistics()
+        except Exception:  # noqa: BLE001 - 统计失败不影响列表读取，单独兜底
+            tip = QLabel("统计读取失败")
+            self._stat_layout.addWidget(tip)
+            return
+
+        privacy = self._pres is not None and self._pres.privacy_enabled
+
+        def add_chip(label: str, count: int, filters: dict[str, Any]) -> None:
+            text = f"{label}  {count}" if not privacy else label
+            button = QPushButton(text)
+            button.clicked.connect(lambda _=False, f=filters: self.apply_filters(f))
+            self._stat_layout.addWidget(button)
+            self._stat_chips.append(button)
+
+        add_chip("全部", stats.total, {})
+        for comp in COMPLETION_VALUES:
+            n = stats.by_completion.get(comp, 0)
+            if n:
+                add_chip(comp, n, {"completion": comp})
+        for rating in RATING_VALUES:
+            n = stats.by_rating.get(rating, 0)
+            if n:
+                add_chip(RATING_LABELS[rating], n, {"rating": rating})
+        for platform, n in stats.by_platform.items():
+            label = self._pres.platform(platform) if self._pres else platform
+            add_chip(label, n, {"source_platform": platform})
 
     def _reload_platforms(self) -> None:
         # 平台下拉由当前库内取值；刷新时保留已选平台。

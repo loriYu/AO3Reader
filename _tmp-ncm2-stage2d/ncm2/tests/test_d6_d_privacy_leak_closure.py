@@ -108,7 +108,7 @@ def test_library_read_exception_redacted_when_privacy_on(qapp, tmp_path, monkeyp
     try:
         def _boom(*a, **k):
             raise RuntimeError(f"读取失败 {MARK_TITLE} {MARK_PATH} {MARK_BID}")
-        monkeypatch.setattr(reader, "search", _boom)
+        monkeypatch.setattr(reader, "list_page", _boom)
         window.library_page.refresh()
         text = window.library_page.stat_label.text()
         for mark in (MARK_TITLE, MARK_PATH, MARK_BID):
@@ -164,7 +164,7 @@ def test_read_exception_kept_diagnostic_when_privacy_off(qapp, tmp_path, monkeyp
     try:
         def _boom(*a, **k):
             raise RuntimeError(f"读取失败 {MARK_TITLE}")
-        monkeypatch.setattr(reader, "search", _boom)
+        monkeypatch.setattr(reader, "list_page", _boom)
         window.library_page.refresh()
         assert MARK_TITLE in window.library_page.stat_label.text()
     finally:
@@ -448,11 +448,12 @@ def test_privacy_toggle_check_on_refreshes_pages(qapp, tmp_path, monkeypatch):
         toggle.setChecked(True)  # 触发 toggled → set_privacy_mode
         assert pres.privacy_enabled
         page = window.library_page
-        for i in range(page.list_widget.count()):
-            item = page.list_widget.item(i)
-            assert PLAIN_TITLE not in item.text()
-            assert PLAIN_AUTHOR not in item.text()
-            assert PLAIN_AUTHOR not in item.toolTip()
+        for r in range(page.table.rowCount()):
+            for c in range(page.table.columnCount()):
+                item = page.table.item(r, c)
+                assert PLAIN_TITLE not in item.text()
+                assert PLAIN_AUTHOR not in item.text()
+                assert PLAIN_AUTHOR not in item.toolTip()
     finally:
         scheduler.stop()
         ctx.close()
@@ -471,12 +472,15 @@ def test_privacy_toggle_check_off_restores_plaintext(qapp, tmp_path, monkeypatch
         toggle.setChecked(False)
         assert not pres.privacy_enabled
         page = window.library_page
+        rows = [
+            [page.table.item(r, c) for c in range(page.table.columnCount())]
+            for r in range(page.table.rowCount())
+        ]
         plain_row = next(
-            page.list_widget.item(i) for i in range(page.list_widget.count())
-            if PLAIN_TITLE in page.list_widget.item(i).text()
+            row for row in rows if any(PLAIN_TITLE in it.text() for it in row)
         )
-        assert PLAIN_AUTHOR in plain_row.text()
-        assert PLAIN_AUTHOR in plain_row.toolTip()
+        assert PLAIN_AUTHOR in plain_row[1].text()
+        assert PLAIN_AUTHOR in plain_row[0].toolTip()
     finally:
         scheduler.stop()
         ctx.close()

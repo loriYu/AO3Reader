@@ -58,19 +58,19 @@ def test_navigation_switches_pages(assembled, qapp):
 def test_list_shows_seeded_rows_and_search(assembled, qapp):
     _, _, _, window = assembled
     page = window.library_page
-    assert page.list_widget.count() == 6
+    assert page.table.rowCount() == 6
     page.search_edit.setText("月色")
     page.refresh()
-    assert page.list_widget.count() == 1
+    assert page.table.rowCount() == 1
     page.search_edit.setText("")
     page.refresh()
-    assert page.list_widget.count() == 6
+    assert page.table.rowCount() == 6
 
 
 def test_open_detail_and_back(assembled, qapp):
     _, _, readers, window = assembled
     page = window.library_page
-    item = page.list_widget.item(0)
+    item = page.table.item(0, 0)
     from PySide6.QtCore import Qt
     book_id = item.data(Qt.UserRole + 1)
     window._open_detail(book_id)
@@ -95,7 +95,7 @@ def test_empty_library_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, qa
     db = ctx.attach_database()
     window = MainWindow(LibraryReader(db), TaskReader(db))
     page = window.library_page
-    assert page.list_widget.count() == 0
+    assert page.table.rowCount() == 0
     assert "共 0 条" in page.stat_label.text()
     window.detail_page.load_detail(None)
     assert window.detail_page.title_label.text() == "未找到对应资料"
@@ -109,9 +109,9 @@ def test_reader_failure_does_not_crash(assembled, qapp, monkeypatch: pytest.Monk
     def boom(_query=None):
         raise RuntimeError("模拟读取失败")
 
-    monkeypatch.setattr(page._reader, "search", boom)
+    monkeypatch.setattr(page._reader, "list_page", boom)
     page.refresh()
-    assert page.list_widget.count() == 0
+    assert page.table.rowCount() == 0
     assert "读取资料失败" in page.stat_label.text()
 
 

@@ -173,12 +173,15 @@ def test_privacy_off_shows_plaintext(qapp, tmp_path, monkeypatch):
     )
     try:
         page = window.library_page
+        rows = [
+            [page.table.item(r, c) for c in range(page.table.columnCount())]
+            for r in range(page.table.rowCount())
+        ]
         plain_row = next(
-            page.list_widget.item(i) for i in range(page.list_widget.count())
-            if PLAIN_TITLE in page.list_widget.item(i).text()
+            row for row in rows if any(PLAIN_TITLE in it.text() for it in row)
         )
-        assert PLAIN_AUTHOR in plain_row.text()
-        assert PLAIN_AUTHOR in plain_row.toolTip()
+        assert PLAIN_AUTHOR in plain_row[1].text()
+        assert PLAIN_AUTHOR in plain_row[0].toolTip()
     finally:
         scheduler.stop()
         ctx.close()
@@ -191,12 +194,13 @@ def test_privacy_on_redacts_list_tooltip_and_stats(qapp, tmp_path, monkeypatch):
     )
     try:
         page = window.library_page
-        for i in range(page.list_widget.count()):
-            item = page.list_widget.item(i)
-            assert PLAIN_TITLE not in item.text()
-            assert PLAIN_AUTHOR not in item.text()
-            assert PLAIN_PLATFORM not in item.text()
-            assert PLAIN_AUTHOR not in item.toolTip()
+        for r in range(page.table.rowCount()):
+            for c in range(page.table.columnCount()):
+                item = page.table.item(r, c)
+                assert PLAIN_TITLE not in item.text()
+                assert PLAIN_AUTHOR not in item.text()
+                assert PLAIN_PLATFORM not in item.text()
+                assert PLAIN_AUTHOR not in item.toolTip()
         assert "共" not in page.stat_label.text()
         assert "条" not in page.stat_label.text()
     finally:
@@ -212,24 +216,33 @@ def test_privacy_toggle_refresh_consistency(qapp, tmp_path, monkeypatch):
     try:
         page = window.library_page
 
+        def _rows():
+            return [
+                [page.table.item(r, c) for c in range(page.table.columnCount())]
+                for r in range(page.table.rowCount())
+            ]
+
         def _find_row(title):
             return next(
-                page.list_widget.item(i) for i in range(page.list_widget.count())
-                if title in page.list_widget.item(i).text()
+                row for row in _rows() if any(title in it.text() for it in row)
             )
 
         row = _find_row(PLAIN_TITLE)
-        assert PLAIN_AUTHOR in row.toolTip()
+        assert PLAIN_AUTHOR in row[0].toolTip()
 
         window.set_privacy_mode(True)
-        assert all(PLAIN_TITLE not in page.list_widget.item(i).text()
-                   for i in range(page.list_widget.count()))
-        assert all(PLAIN_AUTHOR not in page.list_widget.item(i).toolTip()
-                   for i in range(page.list_widget.count()))
+        assert all(
+            PLAIN_TITLE not in it.text()
+            and PLAIN_AUTHOR not in it.text()
+            for row in _rows() for it in row
+        )
+        assert all(
+            PLAIN_AUTHOR not in it.toolTip() for row in _rows() for it in row
+        )
 
         window.set_privacy_mode(False)
         row = _find_row(PLAIN_TITLE)
-        assert PLAIN_AUTHOR in row.toolTip()
+        assert PLAIN_AUTHOR in row[0].toolTip()
     finally:
         scheduler.stop()
         ctx.close()

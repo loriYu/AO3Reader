@@ -1503,3 +1503,94 @@ RunId `20261225-083613-be303df7`；隔离根 `C:\Users\123\AppData\Local\Temp\nc
 **6.19.6 边界与停止条件**
 
 未连接小蓝云盘 / 缤纷云 / OneDrive / WebDAV；未使用真实云端凭据；未接触正式书库与正式数据库；未执行真实上传/下载/删除/覆盖/迁移；未解除任何 fail-closed；除回归脚本 W1 探测收口外未改冻结列；未进入 G2/G3；未部署；未新增 D8。UV-10 / D5-2 / UV-7 / C1–C4、PS 5.1 编码阻断继续保留；主脚本 10 个失败（3 symlink WinError 1314 + 7 audit journal 目录链 fsync）本轮未重跑，按 §6.18.3 继续挂账。状态：停在 G1 复测取证阶段，交 ChatGPT 独立复核；不宣布 G1 通过、不宣布 G0 通过、不进入正式启用、不解除任何安全限制。
+
+### 6.20 G1 审计 journal 目录项持久化 Windows 兼容修复 · 真机复测（Win11 22H2 / pwsh 7.6.4，待独立复核）
+
+> 背景：§6.18 挂账 C3 组 7 例 `test_d6_audit_service.py`——真机 Windows 上 `_fsync_dir` 对目录 fd 执行 `os.fsync` 抛 OSError（Errno 13），journal 被判 unavailable、`persisted=False`。历史最小复现：`os.open(目录, O_RDONLY)` 打开即 Errno 13；只读目录句柄 `FlushFileBuffers` 返回错误 5。本轮仅处理审计持久化兼容性；symlink 测试、PS 5.1 编码、W1 已通过的 ACL 探测代码不在范围。
+
+**6.20.1 环境与版本核验（真机 + Linux 分列，不混写）**
+
+| 项 | 真机（KEFIRA，Windows） | 云主机（vm，Linux） |
+|---|---|---|
+| OS | Windows NT 10.0.22000.0（Win11 22H2，AMD64） | Ubuntu 22.04.5 |
+| 身份 | `KEFIRA\Lori`，非管理员，中等完整性，缺 SeCreateSymbolicLinkPrivilege | 沙箱用户 |
+| Python / pytest | 3.13.16 / 9.2.0（隔离根 `.venv`） | 3.12.11 / 9.2.0 |
+| PowerShell | pwsh 7.6.4；PS 5.1 未实测（口径同 §6.18.5） | 无 pwsh（环境性基线） |
+| 业务基线 | `1be266b65994f04c499dcf83f216d40d58144ac5` | 同左 |
+
+| 文件 | 字节 | SHA-256 | 来源笔 | 状态 |
+|---|---|---|---|---|
+| `src/ncm2/security/audit_service.py` | 35479 | `953d721c1a51cc204060075e481bd528907075ceb311d2b639bdb368219964ea` | 笔 99 | 本轮改动 |
+| `tests/test_d6_audit_service.py` | 20755 | `a2c45f7852ae1b898dda8b3c697ef115cd9de1805685bafd6aaf000de6c62295` | 笔 100 | 本轮改动（笔 99 初版被笔 100 取代） |
+
+- 真机工作区 `core.autocrlf=true` 检出 CRLF：audit_service.py 36340 字节 / 861 CRLF，测试文件 21266 字节 / 511 CRLF；字节差与行数一一对应，纯行尾转换。Raw 下载 LF 副本复核与 vm 入库 blob 完全一致。
+
+**6.20.2 修复内容（仅两个文件，冻结列未触碰）**
+
+1. `_fsync_dir` 按平台分派：win32 走新增 `_fsync_dir_windows`；其余平台保持原 POSIX 路径（`os.open(O_RDONLY)` + `os.fsync(fd)`），Linux 目录 fsync 不退化。
+2. `_fsync_dir_windows`（ctypes kernel32 延迟加载，非 win32 不加载）：`CreateFileW` 以 `GENERIC_READ|GENERIC_WRITE` + `FILE_FLAG_BACKUP_SEMANTICS` 打开目录句柄 → `FlushFileBuffers` → `finally CloseHandle`；打开返 `INVALID_HANDLE_VALUE` 或 flush 返 0，均带 Win32 错误码抛 OSError，不吞异常、不空操作、不强改 persisted。
+3. 写 journal 顺序未变：`open(a)` → `write` → `f.flush()` → `os.fsync(f.fileno())` → 目录链逐级同步（深→浅）；文件内容先可靠刷新再做目录项同步。全代码无 `os.replace`/`rename`/原子替换路径，journal 纯 append-only；记录格式、事件顺序、阻断规则未改。
+4. 测试：两个既有 spy 用例改平台分支；新增 `_FakeKernel32`/`_FakeFunc`（对齐 ctypes 函数签名接口，可挂 restype/argtypes，记录句柄关闭）；新增 `TestWindowsDirSync` 四例（真实 flush / 不存在目录 / 打开失败 / flush 失败关句柄）；新增两个跨平台分派用例。
+
+**6.20.3 持久化机制与保证边界**
+
+- 依据：MSDN `FlushFileBuffers` 句柄需 `GENERIC_WRITE`，只读句柄返错误 5；MS-FSA §2.1.5.7 DirectoryStream flush 持久化目录关联元数据。真机最小复现方案 C：读写句柄 + BACKUP_SEMANTICS，open OK、flush OK lastError=0。
+- 边界：不宣称任意硬件/文件系统/掉电工况绝对不丢失；不支持某同步操作的平台按失败处理、调用方判 journal 不可用，继续 fail-closed。未把 `_fsync_dir` 改空操作；未吞目录同步异常后直接返成功；未把 `persisted=False` 强改 True；未丢弃审计事件。
+
+**6.20.4 真机回归结果（pwsh 7.6.4，隔离临时目录 + 隔离虚拟环境）**
+
+D6 审计组三文件：`34 passed, 1 skipped in 4.48s`。
+
+7 个原失败用例逐项：
+
+| # | 用例 | 结果 |
+|---|---|---|
+| 1 | `test_db_failure_journal_ok_is_equivalent_pre_audit` | PASSED |
+| 2 | `test_two_dimensions_separated_success_not_downgraded_on_audit_failure` | PASSED |
+| 3 | `test_journal_append_only_keeps_prior_snapshot_after_update` | PASSED |
+| 4 | `test_journal_dir_fsync_on_create_and_append` | PASSED |
+| 5 | `test_journal_multi_level_new_dir_syncs_parent_entries` | PASSED |
+| 6 | `test_journal_recovers_prior_intent_after_corrupted_tail` | PASSED |
+| 7 | `test_mark_started_falls_back_to_journal_when_db_unavailable` | PASSED |
+
+Windows 专用 4 例真机真实执行：`test_real_existing_directory_flushes` / `test_missing_directory_fails_closed` / `test_open_failure_fails_closed` / `test_flush_failure_fails_closed_and_closes_handle` 全部 PASSED；分派用例 `test_fsync_dir_dispatches_to_windows_impl_on_win32` PASSED，`test_fsync_dir_keeps_posix_path_on_non_windows` 真机 SKIPPED（POSIX 目录 fd 路径仅非 Windows 可用）。
+
+真机全量：`3 failed, 1162 passed, 2 skipped, 57 warnings in 169.53s`。3 个 FAILED 全部为既往 symlink 夹具特权问题（WinError 1314）：`test_restore_rejects_symlink_escape`、`test_symlink_file_to_outside_root_rejected`、`test_symlink_dir_to_outside_not_recursed`；未调预期、未跳过、未改正式测试。2 个 SKIPPED：POSIX 分派用例 1 + `test_path_guard.py` symlink 环境跳过 1。原 7 例 audit 目录链 fsync 失败在真机全量中不再出现，无新增失败。
+
+**6.20.5 Linux（vm）回归结果（与真机分列）**
+
+- D6 三文件：`31 passed, 4 skipped in 3.59s`（4 例 Windows 专用在 Linux 跳过）。
+- 全量：`1163 passed, 4 skipped, 0 failed in 117.65s`（基线 1161 passed；+2 分派测试、+4 Windows skip）。
+- 静态检查 `check_windows_script_static.py`：69 项断言 PASS；4 个 FAIL 为 vm 无 pwsh/AST 解析器的环境性阻断（基线一致，与本轮改动无关），退出码 1；测试清单 87 = 87。`py_compile`/AST 均通过。
+
+**6.20.6 fail-closed 失败注入证据**
+
+- 打开失败（真机 `test_open_failure_fails_closed`）：替身返 `INVALID_HANDLE_VALUE` → OSError；`begin_intent` 返 `persisted=False` / `medium='unavailable'` / `intent_id=''`，零伪造记录。
+- flush 失败（真机 `test_flush_failure_fails_closed_and_closes_handle`）：替身返 0 → OSError；句柄 `finally` 关闭（`closed==[1]`）；`begin_intent` 判不可用。
+- 跨层阻断（真机 PASSED）：`test_journal_dir_fsync_failure_marks_intent_unavailable`、`test_audit_dir_sync_failure_blocks_dispatch_no_side_effect`、`test_started_persist_failure_blocks_dispatch_no_side_effect`：目录同步失败阻断副作用、不侧写、不伪造持久化。
+
+**6.20.7 提交链与 Raw（连续父子，台账自身哈希不回填）**
+
+| 笔 | 类型 | 提交 SHA | 父 SHA | 文件 | 备注 |
+|---|---|---|---|---|---|
+| 98 | 台账（§6.19） | `ca13b3388d4ed7625503454e62cbe9397a8ef7c3` | 上一轮 | 1 文件，台账 改 | 已推送远端 main |
+| 99 | 代码（源码+测试首笔） | `ccbf6ddab4d02a0f779036ca022143826337ff40` | `ca13b3388d4ed7625503454e62cbe9397a8ef7c3` | 2 文件，audit_service.py + 测试 | 已推送远端 main |
+| 100 | 代码（测试替身修订） | `945b1a74f769daec54924a730607e04e54c87a21` | `ccbf6ddab4d02a0f779036ca022143826337ff40` | 1 文件，测试 | 已推送远端 main |
+| 101 | 文档（真机复测记录） | `809cb40a04b6adb4c82990161338c59ba94677bd` | `945b1a74f769daec54924a730607e04e54c87a21` | 1 文件，证据 txt 新增 | 已推送远端 main |
+| 102 | 台账（本笔） | 提交后生成，不在台账内自引用 | `809cb40a04b6adb4c82990161338c59ba94677bd` | 1 文件，台账 改 | 台账自身 blob 指纹以提交后 `git show` / `sha256sum` 为准 |
+
+| 文件 | 字节 | SHA-256 | Raw |
+|---|---|---|---|
+| `src/ncm2/security/audit_service.py`（笔 99） | 35479 | `953d721c1a51cc204060075e481bd528907075ceb311d2b639bdb368219964ea` | `https://raw.githubusercontent.com/loriYu/AO3Reader/809cb40a04b6adb4c82990161338c59ba94677bd/_tmp-ncm2-stage2d/ncm2/src/ncm2/security/audit_service.py` |
+| `tests/test_d6_audit_service.py`（笔 100） | 20755 | `a2c45f7852ae1b898dda8b3c697ef115cd9de1805685bafd6aaf000de6c62295` | `https://raw.githubusercontent.com/loriYu/AO3Reader/809cb40a04b6adb4c82990161338c59ba94677bd/_tmp-ncm2-stage2d/ncm2/tests/test_d6_audit_service.py` |
+| `docs/stage2d-impl_G1-审计journal目录持久化兼容_真机复测_result.txt`（笔 101） | 12380 | `3a6c72b32f82e86dac478c4000194070ae1efb0137f0f8ff2971ef9766c805a2` | `https://raw.githubusercontent.com/loriYu/AO3Reader/809cb40a04b6adb4c82990161338c59ba94677bd/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_G1-%E5%AE%A1%E8%AE%A1journal%E7%9B%AE%E5%BD%95%E6%8C%81%E4%B9%85%E5%8C%96%E5%85%BC%E5%AE%B9_%E7%9C%9F%E6%9C%BA%E5%A4%8D%E6%B5%8B_result.txt` |
+
+**6.20.8 未实测 / 挂账项（本轮不销账）**
+
+- PowerShell 5.1 未实测：脚本 UTF-8 无 BOM，5.1 按 GBK 解码中文 ParserError；公共模块冻结，不补 BOM、不绕过。
+- 3 例 symlink WinError 1314（缺 SeCreateSymbolicLinkPrivilege）继续挂账，属真实 Windows 兼容性问题，未通过调预期/跳过/改正式测试消除。
+- 本轮 7 例 audit journal 目录链 fsync 用例真机复测转 PASS，按结果销账；是否解除对应阻断由独立复核与后续轮次判定。既有挂账：UV-10、D5-2、UV-7、C1–C4；PS 5.1 编码阻断继续保留。
+
+**6.20.9 边界与停止条件**
+
+未连接小蓝云盘 / 缤纷云 / OneDrive / WebDAV；未使用真实云端凭据；未接触正式书库与正式数据库；未执行真实上传/下载/删除/覆盖/迁移；未运行真实生产审计写入；未运行 `Run-WindowsVerify.ps1`（仅手动 pytest）；未解除任何 fail-closed；未修改 `src/ncm2/` 其余文件、`tests/` 其余文件、`verify_common.ps1`、`Run-WindowsVerify.ps1`、`check_windows_script_static.py`；未进入 G2/G3；未部署；未新增 D8。状态：停在 G1 真机复测取证阶段，交 ChatGPT 独立复核；不宣布 G1 通过、不宣布 G0 通过、不进入正式启用、不解除任何安全限制。

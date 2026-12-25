@@ -12,7 +12,7 @@
 
 | 编号 | 候选 | 目标形态 | 数据来源性质 |
 |---|---|---|---|
-| R1 | 归档浏览与版本历史只读视图 | 独立只读页面：归档条目全量列表、单书版本历史、归档条目只读核验状态 | 隔离库既有留痕表（`book_versions` / `book_archive_entries`）+ 只读文件观察 |
+| R1 | 归档浏览与版本历史只读视图 | 独立只读页面：归档条目分页列表、单书版本历史、归档条目只读核验状态 | 隔离库既有留痕表（`book_versions` / `book_archive_entries`）+ 按需异步只读文件观察 |
 | R2 | 规则词库内置规则只读浏览 | 独立只读页面：展示 NCM2 当前真实存在的内置清洗规则元数据（版本 / 规则名清单 / 清单摘要 / 动作简述） | 代码内建常量，无 DB 读取、无文件读取副作用 |
 
 ### 1.2 总体判断（先给结论）
@@ -35,7 +35,7 @@
 | 能力 | NCM2 位置 | 只读口径 | 状态 |
 |---|---|---|---|
 | 版本历史只读查询 | `src/ncm2/library/reader.py:475 HistoryReader`；`list_versions(book_id)` 491、`get_current_version(book_id)` 505、`list_archive_entries(book_id)` 521 | 只查 `book_versions` / `book_archive_entries`，不提供恢复/替换/删除/覆盖/重新归档；查询异常向上传播，展示层兜底"读取失败"，不伪造空成功 | S2 |
-| 归档条目全量查询 | `src/ncm2/library/archive_service.py:378 ArchiveService.list_entries(book_id=None)` | `book_id` 为空时返回全量；按 `created_at`、`entry_id` 升序；纯查询 | S2 |
+| 归档条目查询 | `src/ncm2/library/archive_service.py:378 ArchiveService.list_entries(book_id=None)` | `book_id` 为空时返回全量记录（**当前一次返回全部，无分页，待补 DB 分页接口**）；按 `created_at`、`entry_id` 升序；纯查询 | S2 |
 | 归档条目只读核验 | `src/ncm2/library/archive_probe.py:55 ArchiveProbe`；`probe_entries(book_id)` 66 | 只读回读记录 + 检查当前文件存在性/大小/哈希/关联；**不写库、不动文件**；返回 `ArchiveProbeResult`（`recorded_status` / `observed` / `conflict` / `detail`） | S2 |
 | 视图模型 | `src/ncm2/library/models.py:292 ArchiveEntryView`、`331 VersionView` | 字段缺省以空串 / `None` 表示，展示层标"未知"，不猜测补造 | S2 |
 | ORM 留痕表 | `src/ncm2/library/orm.py:162 book_archive_entries`、`483 book_versions` | 既有隔离库表 | S2 |
@@ -46,11 +46,13 @@
 
 - **无独立归档浏览页**：现有版本/归档只读展示只挂在单书详情页内；缺少跨书全量归档条目列表、跨书版本历史汇总、条目核验状态总览的一级页面。
 - **导航与栈注册缺失**：`main_window.py:43 _NAV_ITEMS` 仅资料/导入/待整理/任务中心/操作记录；`QStackedWidget` 未注册归档浏览页。
-- **全量只读核验入口未接 UI**：`ArchiveProbe.probe_entries` 为单书方法；独立浏览页若需全量只读核验，需在页面层按条目/按书聚合既有单书探针结果（不得新增落库核验路径）。
+- **全量只读核验入口未接 UI**：`ArchiveProbe.probe_entries` 为单书方法，实际读取归档文件并计算 SHA-256；独立浏览页不得在打开或列表加载时自动批量触发，只能在用户主动选择单条/单书后按需、异步核验。
+- **分页查询缺失**：`ArchiveService.list_entries()` 一次返回全部记录，无数据库分页接口；跨书全量条目不能一次性加载到 UI，需补分页查询（列为未来 R1 实施内容）。
 
 ### 2.4 明确排除项（本批 R1 不做）
 
 - 不调用 `ArchiveService.verify_book()`（`archive_service.py:390`，会重算哈希并**回写**条目状态）；不调用 `archive()`（201，归档写入）、`reconcile_pending()`（412，待处置回写）。
+- 不在页面打开或列表加载时自动批量读取归档文件并计算哈希；核验只在用户主动选择单条/单书后按需、异步触发；不读取正文内容；分页不在 Python 侧全量切片。
 - 不做归档后原始正文删除、备份盘跟随、云端归档、条目回刷写回、清理临时文件、包内索引重写。
 - 不引入归档包解压/重打包、A-Z 分包编排、到期清理规则（属 07 / 路线 C 后置）。
 - 不做 D11 跨书查重分组、四项高级版本动作（一键定版/拆书/跨书判定/偏好记忆）。
@@ -69,8 +71,8 @@
 | 能力 | NCM2 位置 | 真实可展示内容 | 状态 |
 |---|---|---|---|
 | 规则集版本 | `src/ncm2/library/clean_service.py:58 RULE_SET_VERSION = "clean-v1"` | 规则集版本号字符串 | S2（常量） |
-| 内置规则名清单 | `clean_service.py:61 RULE_SET_RULES`：`body_line_normalize`、`trailing_whitespace`、`blank_line_compress`、`summary_collapse` | 4 条规则名（清单用于摘要留痕，不含正则/关键词） | S2（常量） |
-| 规则清单摘要 | `clean_service.py:80 rule_digest()`：对规则名清单做 SHA-256 | 清单摘要（与被清洗内容无关）；入库侧 `clean_tasks.rule_digest` 留痕 | S2 |
+| 内置规则名清单 | `clean_service.py:61 RULE_SET_RULES`：`body_line_normalize`、`trailing_whitespace`、`blank_line_compress`、`summary_collapse` | 4 条规则名；**元组原始顺序即页面展示顺序，不得另行按字母或其他键重排**；清单用于摘要留痕，不含正则/关键词 | S2（常量） |
+| 规则清单摘要 | `clean_service.py:80 rule_digest()`：对规则名清单做 SHA-256 | 摘要必须用原始常量顺序实际计算；**不得自行重排规则名再生成或展示摘要**；清单摘要与被清洗内容无关；入库侧 `clean_tasks.rule_digest` 留痕 | S2 |
 | 清洗实际动作 | `src/ncm2/library/ingest/clean.py:21 clean_body`（换行归一、行尾空白裁剪、空行压缩）、`32 clean_summary`（简介截断）；调用点 `ingest/service.py:288-289`、`clean_service.py:222/297` | 动作可作只读简述展示；NCM2 当前无独立"规则描述/目标/表达式"配置字段 | S2 |
 
 ### 3.3 迁移缺口（S4：规则浏览页）
@@ -95,8 +97,8 @@
         │
         ├── R1 归档浏览与版本历史只读视图
         │      ├── HistoryReader（reader.py，纯查询，已备）
-        │      ├── ArchiveService.list_entries（纯查询，已备）
-        │      ├── ArchiveProbe.probe_entries（只读观察，不写库，已备）
+        │      ├── ArchiveService.list_entries（纯查询；全量返回，待补分页接口）
+        │      ├── ArchiveProbe.probe_entries（只读观察，按需异步，不写库，已备）
         │      ├── 视图模型 VersionView / ArchiveEntryView（已备）
         │      └── 新增：独立归档浏览 Page + main_window 导航/栈注册
         │
@@ -127,21 +129,29 @@
 
 ### 5.1 R1 最小范围
 
-1. 新增独立归档浏览 Page（复用既有 `HistoryReader.list_versions` / `ArchiveService.list_entries` / `ArchiveProbe.probe_entries`）：
-   - 全量归档条目列表（条目编号、所属书、版本号、归档路径、记录状态、大小、记录时间）；
-   - 选中条目/书籍后展开版本历史（版本号、状态、关系、父版本、源路径、指纹、大小、记录时间）；
-   - 只读核验状态展示（`recorded_status` / `observed` / `conflict` / `detail`），区分"记录状态"与"本次只读观察"，不把观察失败伪装成成功。
-2. 接入既有隐私脱敏（`PresentationController`）：名称、路径、指纹、作者/标题等按既有脱敏规则在展示层处理，不落库明文回显。
-3. 导航项与栈注册：在 `main_window` 追加归档浏览页入口与 `QStackedWidget` 注册。
-4. 稳定排序：条目按 `created_at` + `entry_id` 升序；版本按 `created_at` + `version_id` 升序；同键次序确定、可重复复现。
-5. 空态 / 错误态：无条目显示明确空态；读取异常不吞掉，展示层显示"读取失败"并保留错误来源，不伪造空成功；字段缺失标"未知"。
+1. **归档条目分页列表（数据库分页，不全量加载）**：
+   - 列表走数据库分页查询（`LIMIT/OFFSET` 或等价分页子句），**不得先全量读入内存再由 Python 切片**；展示总数、当前页码、总页数与上一页/下一页翻页。
+   - 稳定排序至少为 `created_at` + `entry_id` 升序；版本历史按 `created_at` + `version_id` 升序；同键次序确定、可重复复现。
+   - 选中某条记录后，再按需加载该条目/书籍的版本历史与归档明细；列表页不预加载全部详情。
+   - 不读取正文内容；分页不引入新的写库、缓存持久化或云端行为。
+   - 现有 `ArchiveService.list_entries()` 一次返回全部记录，不满足分页要求；**新增分页查询接口列为未来 R1 实施内容，本轮不修改源码**。
+2. **只读核验按需触发、异步执行**：
+   - 页面打开时**只读取数据库归档留痕**，不自动对归档文件执行哈希核验；不得在列表加载时批量调用 `probe_entries`。
+   - 仅当用户主动选择单条或单书后，才对对应条目/书籍发起只读核验；核验采用异步方式（后台线程/任务），不阻塞 UI。
+   - 展示核验进度、真实结果与失败状态；未核验的条目**不得显示为 `verified`**（记录状态与本次观察结论分列）。
+   - 全程只读：不调用 `verify_book()`、`reconcile_pending()` 或任何回写方法；核验结果不落库、不覆盖既有记录状态。
+3. **只读核验状态展示**：`recorded_status` / `observed` / `conflict` / `detail` 分列；区分"记录状态"与"本次只读观察"，不把观察失败伪装成成功。
+4. 接入既有隐私脱敏（`PresentationController`）：名称、路径、指纹、作者/标题等按既有脱敏规则在展示层处理，不落库明文回显。
+5. 导航项与栈注册：在 `main_window` 追加归档浏览页入口与 `QStackedWidget` 注册。
+6. 空态 / 错误态：无条目显示明确空态；读取异常不吞掉，展示层显示"读取失败"并保留错误来源，不伪造空成功；字段缺失标"未知"。
 
 ### 5.2 R2 最小范围
 
 1. 新增独立规则浏览 Page，只读展示：规则集版本号、内置规则名清单（逐条列名）、规则清单摘要（`rule_digest()`）、对应清洗动作简述（来自 `clean_body` / `clean_summary` 既有行为）。
-2. 页面数据直接来自代码内建常量，不构造 Mock 规则表；展示项与 `RULE_SET_RULES` / `RULE_SET_VERSION` / `rule_digest()` 一一对应，清单条数与名称不得增删。
-3. 导航项与栈注册：在 `main_window` 追加规则浏览页入口与注册。
-4. 明确标注：当前 NCM2 内置规则范围；NCM1 的正则规则 / 词典 / 广告词与用户规则不在本页展示（页面可给"规则编辑/启停/导入导出后置"的只读说明，不提供入口）。
+2. **规则顺序固定**：页面显示顺序与 `RULE_SET_RULES` 常量原顺序完全一致，不按字母或其他键重排；四条规则的名称和数量必须与源码一致，不增删；`rule_digest()` 必须使用原始常量实际计算，不自行重排规则名生成或展示摘要。
+3. 页面数据直接来自代码内建常量，不构造 Mock 规则表；展示项与 `RULE_SET_RULES` / `RULE_SET_VERSION` / `rule_digest()` 一一对应，清单条数与名称不得增删。
+4. 导航项与栈注册：在 `main_window` 追加规则浏览页入口与注册。
+5. 明确标注：当前 NCM2 内置规则范围；NCM1 的正则规则 / 词典 / 广告词与用户规则不在本页展示（页面可给"规则编辑/启停/导入导出后置"的只读说明，不提供入口）。
 
 ## 6. 隔离测试方案与验收标准
 
@@ -155,20 +165,22 @@
 
 | # | 用例 | 验收点 |
 |---|---|---|
-| R1-T1 | 隔离库写入多条版本/归档留痕后打开归档浏览页 | 列表条目数、字段与服务层 `list_entries` / `list_versions` 一致；真实数据展示，无 Mock 冒充 |
-| R1-T2 | 同书多条版本 / 多条归档条目 | 排序稳定（`created_at` + 标识键升序）；重复打开次序一致；同键不出现随机顺序 |
-| R1-T3 | 空库 / 无条目 | 显示明确空态，不报错、不伪造条目 |
-| R1-T4 | 服务查询抛异常（monkeypatch 抛错） | 页面显示"读取失败"，不吞异常、不回退到空成功；错误态可追溯 |
-| R1-T5 | 隐私模式开关 | 名称/路径/指纹/作者/标题按既有规则脱敏；关闭隐私后回显；脱敏只改展示不改库 |
-| R1-T6 | 只读无副作用核验 | 浏览前后隔离库表哈希/条目数不变；未调用 `verify_book` / `archive` / `reconcile_pending`；未产生写文件、删除、云端请求 |
-| R1-T7 | 只读核验状态区分 | 记录状态与本次观察结论分列；记录已核验但观察缺失/不符时标 `conflict`，不把观察失败标成 verified |
+| R1-T1 | 隔离库写入多条版本/归档留痕后打开归档浏览页 | 列表条目数、字段与服务层分页查询一致；真实数据展示，无 Mock 冒充；页面打开不读取归档文件、不触发哈希核验 |
+| R1-T2 | 分页查询 | 走数据库分页；总数/页码/总页数/翻页正确；跨页排序稳定（`created_at` + `entry_id` 升序）；重复翻页次序一致；不出现 Python 侧全量切片 |
+| R1-T3 | 同书多条版本 / 多条归档条目 | 版本排序稳定（`created_at` + `version_id` 升序）；重复打开次序一致；同键不出现随机顺序 |
+| R1-T4 | 空库 / 无条目 | 显示明确空态，不报错、不伪造条目 |
+| R1-T5 | 服务查询抛异常（monkeypatch 抛错） | 页面显示"读取失败"，不吞异常、不回退到空成功；错误态可追溯 |
+| R1-T6 | 隐私模式开关 | 名称/路径/指纹/作者/标题按既有规则脱敏；关闭隐私后回显；脱敏只改展示不改库 |
+| R1-T7 | 按需触发核验 | 未主动选择时不调用 `probe_entries`；选中单条/单书后才触发对应核验；核验异步执行不阻塞 UI；展示进度、真实结果与失败状态 |
+| R1-T8 | 未核验不得标 verified | 未核验条目显示"未核验/未知"，不得显示 `verified`；记录状态与本次观察结论分列；观察缺失/不符时标 `conflict`，不把失败标成成功 |
+| R1-T9 | 只读无副作用 | 浏览前后隔离库表哈希/条目数不变；未调用 `verify_book` / `archive` / `reconcile_pending` / 任何回写方法；未产生写文件、删除、云端请求；核验结果不落库 |
 
 ### 6.3 R2 隔离测试用例（建议）
 
 | # | 用例 | 验收点 |
 |---|---|---|
-| R2-T1 | 打开规则浏览页 | 展示版本号、规则名清单、清单摘要，与 `RULE_SET_VERSION` / `RULE_SET_RULES` / `rule_digest()` 完全一致；条数/名称一一对应 |
-| R2-T2 | 清单摘要一致性 | 页面摘要等于 `rule_digest()` 实际计算值；规则名清单排序与摘要输入口径一致 |
+| R2-T1 | 打开规则浏览页 | 展示版本号、规则名清单、清单摘要，与 `RULE_SET_VERSION` / `RULE_SET_RULES` / `rule_digest()` 完全一致；条数/名称一一对应；显示顺序与常量原顺序完全一致，未按字母重排 |
+| R2-T2 | 清单摘要一致性 | 页面摘要等于 `rule_digest()` 按原始常量顺序实际计算值；规则名清单未被重排；不自行重排生成或展示摘要 |
 | R2-T3 | 无伪造数据 | 页面不出现 NCM1 正则规则、词典、广告词或用户规则；未展示不存在的规则描述/表达式 |
 | R2-T4 | 只读无副作用核验 | 打开页面不写库、不写文件、不触发清洗任务、不发云端请求；无规则增删改路径 |
 | R2-T5 | 空态 / 错误态 | 常量缺失或读取异常时显示"未知/读取失败"，不补造默认规则 |

@@ -191,3 +191,59 @@ def test_open_library_with_filters_via_window(tmp_path: Path, qapp, monkeypatch)
     assert window.page_index() == 0
     assert window.library_page.table.rowCount() == 2
     ctx.close()
+
+
+def _chip(page, label: str):
+    for chip in page._stat_chips:
+        if chip.text().startswith(label):
+            return chip
+    return None
+
+
+def test_stat_strip_chips_come_from_real_statistics(assembled):
+    _, _, _, page = assembled
+    texts = [c.text() for c in page._stat_chips]
+    assert "全部  3" in texts
+    assert "已完结  1" in texts
+    assert "未完结  2" in texts
+    # 来源维度来自真实查询；长佩 / 废文 / 海棠 各一本。
+    assert any("长佩" in t for t in texts)
+    assert any("废文" in t for t in texts)
+    assert any("海棠" in t for t in texts)
+
+
+def test_click_completion_chip_filters_list(assembled):
+    _, _, _, page = assembled
+    chip = _chip(page, "已完结")
+    assert chip is not None
+    chip.click()
+    assert page.table.rowCount() == 1
+    assert page.table.item(0, 0).text() == "河上月色"
+
+
+def test_click_source_chip_filters_list(assembled):
+    _, _, _, page = assembled
+    chip = _chip(page, "废文")
+    assert chip is not None
+    chip.click()
+    assert page.table.rowCount() == 1
+    assert page.table.item(0, 0).text() == "北岸来信"
+
+
+def test_stat_strip_consistent_after_refresh(assembled):
+    _, _, _, page = assembled
+    before = [c.text() for c in page._stat_chips]
+    page.refresh()
+    after = [c.text() for c in page._stat_chips]
+    assert before == after
+    # 刷新后统计总数仍与库内一致。
+    assert "全部  3" in after
+
+
+def test_empty_stat_strip_shows_zero(tmp_path: Path, qapp):
+    db = Database(tmp_path / "empty.db")
+    db.create_all()
+    reader = LibraryReader(db)
+    page = LibraryPage(reader, state_store=UiStateStore(tmp_path / "s.json"))
+    assert "全部  0" in [c.text() for c in page._stat_chips]
+    db.close()

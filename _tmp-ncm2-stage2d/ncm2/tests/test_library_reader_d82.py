@@ -36,11 +36,12 @@ def _book(s, bid, *, title, author="作者", completion="未完结", rating=1,
 
 
 def _version(s, vid, bid, *, status=VERSION_STATUS_CURRENT, chars=100, chapters=5,
-              size=1024, original="甲.txt", source="/Library/甲.txt"):
+              size=1024, original="甲.txt", source="/Library/甲.txt", created_at=None):
     s.add(BookVersionRow(
         version_id=vid, book_id=bid, source_path=source, sha256=f"sha-{vid}",
         size=size, chars=chars, chapter_count=chapters, last_chapter="",
         status=status, relation="initial", original_name=original,
+        created_at=created_at or datetime.now(timezone.utc),
     ))
 
 
@@ -222,3 +223,143 @@ def test_empty_keyword_and_unknown_metadata(reader):
     assert rows[0].author == ""
     assert rows[0].completion == "未知"
     assert rows[0].tag_text == ""
+
+
+# ---- D8-2 复核整改：当前版本优先口径，展示 / 筛选 / 排序一致 ----
+
+_BASE = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+
+def test_current_value_overrides_larger_history(reader):
+    """历史版本字数 / 大小 / 章节都大于当前版本时，展示与筛选都取当前版本。"""
+    db, reader = reader
+    with db.session() as s:
+        _book(s, "b1", title="旧大于新")
+        # 当前版本：小值；历史版本：大值（观测时间更早）。
+        _version(s, "v-cur", "b1", status=VERSION_STATUS_CURRENT,
+                 chars=120, chapters=4, size=1000, created_at=_BASE)
+        _version(s, "v-hist", "b1", status="historical",
+                 chars=900, chapters=20, size=9000,
+                 created_at=datetime(2025, 12, 30, tzinfo=timezone.utc))
+
+    total, rows = reader.list_page()
+    assert total == 1
+    row = rows[0]
+    # 展示值来自当前版本，而非历史最大值。
+    assert row.chars == 120
+    assert row.chapters == 4
+    assert row.size == 1000
+
+    # 区间筛选按当前版本口径：历史最大值落在区间也不得命中。
+    assert {r.title for r in reader.search(BookQuery(chars_min=500))} == set()
+    assert {r.title for r in reader.search(BookQuery(chapters_min=10))} == set()
+    assert {r.title for r in reader.search(BookQuery(size_min=5000))} == set()
+    # 当前值落在区间内应当命中。
+    assert {r.title for r in reader.search(BookQuery(chars_max=200))} == {"旧大于新"}
+    assert {r.title for r in reader.search(BookQuery(chapters_max=5))} == {"旧大于新"}
+    assert {r.title for r in reader.search(BookQuery(size_max=2000))} == {"旧大于新"}
+
+
+def test_no_current_falls_back_to_latest_observed(reader):
+    """无 CURRENT 版本时，回退到最新观测版本；展示 / 筛选口径一致。"""
+    db, reader = reader
+    with db.session() as s:
+        _book(s, "b2", title="无当前版本")
+        # 两版均为 historical：早观测版小值，晚观测版大值。
+        _version(s, "v-old", "b2", status="historical",
+                 chars=50, chapters=2, size=300, created_at=_BASE)
+        _version(s, "v-new", "b2", status="historical",
+                 chars=500, chapters=12, size=2000,
+                 created_at=datetime(2026, 1, 2, tzinfo=timezone.utc))
+
+    total, rows = reader.list_page()
+    assert total == 1
+    row = rows[0]
+    assert row.chars == 500
+    assert row.chapters == 12
+    assert row.size == 2000
+
+    # 筛选按回退后的最新观测版本取值。
+    assert {r.title for r in reader.search(BookQuery(chars_min=400))} == {"无当前版本"}
+    assert {r.title for r in reader.search(BookQuery(chapters_min=10))} == {"无当前版本"}
+    assert {r.title for r in reader.search(BookQuery(size_min=1000))} == {"无当前版本"}
+    assert {r.title for r in reader.search(BookQuery(chars_max=100))} == set()
+
+
+def test_no_current_fallback_sort_consistent(reader):
+    """无 CURRENT 版本时，回退最新观测版本的排序与展示 / 筛选口径一致。"""
+    db, reader = reader
+    with db.session() as s:
+        _book(s, "b2", title="晚观测值大")
+        _version(s, "v-old", "b2", status="historical",
+                 chars=50, chapters=2, size=300, created_at=_BASE)
+        _version(s, "v-new", "b2", status="historical",
+                 chars=500, chapters=12, size=2000,
+                 created_at=datetime(2026, 1, 2, tzinfo=timezone.utc))
+
+        _book(s, "b3", title="晚观测值小")
+        _version(s, "v-x", "b3", status="historical",
+                 chars=120, chapters=4, size=600, created_at=_BASE)
+
+    desc = [r.title for r in reader.search(BookQuery(sort_key="chars", sort_desc=True))]
+    assert desc == ["晚观测值大", "晚观测值小"]
+    # 回退值落在筛选区间，排序结果同口径。
+    rows = reader.search(BookQuery(chars_min=400, sort_key="chars", sort_desc=True))
+    assert [r.title for r in rows] == ["晚观测值大"]
+
+
+def test_sort_uses_current_value_not_history_max(reader):
+    """字符数 / 大小 / 条目数排序按列表实际展示值（当前版本），而非历史最大值。"""
+    db, reader = reader
+    with db.session() as s:
+        # a: 当前值最小，但历史版本值很大；b: 当前值最大；c: 当前值居中。
+        _book(s, "ba", title="甲")
+        _version(s, "a-cur", "ba", status=VERSION_STATUS_CURRENT,
+                 chars=100, chapters=2, size=800, created_at=_BASE)
+        _version(s, "a-hist", "ba", status="historical",
+                 chars=999, chapters=30, size=9000,
+                 created_at=datetime(2025, 12, 29, tzinfo=timezone.utc))
+
+        _book(s, "bb", title="乙")
+        _version(s, "b-cur", "bb", status=VERSION_STATUS_CURRENT,
+                 chars=300, chapters=8, size=1600, created_at=_BASE)
+
+        _book(s, "bc", title="丙")
+        _version(s, "c-cur", "bc", status=VERSION_STATUS_CURRENT,
+                 chars=200, chapters=5, size=1200, created_at=_BASE)
+
+    desc = [r.title for r in reader.search(BookQuery(sort_key="chars", sort_desc=True))]
+    assert desc == ["乙", "丙", "甲"]
+    asc = [r.title for r in reader.search(BookQuery(sort_key="chars"))]
+    assert asc == ["甲", "丙", "乙"]
+
+    size_desc = [r.title for r in reader.search(BookQuery(sort_key="size", sort_desc=True))]
+    assert size_desc == ["乙", "丙", "甲"]
+    chapters_desc = [r.title for r in reader.search(BookQuery(sort_key="chapters", sort_desc=True))]
+    assert chapters_desc == ["乙", "丙", "甲"]
+
+    size_asc = [r.title for r in reader.search(BookQuery(sort_key="size"))]
+    assert size_asc == ["甲", "丙", "乙"]
+    chapters_asc = [r.title for r in reader.search(BookQuery(sort_key="chapters"))]
+    assert chapters_asc == ["甲", "丙", "乙"]
+
+
+def test_pagination_order_by_current_value_is_stable(reader):
+    """按当前版本值排序跨分页时，两页顺序衔接稳定、无重复无遗漏。"""
+    db, reader = reader
+    with db.session() as s:
+        for i in range(25):
+            _book(s, f"bp{i}", title=f"书{i:02d}")
+            _version(s, f"vp{i}", f"bp{i}", status=VERSION_STATUS_CURRENT,
+                      chars=1000 - i, created_at=_BASE)
+
+    first = reader.list_page(BookQuery(sort_key="chars", sort_desc=True, limit=20, offset=0))[1]
+    second = reader.list_page(BookQuery(sort_key="chars", sort_desc=True, limit=20, offset=20))[1]
+    chars_first = [r.chars for r in first]
+    chars_second = [r.chars for r in second]
+    assert len(first) == 20 and len(second) == 5
+    assert chars_first == sorted(chars_first, reverse=True)
+    assert chars_second == sorted(chars_second, reverse=True)
+    assert max(chars_second) <= min(chars_first)
+    titles = [r.title for r in first + second]
+    assert len(titles) == 25 and len(set(titles)) == 25

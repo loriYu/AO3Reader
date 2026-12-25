@@ -14,13 +14,14 @@ from __future__ import annotations
 import os
 import time
 import zipfile
+from datetime import datetime
 from pathlib import Path
 
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication, QLabel  # noqa: E402
 
 from ncm2.config import Ncm2Paths  # noqa: E402
 from ncm2.core.hash_service import HashService  # noqa: E402
@@ -33,7 +34,8 @@ from ncm2.library.tasks_reader import TaskReader  # noqa: E402
 from ncm2.security.entry_point import ProtectedOperationEntry  # noqa: E402
 from ncm2.security.issuer import PermitIssuer  # noqa: E402
 from ncm2.security.sec_context import SecurityContext  # noqa: E402
-from ncm2.tasks import TaskRepository, TaskScheduler  # noqa: E402
+from ncm2.tasks import TaskRepository, TaskScheduler, TaskStatus  # noqa: E402
+from ncm2.tasks.models import TaskRecord  # noqa: E402
 from ncm2.ui.pages.import_page import IMPORT_TASK_TYPE, ImportPage  # noqa: E402
 from sqlalchemy import select  # noqa: E402
 
@@ -321,3 +323,120 @@ def test_refresh_does_not_write_database(env, qapp):
     page.refresh_presentation()
     after = _count(db, BookRow)
     assert before == after
+
+
+# ---------------------------------------------------------------- R1：未知状态 / 最近任务确定化
+
+def _register_task(repo, db, name, created_at, detail=None):
+    """直接落一条导入任务记录（不跑 handler）；可控制创建时间与终态结果。"""
+    rec = repo.create(task_type=IMPORT_TASK_TYPE, name=name, params={"paths": []})
+    with db.session() as s:
+        row = s.get(TaskRecord, rec.task_id)
+        row.created_at = created_at
+    if detail is not None:
+        repo.transition(rec.task_id, TaskStatus.QUEUED)
+        repo.transition(rec.task_id, TaskStatus.RUNNING)
+        repo.finalize(
+            rec.task_id, TaskStatus.SUCCEEDED, "succeeded",
+            summary=name, detail=detail,
+        )
+    return rec
+
+
+def test_unknown_state_group_shown_with_raw_value(env, qapp):
+    db, svc, repo, scheduler, paths = env
+    reader = TaskReader(db)
+    result = {
+        "outcome": "succeeded", "summary": "一批",
+        "detail": {"results": [
+            {"state": "ingested", "original_name": "甲-一本.txt", "title": "山中来信", "author": "林晚照", "reason": ""},
+            {"state": "custom_unknown", "original_name": "乙-杂项.txt", "title": "待定集", "author": "佚名", "reason": "未知归类"},
+        ]},
+    }
+    from ncm2.ui.pages.import_page import ImportResultDialog
+    dialog = ImportResultDialog(result, presentation=None)
+    labels = [lab.text() for lab in dialog.findChildren(QLabel)]
+    text = " ".join(labels)
+
+    # 未知真实状态原样展示，含原始状态值与真实条目内容；未被映射成已知状态。
+    assert "custom_unknown" in text
+    assert "乙-杂项.txt" in text
+    # 已知状态标签仍在，且排在未知状态之前。
+    assert "已入库（1）" in text
+    known_idx = next(i for i, t in enumerate(labels) if t.startswith("已入库"))
+    unknown_idx = next(i for i, t in enumerate(labels) if "custom_unknown" in t)
+    assert known_idx < unknown_idx
+
+
+def test_unknown_state_redacted_in_privacy(env, qapp):
+    db, svc, repo, scheduler, paths = env
+    reader = TaskReader(db)
+    result = {
+        "outcome": "succeeded", "summary": "一批",
+        "detail": {"results": [
+            {"state": "custom_unknown", "original_name": "乙-杂项.txt", "title": "待定集", "author": "佚名", "reason": "未知归类"},
+        ]},
+    }
+    from ncm2.ui.presentation import PresentationController
+    from ncm2.ui.pages.import_page import ImportResultDialog
+    pres = PresentationController(privacy=True)
+    dialog = ImportResultDialog(result, presentation=pres)
+    text = " ".join(lab.text() for lab in dialog.findChildren(QLabel))
+
+    # 隐私模式下条目名称 / 标题 / 作者被脱敏；状态原值保留。
+    assert "乙-杂项" not in text
+    assert "待定集" not in text
+    assert "custom_unknown" in text
+
+
+def test_last_result_picks_most_recent_no_fallback(env, qapp):
+    db, svc, repo, scheduler, paths = env
+    t1 = _register_task(
+        repo, db, "早批次", datetime(2026, 1, 1, 9, 0, 0),
+        detail={"results": [{"state": "ingested", "original_name": "早-一本.txt"}]},
+    )
+    # 最晚任务尚无终态结果。
+    t2 = _register_task(repo, db, "晚批次", datetime(2026, 1, 1, 10, 0, 0), detail=None)
+
+    reader = TaskReader(db)
+    ordered = ImportPage._ordered_tasks(reader.list_tasks(task_type=IMPORT_TASK_TYPE))
+    assert ordered[-1].task_id == t2.task_id
+    assert reader.get_result(t1.task_id) is not None
+    assert reader.get_result(t2.task_id) is None
+
+    # 最新任务无结果时不回退到更早批次：不打开任何结果弹窗。
+    import ncm2.ui.pages.import_page as ip
+    opened = []
+
+    class _Cap:
+        def __init__(self, result, presentation=None, parent=None):
+            opened.append(result)
+
+    orig = ip.ImportResultDialog
+    ip.ImportResultDialog = _Cap
+    try:
+        page = _make_page(reader, scheduler, paths)
+        page._show_last_result()
+    finally:
+        ip.ImportResultDialog = orig
+    assert opened == []
+
+
+def test_same_timestamp_tasks_stable_order(env, qapp):
+    db, svc, repo, scheduler, paths = env
+    ts = datetime(2026, 1, 1, 10, 0, 0)
+    a = _register_task(
+        repo, db, "甲", ts,
+        detail={"results": [{"state": "ingested", "original_name": "甲.txt"}]},
+    )
+    b = _register_task(
+        repo, db, "乙", ts,
+        detail={"results": [{"state": "ingested", "original_name": "乙.txt"}]},
+    )
+
+    reader = TaskReader(db)
+    r1 = [t.task_id for t in ImportPage._ordered_tasks(reader.list_tasks(task_type=IMPORT_TASK_TYPE))]
+    r2 = [t.task_id for t in ImportPage._ordered_tasks(reader.list_tasks(task_type=IMPORT_TASK_TYPE))]
+    # 重复查询结果一致；同刻以 task_id 稳定兜底。
+    assert r1 == r2
+    assert r1[-1] == sorted([a.task_id, b.task_id])[-1]

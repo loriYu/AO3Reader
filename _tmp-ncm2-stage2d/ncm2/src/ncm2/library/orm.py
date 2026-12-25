@@ -143,6 +143,11 @@ class BookFileRow(Base):
     sha256: Mapped[str] = mapped_column(String(64), index=True)
     size: Mapped[int] = mapped_column(Integer, default=0)
     original_name: Mapped[str] = mapped_column(String(400), default="")
+    # 版本比较展示线索：清洗后正文字数（去空白字符数）、章节数、末章标题原文。
+    # 均为入库时只读统计留痕；不据此自动定版，版本选择由人工在待整理页决定。
+    chars: Mapped[int] = mapped_column(Integer, default=0)
+    chapter_count: Mapped[int] = mapped_column(Integer, default=0)
+    last_chapter: Mapped[str] = mapped_column(String(400), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now())
 
@@ -488,6 +493,10 @@ class BookVersionRow(Base):
     source_path: Mapped[str] = mapped_column(Text)
     sha256: Mapped[str] = mapped_column(String(64), index=True)
     size: Mapped[int] = mapped_column(Integer, default=0)
+    # 版本比较展示线索：清洗后正文字数（去空白）、章节数、末章标题原文。
+    chars: Mapped[int] = mapped_column(Integer, default=0)
+    chapter_count: Mapped[int] = mapped_column(Integer, default=0)
+    last_chapter: Mapped[str] = mapped_column(String(400), default="")
     status: Mapped[str] = mapped_column(
         String(20), index=True, default=VERSION_STATUS_CURRENT,
     )

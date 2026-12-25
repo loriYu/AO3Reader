@@ -300,6 +300,10 @@ class IngestService:
             {"line_no": e.line_no, "kind": e.kind, "text": e.text}
             for e in signal.evidence
         )
+        # 版本比较展示统计（只读留痕，不据此自动定版）：去空白字数、章节数、末章标题。
+        chars = len("".join(cleaned_body.split()))
+        chapter_count = signal.chapter_count
+        last_chapter = signal.evidence[-1].text if signal.evidence else ""
 
         # 查重前取当前待入库资料对应的既有稳定身份（同来源路径已登记的书）：
         # 再处理 / 版本更新场景下，该身份作为 self_book_id 透传给查重，使免查重对
@@ -330,6 +334,7 @@ class IngestService:
                 # 不切换当前版本，交人工对照；不得据此错误合并两本资料。
                 self._register_path_uncertain(
                     self_book_id, path, display, sha, size, task_id, ded.reason,
+                    chars=chars, chapter_count=chapter_count, last_chapter=last_chapter,
                 )
                 return IngestItemResult(
                     source_path=display, original_name=path.name, state=STATE_CANDIDATE,
@@ -347,6 +352,7 @@ class IngestService:
             # 更新既有文件指纹并登记版本变更（旧 current 转历史，新版置 current）。
             self._apply_path_update(
                 self_book_id, path, display, sha, size, existing_file_id, task_id,
+                chars=chars, chapter_count=chapter_count, last_chapter=last_chapter,
             )
             return IngestItemResult(
                 source_path=display, original_name=path.name, state=STATE_INGESTED,
@@ -363,7 +369,10 @@ class IngestService:
 
         if ded.state == dedupe.STATE_DUPLICATE:
             # R4：不重复建 BookRow；为既有书籍补登新来源文件记录（同 book_id 多来源）。
-            self._register_source(ded.existing_book_id, path, display, sha, size)
+            self._register_source(
+                ded.existing_book_id, path, display, sha, size,
+                chars=chars, chapter_count=chapter_count, last_chapter=last_chapter,
+            )
             return IngestItemResult(
                 source_path=display, original_name=path.name, state=STATE_DUPLICATE,
                 book_id=ded.existing_book_id, sha256=sha, size=size,
@@ -385,6 +394,7 @@ class IngestService:
             meta=meta, summary=summary, sha=sha, size=size, path=path,
             source_path=display,
             completion=completion, needs_confirm=needs_confirm, title_flagged=title_flagged,
+            chars=chars, chapter_count=chapter_count, last_chapter=last_chapter,
         )
         if is_candidate:
             self._record_candidate(
@@ -412,6 +422,7 @@ class IngestService:
 
     def _register_source(
         self, book_id: str, path: Path, source_path: str, sha: str, size: int,
+        *, chars: int = 0, chapter_count: int = 0, last_chapter: str = "",
     ) -> bool:
         """为既有书籍补登一条新来源文件记录；同路径已登记则不重复插入。"""
         now = datetime.now()
@@ -431,13 +442,17 @@ class IngestService:
                 sha256=sha,
                 size=size,
                 original_name=path.name,
+                chars=chars,
+                chapter_count=chapter_count,
+                last_chapter=last_chapter,
                 created_at=now,
                 updated_at=now,
             ))
             # C-1：同内容不同路径——保留来源路径关系，不重复制造内容实体。
             versioning.record_other_path(
                 s, book_id=book_id, source_path=source_path, sha=sha, size=size,
-                original_name=path.name,
+                original_name=path.name, chars=chars, chapter_count=chapter_count,
+                last_chapter=last_chapter,
             )
         return True
 
@@ -450,6 +465,10 @@ class IngestService:
         size: int,
         existing_file_id: str,
         task_id: str | None,
+        *,
+        chars: int = 0,
+        chapter_count: int = 0,
+        last_chapter: str = "",
     ) -> str:
         """同一路径内容变化：同一事务内更新既有文件指纹并登记版本变更。
 
@@ -464,10 +483,14 @@ class IngestService:
             file_row.sha256 = sha
             file_row.size = size
             file_row.original_name = path.name
+            file_row.chars = chars
+            file_row.chapter_count = chapter_count
+            file_row.last_chapter = last_chapter
             file_row.updated_at = now
             row = versioning.record_change(
                 s, book_id=book_id, source_path=source_path, sha=sha, size=size,
                 original_name=path.name, task_id=task_id,
+                chars=chars, chapter_count=chapter_count, last_chapter=last_chapter,
             )
             return row.version_id
 
@@ -480,12 +503,17 @@ class IngestService:
         size: int,
         task_id: str | None,
         note: str,
+        *,
+        chars: int = 0,
+        chapter_count: int = 0,
+        last_chapter: str = "",
     ) -> None:
         """路径身份与查重归属冲突：同事务登记 uncertain 线索，不更新指纹、不切 current。"""
         with self._db.session() as s:
             versioning.record_uncertain(
                 s, book_id=book_id, source_path=source_path, sha=sha, size=size,
                 original_name=path.name, task_id=task_id, note=note,
+                chars=chars, chapter_count=chapter_count, last_chapter=last_chapter,
             )
 
     def _persist(
@@ -500,6 +528,9 @@ class IngestService:
         completion: str,
         needs_confirm: bool,
         title_flagged: bool,
+        chars: int = 0,
+        chapter_count: int = 0,
+        last_chapter: str = "",
     ) -> str:
         book_id = uuid.uuid4().hex
         file_id = uuid.uuid4().hex
@@ -534,6 +565,9 @@ class IngestService:
                 sha256=sha,
                 size=size,
                 original_name=path.name,
+                chars=chars,
+                chapter_count=chapter_count,
+                last_chapter=last_chapter,
                 created_at=now,
                 updated_at=now,
             ))
@@ -541,6 +575,7 @@ class IngestService:
             versioning.record_initial(
                 s, book_id=book_id, source_path=source_path, sha=sha, size=size,
                 original_name=path.name, task_id=None,
+                chars=chars, chapter_count=chapter_count, last_chapter=last_chapter,
             )
         return book_id
 

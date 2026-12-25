@@ -71,6 +71,9 @@ def _make_row(
     parent_version_id: str,
     original_name: str,
     task_id: str | None,
+    chars: int = 0,
+    chapter_count: int = 0,
+    last_chapter: str = "",
 ) -> BookVersionRow:
     return BookVersionRow(
         version_id=uuid.uuid4().hex,
@@ -84,6 +87,9 @@ def _make_row(
         parent_version_id=parent_version_id,
         original_name=original_name,
         task_id=task_id,
+        chars=chars,
+        chapter_count=chapter_count,
+        last_chapter=last_chapter,
         created_at=datetime.now(),
     )
 
@@ -97,6 +103,9 @@ def record_initial(
     size: int,
     original_name: str = "",
     task_id: str | None = None,
+    chars: int = 0,
+    chapter_count: int = 0,
+    last_chapter: str = "",
 ) -> BookVersionRow:
     """首次入库版本：置 current，关系 initial。"""
     existing = _find_content(session, book_id, sha, size)
@@ -107,6 +116,7 @@ def record_initial(
         status=VERSION_STATUS_CURRENT, relation=REL_INITIAL,
         basis="首次入库；内容指纹为当前版本基准",
         parent_version_id="", original_name=original_name, task_id=task_id,
+        chars=chars, chapter_count=chapter_count, last_chapter=last_chapter,
     )
     session.add(row)
     return row
@@ -121,6 +131,9 @@ def record_other_path(
     size: int,
     original_name: str = "",
     task_id: str | None = None,
+    chars: int = 0,
+    chapter_count: int = 0,
+    last_chapter: str = "",
 ) -> BookVersionRow | None:
     """不同路径、内容相同：保留来源路径关系，不重复制造内容实体。
 
@@ -138,6 +151,7 @@ def record_other_path(
         basis="SHA256 + 大小一致：不同路径同内容，关联既有版本，未新建内容实体",
         parent_version_id=current.version_id if current is not None else "",
         original_name=original_name, task_id=task_id,
+        chars=chars, chapter_count=chapter_count, last_chapter=last_chapter,
     )
     session.add(row)
     return row
@@ -152,6 +166,9 @@ def record_change(
     size: int,
     original_name: str = "",
     task_id: str | None = None,
+    chars: int = 0,
+    chapter_count: int = 0,
+    last_chapter: str = "",
 ) -> BookVersionRow:
     """同一路径内容变化：旧 current 转历史，新内容置 current，父子链追溯。
 
@@ -184,6 +201,7 @@ def record_change(
         basis="同一路径 SHA256 变化：内容新版本；旧版本转历史并保留指纹 / 路径 / 时间",
         parent_version_id=previous_parent,
         original_name=original_name, task_id=task_id,
+        chars=chars, chapter_count=chapter_count, last_chapter=last_chapter,
     )
     session.add(row)
     return row
@@ -199,6 +217,9 @@ def record_uncertain(
     original_name: str = "",
     task_id: str | None = None,
     note: str = "",
+    chars: int = 0,
+    chapter_count: int = 0,
+    last_chapter: str = "",
 ) -> BookVersionRow:
     """身份待确认：登记 uncertain 版本线索，不切换当前版本，交人工判断。"""
     existing = _find_content(session, book_id, sha, size)
@@ -211,6 +232,7 @@ def record_uncertain(
         basis="身份尚未确认；" + (note or "不据此切换当前版本，待人工对照"),
         parent_version_id=current.version_id if current is not None else "",
         original_name=original_name, task_id=task_id,
+        chars=chars, chapter_count=chapter_count, last_chapter=last_chapter,
     )
     session.add(row)
     return row

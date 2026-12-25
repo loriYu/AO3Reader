@@ -21,6 +21,7 @@ from ..core.path_guard import PathGuard
 from ..library.archive_probe import ArchiveProbe
 from ..library.archive_service import ArchiveService, build_archive_handler
 from ..library.ingest import IngestService, build_import_handler
+from ..library.pending_service import PendingService
 from ..library.reader import HistoryReader, LibraryReader
 from ..library.seed import seed_sample
 from ..library.tasks_reader import TaskReader
@@ -95,6 +96,7 @@ class Ncm2Application:
             self._registry, self.repo, grant_service, self._audit
         )
         self.recovery_recheck = RecoveryRecheckService(self._audit)
+        self.pending_service = PendingService(db, audit=self._audit)
         self.scheduler.register(
             "archive-books",
             build_archive_handler(self.archive_service, self.repo, self.grant_tasks),
@@ -123,6 +125,7 @@ class Ncm2Application:
             writer=self.writer, repo=self.repo, scheduler=self.scheduler,
             grant_tasks=self.grant_tasks, history_reader=self.history_reader,
             archive_probe=self.archive_probe,
+            pending_service=self.pending_service,
             policy_gate=self.context.get("policy_gate"),
             mode_switch=self.mode_switch,
         )

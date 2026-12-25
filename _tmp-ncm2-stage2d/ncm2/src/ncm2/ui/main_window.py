@@ -24,7 +24,7 @@ from ..library.tasks_reader import TaskReader
 from ..security import Action, Category, GrantObject, Scope, Source
 from ..tasks.repository import TaskRepository
 from .dialogs import BatchEditDialog, EditBookDialog
-from .pages import DetailPage, LibraryPage, RecordsPage, TasksPage
+from .pages import DetailPage, LibraryPage, PendingPage, RecordsPage, TasksPage
 from .presentation import PresentationController
 
 # 栈内页面索引。
@@ -32,10 +32,12 @@ _PAGE_LIBRARY = 0
 _PAGE_DETAIL = 1
 _PAGE_TASKS = 2
 _PAGE_RECORDS = 3
+_PAGE_PENDING = 4
 
 # 导航项 -> 栈索引。
 _NAV_ITEMS = (
     ("资料", _PAGE_LIBRARY),
+    ("待整理", _PAGE_PENDING),
     ("任务中心", _PAGE_TASKS),
     ("操作记录", _PAGE_RECORDS),
 )
@@ -58,6 +60,7 @@ class MainWindow(QMainWindow):
         policy_gate=None,
         mode_switch=None,
         presentation: PresentationController | None = None,
+        pending_service=None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -72,6 +75,7 @@ class MainWindow(QMainWindow):
         self._grant_tasks = grant_tasks
         self._history_reader = history_reader
         self._archive_probe = archive_probe
+        self._pending_service = pending_service
         # D-2 准入策略闸门：Provider 绑定可信注册表；未注入（隔离形态）时由服务层 /
         # 执行层兜底闸门，UI 层不伪造模式来源。
         self._policy_gate = policy_gate
@@ -92,9 +96,10 @@ class MainWindow(QMainWindow):
         self.nav.setObjectName("NavPanel")
         self.nav.setFixedWidth(176)
         self.nav.setFocusPolicy(Qt.NoFocus)
-        nav_items = (
-            _NAV_ITEMS if writer is not None
-            else tuple(n for n in _NAV_ITEMS if n[1] != _PAGE_RECORDS)
+        nav_items = tuple(
+            (label, index) for label, index in _NAV_ITEMS
+            if not (index == _PAGE_RECORDS and writer is None)
+            and not (index == _PAGE_PENDING and pending_service is None)
         )
         for label, index in nav_items:
             item = QListWidgetItem(label)
@@ -121,11 +126,17 @@ class MainWindow(QMainWindow):
             RecordsPage(writer, on_undo=self._submit_undo, presentation=self._pres)
             if writer is not None else None
         )
+        self.pending_page = (
+            PendingPage(pending_service, presentation=self._pres)
+            if pending_service is not None else None
+        )
         self.stack.addWidget(self.library_page)
         self.stack.addWidget(self.detail_page)
         self.stack.addWidget(self.tasks_page)
         if self.records_page is not None:
             self.stack.addWidget(self.records_page)
+        if self.pending_page is not None:
+            self.stack.addWidget(self.pending_page)
         layout.addWidget(self.stack, stretch=1)
 
         self.library_page.book_selected.connect(self._open_detail)
@@ -154,7 +165,8 @@ class MainWindow(QMainWindow):
             toggle.blockSignals(True)
             toggle.setChecked(enabled)
             toggle.blockSignals(False)
-        for page in (self.library_page, self.detail_page, self.tasks_page, self.records_page):
+        for page in (self.library_page, self.detail_page, self.tasks_page,
+                     self.records_page, self.pending_page):
             if page is not None:
                 refresh = getattr(page, "refresh_presentation", None)
                 if callable(refresh):
@@ -168,6 +180,8 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentIndex(index)
         if index == _PAGE_RECORDS and self.records_page is not None:
             self.records_page.refresh()
+        if index == _PAGE_PENDING and self.pending_page is not None:
+            self.pending_page.refresh()
 
     def _open_detail(self, book_id: str) -> None:
         detail = self._library_reader.get_detail(book_id)

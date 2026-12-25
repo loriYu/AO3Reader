@@ -21,7 +21,7 @@ from sqlalchemy.pool import NullPool
 
 from .base import Base, SchemaMeta
 
-SCHEMA_VERSION = "13"  # E4-R1.2：remote_identity_links 追加 link_state 核验状态列
+SCHEMA_VERSION = "14"  # 第一批：book_files/book_versions 追加字数/章节数/末章展示线索列
 
 
 def _sqlite_pragmas(dbapi_connection, _record) -> None:

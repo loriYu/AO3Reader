@@ -315,3 +315,89 @@ class VersionView:
     original_name: str
     task_id: str | None
     created_at: datetime | None
+
+
+# ---- 第一批：待整理（Pending）只读视图 ----
+
+# 待确认原因类别（由既有标记 / 候选记录推导，不新增 confirm_reason 文本列）。
+PENDING_REASON_CANDIDATE = "重复/版本候选"
+PENDING_REASON_AUTHOR = "作者待补"
+PENDING_REASON_COMPLETION = "完结状态待核"
+PENDING_REASON_TITLE = "书名待定"
+PENDING_REASON_OTHER = "其他"
+
+# 候选人工决议取值（对齐 orm.CANDIDATE_STATUS_*）。
+CANDIDATE_DECISION_SAME = "confirmed_same"
+CANDIDATE_DECISION_DIFFERENT = "confirmed_different"
+CANDIDATE_DECISIONS: tuple[str, ...] = (
+    CANDIDATE_DECISION_SAME,
+    CANDIDATE_DECISION_DIFFERENT,
+)
+
+
+@dataclass(frozen=True)
+class CandidateSummary:
+    """查重候选只读摘要：供待整理页区分「重复文件 / 版本更新」候选。"""
+
+    candidate_id: str
+    new_book_id: str
+    existing_book_id: str
+    match_basis: str
+    status: str
+    reason: str
+    sha256: str
+    title_norm: str
+    author_norm: str
+
+
+@dataclass(frozen=True)
+class PendingFileEntry:
+    """来源文件身份与版本比较统计线索（只读）。"""
+
+    file_id: str
+    source_path: str
+    sha256: str
+    size: int
+    chars: int
+    chapter_count: int
+    last_chapter: str
+    original_name: str
+
+
+@dataclass(frozen=True)
+class PendingVersionEntry:
+    """版本留痕条目；字数 / 章节数 / 末章为入库时只读统计，不据此自动定版。"""
+
+    version_id: str
+    book_id: str
+    source_path: str
+    sha256: str
+    size: int
+    chars: int
+    chapter_count: int
+    last_chapter: str
+    status: str
+    relation: str
+    basis: str
+    original_name: str
+    created_at: datetime | None
+
+
+@dataclass(frozen=True)
+class PendingItem:
+    """待整理条目：一本待确认资料及其候选、文件、版本分组的只读汇总。"""
+
+    book_id: str
+    title: str
+    author: str
+    completion: str
+    source_platform: str
+    needs_confirm: bool
+    confirmed: bool
+    title_flagged: bool
+    author_pending: bool
+    reasons: tuple[str, ...]
+    candidate: CandidateSummary | None
+    files: tuple[PendingFileEntry, ...]
+    versions: tuple[PendingVersionEntry, ...]
+    updated_at: datetime | None

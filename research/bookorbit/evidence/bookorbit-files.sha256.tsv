@@ -1,0 +1,40 @@
+# BookOrbit 原始文件取证清单（固定 commit）
+# 研究版本: 55b93f66276596337b985efc26140bdd4ac302a8
+# 校验方式: curl -sL https://raw.githubusercontent.com/bookorbit/bookorbit/<SHA>/<path>
+# 列: 序号	文件路径	HTTP	字节数	SHA256
+seq	path	http	bytes	sha256
+1	docs/JOBS.md	200	9098	39ee9a87838f58b0c304dfcef43aa2a932b84c565783665f806b0a1a49ed495b
+2	docs/API_KEYS.md	200	8335	569cda44628ad401114679ac187af6e0efdc35795830d353d06dd8cf2e63c8c1
+3	LICENSE	200	34523	0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0
+4	packages/types/src/jobs.ts	200	7654	4a4a1201918751c64c8c9768ba682c1ea62c4c48b0cf3f822098e7125f2b6fe2
+5	packages/types/src/upload.ts	200	3440	2945ffbb2e726632ff472d0846ea44b372d8c7cbda416532840aca2a9cf2bd79
+6	packages/types/src/query.ts	200	18822	461dd032f59c7fa1054dfe6e718c22bd8c4de85cd258a6953c3198bc3a06dcb9
+7	server/src/db/schema/book-dock.ts	200	7197	ef01d412ef668db1d1b78eb184c9ce5efd1343af1291d6a689ab380ac8be03e8
+8	server/src/db/schema/books.ts	200	6246	391a4ea0e3340391e05d00c908f08b4e23ca052b0464f8e27212fe6bb8e37afa
+9	server/src/db/schema/libraries.ts	200	7394	3b812f8d48e293add856cfcea7a60dbb814518d17f350dfc158c84c4075d412c
+10	server/src/db/schema/book-duplicates.ts	200	9028	d139a6568fc235a3ac526d1941c45f44162a7aa1a3e89fb0cd3f266951c85f1c
+11	server/src/db/schema/smart-scopes.ts	200	2241	1b48e87b31a0ca5f34fdd9e93f4aaf221628a6342d50e96808f5c69fd4d5428a
+12	server/src/db/schema/custom-metadata.ts	200	4160	b41b994dff5c9b36a46f954366f657df768b1b04c11c4799eb2cbbf1a6249c31
+13	server/src/db/schema/api-keys.ts	200	2796	d131f448654c0021ac9f281bdebf8538965e80b4a15f0d6550c4f6bf64b8a129
+14	server/src/db/schema/migration.ts	200	8009	7fd9c303cabefe5211f6d155c8f9ed6f29571e4ce7f4c4f8169971b1ad490da5
+15	server/src/db/schema/bulk-runs.ts	200	3620	fd37f270527b440be7cf65a1c0742dc9e2bea2b04022a4b1ecace0f0bad03fa0
+16	server/src/db/schema/audit.ts	200	2316	a06adb3297959f2f93a742d9b5b48f5483ac647f6d28c1c019f869f696e707f3
+17	server/src/modules/book-dock/book-dock-ingest.service.ts	200	33240	20301915bc6df2afdbc0e0a554acdcec6b077290c29590b88af64fb972398794
+18	server/src/modules/book-dock/book-dock-finalize.service.ts	200	122329	e5db1bfce54609e2113524b30431583e044f0b98e1e578afc1e55e610b0e5788
+19	server/src/modules/book-dock/book-dock-join.service.ts	200	13809	29d489a9c27ebc0fa015eb60cdd51bb412ed67aa6c4fa3fe2d7032af29938797
+20	server/src/modules/book-duplicates/book-duplicates.service.ts	200	24732	616150d0a25e067cee5b95f68d166d796058ebc3c5be0ada415122ca44891593
+21	server/src/modules/book-duplicates/book-duplicate-grouping.ts	200	4877	c577d6c41fbbddddc545f6d14586748a77952f582f1e7e3b10a50aae41aaa35a
+22	server/src/modules/book-duplicates/book-duplicate-normalize.ts	200	4896	6b9887370a9706917864951d6b0634262e48132ccc00d5210b60300447840f99
+23	server/src/modules/book-merge/book-merge-recovery.service.ts	200	5835	6dd4a47526aca2da2ac67a91e2a816eea6764d233dce37ab70835b5d1f67814c
+24	server/src/modules/book-merge/book-merge.executor.ts	200	16703	fe980d2de109b6fdc5d883684f6ac510071ff3fe42e4dac1fc742d3de7f4dcb9
+25	server/src/modules/smart-scope/smart-scope.service.ts	200	15859	20339a19a14eb007c2ec90bb5cf522e35d8aaa1fde31dff3164c7d9db1d9b5b4
+26	server/src/modules/custom-metadata/custom-metadata.service.ts	200	15490	433da8f669bbce8c88e49c3aad12d7754c5972d2a31f0142ee192fc25ad2f4e0
+27	server/src/common/library-scope/library-scope.service.ts	200	6497	9f14d9f93415e05f07cad1591dda7fe823a85f2724aa3826d39ad411f5d3ccc0
+28	server/src/common/guards/api-key-policy.guard.ts	200	1932	43a3e5fd52426d409d32b1d4d805be5898daeba767ca456e367a983abc8f0516
+29	server/src/modules/bulk-runs/bulk-run-dispatcher.service.ts	200	17810	dfa013e7d3187224f24e21b376cc79991a08d12a0a0acd3bf25ecbee2a6dfafd
+30	server/src/modules/migration/migration.service.ts	200	21723	9399d43c18a2213fdcd2f2f09b7cb5d9461b80e3f6f30d1f8d5109e0d4e3b4a1
+31	server/src/modules/migration/planner/matching.service.ts	200	22342	30f43941dc7654d0d9c611fde8ac34b0ee196f424ad0153bca28dea72f7de529
+32	server/src/modules/file-write/formats/shared/atomic-file-replace.ts	200	2256	5ef9e47061a109a431cdd32a0e725a8ebffe6c422871e49bed3d8a7e4ba0343d
+33	server/src/modules/audit/audit.service.ts	200	10075	aed0287d8becdd9a329863cc459b904389215b62ae9775c5e8c72d6ce66bb97b
+34	server/src/modules/jobs/job-source.ts	200	2736	47917db57796f20df924856233f643798be0b2e86fe1bbe3682bc11c3fdefe53
+35	server/src/modules/jobs/jobs.service.ts	200	9791	794bb2c1c2338e2ebe9f5ac5465931e3067650e8d688b96a9d932669f22fef24

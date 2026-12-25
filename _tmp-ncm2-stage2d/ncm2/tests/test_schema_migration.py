@@ -24,6 +24,7 @@ from sqlalchemy import func, inspect, select, text
 from ncm2.db.base import SchemaMeta
 from ncm2.db.database import SCHEMA_VERSION, Database
 from ncm2.library import orm
+from ncm2.library.pending_service import PendingService
 from ncm2.tasks import models as task_models
 
 D3_TABLES = {"auth_grants", "auth_grant_objects", "security_audit_events"}
@@ -292,3 +293,166 @@ def test_sqlite_runs_wal_and_synchronous_full(tmp_path: Path):
     db.close()
     assert synchronous == 2  # 2 = FULL（1=NORMAL，0=OFF）
     assert str(journal_mode).lower() == "wal"
+
+
+# =====================================================================
+# Schema 13 → 14：book_files / book_versions 缺列真实迁移（D8-1 复核整改）
+# =====================================================================
+
+PENDING_VERSION_COLUMNS = ("chars", "chapter_count", "last_chapter")
+
+
+def _build_schema13_db(path: Path) -> Database:
+    """构造缺六列的 Schema 13 旧库（伪旧库，证据边界同模块 docstring）。
+
+    现行 ORM 全量建表 → 写入样例旧数据 → DROP ``book_files / book_versions`` 六列
+    → 回写 ``schema_version=13``。SQLite 3.35+ 支持 DROP COLUMN。本用例证明的是
+    缺列升级路径补列、旧数据保留、默认值、幂等与失败不推进；不证明历史真实 DDL
+    逐列一致。全程隔离 tmp_path，不碰正式库 / 正式资料。
+    """
+    db = Database(path)
+    db.create_all()
+    with db.session() as s:
+        s.add(orm.BookRow(
+            book_id="b-13", title="十三版旧书", author="十三版作者",
+            sort_title="十三版旧书", sort_author="十三版作者", summary="旧版正文",
+            tags="", completion="已完结", rating=5, confirmed=True,
+            needs_confirm=True,
+        ))
+        s.add(orm.BookFileRow(
+            file_id="f-13", book_id="b-13", source_path="/legacy/13.txt",
+            sha256="9" * 64, size=4096, original_name="13.txt",
+        ))
+        s.add(orm.BookVersionRow(
+            version_id="v-13", book_id="b-13", source_path="/legacy/13.txt",
+            sha256="9" * 64, size=4096, status="current", relation="initial",
+            basis="旧版留痕", parent_version_id="", original_name="13.txt",
+            task_id=None,
+        ))
+    with db.engine.begin() as conn:
+        for table in ("book_files", "book_versions"):
+            for col in PENDING_VERSION_COLUMNS:
+                conn.execute(text(f"ALTER TABLE {table} DROP COLUMN {col}"))
+    with db.session() as s:
+        row = s.get(SchemaMeta, "schema_version")
+        row.value = "13"
+    return db
+
+
+def test_migrate_13_to_14_preserves_data_and_adds_columns(tmp_path: Path):
+    """升级后六列出现，旧行 / 指纹 / 大小 / 版本关系完整保留，新列默认值正确。"""
+    path = tmp_path / "s13.db"
+    legacy = _build_schema13_db(path)
+    # 迁移前确认六列确实不存在（真实缺列结构）。
+    insp = inspect(legacy.engine)
+    for table in ("book_files", "book_versions"):
+        cols = {c["name"] for c in insp.get_columns(table)}
+        assert not set(PENDING_VERSION_COLUMNS) & cols
+    legacy.close()
+
+    db = Database(path)
+    db.create_all()
+
+    insp = inspect(db.engine)
+    for table in ("book_files", "book_versions"):
+        cols = {c["name"] for c in insp.get_columns(table)}
+        assert set(PENDING_VERSION_COLUMNS) <= cols
+
+    with db.session() as s:
+        book = s.get(orm.BookRow, "b-13")
+        assert book is not None
+        assert book.title == "十三版旧书" and book.author == "十三版作者"
+        assert book.summary == "旧版正文"
+
+        f = s.get(orm.BookFileRow, "f-13")
+        assert f is not None and f.sha256 == "9" * 64 and f.size == 4096
+        assert f.original_name == "13.txt"
+        assert f.chars == 0 and f.chapter_count == 0 and f.last_chapter == ""
+
+        v = s.get(orm.BookVersionRow, "v-13")
+        assert v is not None and v.relation == "initial"
+        assert v.sha256 == "9" * 64 and v.size == 4096
+        assert v.chars == 0 and v.chapter_count == 0 and v.last_chapter == ""
+
+        assert s.scalar(select(func.count()).select_from(orm.BookRow)) == 1
+        assert s.scalar(select(func.count()).select_from(orm.BookFileRow)) == 1
+        assert s.scalar(select(func.count()).select_from(orm.BookVersionRow)) == 1
+        assert s.get(SchemaMeta, "schema_version").value == SCHEMA_VERSION
+    db.close()
+
+
+def test_migrate_13_to_14_is_idempotent(tmp_path: Path):
+    """重复迁移不重复加列、不改旧数据，版本保持 14。"""
+    path = tmp_path / "s13.db"
+    legacy = _build_schema13_db(path)
+    legacy.close()
+
+    db = Database(path)
+    db.create_all()
+    db.create_all()
+    db.create_all()
+
+    insp = inspect(db.engine)
+    for table in ("book_files", "book_versions"):
+        cols = {c["name"] for c in insp.get_columns(table)}
+        assert set(PENDING_VERSION_COLUMNS) <= cols
+        # 列集合不出现重复同名列（ADD COLUMN 不被重复执行）。
+        all_names = [c["name"] for c in insp.get_columns(table)]
+        assert len(all_names) == len(set(all_names))
+
+    with db.session() as s:
+        assert s.get(orm.BookRow, "b-13") is not None
+        assert s.get(orm.BookFileRow, "f-13").sha256 == "9" * 64
+        assert s.get(orm.BookVersionRow, "v-13").relation == "initial"
+        assert s.scalar(select(func.count()).select_from(orm.BookRow)) == 1
+        assert s.get(SchemaMeta, "schema_version").value == SCHEMA_VERSION
+    db.close()
+
+
+def test_migrate_failure_keeps_version_and_retry_succeeds(tmp_path: Path, monkeypatch):
+    """迁移失败时版本号不提前推进到 14；故障解除后重试成功。"""
+    path = tmp_path / "s13.db"
+    legacy = _build_schema13_db(path)
+    legacy.close()
+
+    db = Database(path)
+
+    def _boom(_self):
+        raise RuntimeError("模拟迁移失败")
+
+    monkeypatch.setattr(Database, "_migrate_column_additions", _boom)
+    with pytest.raises(RuntimeError, match="模拟迁移失败"):
+        db.create_all()
+    with db.session() as s:
+        assert s.get(SchemaMeta, "schema_version").value == "13"
+        assert s.get(orm.BookRow, "b-13") is not None
+
+    monkeypatch.undo()
+    db.create_all()
+    with db.session() as s:
+        assert s.get(SchemaMeta, "schema_version").value == SCHEMA_VERSION
+    insp = inspect(db.engine)
+    for table in ("book_files", "book_versions"):
+        assert set(PENDING_VERSION_COLUMNS) <= {
+            c["name"] for c in insp.get_columns(table)
+        }
+    db.close()
+
+
+def test_migrated_db_pending_service_listing_works(tmp_path: Path):
+    """迁移后的库可被 PendingService 正常读取，不再出现缺列错误。"""
+    path = tmp_path / "s13.db"
+    legacy = _build_schema13_db(path)
+    legacy.close()
+
+    db = Database(path)
+    db.create_all()
+    svc = PendingService(db)
+
+    items = svc.list_pending()
+    assert any(item.book_id == "b-13" for item in items)
+
+    versions = svc.list_versions_for("b-13")
+    assert any(v.version_id == "v-13" for v in versions)
+
+    db.close()

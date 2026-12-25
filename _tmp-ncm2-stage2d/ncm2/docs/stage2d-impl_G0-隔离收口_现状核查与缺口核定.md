@@ -2005,3 +2005,23 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm1
 **6.27.7 边界与停止条件**
 
 本轮未修改 NCM 1.0 / NCM 2.0 正式源码、正式测试、主题、导航与已通过的安全机制；未解除 Windows 审计 fail-closed 限制；未连接真实数据库、正式书库或云盘，未使用真实凭据，未执行真实上传/下载/删除/覆盖/迁移/恢复；未改三个符号链接失败用例与 PS 5.1 验证脚本。状态：停在源码审计交付状态，交 ChatGPT 独立源码审核；不自行宣布源码审核通过，不开始 NCM 1.0 与 2.0 整合开发。
+
+**6.27.8 提交链记录修正（纯文档，不改功能源码 / 测试 / 安全代码）**
+
+基线（本轮修正前 HEAD）：`eaa3665830a91b8944e3c68ff9f96152f7ec4eb4`。本轮只修正 `_tmp-ncm1-source-audit/README.md` 第 8 节提交链记录：原表格只列到第 5 笔，与实际后续提交不一致；现补齐到第 9 笔，每笔填完整 SHA 与完整父 SHA，并单列归属（NCM1 交付目录 / 仓库外部台账），注明第 7、9 笔为仓库外部 NCM2 台账提交、未改 NCM1 源码目录；说明最终源码目录内容以固定 SHA `eaa3665830a91b8944e3c68ff9f96152f7ec4eb4` 查看。README 改动后重生成 MANIFEST 并逐条回读比对（227 文件、0 不一致）。
+
+| 笔 | 类型 | 提交 SHA | 父 SHA | 文件范围 | 文件数 |
+|---|---|---|---|---|---:|
+| 9 | 台账回填 | `eaa3665830a91b8944e3c68ff9f96152f7ec4eb4` | `a70c200964f6c75bb0049e56767a618695e98ea3` | 仓库外部台账 1 文件（未改 NCM1 目录） | — |
+| 10 | README/MANIFEST 修正 | `1c2bf4d55b56cde4672e1bd532b49327f9310d95` | `eaa3665830a91b8944e3c68ff9f96152f7ec4eb4` | NCM1 目录：`README.md`、`MANIFEST.sha256` | 2 |
+| 11 | 台账回填（本笔） | 提交后生成，不在台账内自引用 | `1c2bf4d55b56cde4672e1bd532b49327f9310d95` | 台账 1 文件 | — |
+
+笔 10 修正后最新指纹（覆盖 6.27.4 中 README.md、MANIFEST.sha256 两条历史快照值；其余文件指纹不变）：
+
+| 文件 | 字节（LF） | SHA-256 |
+|---|---:|---|
+| `_tmp-ncm1-source-audit/README.md` | 9632 | `7aa67839bf6c77dcf3fb9abeb708e2f0eccbc3bc1bc15002598352a6b2c7e948` |
+| `_tmp-ncm1-source-audit/MANIFEST.sha256` | 23531 | `bd3b960b126c654f45175eed261bf55b361c189109b38b8582979dc6ba766361` |
+
+- 远端核验：笔 10 推送为 fast-forward（`eaa36658..1c2bf4d` main -> main）；README、MANIFEST 经 Raw 链接以 `1c2bf4d55b56cde4672e1bd532b49327f9310d95` 下载，字节数与 SHA-256 本地一致（2/2）。
+- 边界：本轮未改 NCM1 目录内任何功能源码、测试、证据文件（仅 README 记录与 MANIFEST 重生成）；未连真实库/云盘，未执行真实写操作；状态仍停在待 ChatGPT 独立复核，不宣布 UI 第一轮验收通过，不进入下一轮开发。

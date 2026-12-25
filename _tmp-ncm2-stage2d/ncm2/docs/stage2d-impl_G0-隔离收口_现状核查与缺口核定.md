@@ -3009,13 +3009,13 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 | 笔 | 类型 | 提交 SHA | 父 SHA | 文件范围 |
 |---|---|---|---|---|
 | 基线 | — | `87aeaffe28c705ac97b483bc312a70c19a3c606b` | `7e060587d6dd1bf37c6443d1e90fc33e91ac97eb` | D8-5 R2 最终 HEAD |
-| 1 | feat 服务层 | `a1d2615` | `87aeaffe28c705ac97b483bc312a70c19a3c606b` | archive_service.py / archive_probe.py |
-| 2 | feat UI | `3446616` | `a1d2615` | archive_page.py / pages/__init__.py / main_window.py / app.py |
+| 1 | feat 服务层 | `a1d2615f95b7d01d6046a83c28bdecf2e7749f0c` | `87aeaffe28c705ac97b483bc312a70c19a3c606b` | archive_service.py / archive_probe.py |
+| 2 | feat UI | `3446616c7ef1e3dd656bf5ca668ffff61c067d33` | `a1d2615f95b7d01d6046a83c28bdecf2e7749f0c` | archive_page.py / pages/__init__.py / main_window.py / app.py |
 | 3 | test | `3bfb8f0246d1e30c61bc6b87f2813b90288e91b7` | `3446616` | test_ui_archive_d85.py |
-| 4 | 台账回填 | （本笔，提交后回填） | `3bfb8f0246d1e30c61bc6b87f2813b90288e91b7` | 台账 1 文件 |
-| 5 | Raw 核验记录（预期值） | （提交后回填） | （笔 4） | 核验记录 1 文件 |
-| 6 | Raw 核验记录（远端实测回填） | （提交后回填） | （笔 5） | 核验记录 1 文件 |
-| 7 | 台账补链 | （提交后回填） | （笔 6） | 台账 1 文件（回填笔 4/5/6 SHA） |
+| 4 | 台账回填 | `500ac4ceddefe26cb80a29a7c18d3c24e9cd9e97` | `3bfb8f0246d1e30c61bc6b87f2813b90288e91b7` | 台账 1 文件 |
+| 5 | Raw 核验记录（预期值） | `db874327330c92ce3d4c36d32a40aaa64c6903cc` | `500ac4ceddefe26cb80a29a7c18d3c24e9cd9e97` | 核验记录 1 文件 |
+| 6 | Raw 核验记录（远端实测回填） | `2d70d1623ec2216b3d9acdeb63401c8794b7d638` | `db874327330c92ce3d4c36d32a40aaa64c6903cc` | 核验记录 1 文件 |
+| 7 | 台账补链 | （本笔） | `2d70d1623ec2216b3d9acdeb63401c8794b7d638` | 台账 1 文件（回填笔 4/5/6 SHA） |
 
 Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；ASCII 路径段不编码，中文路径段按百分号编码；固定 SHA 核验以 `git show <sha>:<rel>` 字节数与 SHA-256 比对为准。
 

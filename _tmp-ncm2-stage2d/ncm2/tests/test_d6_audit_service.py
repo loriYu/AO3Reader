@@ -16,7 +16,6 @@ from __future__ import annotations
 import sys
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -222,23 +221,14 @@ def test_journal_dir_fsync_on_create_and_append(tmp_path: Path, monkeypatch: pyt
     audit = AuditService(None, journal_dir=journal)
 
     if sys.platform == "win32":
-        win_calls: list[str] = []
-
-        def spy_windows(path: Path) -> None:
-            win_calls.append(str(path))
-
-        monkeypatch.setattr(AuditService, "_fsync_dir_windows", staticmethod(spy_windows))
-
+        # G1 第二轮：Windows 普通用户态无可证明的目录项持久化机制，目录同步
+        # 恒 fail-closed；begin_intent 判 journal 不可用，不得伪造持久化成功。
         handle = audit.begin_intent(task_id="j-3", action="metadata_write")
-        assert handle.persisted
-        # 首次创建：journal 目录与其父目录（新建目录项落名进父目录）都进入同步链。
-        assert str(journal) in win_calls
-        assert str(tmp_path) in win_calls
-
-        before = len(win_calls)
-        assert audit.mark_started(handle.intent_id, mode_version="1") is True
-        # 追加：再次走目录持久化路径。
-        assert len(win_calls) > before
+        assert handle.persisted is False
+        assert handle.medium == "unavailable"
+        assert handle.intent_id == ""
+        # STARTED 同样无法经 journal 登记，返回 False，不冒充已登记。
+        assert audit.mark_started(handle.intent_id, mode_version="1") is False
         return
 
     import os as _os
@@ -304,17 +294,11 @@ def test_journal_multi_level_new_dir_syncs_parent_entries(tmp_path: Path, monkey
     )
 
     if sys.platform == "win32":
-        win_calls: list[str] = []
-
-        def spy_windows(path: Path) -> None:
-            win_calls.append(str(path))
-
-        monkeypatch.setattr(AuditService, "_fsync_dir_windows", staticmethod(spy_windows))
+        # 机制缺口 fail-closed：多层新建目录链同样不可可靠落名，journal 判不可用。
         handle = audit.begin_intent(task_id="j-deep", action="metadata_write")
-        assert handle.persisted
-        # 新建链 a/b/c 每一级 + 已存在祖先 tmp_path 都进入同步链。
-        for item in expect:
-            assert item in win_calls, item
+        assert handle.persisted is False
+        assert handle.medium == "unavailable"
+        assert handle.intent_id == ""
         return
 
     import os as _os
@@ -400,77 +384,21 @@ def test_reboot_records_pending_repair_from_db(tmp_path: Path):
     reopened._db.close()
 
 
-class _FakeFunc:
-    """替身 ctypes 函数：可挂 restype/argtypes（对齐 ``_CFuncPtr`` 接口），按注入值返回。"""
-
-    def __init__(self, return_value: Any, on_call: Any = None) -> None:
-        self._return_value = return_value
-        self._on_call = on_call
-        self.restype: Any = None
-        self.argtypes: list[Any] = []
-
-    def __call__(self, *args: Any) -> Any:
-        if self._on_call is not None:
-            self._on_call(*args)
-        return self._return_value
-
-
-class _FakeKernel32:
-    """替身 kernel32：记录句柄关闭，按注入结果模拟打开 / flush 成败。"""
-
-    def __init__(self, open_ret: Any, flush_ret: int) -> None:
-        self.closed: list[Any] = []
-        self.CreateFileW = _FakeFunc(open_ret)
-        self.FlushFileBuffers = _FakeFunc(flush_ret)
-        self.CloseHandle = _FakeFunc(0, on_call=lambda h: self.closed.append(h))
-
-
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows 目录句柄 FlushFileBuffers 专用路径")
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows 目录同步机制缺口 fail-closed 专用路径")
 class TestWindowsDirSync:
-    """Windows 专用目录项持久化：真实句柄路径与失败 fail-closed 注入。"""
+    """Windows 专用：目录项同步在普通用户态无可证明机制，fail-closed 收口。"""
 
-    def test_real_existing_directory_flushes(self, tmp_path: Path) -> None:
-        """自建目录经读写句柄 FlushFileBuffers 成功，不抛异常。"""
-        AuditService._fsync_dir_windows(tmp_path)
-
-    def test_missing_directory_fails_closed(self, tmp_path: Path) -> None:
-        """目录不存在：打开失败抛 OSError，不伪装持久化成功。"""
-        missing = tmp_path / "nope-not-exist"
-        with pytest.raises(OSError):
-            AuditService._fsync_dir_windows(missing)
-
-    def test_open_failure_fails_closed(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        """句柄打开失败：抛 OSError，begin_intent 判 journal 不可用、零伪造记录。"""
-        import ctypes
-
-        invalid = ctypes.wintypes.HANDLE(-1).value
-        fake = _FakeKernel32(open_ret=invalid, flush_ret=0)
-        monkeypatch.setattr(ctypes, "WinDLL", lambda name, use_last_error=False: fake)
-
+    def test_windows_dir_sync_raises_mechanism_gap(self, tmp_path: Path) -> None:
+        """目录同步恒抛 OSError，不静默返回成功、不做无契约依据的句柄 flush。"""
         with pytest.raises(OSError):
             AuditService._fsync_dir_windows(tmp_path)
 
-        audit = AuditService(None, journal_dir=tmp_path / "journal")
-        handle = audit.begin_intent(task_id="w-open", action="metadata_write")
-        assert handle.persisted is False
-        assert handle.medium == "unavailable"
-        assert handle.intent_id == ""
-
-    def test_flush_failure_fails_closed_and_closes_handle(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    def test_begin_intent_marks_unavailable_without_fabrication(
+        self, tmp_path: Path,
     ) -> None:
-        """flush 失败：抛 OSError，句柄在 finally 关闭；begin_intent 判不可用。"""
-        import ctypes
-
-        fake = _FakeKernel32(open_ret=1, flush_ret=0)
-        monkeypatch.setattr(ctypes, "WinDLL", lambda name, use_last_error=False: fake)
-
-        with pytest.raises(OSError):
-            AuditService._fsync_dir_windows(tmp_path)
-        assert fake.closed == [1]
-
+        """目录同步 fail-closed 时 begin_intent 判 journal 不可用，零伪造记录。"""
         audit = AuditService(None, journal_dir=tmp_path / "journal")
-        handle = audit.begin_intent(task_id="w-flush", action="metadata_write")
+        handle = audit.begin_intent(task_id="w-gap", action="metadata_write")
         assert handle.persisted is False
         assert handle.medium == "unavailable"
         assert handle.intent_id == ""

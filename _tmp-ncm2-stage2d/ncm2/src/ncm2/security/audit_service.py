@@ -709,65 +709,43 @@ class AuditService:
 
     @staticmethod
     def _fsync_dir_windows(path: Path) -> None:
-        """Windows 专用目录项持久化：读写目录句柄 + ``FlushFileBuffers``。
+        """Windows 目录项同步：普通用户态无可证明的持久化机制，fail-closed。
 
-        依据：
+        查证结论（G1 第二轮，2026-12-25；真机 Win11 22H2 / 本地 NTFS / 非管理员）：
 
-        - MS-FSA §2.1.5.7：DirectoryStream flush 把目录关联的文件系统元数据
-          持久化到稳定存储；
-        - ``FlushFileBuffers`` 句柄必须具备 ``GENERIC_WRITE`` 访问权（MSDN
-          fileapi/FlushFileBuffers），只读句柄返回 ``ERROR_ACCESS_DENIED``(5)；
-        - 目录必须以 ``CreateFileW`` + ``FILE_FLAG_BACKUP_SEMANTICS`` 打开，
-          普通文件句柄路径无法获得目录句柄。
+        - MSDN ``FlushFileBuffers`` 公开语义仅覆盖“指定文件句柄缓冲写入设备”，
+          未声明对目录句柄 flush 会持久化目录索引 / MFT 目录项；``CreateFileW``
+          目录段只说明可经 ``FILE_FLAG_BACKUP_SEMANTICS`` 打开目录，同样未承诺
+          目录项持久化。
+        - MS-FSA §2.1.5.7 要求 DirectoryStream flush 持久化目录结构，但该协议要求
+          到本地 Win32 / Native API 序列（句柄访问权、flush 范围）的映射在公开
+          文档中未明确；Microsoft Q&A 权威答主确认存在该缺口。
+        - 外部断电 / ETW 实测（LevelDB fork E17/E21/E29，Win10 Pro 22H2）：父目录
+          句柄 ``CreateFileW(GENERIC_WRITE, BACKUP_SEMANTICS)`` + ``FlushFileBuffers``
+          API 成功返回，但零设备级 MFT / 索引元数据写入，断电后新建目录项丢失；
+          重复 flush 无效。真机调用成功不能作为目录项已可靠持久化的证据。
+        - 唯一有文档依据的卷级 flush（卷设备 / 卷根句柄）能产生必需元数据写入，
+          但需管理员或 ``SeManageVolumePrivilege``；普通非提权用户打开卷句柄返回
+          ``ERROR_ACCESS_DENIED``(5)（本轮真机 C:/D: 实测均为 WinError 5）。
+        - TxF 虽为协议备选，但微软已弃用并建议另寻替代，商品盘存在掉电脆弱期、
+          不能事后补持久化，不作为本应用通用方案。
 
-        打开句柄失败或 flush 失败一律抛 ``OSError``（带 Win32 错误码），由
-        调用方判 journal 不可用；不静默吞掉、不降级为空操作，不伪装可靠持久化。
+        适用范围限定：上述结论来自真机本地 NTFS 卷；ReFS、FAT/exFAT、网络盘及
+        提权环境未在本轮取证，结论不外推到这些文件系统 / 身份。
+
+        因此在普通用户态 Windows 上，目录项持久化缺乏可证明的受支持机制。按
+        fail-closed 口径直接抛 ``OSError``，由调用方判 journal 不可用：不执行
+        无契约依据的目录句柄 flush、不降级为空操作、不吞异常、不伪造
+        ``persisted=True``。文件内容刷新（``f.flush`` + 文件 fd ``os.fsync``）
+        仍走既有路径，不在本目录同步函数内。
         """
-        import ctypes
-        from ctypes import wintypes
-
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        create_file = kernel32.CreateFileW
-        create_file.restype = wintypes.HANDLE
-        create_file.argtypes = [
-            wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
-            wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
-        ]
-        flush = kernel32.FlushFileBuffers
-        flush.restype = wintypes.BOOL
-        flush.argtypes = [wintypes.HANDLE]
-        close_handle = kernel32.CloseHandle
-        close_handle.argtypes = [wintypes.HANDLE]
-
-        GENERIC_READ = 0x80000000
-        GENERIC_WRITE = 0x40000000
-        FILE_SHARE_ALL = 0x1 | 0x2 | 0x4
-        OPEN_EXISTING = 3
-        FILE_FLAG_BACKUP_SEMANTICS = 0x02000000
-        invalid_handle = wintypes.HANDLE(-1).value
-
-        handle = create_file(
-            str(path),
-            GENERIC_READ | GENERIC_WRITE,
-            FILE_SHARE_ALL,
-            None,
-            OPEN_EXISTING,
-            FILE_FLAG_BACKUP_SEMANTICS,
-            None,
+        raise OSError(
+            "Windows 普通用户态无可证明的目录项持久化机制：目录句柄 "
+            "FlushFileBuffers 无目录项持久化契约且外部实测零元数据写入；卷级 "
+            "flush 需管理员 / SeManageVolumePrivilege；TxF 已弃用。journal 目录项 "
+            "判为不可可靠持久化（fail-closed），不得放行: "
+            f"{path}"
         )
-        if handle is None or handle == invalid_handle:
-            err = ctypes.get_last_error()
-            raise OSError(
-                f"journal 目录句柄打开失败，无法同步目录项: {path} (WinError {err})"
-            )
-        try:
-            if not flush(handle):
-                err = ctypes.get_last_error()
-                raise OSError(
-                    f"journal 目录同步失败: {path} (WinError {err})"
-                )
-        finally:
-            close_handle(handle)
 
     def _load_journal(self) -> list[dict[str, Any]]:
         """归并追加式 journal：按意图取最后一次状态，逐行容错跳过坏行。

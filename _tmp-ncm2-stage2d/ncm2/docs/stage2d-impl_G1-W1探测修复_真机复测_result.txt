@@ -1,0 +1,123 @@
+================================================================================
+G1 · W1 夹具 Presence 探测修复 · Win11 真机复测记录（待独立复核，未验收，不宣布 G1/G0 通过）
+================================================================================
+
+=== 1. 背景与问题 ===
+
+§6.18 挂账：C10-W 真机段夹具 Presence 探测走 `Test-AncestorPathPresence`，默认 `Get-Item -Force`
+只读目录元数据；Read Deny 下元数据读取仍成功，返回 Present，识别不出目录内容访问被拒绝，
+导致唯一真实 FAIL：`验证未拒绝: Present`。
+
+本轮在回归脚本内收口该探测缺口；`src/ncm2/`、`tests/`、`verify_common.ps1`、
+`Run-WindowsVerify.ps1`、`check_windows_script_static.py` 继续冻结，未改业务逻辑。
+
+=== 2. 运行环境（真机实测，非 Linux 替身）===
+
+| 项 | 实测值 |
+|---|---|
+| OS | Microsoft Windows NT 10.0.22000.0（Windows 11 22H2，AMD64） |
+| 身份 | `KEFIRA\Lori`（非管理员，中等完整性；缺 SeCreateSymbolicLinkPrivilege） |
+| PowerShell | pwsh 7.6.4（回归脚本实测所用）；PS 5.1 本轮未实测（口径同 §6.18.5） |
+| 业务基线 | `1be266b65994f04c499dcf83f216d40d58144ac5` |
+| 工具提交 | 笔 96 `51d485a0c76903bcaf62fa0091a43cbd84839cda`（仅回归脚本） |
+
+=== 3. 固定版本核验（真机暂存逐项比对字节 / SHA-256，全部 MATCH）===
+
+| 脚本 | 字节 | SHA-256 | 状态 |
+|---|---|---|---|
+| `scripts/Run-WindowsVerify.ps1` | 28402 | `004f76b9ef68804369d9f73bf37e6e0277d3a19e022930a90e59b76761c66638` | 冻结 |
+| `scripts/verify_common.ps1` | 30890 | `538261171c365e231ca4f671c3e54e8762a3cfab0781ad5296b8b28ac559ce94` | 冻结 |
+| `scripts/test_windows_verify_isolation.ps1` | 120275 | `5d95d2af63cb790dab14d55f10fc93f886e95ce93751ac335f82743e28192610` | 本轮改动 |
+| `scripts/check_windows_script_static.py` | 21444 | `242446fc369bfae42bb3265dbadde890cfa3f5e54eb282b73cc5c784a9018e39` | 冻结 |
+
+=== 4. 修复内容（仅回归脚本）===
+
+1. 新增 `Test-W1DirectoryAccess`：真实执行目录枚举（`Get-ChildItem -LiteralPath ... -Force`），
+   而非只读目录元数据（`Get-Item`）。枚举目录内容才需要 ListDirectory/Read 权限，能在 Read Deny
+   下真实抛访问拒绝。四态严格分类：
+   - `Present`：枚举成功（含空目录）；
+   - `Missing`：`ItemNotFoundException` / `DirectoryNotFoundException`，确认路径不存在；
+   - `Inaccessible`：**仅** `UnauthorizedAccessException`（访问拒绝）；
+   - `Indeterminate`：其他 IO / 未知异常，身份不可确认，fail-closed 但不计为访问拒绝。
+   不把 Present、普通 IO 错误或未知异常伪装成 Inaccessible。Enumerator 可注入，生产路径不传，
+   默认真实 `Get-ChildItem` 枚举。
+2. 夹具默认 Presence 委托由 `Test-AncestorPathPresence` 切换为 `Test-W1DirectoryAccess`。
+3. 阶段三拒绝验证收紧：仅 `State=Inaccessible` 且原因标注 `UnauthorizedAccessException`
+   才记 VerifyOk；Missing / Indeterminate / Present 一律不放行。
+4. 阶段四恢复核验：规则集合逐项比对（身份/权限/类型/继承/传播/IsInherited）一致后，再真实
+   枚举一次；恢复后目录必须可枚举（Present），否则仍判恢复未完成。恢复失败保留现场记 FAIL，
+   不自动删除现场。
+5. 新增 W1f 探测分类回归：P1 真实枚举 Present；P2 UnauthorizedAccessException → Inaccessible；
+   P3 IOException → Indeterminate（不得伪装拒绝）；P4 ItemNotFoundException → Missing（不得伪装拒绝）。
+6. W1c 替身适配新时序：第 1 次 Presence 为拒绝验证（Inaccessible），第 2 次为恢复后枚举（Present）。
+
+=== 5. 真机回归结果（pwsh 7.6.4）===
+
+| 轮次 | 环境 | PASS | FAIL | SKIP | 退出码 |
+|---|---|---|---|---|---|
+| 正常轮 | 隔离临时目录 | 253 | 0 | 9 | 0 |
+| 反向自检轮（`W1_TALLY_FAULT_SELFTEST=1`） | 隔离临时目录 | 273 | 4 | 9 | 1 |
+
+- 正常轮无未抵消真实 FAIL。日志中两条 `[FAIL]` 文本为既有 T3/T4 注入票（恢复失败、清理失败），
+  已由 `Undo-W1InjectedTally` 抵消，汇总 FAIL=0。
+- 反向自检轮 FAIL=4 = w1r1–r4 各 1 条故意制造的断言失败；四条「断言 FAIL 抵消注入后仍保留在汇总」
+  核对全部 PASS，注入生产票抵消后清零、未污染汇总。
+- C10-W 真机段证据：`[PASS] W1 Windows ACL 拒绝读取被真实函数判定为不可访问，原始 ACL 已完整恢复`；
+  随后 `[PASS] W1 测试目录及测试文件已清理`。
+- W1f-P1~P4 四条分类用例全部 PASS；W1c「拒绝验证与恢复后枚举各调用一次 Presence 探测」PASS；
+  W1d「验证成功但恢复失败记 FAIL」口径 PASS。
+
+原始日志（留真机临时目录，非交付物）：
+- `C:\Users\123\AppData\Local\Temp\ncm2-g1-regr-pwsh7-r2.log`（19768 字节 / 322 行）
+- `C:\Users\123\AppData\Local\Temp\ncm2-g1-regr-pwsh7-r2-self.log`（22447 字节 / 356 行）
+
+=== 6. ACL 三环节取证（独立最小复现，真实 Get-Acl/Set-Acl/Get-ChildItem）===
+
+取证脚本：`C:\Users\123\AppData\Local\Temp\ncm2-w1-acl-evidence.ps1`；
+取证日志：`C:\Users\123\AppData\Local\Temp\ncm2-w1-acl-evidence.log`（1157 字节 / 12 行）。
+
+环节 0 · 拒绝前（原始 ACL 已保存 OriginalSaved=True）：
+```
+BUILTIN\Administrators|FullControl|Allow|ContainerInherit, ObjectInherit|None|True ;;
+KEFIRA\Lori|FullControl|Allow|ContainerInherit, ObjectInherit|None|True ;;
+NT AUTHORITY\SYSTEM|FullControl|Allow|ContainerInherit, ObjectInherit|None|True
+```
+
+环节 1 · 拒绝时（施加 Read Deny 后真实枚举）：
+```
+拒绝时枚举状态: Inaccessible
+拒绝原因: UnauthorizedAccessException :: Access to the path
+  'C:\Users\123\AppData\Local\Temp\ncm2-w1-acl-evi-8a094076' is denied.
+```
+访问拒绝来自目标目录 ACL（UnauthorizedAccessException）；路径存在、非文件锁、非未知异常。
+
+环节 2 · 恢复后：
+```
+恢复后 ACL 规则集合一致: True
+恢复后规则集合: （与环节 0 三条规则逐字段一致，含 IsInherited=True）
+恢复后重新枚举状态: Present
+```
+
+结论：拒绝被识别=True；规则一致=True；恢复后可枚举=True。取证临时目录已删除。
+
+=== 7. 现场与临时目录 ===
+
+回归脚本自有样例目录按收尾逻辑清理；W1 段目录（含替身目录、W1f 探测目录）已在日志记录清理成功。
+祖先链 keeper 外部目标目录按既有「保留现场 / 外部目标内容完整保留」设计有意不自动递归删除；
+上一轮主脚本隔离根 `ncm2-win-verify-20261225-083613-be303df7` retained=True 有意保留。
+取证脚本与日志留真机临时目录，非交付物。
+
+=== 8. 未实测 / 挂账项（口径同 §6.18，本轮不销账）===
+
+- PowerShell 5.1 未实测：脚本 UTF-8 无 BOM，5.1 按 GBK 解码中文产生 ParserError；公共模块冻结，
+  本轮不补 BOM、不绕过。
+- 主脚本 10 个失败（3 symlink WinError 1314 + 7 audit journal 目录链 fsync）本轮未重跑，
+  按 §6.18.3 继续挂账，未调预期、未跳过、未改正式测试。
+- 既有挂账：UV-10、D5-2、UV-7、C1–C4；PS 5.1 编码阻断继续保留。
+
+=== 9. 安全边界（本轮未越界）===
+
+未连接小蓝云盘 / 缤纷云 / OneDrive / WebDAV；未使用真实云端凭据；未接触正式书库与正式数据库；
+未执行真实上传/下载/删除/覆盖/迁移；未解除任何 fail-closed；除回归脚本 W1 探测收口外未改冻结列；
+未进入 G2/G3；未部署；未新增 D8。状态：停在 G1 复测取证阶段，交 ChatGPT 独立复核；
+不宣布 G1 通过、不宣布 G0 通过、不进入正式启用、不解除任何安全限制。

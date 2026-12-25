@@ -137,7 +137,8 @@ def _intents(db: Database, action: str) -> list[dict[str, Any]]:
         rows = s.scalars(
             select(AuditIntentRow).where(AuditIntentRow.action == action)).all()
     return [{"intent_id": r.intent_id, "status": r.status,
-             "outcome": r.outcome, "audit_state": r.audit_state} for r in rows]
+             "outcome": r.outcome, "audit_state": r.audit_state,
+             "event_id": r.event_id} for r in rows]
 
 
 def _query_audit_file(paths: Ncm2Paths, action: str) -> dict[str, Any]:
@@ -823,7 +824,8 @@ def test_restore_rebinds_service_and_audit_to_reopened_db(env):
 
 
 def test_restore_success_event_position_after_switch(env):
-    """恢复成功：结果事件落在切换后的重开库；旧 intent 随快照回滚（跨库口径）。"""
+    """完整恢复成功：结果事件落在切换后的重开库；本次恢复执行意图在重开库
+    补记闭环（recorded），并与结果事件关联，不留孤立 STARTED。"""
     paths, db, guard, hs, audit, svc, bid, lib = env
     rec = svc.backup(label="基线")
 
@@ -836,8 +838,18 @@ def test_restore_success_event_position_after_switch(env):
     success_events = [e for e in audit.list_events(event_type="EXEC_SUCCESS")
                       if e["action"] == "restore"]
     assert len(success_events) == 1
-    # 切换后库为快照内容，不含切换前登记的旧 restore intent（跨库快照口径）。
-    assert _intents(svc._db, "restore") == []
+    success_event_ids = {e["event_id"] for e in success_events}
+
+    # 完整批次整库替换后，本次恢复意图在重开库补记闭环，不再静默丢失。
+    restore_intents = _intents(svc._db, "restore")
+    assert len(restore_intents) == 1
+    intent = restore_intents[0]
+    assert intent["status"] == "recorded"
+    assert intent["outcome"] == "success"
+    assert intent["audit_state"] == "recorded"
+    # 意图与结果事件双向关联：event_id 指向存在的成功事件。
+    assert intent["event_id"]
+    assert intent["event_id"] in success_event_ids
 
 
 # --------------------------------------------------------------------------- #
@@ -1621,3 +1633,211 @@ def test_result_event_persist_failure_fails_closed(env, monkeypatch):
     monkeypatch.setattr(audit, "record_event", lambda *a, **k: ("", False))
     with pytest.raises(SnapshotError):
         svc.restore(rec["backup_id"])
+
+
+# --------------------------------------------------------------------------- #
+# 复核整改（三轮）：审计闭环状态判定 / 发布登记纳入审计 / 恢复意图关联
+# --------------------------------------------------------------------------- #
+
+def _release_dirs(paths: Ncm2Paths) -> list[str]:
+    root = paths.root / "Releases"
+    if not root.exists():
+        return []
+    return sorted(p.name for p in root.iterdir() if p.is_dir())
+
+
+def test_register_release_blocked_without_audit(env):
+    """发布登记缺审计入口：在复制文件 / 创建发布单元前阻断，不留半成品。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    rec = svc.backup(label="基线")
+    no_audit = _svc_no_audit(paths, db, guard, hs)
+
+    with pytest.raises(SnapshotError):
+        no_audit.register_release("v1", rec["backup_id"])
+
+    assert _release_dirs(paths) == []
+
+
+def test_register_release_blocked_when_intent_unpersisted(env, monkeypatch):
+    """发布登记意图未持久化：阻断，不产生发布目录。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    rec = svc.backup(label="基线")
+
+    class _BadHandle:
+        persisted = False
+        intent_id = ""
+
+    monkeypatch.setattr(audit, "begin_intent", lambda **kw: _BadHandle())
+    with pytest.raises(SnapshotError):
+        svc.register_release("v1", rec["backup_id"])
+
+    assert _release_dirs(paths) == []
+
+
+def test_register_release_blocked_when_started_unpersisted(env, monkeypatch):
+    """STARTED 未持久化：在 copytree 前阻断，不复制文件、不留半成品。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    rec = svc.backup(label="基线")
+
+    monkeypatch.setattr(audit, "mark_started", lambda _intent_id, **_kw: False)
+    with pytest.raises(SnapshotError):
+        svc.register_release("v1", rec["backup_id"])
+
+    assert _release_dirs(paths) == []
+
+
+def test_register_release_closed_with_intent_event_link(env):
+    """正常发布登记：意图闭环 recorded，并与 EXEC_SUCCESS 事件关联。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    rec = svc.backup(label="基线")
+
+    svc.register_release("v1", rec["backup_id"])
+
+    assert _release_dirs(paths) == ["v1"]
+    released = [e for e in audit.list_events(event_type="EXEC_SUCCESS")
+                if e["action"] == "register_release"]
+    assert len(released) == 1
+    released_ids = {e["event_id"] for e in released}
+
+    intents = _intents(db, "register_release")
+    assert len(intents) == 1
+    intent = intents[0]
+    assert intent["status"] == "recorded"
+    assert intent["outcome"] == "success"
+    assert intent["audit_state"] == "recorded"
+    assert intent["event_id"]
+    assert intent["event_id"] in released_ids
+
+
+def test_register_release_failure_cleans_skeleton(env, monkeypatch):
+    """发布登记中途失败：清理半成品发布目录，失败闭环不留误判成功的记录。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    rec = svc.backup(label="基线")
+
+    real_copytree = shutil.copytree
+
+    def _boom(src, dst, *a, **k):
+        raise OSError("模拟发布单元复制中断")
+
+    monkeypatch.setattr(shutil, "copytree", _boom)
+    with pytest.raises(OSError):
+        svc.register_release("v1", rec["backup_id"])
+
+    assert _release_dirs(paths) == []
+    # 失败意图不得被误标成 success。
+    failed = [i for i in _intents(db, "register_release")
+              if i["outcome"] == "failed"]
+    assert len(failed) == 1
+    assert not [e for e in audit.list_events(event_type="EXEC_SUCCESS")
+                if e["action"] == "register_release"]
+
+
+def test_register_release_result_event_persist_failure_fails_closed(env, monkeypatch):
+    """发布登记结果事件落库未持久化：fail-closed，不留半成品。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    rec = svc.backup(label="基线")
+
+    monkeypatch.setattr(audit, "record_event", lambda *a, **k: ("", False))
+    with pytest.raises(SnapshotError):
+        svc.register_release("v1", rec["backup_id"])
+
+    assert _release_dirs(paths) == []
+
+
+def test_complete_audit_pending_repair_fails_closed(env, monkeypatch):
+    """complete_intent 返回 PENDING_REPAIR：成功动作不得谎报闭环成功。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+
+    monkeypatch.setattr(audit, "complete_intent", lambda *_a, **_k: "pending_repair")
+    with pytest.raises(SnapshotError):
+        svc.backup(label="待补写闭环")
+
+    # 意图未被误标为 recorded 成功。
+    closed = [i for i in _intents(db, "backup") if i["status"] == "recorded"]
+    assert closed == []
+
+
+def test_complete_audit_missing_state_fails_closed(env, monkeypatch):
+    """complete_intent 返回 MISSING：意图缺失按 fail-closed，不谎报成功。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+
+    monkeypatch.setattr(audit, "complete_intent", lambda *_a, **_k: "missing")
+    with pytest.raises(SnapshotError):
+        svc.backup(label="缺失闭环")
+
+    closed = [i for i in _intents(db, "backup") if i["status"] == "recorded"]
+    assert closed == []
+
+
+def test_software_restore_intent_closed_not_started(env):
+    """软件回滚成功：意图在当前库闭环 recorded，事件关联，不留孤立 STARTED。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    sw_v1 = svc.backup_software(label="v1 软件快照")
+    _seed_second(db, hs, paths, name="第二本.txt", suffix="，v2 新增。")
+
+    svc.restore_software(sw_v1["backup_id"])
+
+    intents = _intents(db, "restore_software")
+    assert len(intents) == 1
+    intent = intents[0]
+    assert intent["status"] == "recorded"
+    assert intent["outcome"] == "success"
+    assert intent["audit_state"] == "recorded"
+    success_ids = {e["event_id"] for e in audit.list_events(
+        event_type="EXEC_SUCCESS") if e["action"] == "restore_software"}
+    assert intent["event_id"] in success_ids
+    # 不存在停留 STARTED 的孤立意图。
+    assert not [i for i in audit.list_unfinished_intents()
+                if i.get("action") == "restore_software"]
+
+
+def test_restore_failure_intent_failed_with_event_link(env, monkeypatch):
+    """切换后回退：失败意图 outcome=failed，并与 EXEC_FAILURE 事件关联。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    _, lib2 = _seed_second(db, hs, paths, name="第二本.txt",
+                           suffix="，第二本独有段落。")
+    rec = svc.backup(label="基线")
+
+    real_copytree = shutil.copytree
+
+    def partial_copytree(src, dst, *a, **k):
+        if "restore-stage" in str(src):
+            raise OSError("模拟 Library 复制中途失败")
+        return real_copytree(src, dst, *a, **k)
+
+    monkeypatch.setattr(shutil, "copytree", partial_copytree)
+    with pytest.raises(OSError):
+        svc.restore(rec["backup_id"])
+
+    failed_events = [e for e in audit.list_events(event_type="EXEC_FAILURE")
+                      if e["action"] == "restore"]
+    failed_ids = {e["event_id"] for e in failed_events}
+    intents = [i for i in _intents(db, "restore") if i["outcome"] == "failed"]
+    assert len(intents) == 1
+    assert intents[0]["event_id"]
+    assert intents[0]["event_id"] in failed_ids
+
+
+def test_rollback_release_intent_closed_with_event_link(env):
+    """发布回滚成功：release_rollback 意图闭环 recorded 并关联结果事件。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    b1 = svc.backup(label="v1 快照")
+    lib2 = paths.library / "第二本.txt"
+    lib2.write_bytes(BODY)
+    with db.session() as s:
+        s.add(BookRow(book_id=uuid.uuid4().hex, title="第二本", author="x"))
+    b2 = svc.backup(label="v2 快照")
+    svc.register_release("v1", b1["backup_id"])
+    svc.register_release("v2", b2["backup_id"])
+
+    svc.rollback_release("v1")
+
+    intents = _intents(db, "release_rollback")
+    assert len(intents) == 1
+    intent = intents[0]
+    assert intent["status"] == "recorded"
+    assert intent["outcome"] == "success"
+    assert intent["audit_state"] == "recorded"
+    rollback_events = {e["event_id"] for e in audit.list_events(
+        event_type="EXEC_SUCCESS") if e["action"] == "release_rollback"}
+    assert intent["event_id"] in rollback_events

@@ -60,10 +60,16 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 | 1 | `docs/stage2d-impl_D8-5_下一批只读视图范围与依赖拆分.md` | `e92babd` | 24575 | `3b14578aa2e167cb43fae70b3338cfac9bc601988a9ce19ef5ce2f7fce4079a4` |
 | 2 | `docs/stage2d-impl_G0-隔离收口_现状核查与缺口核定.md` | `b3dd789` | 404043 | `c995213d691a33cfb092687cdeba86a1362dc8c4d5ee1e6a5c6f2853421c66a2` |
 
-## 九、R1 远端 Raw 实测回填
+## 九、R1 远端 Raw 实测回填（2/2 通过）
 
-（推送后从 `origin/main` 对应提交 SHA 下载 Raw，回填 HTTP 状态码、Content-Length、下载字节、下载 SHA-256 与逐字节比对结论。）
+| # | 文件 | 提交 SHA | HTTP | Content-Length | 下载字节 | 预期字节 | 下载 SHA-256 | 预期 SHA-256 | 下载 == Git blob | 结果 |
+|---:|---|---|---:|---:|---:|---:|---|---|---|---|
+| 1 | `docs/stage2d-impl_D8-5_下一批只读视图范围与依赖拆分.md` | `e92babd` | 200 | 24575 | 24575 | 24575 | `3b14578aa2e167cb43fae70b3338cfac9bc601988a9ce19ef5ce2f7fce4079a4` | `3b14578aa2e167cb43fae70b3338cfac9bc601988a9ce19ef5ce2f7fce4079a4` | 逐字节一致；下载 SHA == Git blob SHA | PASS |
+| 2 | `docs/stage2d-impl_G0-隔离收口_现状核查与缺口核定.md` | `b3dd789` | 200 | 404043 | 404043 | 404043 | `c995213d691a33cfb092687cdeba86a1362dc8c4d5ee1e6a5c6f2853421c66a2` | `c995213d691a33cfb092687cdeba86a1362dc8c4d5ee1e6a5c6f2853421c66a2` | 逐字节一致；下载 SHA == Git blob SHA | PASS |
+
+Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；ASCII 路径段不编码，中文路径段按百分号编码。
 
 ## 十、R1 结论
 
+- 2 个文件：HTTP 200，`Content-Length` 与实际下载字节、预期字节三者一致；下载 SHA-256 与预期一致；下载内容与对应 Git blob 逐字节一致。无不一致项，未发现截断、替换或篡改；预期值未被改写。
 - 本轮未实施任何功能；未将 D8-5 标记为通过；状态：待 ChatGPT 独立复核及项目负责人授权。

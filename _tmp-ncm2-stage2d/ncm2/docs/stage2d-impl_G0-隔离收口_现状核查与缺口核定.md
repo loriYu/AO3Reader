@@ -1435,3 +1435,71 @@ RunId `20261225-083613-be303df7`；隔离根 `C:\Users\123\AppData\Local\Temp\nc
 **6.18.8 边界与停止条件**
 
 未连接小蓝云盘 / 缤纷云 / OneDrive / WebDAV；未使用真实云端凭据；未接触正式书库与正式数据库；未执行真实上传/下载/删除/覆盖/迁移；未解除任何 fail-closed；除 R1c-4 平台分支外未改 `src/ncm2/`、`tests/`、`verify_common.ps1`、`Run-WindowsVerify.ps1`、check 脚本；未进入 G2/G3；未部署；未新增 D8。UV-10 / D5-2 / UV-7 / C1–C4 及本轮新增的 W1 夹具 Presence 探测局限、PS 5.1 编码阻断按原登记保留，不销账。状态：停在 G1 真机取证阶段，存在上述真实 FAIL 与未实测项，交 ChatGPT 独立复核；不宣布 G1 通过、不宣布 G0 通过、不进入正式启用、不解除任何安全限制。
+
+### 6.19 G1 W1 夹具 Presence 探测收口 · 真机复测（Win11 22H2 / pwsh 7.6.4，待独立复核）
+
+> 背景：§6.18 挂账的 C10-W 夹具 Presence 探测局限——默认 `Get-Item -Force` 只读目录元数据，Read Deny 下仍返回 Present，识别不出目录内容访问被拒绝。本轮在回归脚本内收口该探测缺口；`src/ncm2/`、`tests/`、`verify_common.ps1`、`Run-WindowsVerify.ps1`、`check_windows_script_static.py` 继续冻结，未改业务逻辑。
+
+**6.19.1 环境与版本核验（真机暂存逐项 MATCH）**
+
+| 项 | 实测值 |
+|---|---|
+| OS | Windows NT 10.0.22000.0（Win11 22H2，AMD64） |
+| 身份 | `KEFIRA\Lori`，非管理员，中等完整性，缺 SeCreateSymbolicLinkPrivilege |
+| PowerShell | pwsh 7.6.4；PS 5.1 本轮未实测（口径同 §6.18.5） |
+| 业务基线 | `1be266b65994f04c499dcf83f216d40d58144ac5` |
+| 工具提交 | 笔 96 `51d485a0c76903bcaf62fa0091a43cbd84839cda`（仅回归脚本） |
+
+| 脚本 | 字节 | SHA-256 | 状态 |
+|---|---|---|---|
+| `scripts/Run-WindowsVerify.ps1` | 28402 | `004f76b9ef68804369d9f73bf37e6e0277d3a19e022930a90e59b76761c66638` | 冻结 |
+| `scripts/verify_common.ps1` | 30890 | `538261171c365e231ca4f671c3e54e8762a3cfab0781ad5296b8b28ac559ce94` | 冻结 |
+| `scripts/test_windows_verify_isolation.ps1` | 120275 | `5d95d2af63cb790dab14d55f10fc93f886e95ce93751ac335f82743e28192610` | 本轮改动 |
+| `scripts/check_windows_script_static.py` | 21444 | `242446fc369bfae42bb3265dbadde890cfa3f5e54eb282b73cc5c784a9018e39` | 冻结 |
+
+**6.19.2 修复内容（仅回归脚本）**
+
+1. 新增 `Test-W1DirectoryAccess`：真实执行目录枚举（`Get-ChildItem -LiteralPath ... -Force`），取代只读元数据的 `Get-Item`。枚举目录内容才需要 ListDirectory/Read 权限，能在 Read Deny 下真实抛访问拒绝。四态严格分类：`Present`（枚举成功，含空目录）/ `Missing`（ItemNotFound、DirectoryNotFound，确认不存在）/ `Inaccessible`（仅 `UnauthorizedAccessException`）/ `Indeterminate`（其他 IO/未知异常，fail-closed 但不计为拒绝）；不把 Present、普通 IO 错误或未知异常伪装成 Inaccessible。Enumerator 可注入，生产路径默认真实枚举。
+2. 夹具默认 Presence 委托切换为 `Test-W1DirectoryAccess`。
+3. 阶段三拒绝验证收紧：仅 `State=Inaccessible` 且原因标注 `UnauthorizedAccessException` 才记 VerifyOk；Missing / Indeterminate / Present 一律不放行。
+4. 阶段四恢复核验：规则集合逐项比对（身份/权限/类型/继承/传播/IsInherited）一致后，再真实枚举一次；恢复后目录必须 Present，否则仍判恢复未完成。恢复失败保留现场记 FAIL，不自动删除现场。
+5. 新增 W1f 探测分类回归：P1 真实枚举 Present；P2 UnauthorizedAccessException → Inaccessible；P3 IOException → Indeterminate（不得伪装拒绝）；P4 ItemNotFoundException → Missing（不得伪装拒绝）。
+6. W1c 替身适配新时序：第 1 次 Presence 为拒绝验证（Inaccessible），第 2 次为恢复后枚举（Present）。
+
+**6.19.3 真机回归结果（pwsh 7.6.4）**
+
+| 轮次 | PASS | FAIL | SKIP | 退出码 |
+|---|---|---|---|---|
+| 正常轮 | 253 | 0 | 9 | 0 |
+| 反向自检轮（`W1_TALLY_FAULT_SELFTEST=1`） | 273 | 4 | 9 | 1 |
+
+- 正常轮无未抵消真实 FAIL；日志两条 `[FAIL]` 文本为既有 T3/T4 注入票（恢复失败、清理失败），已由 `Undo-W1InjectedTally` 抵消，汇总 FAIL=0。
+- 自检轮 FAIL=4 = w1r1–r4 各 1 条故意断言失败；四条「断言 FAIL 抵消注入后仍保留在汇总」核对全部 PASS，注入生产票抵消后清零、未污染汇总。
+- C10-W 真机段：`[PASS] W1 Windows ACL 拒绝读取被真实函数判定为不可访问，原始 ACL 已完整恢复`，随后测试目录已清理。
+- W1f-P1~P4 全 PASS；W1c「拒绝验证与恢复后枚举各调用一次 Presence 探测」PASS；W1d「验证成功但恢复失败记 FAIL」口径 PASS。
+- vm（Linux）静态检查：69 项结构/规则断言 PASS；4 个 FAIL 仍为 vm 无 pwsh/AST 解析器的环境性阻断（基线一致，与本轮改动无关），退出码 1。
+
+**6.19.4 ACL 三环节取证（独立最小复现，真实 Get-Acl/Set-Acl/Get-ChildItem）**
+
+- 环节 0 拒绝前：原始 ACL 已保存（OriginalSaved=True），规则集合 3 条继承规则（Administrators / Lori / SYSTEM，FullControl Allow，IsInherited=True）。
+- 环节 1 拒绝时：施加 Read Deny 后真实枚举 → `Inaccessible`，原因 `UnauthorizedAccessException :: Access to the path '...\ncm2-w1-acl-evi-8a094076' is denied.`；拒绝来自目标目录 ACL，非路径不存在、文件锁或未知异常。
+- 环节 2 恢复后：规则集合与原始逐字段一致（含 IsInherited=True），重新枚举 `Present`。
+- 结论：拒绝被识别=True、规则一致=True、恢复后可枚举=True；取证临时目录已删除。
+- 原始日志留真机临时目录：`ncm2-g1-regr-pwsh7-r2.log`（19768 字节 / 322 行）、`ncm2-g1-regr-pwsh7-r2-self.log`（22447 字节 / 356 行）、`ncm2-w1-acl-evidence.log`（1157 字节 / 12 行）。
+
+**6.19.5 提交链与 Raw（连续父子，台账自身哈希不回填）**
+
+| 笔 | 类型 | 提交 SHA | 父 SHA | 文件 | 备注 |
+|---|---|---|---|---|---|
+| 96 | 脚本（W1 探测收口） | `51d485a0c76903bcaf62fa0091a43cbd84839cda` | `771d5c3a47447bb3d7531a4ad43899da401e39f2` | 1 文件，回归脚本 | 已推送远端 main |
+| 97 | 文档（真机复测记录） | `77679dca8acdfbcd1b17a72e2ab15481869233ff` | `51d485a0c76903bcaf62fa0091a43cbd84839cda` | 1 文件，证据 txt 新增 | 已推送远端 main |
+| 98 | 台账（本笔） | 提交后生成，不在台账内自引用 | `77679dca8acdfbcd1b17a72e2ab15481869233ff` | 1 文件，台账 改 | 台账自身 blob 指纹以提交后 `git show` / `sha256sum` 为准 |
+
+| 文件 | 字节 | SHA-256 | Raw |
+|---|---|---|---|
+| `scripts/test_windows_verify_isolation.ps1`（笔 96） | 120275 | `5d95d2af63cb790dab14d55f10fc93f886e95ce93751ac335f82743e28192610` | `https://raw.githubusercontent.com/loriYu/AO3Reader/51d485a0c76903bcaf62fa0091a43cbd84839cda/_tmp-ncm2-stage2d/ncm2/scripts/test_windows_verify_isolation.ps1` |
+| `docs/stage2d-impl_G1-W1探测修复_真机复测_result.txt`（笔 97） | 7792 | `1058a94439736c37afd2de8866a00f5078c92353913d5b120ee466dffd58d4ea` | `https://raw.githubusercontent.com/loriYu/AO3Reader/77679dca8acdfbcd1b17a72e2ab15481869233ff/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_G1-W1%E6%8E%A2%E6%B5%8B%E4%BF%AE%E5%A4%8D_%E7%9C%9F%E6%9C%BA%E5%A4%8D%E6%B5%8B_result.txt` |
+
+**6.19.6 边界与停止条件**
+
+未连接小蓝云盘 / 缤纷云 / OneDrive / WebDAV；未使用真实云端凭据；未接触正式书库与正式数据库；未执行真实上传/下载/删除/覆盖/迁移；未解除任何 fail-closed；除回归脚本 W1 探测收口外未改冻结列；未进入 G2/G3；未部署；未新增 D8。UV-10 / D5-2 / UV-7 / C1–C4、PS 5.1 编码阻断继续保留；主脚本 10 个失败（3 symlink WinError 1314 + 7 audit journal 目录链 fsync）本轮未重跑，按 §6.18.3 继续挂账。状态：停在 G1 复测取证阶段，交 ChatGPT 独立复核；不宣布 G1 通过、不宣布 G0 通过、不进入正式启用、不解除任何安全限制。

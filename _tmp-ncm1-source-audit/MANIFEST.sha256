@@ -1,6 +1,6 @@
 # NCM 1.0 v0.4.207 交付文件清单：列顺序  相对路径 | 字节数 | SHA-256
 # 生成基准：本目录全部纳入文件；MANIFEST 自身不列入。
-README.md	6351	53d539eb9d2f9112496781e2351b21d9032e5625d1a1bfc94ccf79b206d0de46
+README.md	8303	089449e172ed6162c1aef585e189e21f8c3694eda95e7093a0048ec713a169ed
 config-template/config.example.json	1621	24b1bcbd5748681601e3f791a50c3f339c7873b3674b5949ff5561d3d3fa6312
 database-schema/SCHEMA.md	6874	7aeb5885aff147e195de2da1b5eca3cc731c9da2a8df3d2ee60bd44bcb8f1d13
 database-schema/models.py	19749	63c60ebc2118c6d2a70b5a611dcc453a86b1cee70e4fef0bffbf762f60d897b4

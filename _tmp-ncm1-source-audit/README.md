@@ -79,9 +79,30 @@ _tmp-ncm1-source-audit/
 
 ## 8. GitHub 提交链
 
-> 提交与远端核验完成后回填：每笔提交的完整 SHA、父 SHA、文件范围、Raw 链接、HTTP 200 / 字节数 / SHA-256 核验结果。基线 HEAD 见台账本轮记录。
+基线 HEAD（推送前）：`ac918b34ae03c0d121c5dbbbf5c2b47cf1e02b2d`（本地与 origin/main 一致）。
+本轮交付位于 main 分支，各笔提交 SHA 与父子关系见下表；最终 HEAD 以 `origin/main` 当前值为准。
+仓库目录：https://github.com/loriYu/AO3Reader/tree/main/_tmp-ncm1-source-audit
+Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<commit-sha>/_tmp-ncm1-source-audit/`（`<commit-sha>` 取下表对应提交 SHA）。
 
-（待提交后回填）
+| 笔号 | 提交 SHA | 父 SHA | 文件范围 | 文件数 |
+|---|---|---|---|---:|
+| 基线 | `ac918b34ae03c0d121c5dbbbf5c2b47cf1e02b2d` | — | 推送前 origin/main | — |
+| 1 | `1b383795aa93a4e02d7064ae0b5bb7b30d076bed` | `ac918b34ae03c0d121c5dbbbf5c2b47cf1e02b2d` | `source/`（程序源码、脚本、资源） | 124 |
+| 2 | `6b53debe30d9efa9f077f442bf9c627bbaa88c3c` | `1b383795aa93a4e02d7064ae0b5bb7b30d076bed` | `tests/`（原有测试） | 89 |
+| 3 | `dc6f143911c5c031712d4f068a93e89a050ce7ba` | `6b53debe30d9efa9f077f442bf9c627bbaa88c3c` | `docs/`（说明文档） | 5 |
+| 4 | `7e97eb1281ab8865b7c7542d76e691860d994fb9` | `dc6f143911c5c031712d4f068a93e89a050ce7ba` | `config-template/`、`database-schema/` | 4 |
+| 5 | `7cb04295d847e7b4d9a9e146c57254c641ec7a3d` | `7e97eb1281ab8865b7c7542d76e691860d994fb9` | `inventory/`、`evidence/`、`README.md`、`MANIFEST.sha256` | 6 |
+
+> 注：上表第 5 笔含 MANIFEST 自身，故跟踪文件总数 228；MANIFEST 清单内 227 条（不含自身）。
+
+### 远端核验结果
+
+- 推送为 fast-forward，未改写历史；推送后 `origin/main` 与本地 HEAD 一致。
+- 全量 227 个纳入文件经 Raw 链接逐一下载核验：HTTP 200，字节数与 SHA-256 与本地 `MANIFEST.sha256` 记录一致（227/227，失败 0）。
+- 代表性 Raw 链接示例（以 main 分支访问）：
+  - README：`https://raw.githubusercontent.com/loriYu/AO3Reader/main/_tmp-ncm1-source-audit/README.md`
+  - 盘点：`https://raw.githubusercontent.com/loriYu/AO3Reader/main/_tmp-ncm1-source-audit/inventory/NCM1_FEATURE_INVENTORY.md`
+  - 清单：`https://raw.githubusercontent.com/loriYu/AO3Reader/main/_tmp-ncm1-source-audit/MANIFEST.sha256`
 
 ## 9. 尚未解决的问题与边界
 

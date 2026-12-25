@@ -1,0 +1,45 @@
+# 批次: D8-1 第一批 · 待整理业务能力迁移 Windows 实测 / 未覆盖记录
+# 取证时间: 2026-12-25（Asia/Shanghai）
+# 修复基线: 95d041cf26207ec3dfffa2d8cafd89c83a4ffc70
+# 取证环境: 本轮取证时段仅 Linux 云主机（Python 3.12.11 / SQLAlchemy 2.1.9 / cryptography 51.0.1 /
+#           PySide6 6.12.1）在线；Windows 客户端环境未接入（无 Windows 解释器、无隔离副本目录、无桌面通道）。
+# 口径: 不擅自 pip 安装缺依赖；不以 Linux 结果冒充 Windows 通过；未在 Windows 实跑的用例一律记为
+#       “环境未接入 · 未运行”，不计入 Windows 通过数。本轮实测结果以 Linux offscreen 日志为准
+#       （docs/stage2d-impl_D8-1_待整理迁移_Linux_result.txt、_schema_result.txt、_full_regression.txt）。
+
+# ============ 1. 本轮 Windows 可达性取证 ============
+# 环境枚举: 仅 env_id=vm（云主机 / Linux）在线，无 Windows 环境条目。
+# 桌面通道: 当前云主机无 Windows 桌面 GUI 通道，无法在 Windows 侧拉起隔离副本。
+# 结论: 本批待整理服务层 19 例、UI 8 例、schema 新列断言 1 例未在 Windows 执行；未生成 Windows 实测通过记录。
+
+# ============ 2. 本轮改动文件 · Windows 侧预判（待环境接入后补跑，非实测通过）============
+# 新增源码（2 个）:
+#   - src/ncm2/library/pending_service.py（待整理只读查询 + 确认 / 候选决议编排，审计前置 fail-closed）
+#   - src/ncm2/ui/pages/pending_page.py（待整理独立一级页签，PySide6 控件，数据来自注入服务）
+# 修改源码（7 个）:
+#   - src/ncm2/library/orm.py（book_files / book_versions 追加 chars / chapter_count / last_chapter）
+#   - src/ncm2/library/ingest/versioning.py（record 函数透传三统计量）
+#   - src/ncm2/library/ingest/service.py（解析后统计并落库三统计量）
+#   - src/ncm2/library/models.py（只读视图模型 + 原因 / 决议常量）
+#   - src/ncm2/db/database.py（SCHEMA_VERSION 13→14）
+#   - src/ncm2/ui/main_window.py（导航项 / 服务参数 / 过滤 / 刷新遍历）
+#   - src/ncm2/ui/app.py（注入 PendingService）
+#   - src/ncm2/ui/pages/__init__.py（导出 PendingPage）
+# 新增测试（2 个）: tests/test_pending_service.py、tests/test_ui_pending.py；修改测试 1 个: tests/test_schema_migration.py。
+# 导入链核对: 标准库（datetime / typing / collections 等）+ SQLAlchemy + 既有服务层 + PySide6；
+#             无 cryptography 直接调用、无真实云盘 / 正式库访问。
+# 依赖预判: 服务层纯 SQLAlchemy + 标准库；UI 层 PySide6 控件，既有同链路页面在历史 Linux 记录可运行。
+# 状态: 环境未接入，未在 Windows 实跑；待 Windows 在线后按既有隔离副本口径补跑确认。
+# 覆盖要点（Linux 已验，Windows 待复跑）:
+#   列表排除已确认、原因 / 完结筛选、版本比较字段、重读刷新、单条 / 批量确认、残留原因保留、
+#   不动正文文件、缺书报告、same / different 决议、拒绝覆盖既有决定、无效决议、审计 None /
+#   意图未持久化 / STARTED 未持久化阻断、决议审计缺失阻断、actor 非空、空选择拒绝、页面加载 /
+#   空态 / 确认刷新 / 页面决议 / 阻断状态 / 主窗口导航含待整理、三列存在性。
+
+# ============ 3. 既有 F1–F4 / D5 / D6 / D7-F5 用例 · Windows 侧口径（本轮未重跑）============
+# 本轮改动: 上述源码 / 测试 / docs 台账与日志；未删 / 未放宽 / 未改写既有断言。
+# 既有 F1–F4 / D5 / D6 / D7-F5 Windows 口径沿用各自历史 Windows 日志；本轮不沿用作通过证据。
+
+# ============ 4. 保留阻断项（本轮不解除、不销账）============
+# UV-5 在隔离演练证据齐备前保持未验证；挂账① / UV-10、UV-7 继续保留；
+# Windows 未实跑不计通过；不宣布本批 / D8 整体通过，不进入第二批，不启动正式部署，不启用真实云端操作。

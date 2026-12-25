@@ -1744,6 +1744,38 @@ def test_register_release_result_event_persist_failure_fails_closed(env, monkeyp
     assert _release_dirs(paths) == []
 
 
+def test_register_release_failure_audit_loop_error_keeps_original(env, monkeypatch):
+    """原始登记异常 + 失败闭环自身抛异常：保留原始业务异常，不被闭环异常覆盖。
+
+    半成品目录已清理；审计未被标记成功，未闭环意图留待 D6 受控核对幂等补写。
+    """
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    rec = svc.backup(label="基线")
+
+    def _boom_copy(src, dst, *a, **k):
+        raise OSError("模拟发布单元复制中断")
+
+    def _boom_audit(*_a, **_k):
+        raise OSError("模拟失败审计写入异常")
+
+    monkeypatch.setattr(shutil, "copytree", _boom_copy)
+    monkeypatch.setattr(audit, "complete_intent", _boom_audit)
+
+    # 最终抛出的仍是原始复制中断异常，不是闭环写入异常。
+    with pytest.raises(OSError, match="模拟发布单元复制中断"):
+        svc.register_release("v1", rec["backup_id"])
+
+    # 半成品发布目录已清理。
+    assert _release_dirs(paths) == []
+
+    # 审计未被标记成功：无登记成功事件，意图未闭环为 success。
+    assert not [e for e in audit.list_events(event_type="EXEC_SUCCESS")
+                if e["action"] == "register_release"]
+    failed_success = [i for i in _intents(db, "register_release")
+                      if i["outcome"] == "success"]
+    assert failed_success == []
+
+
 def test_complete_audit_pending_repair_fails_closed(env, monkeypatch):
     """complete_intent 返回 PENDING_REPAIR：成功动作不得谎报闭环成功。"""
     paths, db, guard, hs, audit, svc, bid, lib = env

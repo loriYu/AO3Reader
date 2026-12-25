@@ -12,6 +12,8 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 
 from ncm2.rules import ad_diagnosis, adlexicon
@@ -150,3 +152,118 @@ def test_f1_empty_and_blank_inputs():
 def test_f1_whitespace_only_lines_ignored():
     issues = ad_diagnosis.diagnose_body("\n\n   \n")
     assert issues == []
+
+
+# ---- 额外词上下文隔离（显式传参，无全局状态）----
+
+def test_extra_keywords_isolated_per_call():
+    """注入词 A 的会话不影响未注入会话；词 B 会话不污染词 A 会话。"""
+    kw_a = adlexicon.clean_extra_keywords(["QQ群"])
+    kw_b = adlexicon.clean_extra_keywords(["微信导流"])
+    text_a, text_b = "欢迎加入QQ群聊", "公众号微信导流请关注"
+
+    assert adlexicon.hit_extra_ad(text_a, kw_a) is True
+    assert adlexicon.hit_extra_ad(text_a, kw_b) is False
+    assert adlexicon.hit_extra_ad(text_b, kw_b) is True
+    assert adlexicon.hit_extra_ad(text_b, kw_a) is False
+    # 不传上下文回到默认空判定，模块内不残留上一次注入词。
+    assert adlexicon.hit_extra_ad(text_a) is False
+    assert adlexicon.hit_extra_ad(text_b) is False
+
+
+def test_extra_keywords_concurrent_isolation():
+    """并发诊断携带各自额外词，结果互不污染。"""
+    kw_a = adlexicon.clean_extra_keywords(["群号六六六"])
+    kw_b = adlexicon.clean_extra_keywords(["引流暗号幺幺零"])
+    body_a = "请加群号六六六获取资源"
+    body_b = "凭引流暗号幺幺零进群"
+
+    def run(body, kw):
+        return ad_diagnosis.diagnose_body(body, extra_ad_keywords=kw)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(lambda arg: run(*arg), [(body_a, kw_a), (body_b, kw_b), (body_a, kw_b), (body_b, kw_a)]))
+
+    a_hit_b = any(i["rule"] == "extra" and "六六六" in i["line"] for i in results[0])
+    b_hit_a = any(i["rule"] == "extra" and "幺幺零" in i["line"] for i in results[1])
+    assert a_hit_b and b_hit_a
+    # 交叉会话：body_a 不带 B 词命中，body_b 不带 A 词命中。
+    assert not any(i["rule"] == "extra" for i in results[2])
+    assert not any(i["rule"] == "extra" for i in results[3])
+
+
+# ---- 书头纯符号行识别（对齐 NCM1 is_ad_line / _symbol_ratio）----
+
+def test_symbol_ratio_matches_ncm1():
+    assert ad_diagnosis._symbol_ratio("") == 0.0
+    assert ad_diagnosis._symbol_ratio("第一章 风起") < 0.5
+    assert ad_diagnosis._symbol_ratio("★☆⊹⊱─────⊹⊱☆★") > 0.5
+
+
+def test_head_symbol_deco_detected():
+    issues = ad_diagnosis.diagnose_head("★☆⊹⊱─────⊹⊱☆★\n本书由本站整理上传")
+    assert issues[0]["rule"] == "symbol_deco"
+    assert issues[0]["confidence"] == "high"
+
+
+def test_head_symbol_deco_rejects_normal_lines():
+    """正常章节装饰 / 章节标题 / 普通剧情不误判为纯符号广告。"""
+    assert ad_diagnosis._head_rule("第一章 风起") is None
+    assert ad_diagnosis._head_rule("风起时") is None
+    assert ad_diagnosis._head_rule("沈青梧穿过街口，买了一串糖葫芦。") is None
+    # 含少量标点的正常短句不以符号比例判广告。
+    assert ad_diagnosis._head_rule("你好，世界！") is None
+
+
+def test_head_symbol_deco_keeps_stop_boundary():
+    """纯符号行之后遇到长句剧情行仍遵守停止边界。"""
+    text = "★☆⊹⊱─────☆★\n这是一段超过三十个字的正常剧情描述内容，用来触发停止边界，不再继续扫描。\n微信：abc12345"
+    issues = ad_diagnosis.diagnose_head(text)
+    assert len(issues) == 1
+    assert issues[0]["rule"] == "symbol_deco"
+
+
+# ---- 简介 changed 语义（对齐 NCM1 clean_summary 短路口径）----
+
+def test_summary_changed_empty_summary():
+    result = ad_diagnosis.diagnose_summary("")
+    assert result["changed"] is False
+    assert result["insufficient_length"] is False
+    assert result["suspected_ad"] is False
+
+
+def test_summary_changed_plain_summary_no_change():
+    plain = "沈青梧穿成了配角，决定先好好活下去，不再纠结过去。"
+    result = ad_diagnosis.diagnose_summary(plain)
+    assert result["suspected_ad"] is False
+    # 无删除、无裁剪：短路口径下 changed=False（尾标点规整不视为改动）。
+    assert result["changed"] is False
+    assert "沈青梧" in result["cleaned_suggestion"]
+
+
+def test_summary_changed_short_ad_below_six_chars():
+    result = ad_diagnosis.diagnose_summary("推广")
+    assert result["insufficient_length"] is True
+    assert result["cleaned_suggestion"] == ""
+    assert result["changed"] is True
+
+
+def test_summary_changed_whole_ad_sentence_dropped():
+    result = ad_diagnosis.diagnose_summary("本书由本站整理上传，无广告弹窗。")
+    assert result["suspected_ad"] is True
+    assert result["insufficient_length"] is True
+    assert result["cleaned_suggestion"] == ""
+    assert result["changed"] is True
+
+
+def test_summary_changed_clipped_ad_keeps_plot():
+    result = ad_diagnosis.diagnose_summary("优惠券都有，沈青梧穿成女配后努力活下去。")
+    assert result["suspected_ad"] is True
+    assert result["changed"] is True
+    assert "沈青梧" in result["cleaned_suggestion"]
+
+
+def test_summary_changed_author_note_dropped():
+    result = ad_diagnosis.diagnose_summary("新文已开，求预收求收藏。")
+    assert result["suspected_ad"] is True
+    assert result["changed"] is True

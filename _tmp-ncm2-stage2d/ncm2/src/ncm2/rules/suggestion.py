@@ -32,11 +32,13 @@ def suggest(
     existing_summary: str = "",
     existing_tags: object = None,
     existing_platform: str = "",
+    extra_ad_keywords: object = (),
+    extra_ad_patterns: object = (),
 ) -> dict:
     """产出只读候选建议（不覆盖原始值，不回写）。
 
     参数对应诊断输入；返回结构中的 ``candidate`` / ``normalized`` 字段均为建议线索，
-    ``needs_confirm`` 标记是否需要人工确认。
+    ``needs_confirm`` 标记是否需要人工确认。额外广告词 / 正则经显式上下文传入。
     """
     raw_name = (filename or "").strip()
     stem = re.sub(r"\.[^.]+$", "", raw_name)
@@ -53,7 +55,11 @@ def suggest(
     parsed_tags = parse_tags(existing_tags)
 
     # 简介广告诊断（只读建议）。
-    summary_diag = ad_diagnosis.diagnose_summary(existing_summary)
+    summary_diag = ad_diagnosis.diagnose_summary(
+        existing_summary,
+        extra_ad_keywords=extra_ad_keywords,
+        extra_ad_patterns=extra_ad_patterns,
+    )
 
     # 完结三值只读线索，不改三值语义。
     completion = detect_completion(body)

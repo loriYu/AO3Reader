@@ -52,6 +52,8 @@ class RuleDiagnosisService:
         existing_summary: str = "",
         existing_tags: Any = None,
         existing_platform: str = "",
+        extra_ad_keywords: Any = (),
+        extra_ad_patterns: Any = (),
     ) -> dict[str, Any]:
         """只读读取本地资料并诊断；读取 / 解码失败返回 ``read_error`` 结构，不抛给 UI 崩溃。"""
         try:
@@ -77,6 +79,8 @@ class RuleDiagnosisService:
             existing_summary=existing_summary,
             existing_tags=existing_tags,
             existing_platform=existing_platform,
+            extra_ad_keywords=extra_ad_keywords,
+            extra_ad_patterns=extra_ad_patterns,
         )
 
     # ---- 纯文本诊断 ----
@@ -89,19 +93,35 @@ class RuleDiagnosisService:
         existing_summary: str = "",
         existing_tags: Any = None,
         existing_platform: str = "",
+        extra_ad_keywords: Any = (),
+        extra_ad_patterns: Any = (),
     ) -> dict[str, Any]:
         """对纯文本样本跑规则匹配、广告诊断与候选建议，返回只读结果结构。"""
         body = str(text or "")
-        body_issues = ad_diagnosis.diagnose_body(body)
-        head_issues = ad_diagnosis.diagnose_head(body)
+        body_issues = ad_diagnosis.diagnose_body(
+            body,
+            extra_ad_keywords=extra_ad_keywords,
+            extra_ad_patterns=extra_ad_patterns,
+        )
+        head_issues = ad_diagnosis.diagnose_head(
+            body,
+            extra_ad_keywords=extra_ad_keywords,
+            extra_ad_patterns=extra_ad_patterns,
+        )
 
-        summary_diag = ad_diagnosis.diagnose_summary(existing_summary or _first_summary(body))
+        summary_diag = ad_diagnosis.diagnose_summary(
+            existing_summary or _first_summary(body),
+            extra_ad_keywords=extra_ad_keywords,
+            extra_ad_patterns=extra_ad_patterns,
+        )
         suggestion_result = suggestion.suggest(
             source_name,
             body,
             existing_summary=existing_summary,
             existing_tags=existing_tags,
             existing_platform=existing_platform,
+            extra_ad_keywords=extra_ad_keywords,
+            extra_ad_patterns=extra_ad_patterns,
         )
 
         return {
@@ -126,5 +146,5 @@ def _first_summary(body: str) -> str:
     return ""
 
 
-# 重新导出额外词注入接口（供后续持久化批次；本批 UI 不暴露编辑入口）。
+# 重新导出广告词库模块（纯函数上下文传参；本批 UI 不暴露规则 / 词库编辑入口）。
 __all__ = ["RuleDiagnosisService", "DiagnosisReadError", "adlexicon", "constants"]

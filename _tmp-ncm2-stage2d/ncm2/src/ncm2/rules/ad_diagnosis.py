@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import re
+from typing import Sequence
 
 from . import adlexicon, engine
 
@@ -201,10 +202,25 @@ _RULE_CONFIDENCE = {
     "extra": "low",
     "head_label": "high",
     "head_ad": "high",
+    "symbol_deco": "high",
     "author_note": "low",
     "site_meta": "low",
     "sentence": "high",
 }
+
+
+def _symbol_ratio(text: str) -> float:
+    """非中英文、非数字的符号占比（对齐 NCM1 ``adclean._symbol_ratio``）。
+
+    符号 = 既不在中文区间、也非字母数字、也非空白的字符；空串返回 0.0。
+    """
+    if not text:
+        return 0.0
+    symbol = sum(
+        1 for ch in text
+        if not ("\u4e00" <= ch <= "\u9fff") and not ch.isalnum() and not ch.isspace()
+    )
+    return symbol / max(1, len(text.strip()))
 
 #: 复核弹窗默认裁决族（只读标注；本批不执行删除）。
 #: 与 NCM1 ``DEFAULT_DROP_RULES`` 对齐：strong/homophone/signoff/market。
@@ -220,8 +236,15 @@ def _is_plot_sentence(value: str) -> bool:
     return len(value) > 30 and any(ch in _PLOT_PUNCT for ch in value)
 
 
-def match_body_rule(line: str) -> str | None:
-    """返回命中的正文规则名；未命中返回 ``None``。判定顺序对齐 NCM1。"""
+def match_body_rule(
+    line: str,
+    keywords: Sequence[object] = (),
+    patterns: Sequence[re.Pattern[str]] = (),
+) -> str | None:
+    """返回命中的正文规则名；未命中返回 ``None``。判定顺序对齐 NCM1。
+
+    额外广告词 / 正则由调用方显式传入，模块内不保存会话状态。
+    """
     value = (line or "").replace("\r", "").strip()
     if not value:
         return None
@@ -244,23 +267,31 @@ def match_body_rule(line: str) -> str | None:
         return "strong"
     if BODY_AUTHOR_MARKET.search(value):
         return "market"
-    if adlexicon.hit_extra_ad(value):
+    if adlexicon.hit_extra_ad(value, keywords, patterns):
         return "extra"
     return None
 
 
-def diagnose_body(text: str, context_lines: int = 1) -> list[dict]:
+def diagnose_body(
+    text: str,
+    context_lines: int = 1,
+    extra_ad_keywords: Sequence[object] = (),
+    extra_ad_patterns: Sequence[object] = (),
+) -> list[dict]:
     """逐行定位正文疑点，返回 ``[{line_no, rule, confidence, line, context}]``。
 
     只读诊断，不改动原文；``context`` 给命中行前后各 ``context_lines`` 行。
+    额外广告词 / 正则经显式上下文传入，不污染其他诊断会话。
     """
+    keywords = adlexicon.clean_extra_keywords(extra_ad_keywords)
+    patterns = adlexicon.compile_extra_patterns(extra_ad_patterns)
     lines = (text or "").replace("\r", "").split("\n")
     issues: list[dict] = []
     for idx, raw in enumerate(lines, start=1):
         line = raw.strip()
         if not line:
             continue
-        rule = match_body_rule(line)
+        rule = match_body_rule(line, keywords, patterns)
         if rule is None:
             continue
         lo = max(0, idx - 1 - context_lines)
@@ -276,18 +307,32 @@ def diagnose_body(text: str, context_lines: int = 1) -> list[dict]:
     return issues
 
 
-def _head_rule(value: str) -> str | None:
-    """书头单行命中规则名（不含书尾垃圾行判定，本批范围裁剪）。"""
+def _head_rule(
+    value: str,
+    keywords: Sequence[object] = (),
+    patterns: Sequence[re.Pattern[str]] = (),
+) -> str | None:
+    """书头单行命中规则名（对齐 NCM1 ``is_ad_line``，不含书尾垃圾行判定）。
+
+    判定顺序：纯符号装饰行 → 来源标签 → 书头广告整行 → 额外词。
+    """
+    if _symbol_ratio(value) > 0.5:
+        return "symbol_deco"
     if HEAD_LABEL.match(value):
         return "head_label"
     if HEAD_AD.search(value):
         return "head_ad"
-    if adlexicon.hit_extra_ad(value):
+    if adlexicon.hit_extra_ad(value, keywords, patterns):
         return "extra"
     return None
 
 
-def diagnose_head(head: str, max_lines: int = 10) -> list[dict]:
+def diagnose_head(
+    head: str,
+    max_lines: int = 10,
+    extra_ad_keywords: Sequence[object] = (),
+    extra_ad_patterns: Sequence[object] = (),
+) -> list[dict]:
     """定位书头广告疑点，遵守停止边界：
 
     - 遇到「长句剧情行」（>30 字且以句末标点结尾）停止向下扩散；
@@ -296,6 +341,8 @@ def diagnose_head(head: str, max_lines: int = 10) -> list[dict]:
 
     返回结构与 :func:`diagnose_body` 一致；只读，不删除。
     """
+    keywords = adlexicon.clean_extra_keywords(extra_ad_keywords)
+    patterns = adlexicon.compile_extra_patterns(extra_ad_patterns)
     lines = (head or "").replace("\r", "").split("\n")
     issues: list[dict] = []
     scanned = 0
@@ -308,7 +355,7 @@ def diagnose_head(head: str, max_lines: int = 10) -> list[dict]:
         scanned += 1
         if len(current) > 30 and current.endswith(("。", "！", "？", "…”")):
             break
-        rule = _head_rule(current)
+        rule = _head_rule(current, keywords, patterns)
         if rule is None:
             break
         lo = max(0, idx - 1)
@@ -359,7 +406,11 @@ def _trim_ad_clause(text: str) -> tuple[str, bool]:
     return value, changed
 
 
-def diagnose_summary(summary: str) -> dict:
+def diagnose_summary(
+    summary: str,
+    extra_ad_keywords: Sequence[object] = (),
+    extra_ad_patterns: Sequence[object] = (),
+) -> dict:
     """简介广告诊断（只读建议，不回写）。
 
     返回：
@@ -369,7 +420,7 @@ def diagnose_summary(summary: str) -> dict:
     - ``suspected_ad``：是否存在广告 / 站点统计 / 作者碎碎念句；
     - ``ad_sentences``：逐句疑点 ``[{line, rule, confidence, remain_suggestion}]``；
     - ``cleaned_suggestion``：可保留的建议文本（仅建议，不落地）；
-    - ``changed``：建议文本与原文是否有差异。
+    - ``changed``：建议文本相对原文是否有差异（短路口径对齐 NCM1 ``clean_summary``）。
     """
     original = summary or ""
     stripped = original.strip()
@@ -384,14 +435,19 @@ def diagnose_summary(summary: str) -> dict:
             "changed": False,
         }
 
+    keywords = adlexicon.clean_extra_keywords(extra_ad_keywords)
+    patterns = adlexicon.compile_extra_patterns(extra_ad_patterns)
     sentences = [s for s in SPLIT_RE.split(stripped.replace("\r", "")) if s.strip()]
     kept: list[str] = []
     ad_sentences: list[dict] = []
+    dropped = 0
+    trimmed = 0
     for sentence in sentences:
         line = sentence.strip()
         if not line:
             continue
         if AUTHOR_NOTE.search(line):
+            dropped += 1
             ad_sentences.append({
                 "line": line, "rule": "author_note",
                 "confidence": _RULE_CONFIDENCE["author_note"], "remain_suggestion": "",
@@ -402,7 +458,7 @@ def diagnose_summary(summary: str) -> dict:
             hit = "sentence"
         elif SITE_META.search(line):
             hit = "site_meta"
-        elif adlexicon.hit_extra_ad(line):
+        elif adlexicon.hit_extra_ad(line, keywords, patterns):
             hit = "extra"
         elif HOMOPHONE_AD.search(normalize_digits(line)):
             hit = "homophone"
@@ -423,6 +479,9 @@ def diagnose_summary(summary: str) -> dict:
             })
             if keep_remain:
                 kept.append(remain)
+                trimmed += 1
+            else:
+                dropped += 1
             continue
         cleaned = INLINE_AD.sub(" ", line)
         cleaned = re.sub(r"[ \t]{2,}", " ", cleaned).strip()
@@ -435,6 +494,8 @@ def diagnose_summary(summary: str) -> dict:
         if LABEL_SPAN.search(cleaned):
             cleaned = LABEL_SPAN.sub(" ", cleaned)
             cleaned = re.sub(r"[ \t]{2,}", " ", cleaned).strip()
+        if cleaned != line:
+            trimmed += 1
         if cleaned:
             kept.append(cleaned)
 
@@ -446,8 +507,12 @@ def diagnose_summary(summary: str) -> dict:
     insufficient = len(body) < 6
     if insufficient:
         cleaned_suggestion = ""
+        changed = True
     else:
         cleaned_suggestion = body[:400].rstrip(" ，。…") + ("…" if len(body) > 400 else "")
+        # 对齐 NCM1 短路：既无整句删除、也无片段裁剪时，简介视为未改动；
+        # 有删除 / 裁剪时，按 NCM1 口径用 body 与 stripped 原文比较是否有差异。
+        changed = False if (not dropped and not trimmed) else body != stripped
 
     return {
         "original": original,
@@ -456,5 +521,5 @@ def diagnose_summary(summary: str) -> dict:
         "suspected_ad": bool(ad_sentences),
         "ad_sentences": ad_sentences,
         "cleaned_suggestion": cleaned_suggestion,
-        "changed": cleaned_suggestion != stripped,
+        "changed": changed,
     }

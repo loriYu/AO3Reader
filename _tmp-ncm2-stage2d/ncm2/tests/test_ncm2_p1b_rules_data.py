@@ -12,6 +12,8 @@
 
 from __future__ import annotations
 
+import copy
+
 from ncm2.rules import adlexicon, constants
 
 
@@ -120,15 +122,66 @@ def test_a4_lexicon_entries_match():
 
 
 def test_a5_default_ad_keywords_empty_and_hit_semantics():
-    """A5：内建默认广告词表为空；额外词注入后按子串、忽略大小写命中，未注入不命中。"""
+    """A5：内建默认广告词表为空；额外词经显式上下文传入，子串、忽略大小写命中，未传入不命中。"""
     assert constants.DEFAULT_AD_KEYWORDS == ()
-    assert adlexicon.extra_ad_keywords() == []
     assert adlexicon.hit_extra_ad("普通正文，没有任何广告") is False
+    assert adlexicon.hit_extra_ad("欢迎加入qq群") is False
 
-    adlexicon.set_extra_ad_keywords(["QQ群"])
-    try:
-        assert adlexicon.extra_ad_keywords() == ["QQ群"]
-        assert adlexicon.hit_extra_ad("欢迎加入qq群") is True
-        assert adlexicon.hit_extra_ad("完全无关的句子") is False
-    finally:
-        adlexicon.set_extra_ad_keywords(None)
+    keywords = adlexicon.clean_extra_keywords(["QQ群"])
+    assert adlexicon.hit_extra_ad("欢迎加入qq群", keywords) is True
+    assert adlexicon.hit_extra_ad("完全无关的句子", keywords) is False
+
+    # 上下文不跨调用污染：不传额外词时回到默认空判定。
+    assert adlexicon.hit_extra_ad("欢迎加入qq群") is False
+
+
+# ---- 摘要完整性：规则字段 / 词典变化必然改变摘要 ----
+
+def _mutated_rules(**changes: object) -> list[dict[str, object]]:
+    rules = copy.deepcopy(list(constants.DEFAULT_RULES))
+    target = rules[0]
+    for key, value in changes.items():
+        target[key] = value
+    return rules
+
+
+def test_digest_deterministic_for_same_content():
+    """完全相同内容重复计算，摘要一致。"""
+    assert constants.rule_digest() == constants.rule_digest()
+    assert constants.compute_rule_digest() == constants.rule_digest()
+
+
+def test_digest_changes_on_rule_field_variation():
+    """pattern / replacement / priority / target / enabled 任一变化，摘要变化。"""
+    base = constants.rule_digest()
+    field_cases = {
+        "pattern": r"^(?:changed-pattern)$",
+        "replacement": "[清洗]",
+        "priority": 99,
+        "target": "chapter_title",
+        "enabled": False,
+    }
+    for field, value in field_cases.items():
+        mutated = _mutated_rules(**{field: value})
+        assert constants.compute_rule_digest(mutated) != base, f"字段 {field} 变化未反映到摘要"
+
+
+def test_digest_changes_on_lexicon_variation():
+    """词典条目增 / 改，摘要变化。"""
+    base = constants.rule_digest()
+    lexicon_add = copy.deepcopy(dict(constants.DEFAULT_LEXICON))
+    lexicon_add["version"] = tuple(lexicon_add["version"]) + ("新增词",)
+    assert constants.compute_rule_digest(constants.DEFAULT_RULES, lexicon_add) != base
+
+    lexicon_change = copy.deepcopy(dict(constants.DEFAULT_LEXICON))
+    words = list(lexicon_change["quality"])
+    words[0] = "改后词"
+    lexicon_change["quality"] = tuple(words)
+    assert constants.compute_rule_digest(constants.DEFAULT_RULES, lexicon_change) != base
+
+
+def test_digest_not_only_rule_ids():
+    """摘要不只按规则名计算：同 ID 不同表达式必须得到不同摘要。"""
+    base = constants.rule_digest()
+    mutated = _mutated_rules(pattern=r"^(?:another-regex)$")
+    assert constants.compute_rule_digest(mutated) != base

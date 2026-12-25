@@ -7,7 +7,7 @@
 - 本批规则为代码内建只读常量：不新增数据库表、不新增 ``rules.json``、不实现
   规则持久化编辑；
 - 规则集版本 / 摘要留痕口径对齐既有 ``library/clean_service.py``：规则清单变化
-  必须递增版本，摘要由规则名清单按确定顺序实际计算，可重复复现。
+  必须递增版本；摘要由规则完整内容（字段 + 词典）按确定顺序实际计算，可重复复现。
 """
 
 from __future__ import annotations
@@ -131,12 +131,50 @@ def rule_ids() -> list[str]:
     return [str(rule["id"]) for rule in DEFAULT_RULES]
 
 
-def rule_digest() -> str:
-    """规则清单摘要：规则名清单 SHA-256（与被清洗内容无关）。
+#: 参与摘要的规则字段（固定键序，缺省值取 ``rule.get``）。
+_RULE_FIELDS: tuple[str, ...] = (
+    "id",
+    "name",
+    "target",
+    "pattern",
+    "replacement",
+    "enabled",
+    "priority",
+)
 
-    口径对齐 ``library/clean_service.rule_digest``：``json.dumps(..., sort_keys=True)``
-    后取哈希；摘要可重复计算，规则清单变化时摘要随之变化。
+
+def _rules_payload(rules: object) -> list[dict[str, object]]:
+    """按固定字段顺序构造规则内容载荷（确定性，不依赖 dict 内部哈希顺序）。"""
+    return [{key: rule.get(key) for key in _RULE_FIELDS} for rule in rules]
+
+
+def _lexicon_payload(lexicon: dict[str, tuple[str, ...]]) -> dict[str, tuple[str, ...]]:
+    """词典载荷：类别按传入词典声明顺序，条目保序。"""
+    return {category: tuple(words) for category, words in lexicon.items()}
+
+
+def compute_rule_digest(
+    rules: object = DEFAULT_RULES,
+    lexicon: dict[str, tuple[str, ...]] = DEFAULT_LEXICON,
+    version: str = RULE_SET_VERSION,
+) -> str:
+    """规则集完整内容摘要（可注入规则 / 词典 / 版本，供测试与留痕复用）。
+
+    摘要纳入：规则集版本标识、每条规则的 id/name/target/pattern/replacement/
+    enabled/priority，以及三类固定词典的完整条目。序列化采用确定性 ``json``
+    编码（键序、列表顺序固定，``ensure_ascii=False``）；相同规则内容得到相同摘要，
+    任一规则表达式、替换值、优先级、目标、启用状态或词典条目变化，摘要必然变化。
     """
+    payload: dict[str, object] = {
+        "rule_set_version": version,
+        "rules": _rules_payload(rules),
+        "lexicon": _lexicon_payload(lexicon),
+    }
     return HashService.hash_bytes(
-        json.dumps(rule_ids(), sort_keys=True).encode("utf-8")
+        json.dumps(payload, ensure_ascii=False, sort_keys=False, separators=(",", ":")).encode("utf-8")
     )
+
+
+def rule_digest() -> str:
+    """规则集完整内容摘要（与被清洗内容无关），基于内建默认规则与词典。"""
+    return compute_rule_digest()

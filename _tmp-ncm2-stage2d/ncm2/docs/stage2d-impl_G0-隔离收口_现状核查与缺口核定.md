@@ -2123,3 +2123,49 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 
 本轮未修改 F1–F4、D4–D7 既有安全机制；未放宽授权、审计、一次性许可或 fail-closed 规则；未连真实小蓝云盘 / 缤纷云，未使用真实凭据，未操作正式数据库与正式资料目录，未执行真实上传 / 下载 / 删除 / 覆盖 / 迁移 / 恢复；未新增演示数据以外的业务对象；`core/backup_storage.py` 的 Protocol 与 Placeholder 保留不动。Windows 未运行，证据均为 Linux offscreen，不以 Linux 结果替代。状态：停在待 ChatGPT 独立复核；不宣布 D7-F 整体通过，不自行销账 UV-5，不进入下一批，不开始功能整合开发。
 
+### 6.30 NCM 2.0 D7-F · F5 三轮复核整改（审计闭环状态判定 / 发布登记纳入审计 / 恢复意图关联，待独立复核）
+
+**6.30.1 本轮目标与边界**
+
+任务：在固定基线 `a1b6a3410ea3974380d4efa0f42f474ea0087082`（推送前本地与 origin/main 一致）上，只修复第三轮独立复核指出的三项审计闭环缺口；资料回滚整改已被复核确认通过，本轮不改动既有软件回滚资料表合并逻辑、正文配对逻辑与 D4–D7 安全机制。既有通过测试保留，不删减、不降低断言；只用隔离库 / 临时目录 / 虚构数据 / 模拟发布环境。
+
+**6.30.2 三缺口整改**
+
+- 缺口一（闭环状态判定）：`_complete_audit()` 读取 `complete_intent()` 返回的落库维度；仅 `RECORDED` 视为闭环成功，`PENDING_REPAIR` / `MISSING` 在成功路径 fail-closed，业务已落地但审计待补写，不谎报成功、不自动重复执行副作用；失败闭环不掩盖原始失败原因。
+- 缺口二（发布登记纳入审计）：`register_release()` 补 begin 意图 / 持久化校验 / STARTED 校验，均在 copytree 与创建发布单元前阻断；audit=None、意图未持久化、登记异常、STARTED 未持久化均在产生文件副作用前拒绝；失败清理半成品发布目录，成功闭环并关联事件。
+- 缺口三（恢复意图关联）：结果事件带 `intent_id` 与意图双向关联；完整灾难恢复整库替换 DB 后在重开库补记可追溯闭环意图（detail 记录原始 intent_id 与是否补记），不静默丢失本次恢复意图；软件回滚 / 发布回滚成功闭环 recorded，不留孤立 STARTED；失败回退意图关联 EXEC_FAILURE。
+
+**6.30.3 测试与环境**
+
+- 环境：vm Ubuntu 22.04.5；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；cryptography 51.0.1；PySide6 6.12.1；`QT_QPA_PLATFORM=offscreen`。
+- F5 定向组：`tests/test_d7_f5_backup_restore_rollback.py`，**56 passed / 0 failed**（22.31s）；既有 45 例保留未删，本轮新增 11 例（发布登记阻断 3、登记闭环与半成品清理 3、闭环状态 fail-closed 2、恢复 / 回滚意图关联 3）。
+- 全量回归：`pytest tests/ -q`，**1192 passed / 2 skipped / 0 failed**（244.09s）；2 个 skipped 为既有 Windows 专用用例（`test_d6_audit_service.py:391/396`），Linux 按设计跳过，非本轮引入。
+- 观察记录：全量首跑曾出现 `test_d5_three_paths_chain.py::test_meta_edit_object_set_drift_denied` 单次失败；单独与整文件重跑均通过，该文件不引用 `snapshot_backup` / `register_release`，与本轮改动无代码路径交集，判定为既有时序 flaky；本轮全量留证跑为 0 failed。
+
+**6.30.4 交付文件指纹（HEAD `1dcd4c18`，内容 SHA-256，`git show` 为准）**
+
+| 文件 | 字节（LF） | SHA-256 |
+|---|---:|---|
+| `_tmp-ncm2-stage2d/ncm2/src/ncm2/core/snapshot_backup.py` | 78171 | `f52afff942a9cfa9f57f1511659bfd3854634ba2173dbd96308b54b05cb44443` |
+| `_tmp-ncm2-stage2d/ncm2/tests/test_d7_f5_backup_restore_rollback.py` | 72452 | `78688de0b4f298b87f1008490b805a60be4d644df0a8285bed00648dd791c34f` |
+| `_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_D7-F5_三轮复核整改_审计闭环交付说明.md` | 8837 | `ffbfb29be670313448a728d79907f5f4ecad1e3407dbbfc40682cf045376dba2` |
+| `_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_D7-批次F5_备份恢复回滚_三轮复核整改_Linux_result.txt` | 7221 | `71bb22feb5b60865b423255cc287de48348c6d963a618b8ff95669baf283ba3f` |
+| `_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_D7-批次F5_备份恢复回滚_三轮复核整改_full_regression.txt` | 2602 | `54ca195e5a3f8bedb2f03ef4928fd978e5ce298ecbe9edcd5ccc742de710a7e5` |
+| `_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_D7-F_集成验收_范围清单与能力映射.md` | 24259 | `9b95a44d049a3fd0415c45b38dd6c41af8cd1c5715488f7c91c87a8ab247b1b6` |
+
+**6.30.5 提交链与 Raw（连续父子，台账自身哈希不回填）**
+
+| 笔 | 类型 | 提交 SHA | 父 SHA | 文件范围 |
+|---|---|---|---|---|
+| 基线 | — | `a1b6a3410ea3974380d4efa0f42f474ea0087082` | — | 推送前 origin/main |
+| 1 | 源码 | `e4769594ecb128e925c522e329fdac1190252078` | `a1b6a3410ea3974380d4efa0f42f474ea0087082` | `src/ncm2/core/snapshot_backup.py` |
+| 2 | 测试 | `ee7c689a199dc0618331a66a1420d12291c925b0` | `e4769594ecb128e925c522e329fdac1190252078` | `tests/test_d7_f5_backup_restore_rollback.py` |
+| 3 | 文档 | `1dcd4c18463606c444e1e0368620058ac8c079b3` | `ee7c689a199dc0618331a66a1420d12291c925b0` | 交付说明 + 两份结果日志 + D7-F 映射 5.3 回填 |
+| 4 | 台账回填（本笔） | 提交后生成，不在台账内自引用 | `1dcd4c18463606c444e1e0368620058ac8c079b3` | 台账 1 文件 |
+
+Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；ASCII 路径不编码，中文路径段按百分号编码；固定 SHA 核验以 `git show <sha>:<rel>` 字节数与 SHA-256 比对为准。
+
+**6.30.6 边界与停止条件**
+
+本轮未修改 F1–F4、D4–D7 既有安全机制；未放宽授权、审计、一次性许可或 fail-closed 规则；未改既有软件回滚资料表合并与正文配对逻辑；未连真实小蓝云盘 / 缤纷云，未使用真实凭据，未操作正式数据库与正式资料目录，未执行真实上传 / 下载 / 删除 / 覆盖 / 迁移 / 恢复；未新增演示数据以外的业务对象；`core/backup_storage.py` 的 Protocol 与 Placeholder 保留不动。Windows 未运行，证据均为 Linux offscreen，不以 Linux 结果替代。状态：停在待 ChatGPT 独立复核；不宣布 D7-F 整体通过，不自行销账 UV-5，不进入下一批，不开始功能整合开发。
+

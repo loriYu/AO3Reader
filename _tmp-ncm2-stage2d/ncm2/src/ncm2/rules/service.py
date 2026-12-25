@@ -26,10 +26,15 @@ class RuleDiagnosisService:
 
     ``gateway`` 为可选的只读本地文件网关（``LocalFileGateway.read_bytes``）；
     不传时在隔离夹具内直接按只读方式打开文件。受保护写方法 / 装配凭证不在本层使用。
+
+    ``rule_store`` 为可选的动态广告规则词库仓储（:class:`rule_store.AdRuleStore`）。
+    注入后，启用的用户规则在诊断入口并入本次不可变快照；规则变更立即参与后续新资料
+    诊断，并进入规则摘要。未注入时行为与 P1-B 完全一致（仅内建规则 + 显式 extra）。
     """
 
-    def __init__(self, gateway: Any = None) -> None:
+    def __init__(self, gateway: Any = None, rule_store: Any = None) -> None:
         self._gateway = gateway
+        self._rule_store = rule_store
 
     # ---- 只读读取 ----
 
@@ -102,7 +107,13 @@ class RuleDiagnosisService:
         候选建议共用同一份，不重复消费生成器；摘要基于同一份快照计算。
         """
         body = str(text or "")
-        ctx = adlexicon.build_context(extra_ad_keywords, extra_ad_patterns)
+        words = list(extra_ad_keywords)
+        patterns = list(extra_ad_patterns)
+        if self._rule_store is not None:
+            store_ctx = self._rule_store.diagnosis_context()
+            words = [*store_ctx.keywords, *words]
+            patterns = [*store_ctx.patterns, *patterns]
+        ctx = adlexicon.build_context(words, patterns)
         body_issues = ad_diagnosis.diagnose_body(
             body,
             extra_ad_keywords=ctx.keywords,
@@ -154,5 +165,5 @@ def _first_summary(body: str) -> str:
     return ""
 
 
-# 重新导出广告词库模块（纯函数上下文传参；本批 UI 不暴露规则 / 词库编辑入口）。
-__all__ = ["RuleDiagnosisService", "DiagnosisReadError", "adlexicon", "constants"]
+# 重新导出广告词库模块（纯函数上下文传参；规则词库持久化见 rule_store）。
+__all__ = ["RuleDiagnosisService", "DiagnosisReadError", "adlexicon", "constants", "rule_store"]

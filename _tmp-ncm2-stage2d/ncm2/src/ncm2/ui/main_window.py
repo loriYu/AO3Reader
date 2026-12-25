@@ -32,6 +32,7 @@ from .pages import (
     PendingPage,
     RecordsPage,
     RulesDiagnosisPage,
+    RulesLibraryPage,
     TasksPage,
 )
 from .presentation import PresentationController
@@ -48,6 +49,7 @@ _NAV_ITEMS = (
     ("待整理", "pending_page"),
     ("归档", "archive_page"),
     ("规则诊断", "rules_diagnosis_page"),
+    ("规则词库", "rules_library_page"),
     ("任务中心", "tasks_page"),
     ("操作记录", "records_page"),
 )
@@ -74,6 +76,7 @@ class MainWindow(QMainWindow):
         pending_service=None,
         state_store=None,
         paths=None,
+        rule_store=None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -90,6 +93,7 @@ class MainWindow(QMainWindow):
         self._archive_probe = archive_probe
         self._archive_service = archive_service
         self._pending_service = pending_service
+        self._rule_store = rule_store
         self._paths = paths
         # D-2 准入策略闸门：Provider 绑定可信注册表；未注入（隔离形态）时由服务层 /
         # 执行层兜底闸门，UI 层不伪造模式来源。
@@ -116,6 +120,7 @@ class MainWindow(QMainWindow):
             if not (attr == "records_page" and writer is None)
             and not (attr == "pending_page" and pending_service is None)
             and not (attr == "archive_page" and archive_service is None)
+            and not (attr == "rules_library_page" and rule_store is None)
         )
         for label, attr in nav_items:
             item = QListWidgetItem(label)
@@ -163,6 +168,10 @@ class MainWindow(QMainWindow):
         self.rules_diagnosis_page = RulesDiagnosisPage(
             presentation=self._pres,
         )
+        self.rules_library_page = (
+            RulesLibraryPage(rule_store, presentation=self._pres)
+            if rule_store is not None else None
+        )
         self.stack.addWidget(self.library_page)
         self.stack.addWidget(self.detail_page)
         self.stack.addWidget(self.tasks_page)
@@ -174,6 +183,8 @@ class MainWindow(QMainWindow):
             self.stack.addWidget(self.archive_page)
         self.stack.addWidget(self.import_page)
         self.stack.addWidget(self.rules_diagnosis_page)
+        if self.rules_library_page is not None:
+            self.stack.addWidget(self.rules_library_page)
         layout.addWidget(self.stack, stretch=1)
 
         self.library_page.book_selected.connect(self._open_detail)
@@ -204,7 +215,8 @@ class MainWindow(QMainWindow):
             toggle.blockSignals(False)
         for page in (self.library_page, self.detail_page, self.tasks_page,
                      self.records_page, self.pending_page, self.archive_page,
-                     self.import_page, self.rules_diagnosis_page):
+                     self.import_page, self.rules_diagnosis_page,
+                     self.rules_library_page):
             if page is not None:
                 refresh = getattr(page, "refresh_presentation", None)
                 if callable(refresh):

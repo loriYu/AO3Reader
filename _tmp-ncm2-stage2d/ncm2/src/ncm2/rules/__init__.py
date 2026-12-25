@@ -16,6 +16,17 @@
 
 from __future__ import annotations
 
-from . import ad_diagnosis, adlexicon, constants, engine, service, suggestion  # noqa: F401
+from . import (  # noqa: F401
+    ad_diagnosis,
+    adlexicon,
+    constants,
+    engine,
+    rule_store,
+    service,
+    suggestion,
+)
 
-__all__ = ["ad_diagnosis", "adlexicon", "constants", "engine", "service", "suggestion"]
+__all__ = [
+    "ad_diagnosis", "adlexicon", "constants", "engine",
+    "rule_store", "service", "suggestion",
+]

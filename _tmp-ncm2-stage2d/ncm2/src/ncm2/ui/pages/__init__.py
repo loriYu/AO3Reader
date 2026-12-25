@@ -7,9 +7,10 @@ from .library_page import LibraryPage
 from .pending_page import PendingPage
 from .records_page import RecordsPage
 from .rules_diagnosis_page import RulesDiagnosisPage
+from .rules_library_page import RulesLibraryPage
 from .tasks_page import TasksPage
 
 __all__ = [
     "ArchivePage", "LibraryPage", "DetailPage", "TasksPage", "RecordsPage",
-    "PendingPage", "ImportPage", "RulesDiagnosisPage",
+    "PendingPage", "ImportPage", "RulesDiagnosisPage", "RulesLibraryPage",
 ]

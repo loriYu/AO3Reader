@@ -21,7 +21,7 @@ from sqlalchemy.pool import NullPool
 
 from .base import Base, SchemaMeta
 
-SCHEMA_VERSION = "14"  # 第一批：book_files/book_versions 追加字数/章节数/末章展示线索列
+SCHEMA_VERSION = "15"  # C1：新增动态广告规则词库表 ad_rules（create_all 建表，无补列）
 
 # Schema 13 → 14：对既有表补齐版本比较线索列。
 # 结构：{表名: {列名: ADD COLUMN DDL 定义}}。ADD COLUMN 的 NOT NULL 列必须带非空

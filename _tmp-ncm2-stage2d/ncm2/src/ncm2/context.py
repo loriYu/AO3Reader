@@ -35,6 +35,7 @@ _SLOTS: tuple[str, ...] = (
     "vault_service",      # E4：受控凭据 Vault（未解锁 fail-closed）
     "clean_service",      # E4 A06：本地清洗闭环编排（隔离 reader/Adapter 待注入）
     "review_service",     # E4 A07：人工复核服务层（不接 UI）
+    "rule_store",         # C1：动态广告规则词库持久化仓储（隔离库）
 )
 
 
@@ -317,6 +318,14 @@ class AppContext:
         db = database if database is not None else self.get("db_session")
         service = ReviewService(db, audit=audit)
         self.attach("review_service", service)
+        return service
+
+    def attach_rule_store(self, database=None):
+        """C1：装配动态广告规则词库持久化仓储（隔离库）。"""
+        from .rules.rule_store import AdRuleStore
+        db = database if database is not None else self.get("db_session")
+        service = AdRuleStore(db)
+        self.attach("rule_store", service)
         return service
 
     def attach(self, name: str, service: Any) -> None:

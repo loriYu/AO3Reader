@@ -98,6 +98,8 @@ class Ncm2Application:
         )
         self.recovery_recheck = RecoveryRecheckService(self._audit)
         self.pending_service = PendingService(db, audit=self._audit)
+        # C1：动态广告规则词库持久化仓储（隔离库）；规则只参与只读诊断。
+        self.rule_store = self.context.attach_rule_store(db)
         self.scheduler.register(
             "archive-books",
             build_archive_handler(self.archive_service, self.repo, self.grant_tasks),
@@ -133,6 +135,7 @@ class Ncm2Application:
             mode_switch=self.mode_switch,
             state_store=self.state_store,
             paths=self.context.paths,
+            rule_store=self.rule_store,
         )
 
         # 启动恢复：归位未完成任务（PENDING→QUEUED；RUNNING/CANCEL_REQUESTED→

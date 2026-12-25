@@ -12,7 +12,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sqlalchemy import (
     Boolean,
@@ -913,3 +913,59 @@ class ReviewItemRow(Base):
     note: Mapped[str] = mapped_column(Text, default="")
     actor: Mapped[str] = mapped_column(String(64), default="")
     decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+# ---- 动态广告规则词库（C1 批次，隔离库持久化）----
+# 规则类型：keyword=关键词 / 短语（子串包含、忽略大小写）；regex=正则表达式。
+AD_RULE_TYPE_KEYWORD = "keyword"
+AD_RULE_TYPE_REGEX = "regex"
+_AD_RULE_TYPES = frozenset({AD_RULE_TYPE_KEYWORD, AD_RULE_TYPE_REGEX})
+
+# 适用范围（诊断链路当前对全量文本生效；范围字段预留，供后续按位细分）。
+AD_RULE_TARGET_ALL = "all"
+AD_RULE_TARGET_BODY = "body"
+AD_RULE_TARGET_HEAD = "head"
+AD_RULE_TARGET_SUMMARY = "summary"
+_AD_RULE_TARGETS = frozenset({
+    AD_RULE_TARGET_ALL, AD_RULE_TARGET_BODY,
+    AD_RULE_TARGET_HEAD, AD_RULE_TARGET_SUMMARY,
+})
+
+
+class AdRuleRow(Base):
+    """``ad_rules`` 用户动态广告规则持久化行（C1，隔离库）。
+
+    一行对应一条用户可维护的广告规则。规则只参与只读诊断 / 扫描，不自动改写任何
+    已入库资料；新增 / 修改 / 启停 / 删除均落本库，重启后继续有效。
+
+    字段口径：
+    - ``rule_type``：keyword（子串忽略大小写包含）或 regex（``search``，忽略大小写）；
+    - ``pattern``：关键词文本或正则表达式；
+    - ``target``：适用范围，默认 ``all``；
+    - ``enabled``：停用规则不进入诊断上下文；
+    - ``priority``：稳定排序键（与 NCM1 一致，``(priority, id)`` 次序）；
+    - ``source``：规则来源（手动录入 / 导入等）；
+    - ``version``：规则版本，每次修改递增；
+    - ``feedback``：误判反馈备注（本批只留字段，不接回流闭环）；
+    - ``created_at`` / ``updated_at``：创建与最近修改时间（UTC）。
+    """
+
+    __tablename__ = "ad_rules"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(200), default="")
+    rule_type: Mapped[str] = mapped_column(String(16), index=True, default=AD_RULE_TYPE_KEYWORD)
+    pattern: Mapped[str] = mapped_column(Text)
+    target: Mapped[str] = mapped_column(String(16), default=AD_RULE_TARGET_ALL)
+    enabled: Mapped[bool] = mapped_column(Boolean, index=True, default=True)
+    priority: Mapped[int] = mapped_column(Integer, default=100)
+    source: Mapped[str] = mapped_column(String(32), default="manual")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    feedback: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, default=lambda: datetime.now(timezone.utc),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )

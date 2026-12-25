@@ -1,0 +1,48 @@
+# 批次: D8-2 资料管理核心能力迁入 · Windows 实测 / 未覆盖记录
+# 取证时间: 2026-12-25（Asia/Shanghai）
+# 修复基线: 6617ce4e8df1a5de5f0a9fabdeed44bfd7bef0b2
+# 取证环境: 本轮取证时段仅 Linux 云主机（Python 3.12.11 / pytest 9.2.0 / SQLAlchemy 2.1.9 /
+#           PySide6 6.12.1 / SQLite 3.49.1，QT_QPA_PLATFORM=offscreen）在线；
+#           Windows 客户端环境未接入（无 Windows 解释器、无隔离副本目录、无桌面通道）。
+# 口径: 不擅自 pip 安装缺依赖；不以 Linux 结果冒充 Windows 通过；未在 Windows 实跑的用例一律
+#       记为 “环境未接入 · 未运行”，不计入 Windows 通过数。本轮实测结果以 Linux offscreen 日志为准
+#       （docs/stage2d-impl_D8-2_资料管理_Linux定向_result.txt、_full_regression.txt）。
+
+# ============ 1. 本轮 Windows 可达性取证 ============
+# 环境枚举: 仅 env_id=vm（云主机 / Linux Ubuntu 22.04.5）在线，无 Windows 环境条目。
+# 桌面通道: 当前云主机无 Windows 桌面 GUI 通道，无法在 Windows 侧拉起隔离副本。
+# 结论: 本轮新增 19 例资料管理用例（服务层 9 + UI 层 10）未在 Windows 执行；未生成 Windows 实测通过记录。
+
+# ============ 2. 本轮改动文件 · Windows 侧预判（待环境接入后补跑，非实测通过）============
+# 修改源码（5 个）:
+#   - src/ncm2/library/models.py（LIBRARY_COLUMNS 13 列元组；BookSummary 派生展示字段 tag_text/chars/size/
+#     seq/chapters/sync_status/file_format，缺省安全值）
+#   - src/ncm2/library/reader.py（BookQuery 扩筛选 / 排序键；count() + list_page() 分页 SQL COUNT+LIMIT/OFFSET；
+#     批量聚合 versions/files/links；_to_summary 组装派生字段；search 兼容既有接口）
+#   - src/ncm2/core/ui_state.py（新增：UiStateStore 轻量 JSON 偏好持久化，读容错、写原子替换）
+#   - src/ncm2/ui/pages/library_page.py（重写：13 列 QTableWidget；筛选 / 排序 / 分页 / 列显隐 / 拖拽顺序 /
+#     列宽持久化 / apply_filters 穿透 / 空态与错误兜底；既有信号与准入按钮保留）
+#   - src/ncm2/ui/main_window.py（state_store 透传；open_library_with_filters 穿透方法）
+#   - src/ncm2/ui/app.py（装配 UiStateStore 并传入 MainWindow；保持原 CRLF 行尾）
+# 新增测试（2 个）:
+#   - tests/test_library_reader_d82.py（服务层 9 例）
+#   - tests/test_ui_library_d82.py（UI 层 10 例）
+# 适配既有测试（3 个，断言未删 / 未放宽，仅取数接口随表格接口调整）:
+#   - tests/test_ui_app.py
+#   - tests/test_d6_d_ui_presentation.py
+#   - tests/test_d6_d_privacy_leak_closure.py
+# 导入链核对: 标准库 / SQLAlchemy / PySide6；无 cryptography 直接调用、无真实云盘 / 正式库访问。
+# 依赖预判: 服务层纯 SQLAlchemy + 标准库；UI 层 PySide6 6.12.1 offscreen；Windows 侧待环境接入后实跑确认。
+# 状态: 环境未接入，未在 Windows 实跑；待 Windows 在线后按既有隔离副本口径补跑确认。
+# 覆盖要点（Linux 已验，Windows 待复跑）:
+#   13 列读取展示、各字段筛选 / 排序、多条件组合、跨页分页与计数、列隐藏 / 顺序 / 宽度持久化与重启恢复、
+#   apply_filters 与主窗口穿透、空库 / 未知元数据兜底、既有隐私脱敏遍历不回归。
+
+# ============ 3. 既有 F1–F4 / D5 / D6 / D7-F5 / D8-1 / D8-1 迁移 用例 · Windows 侧口径（本轮未重跑）============
+# 本轮改动: 上述 6 个源码 + 2 个新测试 + 3 个适配测试 + docs 台账与日志；未删 / 未放宽 / 未改写既有断言。
+# 既有 Windows 口径沿用各自历史 Windows 日志；本轮不沿用作通过证据。
+
+# ============ 4. 保留阻断项（本轮不解除、不销账）============
+# UV-5 在隔离演练证据齐备前保持未验证；挂账① / UV-10、UV-7 继续保留；
+# Windows 未实跑不计通过；不宣布本批 / D8 整体通过，不进入 D8-3，不启用真实云端操作；
+# 缤纷 S3 继续暂停，当前阶段新上传只走小蓝云盘，本批亦不触发真实云端操作。

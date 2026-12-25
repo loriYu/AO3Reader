@@ -1,0 +1,28 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.11, pytest-9.2.0, pluggy-1.7.0 -- /opt/python3.12/bin/python3
+cachedir: .pytest_cache
+rootdir: /home/user/Doubao/chats/38457041479142402/AO3Mirror-repo/_tmp-ncm2-stage2d/ncm2
+plugins: anyio-4.16.0, libtmux-0.70.0, platformdirs-4.16.0
+collecting ... collected 19 items
+
+tests/test_library_reader_d82.py::test_column_schema_has_thirteen_fields PASSED [  5%]
+tests/test_library_reader_d82.py::test_fields_populated_from_version_aggregates PASSED [ 10%]
+tests/test_library_reader_d82.py::test_missing_aggregates_render_unknown_not_fabricated PASSED [ 15%]
+tests/test_library_reader_d82.py::test_filters_by_choice_and_text PASSED [ 21%]
+tests/test_library_reader_d82.py::test_range_filters_on_aggregates PASSED [ 26%]
+tests/test_library_reader_d82.py::test_combination_filter PASSED         [ 31%]
+tests/test_library_reader_d82.py::test_sort_asc_desc PASSED              [ 36%]
+tests/test_library_reader_d82.py::test_pagination_spans_pages_and_count PASSED [ 42%]
+tests/test_library_reader_d82.py::test_empty_keyword_and_unknown_metadata PASSED [ 47%]
+tests/test_ui_library_d82.py::test_table_has_thirteen_columns PASSED     [ 52%]
+tests/test_ui_library_d82.py::test_table_renders_real_rows PASSED        [ 57%]
+tests/test_ui_library_d82.py::test_keyword_filter_updates_table PASSED   [ 63%]
+tests/test_ui_library_d82.py::test_completion_filter PASSED              [ 68%]
+tests/test_ui_library_d82.py::test_column_hidden_persisted_and_restored PASSED [ 73%]
+tests/test_ui_library_d82.py::test_column_width_persisted PASSED         [ 78%]
+tests/test_ui_library_d82.py::test_column_order_persisted PASSED         [ 84%]
+tests/test_ui_library_d82.py::test_apply_filters_penetration PASSED      [ 89%]
+tests/test_ui_library_d82.py::test_empty_library_state PASSED            [ 94%]
+tests/test_ui_library_d82.py::test_open_library_with_filters_via_window PASSED [100%]
+
+============================== 19 passed in 3.61s ==============================

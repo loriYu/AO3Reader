@@ -127,10 +127,10 @@ class LibraryReader:
     def _current_value(col: Any, fallback_file_col: Any | None = None) -> Any:
         """当前版本优先的标量取值子查询，与展示层 ``_aggregate`` 同口径。
 
-        取值顺序：
-        1. 取 ``status=current`` 的版本行；
-        2. 无 current 版本时，回退到最新观测版本（``created_at``、``version_id`` 降序首条）；
-        3. 仍无版本行时，回退到文件留痕首条（若提供回退列）；
+        取值顺序（每一层都按明确稳定次序取首条，不依赖数据库未声明顺序）：
+        1. ``status=current`` 版本行：``created_at`` 降序、``version_id`` 降序首条；
+        2. 无 current 版本时，回退最新观测版本（同一次序首条）；
+        3. 仍无版本行时，回退文件留痕：``created_at`` 降序、``file_id`` 降序首条；
         4. 都没有则 0。
         """
         current = (
@@ -138,6 +138,10 @@ class LibraryReader:
             .where(
                 BookVersionRow.book_id == BookRow.book_id,
                 BookVersionRow.status == VERSION_STATUS_CURRENT,
+            )
+            .order_by(
+                BookVersionRow.created_at.desc(),
+                BookVersionRow.version_id.desc(),
             )
             .limit(1)
             .scalar_subquery()
@@ -157,6 +161,10 @@ class LibraryReader:
             file_sub = (
                 select(fallback_file_col)
                 .where(BookFileRow.book_id == BookRow.book_id)
+                .order_by(
+                    BookFileRow.created_at.desc(),
+                    BookFileRow.file_id.desc(),
+                )
                 .limit(1)
                 .scalar_subquery()
             )
@@ -313,10 +321,20 @@ class LibraryReader:
         if not book_ids:
             return {}
         versions = list(s.scalars(
-            select(BookVersionRow).where(BookVersionRow.book_id.in_(book_ids))
+            select(BookVersionRow)
+            .where(BookVersionRow.book_id.in_(book_ids))
+            .order_by(
+                BookVersionRow.created_at.desc(),
+                BookVersionRow.version_id.desc(),
+            )
         ).all())
         files = list(s.scalars(
-            select(BookFileRow).where(BookFileRow.book_id.in_(book_ids))
+            select(BookFileRow)
+            .where(BookFileRow.book_id.in_(book_ids))
+            .order_by(
+                BookFileRow.created_at.desc(),
+                BookFileRow.file_id.desc(),
+            )
         ).all())
         links = list(s.scalars(
             select(RemoteIdentityLinkRow).where(RemoteIdentityLinkRow.book_id.in_(book_ids))
@@ -327,12 +345,14 @@ class LibraryReader:
         for v in versions:
             by_version.setdefault(v.book_id, []).append(v)
         for bid, vlist in by_version.items():
-            current = next((v for v in vlist if v.status == VERSION_STATUS_CURRENT), None)
-            latest = sorted(
+            # 与 SQL _current_value 同一稳定次序：created_at、主键降序首条。
+            ordered = sorted(
                 vlist,
                 key=lambda v: (v.created_at or datetime.min, v.version_id or ""),
                 reverse=True,
-            )[0]
+            )
+            current = next((v for v in ordered if v.status == VERSION_STATUS_CURRENT), None)
+            latest = ordered[0]
             base = current or latest
             agg[bid] = {
                 "chars": int(base.chars or 0),
@@ -341,8 +361,13 @@ class LibraryReader:
                 "seq": len(vlist),
                 "format": _ext_of(base.source_path or "", base.original_name or ""),
             }
+        by_file: dict[str, list[BookFileRow]] = {}
         for f in files:
-            entry = agg.setdefault(f.book_id, {})
+            by_file.setdefault(f.book_id, []).append(f)
+        for bid, flist in by_file.items():
+            # 同 SQL file_sub：created_at、file_id 降序首条；文件留痕仅在无版本行时回退补值。
+            f = flist[0]
+            entry = agg.setdefault(bid, {})
             entry.setdefault("chars", int(f.chars or 0))
             entry.setdefault("chapters", int(f.chapter_count or 0))
             entry.setdefault("size", int(f.size or 0))

@@ -46,10 +46,11 @@ def _version(s, vid, bid, *, status=VERSION_STATUS_CURRENT, chars=100, chapters=
 
 
 def _file(s, fid, bid, *, size=1024, chars=100, chapters=5, original="甲.txt",
-          source="/Library/甲.txt"):
+          source="/Library/甲.txt", created_at=None):
     s.add(BookFileRow(
         file_id=fid, book_id=bid, source_path=source, sha256=f"sha-{fid}",
         size=size, original_name=original, chars=chars, chapter_count=chapters,
+        created_at=created_at or datetime.now(timezone.utc),
     ))
 
 
@@ -363,3 +364,91 @@ def test_pagination_order_by_current_value_is_stable(reader):
     assert max(chars_second) <= min(chars_first)
     titles = [r.title for r in first + second]
     assert len(titles) == 25 and len(set(titles)) == 25
+
+
+# ---- D8-2 R1 最终复核：回退选择顺序确定化（SQL 与 Python 同一规则）----
+
+
+def test_file_fallback_picks_latest_file_record(reader):
+    """无版本记录、多条文件留痕：展示 / 区间筛选 / 排序同取 created_at 较新那条。"""
+    db, reader = reader
+    with db.session() as s:
+        _book(s, "b1", title="多文件")
+        _file(s, "f-old", "b1", chars=50, chapters=2, size=300,
+              source="/Library/旧版.txt", created_at=datetime(2026, 1, 1, tzinfo=timezone.utc))
+        _file(s, "f-new", "b1", chars=500, chapters=12, size=2000,
+              source="/Library/新版.txt", created_at=datetime(2026, 1, 3, tzinfo=timezone.utc))
+        _book(s, "b2", title="单文件")
+        _file(s, "f2", "b2", chars=120, chapters=4, size=600,
+              source="/Library/单.txt", created_at=datetime(2026, 1, 2, tzinfo=timezone.utc))
+
+    rows = reader.list_page()[1]
+    by = {r.title: r for r in rows}
+    assert by["多文件"].chars == 500
+    assert by["多文件"].chapters == 12
+    assert by["多文件"].size == 2000
+
+    assert {r.title for r in reader.search(BookQuery(chars_min=400))} == {"多文件"}
+    assert {r.title for r in reader.search(BookQuery(chars_max=100))} == set()
+    assert {r.title for r in reader.search(BookQuery(size_min=1000))} == {"多文件"}
+
+    desc = [r.title for r in reader.search(BookQuery(sort_key="chars", sort_desc=True))]
+    assert desc == ["多文件", "单文件"]
+
+    again = reader.list_page()[1]
+    assert {r.title: (r.chars, r.chapters, r.size) for r in again} == {
+        r.title: (r.chars, r.chapters, r.size) for r in rows
+    }
+
+
+def test_multiple_current_versions_pick_latest(reader):
+    """多条 CURRENT 异常数据：展示 / 筛选 / 排序选中 created_at 较新那条。"""
+    db, reader = reader
+    with db.session() as s:
+        _book(s, "b1", title="多当前")
+        _version(s, "v-old", "b1", status=VERSION_STATUS_CURRENT,
+                 chars=60, chapters=3, size=400,
+                 created_at=datetime(2026, 1, 1, tzinfo=timezone.utc))
+        _version(s, "v-new", "b1", status=VERSION_STATUS_CURRENT,
+                 chars=600, chapters=15, size=2200,
+                 created_at=datetime(2026, 1, 3, tzinfo=timezone.utc))
+        _book(s, "b2", title="单当前")
+        _version(s, "v2", "b2", status=VERSION_STATUS_CURRENT,
+                 chars=150, chapters=5, size=700,
+                 created_at=datetime(2026, 1, 2, tzinfo=timezone.utc))
+
+    rows = reader.list_page()[1]
+    by = {r.title: r for r in rows}
+    assert by["多当前"].chars == 600
+    assert by["多当前"].chapters == 15
+    assert by["多当前"].size == 2200
+
+    assert {r.title for r in reader.search(BookQuery(chars_min=500))} == {"多当前"}
+    assert {r.title for r in reader.search(BookQuery(chars_max=100))} == set()
+
+    desc = [r.title for r in reader.search(BookQuery(sort_key="chars", sort_desc=True))]
+    assert desc == ["多当前", "单当前"]
+
+    again = reader.list_page()[1]
+    assert {r.title: (r.chars, r.chapters, r.size) for r in again} == {
+        r.title: (r.chars, r.chapters, r.size) for r in rows
+    }
+
+
+def test_file_fallback_tie_break_by_file_id(reader):
+    """文件留痕 created_at 相同时，按 file_id 降序首条；重复查询结果一致。"""
+    db, reader = reader
+    same = datetime(2026, 1, 2, tzinfo=timezone.utc)
+    with db.session() as s:
+        _book(s, "b1", title="同刻文件")
+        _file(s, "f-a", "b1", chars=200, chapters=6, size=900,
+              source="/Library/甲-a.txt", created_at=same)
+        _file(s, "f-b", "b1", chars=800, chapters=20, size=3000,
+              source="/Library/甲-b.txt", created_at=same)
+
+    rows = reader.list_page()[1]
+    row = rows[0]
+    # file_id "f-b" > "f-a"，取 f-b。
+    assert row.chars == 800 and row.chapters == 20 and row.size == 3000
+    again = reader.list_page()[1][0]
+    assert (again.chars, again.chapters, again.size) == (row.chars, row.chapters, row.size)

@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import os
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -328,5 +329,138 @@ def test_privacy_redaction(qapp, tmp_path, monkeypatch):
         assert "Archive/arch-0.zip" not in joined
         assert "指纹隐藏" in joined
         assert "路径隐藏" in joined
+    finally:
+        ctx.close()
+
+
+# ---- 真实 QThread 集成（生产默认路径，非同步 runner）----
+
+def _install_probe_spy(probe_real):
+    calls = {"entry": [], "book": []}
+    orig_entry = probe_real.probe_entry
+    orig_book = probe_real.probe_entries_with_progress
+
+    def entry_spy(eid):
+        calls["entry"].append(eid)
+        return orig_entry(eid)
+
+    def book_spy(bid, cb=None):
+        calls["book"].append(bid)
+        return orig_book(bid, cb)
+
+    probe_real.probe_entry = entry_spy
+    probe_real.probe_entries_with_progress = book_spy
+    return calls
+
+
+def _wait_real_probe(page, qapp, timeout=3000):
+    """等待后台核验结束；期间在 UI 线程处理事件循环。"""
+    deadline = time.time() + timeout / 1000
+    saw_running = False
+    while page._probing:
+        qapp.processEvents()
+        thread = page._thread
+        if thread is not None:
+            saw_running = saw_running or thread.isRunning()
+            if not thread.isRunning():
+                qapp.processEvents()
+                if not page._probing:
+                    break
+        if time.time() > deadline:
+            raise AssertionError("核验线程超时未完成")
+        time.sleep(0.005)
+    return saw_running
+
+
+def test_real_thread_entry_probe(qapp, tmp_path, monkeypatch):
+    ctx, db, archive_svc, probe_real, history, paths, book_id, window = _build(
+        tmp_path, monkeypatch, archive_count=3)
+    try:
+        page = _open_archive(window)
+        calls = _install_probe_spy(probe_real)
+        before = [(e.entry_id, e.status) for e in archive_svc.list_entries(book_id)]
+
+        page.table.selectRow(0)
+        page._on_select()
+        # 生产默认：未注入同步 runner，走后台线程。
+        assert page._probe_runner is None
+        page._probe_selected_entry()
+        # worker / 线程已创建（同步 runner 分支不会创建线程）。
+        assert page._worker is not None and page._thread is not None
+        # worker 实际挂靠在后台线程，而非主线程。
+        assert page._worker.thread() is page._thread
+        assert page._thread is not qapp.thread()
+        _wait_real_probe(page, qapp)
+
+        # 单条只核验该条，不连带同书其他条目。
+        assert calls["entry"] == ["arch-0"]
+        assert calls["book"] == []
+        assert "arch-0" in page._probes
+        assert page._last_progress is None
+        assert ("entry", 1, 1) in page._progress_history
+        assert page.probe_entry_btn.isEnabled()
+        assert page.probe_book_btn.isEnabled()
+
+        after = [(e.entry_id, e.status) for e in archive_svc.list_entries(book_id)]
+        assert before == after
+    finally:
+        ctx.close()
+
+
+def test_real_thread_book_probe_progress(qapp, tmp_path, monkeypatch):
+    ctx, db, archive_svc, probe_real, history, paths, book_id, window = _build(
+        tmp_path, monkeypatch, archive_count=3)
+    try:
+        page = _open_archive(window)
+        calls = _install_probe_spy(probe_real)
+
+        page.table.selectRow(0)
+        page._on_select()
+
+        # 核验期间事件循环仍可响应：挂一个单次定时器，等待过程中被处理。
+        pinged: list[bool] = []
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(0, lambda: pinged.append(True))
+
+        page._probe_selected_book()
+        _wait_real_probe(page, qapp)
+
+        # 单书只触发整书核验，不触发单条。
+        assert calls["book"] == [book_id]
+        assert calls["entry"] == []
+        assert set(page._probes) == {"arch-0", "arch-1", "arch-2"}
+        assert page._last_progress is None
+        # 逐条进度按 done/total 进入会话进度轨迹；完成进度为 3/3。
+        book_progress = [(d, t) for s, d, t in page._progress_history if s == "book"]
+        assert book_progress == [(1, 3), (2, 3), (3, 3)]
+        assert page.probe_entry_btn.isEnabled()
+        assert page.probe_book_btn.isEnabled()
+        # 事件循环在后台核验期间得到处理。
+        assert pinged
+    finally:
+        ctx.close()
+
+
+def test_real_thread_error_recovers(qapp, tmp_path, monkeypatch):
+    ctx, db, archive_svc, probe_real, history, paths, book_id, window = _build(
+        tmp_path, monkeypatch, archive_count=3)
+    try:
+        def _bad_entry(_entry_id):
+            raise RuntimeError("模拟核验异常")
+
+        probe_real.probe_entry = _bad_entry
+        page = _open_archive(window)
+        page.table.selectRow(0)
+        page._on_select()
+
+        page._probe_selected_entry()
+        _wait_real_probe(page, qapp)
+
+        # 异常：展示真实错误，按钮恢复，不留进度、不回填结果。
+        assert "核验失败" in page.stat_label.text()
+        assert page._last_progress is None
+        assert page._probes == {}
+        assert page.probe_entry_btn.isEnabled()
+        assert page.probe_book_btn.isEnabled()
     finally:
         ctx.close()

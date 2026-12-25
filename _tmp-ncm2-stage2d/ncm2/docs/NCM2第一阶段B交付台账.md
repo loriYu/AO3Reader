@@ -11,7 +11,7 @@
 | --- | --- |
 | 整改基线 SHA | `b06174a8091fd5314bcb064ef837ccfb60b5696f`（本地 main 与 origin/main 一致，未落后/未推送；未覆盖或回退他人提交、未回退已关闭批次） |
 | 基线核对 | 提交前本地 HEAD = `b06174a`，origin/main = `b06174a`，基线为 HEAD 祖先 |
-| 最终 HEAD SHA | 推送后回填（见 §2 提交链末笔） |
+| 最终 HEAD SHA | `66e6936047d0151d606a3b1f39542001e5c290c8`（台账自指提交；台账 blob 与 Raw 以最终交付回复为准） |
 | 远端同步 | 推送后 `origin/main` = 本地 HEAD，逐笔推送，未覆盖他人提交 |
 | 工作区状态 | 本批 tracked 已提交；`__pycache__/`、`dev/`、`logs/` 为未跟踪本地产物，未入库 |
 
@@ -23,7 +23,7 @@
 | --- | --- | --- | --- |
 | 整改-1 | `eb3189bdbf46929b7f1f5cd5c95f3a3ff06733d9` | `b06174a8091fd5314bcb064ef837ccfb60b5696f` | fix(ncm2-p1-b): 复核整改四项缺陷（完整规则摘要/消除全局状态/纯符号行/简介changed），含对应隔离与对照测试 |
 | 整改-2 | `2bb39d596f55a44556932923a4e4417c6aef1c87` | `eb3189bdbf46929b7f1f5cd5c95f3a3ff06733d9` | docs(ncm2-p1-b): 回填复核整改实施/核对/测试/安全/台账文档（摘要口径、纯符号与 changed 修复留痕） |
-| 整改-3 | 本文件所在提交（推送后回填最终 HEAD） | `2bb39d596f55a44556932923a4e4417c6aef1c87` | docs(ncm2-p1-b): 回填台账提交链、固定 SHA 页面与 Raw 核验结果 |
+| 整改-3 | `66e6936047d0151d606a3b1f39542001e5c290c8` | `2bb39d596f55a44556932923a4e4417c6aef1c87` | docs(ncm2-p1-b): 回填台账提交链、固定 SHA 页面与 Raw 核验结果 |
 
 ## 3. 修改文件清单
 
@@ -96,7 +96,7 @@
 | 规则数据迁移核对表 | [blob](https://github.com/loriYu/AO3Reader/blob/2bb39d596f55a44556932923a4e4417c6aef1c87/_tmp-ncm2-stage2d/ncm2/docs/NCM2%E7%AC%AC%E4%B8%80%E9%98%B6%E6%AE%B5B%E8%A7%84%E5%88%99%E6%95%B0%E6%8D%AE%E8%BF%81%E7%A7%BB%E6%A0%B8%E5%AF%B9%E8%A1%A8.md) | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/2bb39d596f55a44556932923a4e4417c6aef1c87/_tmp-ncm2-stage2d/ncm2/docs/NCM2%E7%AC%AC%E4%B8%80%E9%98%B6%E6%AE%B5B%E8%A7%84%E5%88%99%E6%95%B0%E6%8D%AE%E8%BF%81%E7%A7%BB%E6%A0%B8%E5%AF%B9%E8%A1%A8.md) |
 | 测试报告 | [blob](https://github.com/loriYu/AO3Reader/blob/2bb39d596f55a44556932923a4e4417c6aef1c87/_tmp-ncm2-stage2d/ncm2/docs/NCM2%E7%AC%AC%E4%B8%80%E9%98%B6%E6%AE%B5B%E8%A7%84%E5%88%99%E5%BC%95%E6%93%8E%E4%B8%8E%E8%AF%8A%E6%96%AD%E6%B5%8B%E8%AF%95%E6%8A%A5%E5%91%8A.md) | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/2bb39d596f55a44556932923a4e4417c6aef1c87/_tmp-ncm2-stage2d/ncm2/docs/NCM2%E7%AC%AC%E4%B8%80%E9%98%B6%E6%AE%B5B%E8%A7%84%E5%88%99%E5%BC%95%E6%93%8E%E4%B8%8E%E8%AF%8A%E6%96%AD%E6%B5%8B%E8%AF%95%E6%8A%A5%E5%91%8A.md) |
 | 安全核查报告 | [blob](https://github.com/loriYu/AO3Reader/blob/2bb39d596f55a44556932923a4e4417c6aef1c87/_tmp-ncm2-stage2d/ncm2/docs/NCM2%E7%AC%AC%E4%B8%80%E9%98%B6%E6%AE%B5B%E5%8F%AA%E8%AF%BB%E8%AF%8A%E6%96%AD%E5%AE%89%E5%85%A8%E6%A0%B8%E6%9F%A5%E6%8A%A5%E5%91%8A.md) | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/2bb39d596f55a44556932923a4e4417c6aef1c87/_tmp-ncm2-stage2d/ncm2/docs/NCM2%E7%AC%AC%E4%B8%80%E9%98%B6%E6%AE%B5B%E5%8F%AA%E8%AF%BB%E8%AF%8A%E6%96%AD%E5%AE%89%E5%85%A8%E6%A0%B8%E6%9F%A5%E6%8A%A5%E5%91%8A.md) |
-| 交付台账 | 本文件；链接以最终交付回复给出的 HEAD 为准 | 同左 |
+| 交付台账 | [blob](https://github.com/loriYu/AO3Reader/blob/66e6936047d0151d606a3b1f39542001e5c290c8/_tmp-ncm2-stage2d/ncm2/docs/NCM2%E7%AC%AC%E4%B8%80%E9%98%B6%E6%AE%B5B%E4%BA%A4%E4%BB%98%E5%8F%B0%E8%B4%A6.md) | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/66e6936047d0151d606a3b1f39542001e5c290c8/_tmp-ncm2-stage2d/ncm2/docs/NCM2%E7%AC%AC%E4%B8%80%E9%98%B6%E6%AE%B5B%E4%BA%A4%E4%BB%98%E5%8F%B0%E8%B4%A6.md) |
 
 ### 5.2 本轮整改修改源码（固定 SHA 页面）
 
@@ -118,9 +118,9 @@
 ### 5.4 Raw 逐字节核验
 
 - 核验方式：按固定 SHA 拉取 Raw，比对 HTTP 状态码、`Content-Length`、下载字节数、SHA-256 与本地 git blob 逐字节一致。
-- 整改-2 提交核验：源码 5 + 测试 2 + 四份非台账报告 = **11/11 PASS**（HTTP 200，Content-Length=下载字节=本地字节，SHA-256 一致，逐字节相同）；台账自身随整改-3 提交更新，核验结果在最终交付回复补记。
+- 核验结果：源码 5 + 测试 2 + 五份报告（含台账）= **12/12 PASS**（HTTP 200，Content-Length=下载字节=本地字节，SHA-256 一致，逐字节相同）。台账为自指提交，其 blob 指纹以本表 §5.5 末行与最终交付回复为准。
 
-### 5.5 文件指纹明细（整改-2 提交 `2bb39d5`）
+### 5.5 文件指纹明细（源码/测试/四份非台账报告取整改-2 `2bb39d5`；台账取整改-3 `66e6936`）
 
 | 文件 | git blob SHA1 | 字节数 | SHA-256（前 16 位） | Raw 核验 |
 | --- | --- | --- | --- | --- |
@@ -135,6 +135,7 @@
 | 迁移核对表 | `ca27e9468f36f89dae3a2b9b043a50f06019beaf` | 9870 | `c92bd13d21b9a34a` | PASS |
 | 测试报告 | `bb8845cf956d76b570924826d330040add0c85ca` | 8532 | `3b14b25b0b831fb` | PASS |
 | 安全核查报告 | `153d3de113f5d87c038bdce15385a14c36061882` | 6419 | `989529aa78091c9b` | PASS |
+| 交付台账（自指，66e6936 版） | `8401ca7e6345d202d3ca1d24e0e1d92e54366195` | 13482 | `0e33e814f2505c6e` | PASS |
 
 ## 6. 安全边界
 

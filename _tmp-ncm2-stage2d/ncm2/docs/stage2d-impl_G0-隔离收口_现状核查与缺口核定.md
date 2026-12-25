@@ -2906,9 +2906,12 @@ ChatGPT 独立复核 D8-5 规划后提出三项明确约束，本轮只回填规
 |---|---|---|---|---|
 | 基线 | — | `d94c838ab811423a6c2be03850dc0a1fdd96afdf` | `f5cf50c8da091006ae5417a9b1b10aa160984a8a` | D8-5 最终 HEAD |
 | 1 | 规划文档 | `e92babd3d20152ad3262f00a39becb805e8190be` | `d94c838ab811423a6c2be03850dc0a1fdd96afdf` | D8-5 规划文档 1 文件 |
-| 2 | 台账回填 | （待回填） | （待回填） | 台账 1 文件 |
-| 3 | Raw 核验记录 | （待回填） | （待回填） | 核验记录 1 文件 |
-| 4 | 台账补链 | （待回填） | （待回填） | 台账 1 文件（回填笔 2/3 SHA） |
+| 2 | 台账回填 | `b3dd78944db8bff1652cc99ce03eb7961c8a5fb3` | `e92babd3d20152ad3262f00a39becb805e8190be` | 台账 1 文件 |
+| 3 | Raw 核验记录（预期值） | `88bb0a22ad53e18e3e07c320146b7d34fdb4f043` | `b3dd78944db8bff1652cc99ce03eb7961c8a5fb3` | 核验记录 1 文件 |
+| 4 | Raw 核验记录（远端实测回填） | `fa6571f5660d8739257fb3b8433c454dcc3dc461` | `88bb0a22ad53e18e3e07c320146b7d34fdb4f043` | 核验记录 1 文件 |
+| 5 | 台账补链 | （本笔） | `fa6571f5660d8739257fb3b8433c454dcc3dc461` | 台账 1 文件（回填笔 2/3/4 SHA） |
+
+核验记录文档最终 HEAD（笔 4 `fa6571f`）blob 指纹：6148 字节 / `3a761eccd318e647618613bbcf9727e27a941ec8731d492232a46c22b3657040`；台账与核验记录自身 blob 哈希不回填台账。
 
 Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；ASCII 路径不编码，中文路径段按百分号编码；固定 SHA 核验以 `git show <sha>:<rel>` 字节数与 SHA-256 比对为准。
 

@@ -336,26 +336,31 @@ def test_privacy_redaction(qapp, tmp_path, monkeypatch):
 
 # ---- 真实 QThread 集成（生产默认路径，非同步 runner）----
 
-def _install_probe_spy(probe_real, hold: threading.Event | None = None):
-    """包装探针记录调用；``hold`` 为后台线程屏障，进入探针前阻塞等待 UI 释放。
+def _install_probe_spy(probe_real, hold=None, entered=None):
+    """包装探针记录调用；``hold`` 为后台线程屏障，``entered`` 标记 Worker 已到达屏障。
 
-    屏障只用于测试把后台线程明确停在运行态，便于在不依赖文件耗时 / 调度
-    碰巧的前提下观测线程状态；探针本身仍是只读核验，不回写库。
+    后台 Worker 进入探针后先 ``entered.set()`` 再阻塞在 ``hold.wait``，UI 线程
+    据此确认后台已真实到达屏障，消除“线程刚启动、尚未跑到探针”的启动竞态。
+    探针本身仍是只读核验，不回写库。
     """
     calls = {"entry": [], "book": []}
     orig_entry = probe_real.probe_entry
     orig_book = probe_real.probe_entries_with_progress
 
-    def entry_spy(eid):
-        calls["entry"].append(eid)
+    def _arrive() -> None:
+        if entered is not None:
+            entered.set()
         if hold is not None:
             assert hold.wait(timeout=5), "后台线程等待屏障超时（UI 定时器未释放）"
+
+    def entry_spy(eid):
+        calls["entry"].append(eid)
+        _arrive()
         return orig_entry(eid)
 
     def book_spy(bid, cb=None):
         calls["book"].append(bid)
-        if hold is not None:
-            assert hold.wait(timeout=5), "后台线程等待屏障超时（UI 定时器未释放）"
+        _arrive()
         return orig_book(bid, cb)
 
     probe_real.probe_entry = entry_spy
@@ -363,22 +368,36 @@ def _install_probe_spy(probe_real, hold: threading.Event | None = None):
     return calls
 
 
-def _arm_release_timer(page, hold: threading.Event, evidence: dict) -> None:
-    """注册单次定时器：UI 事件循环触发回调时，记录线程运行证据并释放屏障。
+def _wait_entered(entered: threading.Event, evidence: dict) -> None:
+    """UI 主线程等待后台 Worker 真实到达屏障（处理 QTimer 事件之前完成）。
 
-    回调在 UI 线程执行；``evidence`` 记录：事件循环是否被处理、回调时刻后台
-    线程是否仍在运行、worker 是否挂靠后台线程。释放屏障后后台线程继续核验。
+    不调用事件循环：定时器回调在此期间不会触发；到达屏障后再由
+    :func:`_wait_real_probe` 处理事件循环、释放屏障。
+    """
+    ok = entered.wait(timeout=5)
+    assert ok, "后台 Worker 未到达屏障（线程未启动或被调度跳过）"
+    evidence["entered_before_timer"] = True
+
+
+def _arm_release_timer(page, hold: threading.Event, entered: threading.Event,
+                       evidence: dict) -> None:
+    """注册单次定时器：UI 事件循环触发回调时，记录运行证据并释放屏障。
+
+    回调在 UI 主线程执行；``evidence`` 记录：事件循环是否被处理、屏障到达标记、
+    后台线程是否存在且在运行、worker 是否挂靠后台线程、回调是否在主线程。
     """
 
     def callback() -> None:
         thread = page._thread
         worker = page._worker
         evidence["timer_ran"] = True
+        evidence["entered_set"] = bool(entered.is_set())
         evidence["thread_present"] = thread is not None
         evidence["thread_running"] = bool(thread is not None and thread.isRunning())
         evidence["worker_on_background"] = bool(
             worker is not None and thread is not None and worker.thread() is thread
         )
+        evidence["on_main_thread"] = threading.current_thread() is threading.main_thread()
         hold.set()
 
     QTimer.singleShot(0, callback)
@@ -410,14 +429,15 @@ def test_real_thread_entry_probe(qapp, tmp_path, monkeypatch):
     try:
         page = _open_archive(window)
         hold = threading.Event()
+        entered = threading.Event()
         evidence: dict = {}
-        calls = _install_probe_spy(probe_real, hold)
+        calls = _install_probe_spy(probe_real, hold, entered)
         before = [(e.entry_id, e.status) for e in archive_svc.list_entries(book_id)]
 
         page.table.selectRow(0)
         page._on_select()
-        # 先注册释放定时器，再启动后台线程；回调在事件循环中释放屏障。
-        _arm_release_timer(page, hold, evidence)
+        # 先注册释放定时器，再启动后台线程；主线程等后台到达屏障后再处理事件循环。
+        _arm_release_timer(page, hold, entered, evidence)
         # 生产默认：未注入同步 runner，走后台线程。
         assert page._probe_runner is None
         page._probe_selected_entry()
@@ -426,13 +446,18 @@ def test_real_thread_entry_probe(qapp, tmp_path, monkeypatch):
         # worker 实际挂靠在后台线程，而非主线程。
         assert page._worker.thread() is page._thread
         assert page._thread is not qapp.thread()
+        # 处理 QTimer 事件前，确认后台 Worker 已真实到达屏障。
+        _wait_entered(entered, evidence)
         _wait_real_probe(page, qapp)
 
-        # 定时器回调确实在事件循环中执行，且回调时刻后台线程仍在运行。
+        # 定时器回调确实在主线程事件循环中执行，回调时刻后台线程仍在运行。
+        assert evidence["entered_before_timer"] is True
         assert evidence["timer_ran"] is True
+        assert evidence["entered_set"] is True
         assert evidence["thread_present"] is True
         assert evidence["thread_running"] is True
         assert evidence["worker_on_background"] is True
+        assert evidence["on_main_thread"] is True
 
         # 单条只核验该条，不连带同书其他条目。
         assert calls["entry"] == ["arch-0"]
@@ -455,23 +480,27 @@ def test_real_thread_book_probe_progress(qapp, tmp_path, monkeypatch):
     try:
         page = _open_archive(window)
         hold = threading.Event()
+        entered = threading.Event()
         evidence: dict = {}
-        calls = _install_probe_spy(probe_real, hold)
+        calls = _install_probe_spy(probe_real, hold, entered)
 
         page.table.selectRow(0)
         page._on_select()
 
-        # 先注册释放定时器：事件循环回调触发时，后台线程仍停在屏障上运行态；
-        # 回调记录线程运行证据后再释放屏障，核验继续。
-        _arm_release_timer(page, hold, evidence)
+        # 先注册释放定时器：主线程等后台到达屏障，再由事件循环回调释放屏障。
+        _arm_release_timer(page, hold, entered, evidence)
         page._probe_selected_book()
+        _wait_entered(entered, evidence)
         _wait_real_probe(page, qapp)
 
-        # 定时器回调确实在事件循环中执行；回调时刻后台线程仍在运行。
+        # 定时器回调在主线程事件循环中执行；回调时刻后台线程仍在运行。
+        assert evidence["entered_before_timer"] is True
         assert evidence["timer_ran"] is True
+        assert evidence["entered_set"] is True
         assert evidence["thread_present"] is True
         assert evidence["thread_running"] is True
         assert evidence["worker_on_background"] is True
+        assert evidence["on_main_thread"] is True
 
         # 单书只触发整书核验，不触发单条。
         assert calls["book"] == [book_id]
@@ -492,10 +521,12 @@ def test_real_thread_error_recovers(qapp, tmp_path, monkeypatch):
         tmp_path, monkeypatch, archive_count=3)
 
     hold = threading.Event()
+    entered = threading.Event()
     evidence: dict = {}
 
     def _bad_entry(_entry_id):
-        # 屏障停在后台线程运行态，由 UI 定时器回调释放后再抛异常。
+        # 屏障停在后台线程运行态：先标记到达，再由 UI 定时器回调释放后抛异常。
+        entered.set()
         assert hold.wait(timeout=5), "后台线程等待屏障超时（UI 定时器未释放）"
         raise RuntimeError("模拟核验异常")
 
@@ -505,13 +536,17 @@ def test_real_thread_error_recovers(qapp, tmp_path, monkeypatch):
         page.table.selectRow(0)
         page._on_select()
 
-        _arm_release_timer(page, hold, evidence)
+        _arm_release_timer(page, hold, entered, evidence)
         page._probe_selected_entry()
+        _wait_entered(entered, evidence)
         _wait_real_probe(page, qapp)
 
-        # 定时器回调执行时后台线程仍在运行。
+        # 定时器回调在主线程执行；回调时刻后台线程仍在运行。
+        assert evidence["entered_before_timer"] is True
         assert evidence["timer_ran"] is True
+        assert evidence["entered_set"] is True
         assert evidence["thread_running"] is True
+        assert evidence["on_main_thread"] is True
 
         # 异常：展示真实错误，按钮恢复，不留进度、不回填结果。
         assert "核验失败" in page.stat_label.text()

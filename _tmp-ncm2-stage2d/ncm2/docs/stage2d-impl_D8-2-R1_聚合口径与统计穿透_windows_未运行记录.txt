@@ -1,6 +1,6 @@
 # 批次: D8-2 复核整改 R1 · 聚合口径一致性与统计穿透 · Windows 实测 / 未覆盖记录
 # 取证时间: 2026-12-25（Asia/Shanghai）
-# 修复基线: 6a87c1b662e3997114b05940ce55b4334437c7bd
+# 修复基线: 4befdf4cbb18590f06e258ebd5a78c2bbff0fe6f
 # 取证环境: 本轮取证时段仅 Linux 云主机（Python 3.12.11 / pytest 9.2.0 / SQLAlchemy 2.1.9 /
 #           PySide6 6.12.1 / SQLite 3.49.1，QT_QPA_PLATFORM=offscreen）在线；
 #           Windows 客户端环境未接入（无 Windows 解释器、无隔离副本目录、无桌面通道）。
@@ -11,27 +11,29 @@
 # ============ 1. 本轮 Windows 可达性取证 ============
 # 环境枚举: 仅 env_id=vm（云主机 / Linux Ubuntu 22.04.5）在线，无 Windows 环境条目。
 # 桌面通道: 当前云主机无 Windows 桌面 GUI 通道，无法在 Windows 侧拉起隔离副本。
-# 结论: 本轮新增 10 例（服务层 5 + UI 层 5）未在 Windows 执行；未生成 Windows 实测通过记录。
+# 结论: 本轮新增 14 例（服务层 8 + UI 层 6）未在 Windows 执行；未生成 Windows 实测通过记录。
 
 # ============ 2. 本轮改动文件 · Windows 侧预判（待环境接入后补跑，非实测通过）============
 # 修改源码（2 个）:
 #   - src/ncm2/library/reader.py（_current_value 统一口径标量子查询：current→latest(created_at/
-#     version_id 倒序)→文件留痕→0；chars/size/chapters 区间筛选与排序同口径；statistics by_rating
-#     空值归一到 0；seq 仍为版本条目数未改；_aggregate 回退 latest 同口径排序）
+#     version_id 倒序)→文件留痕(created_at/file_id 倒序)→0，三层均带稳定 ORDER BY；chars/size/
+#     chapters 区间筛选与排序同口径；statistics by_rating 空值归一 0；seq 仍为版本条目数未改；
+#     _aggregate 版本行 / 文件留痕同倒序取首条）
 #   - src/ncm2/ui/pages/library_page.py（顶部统计 chips 条；_refresh_stat_strip 取真实 statistics()
 #     重建 chips、点击套筛选、失败兜底、隐私脱敏；refresh 先刷新统计条；既有 13 列表格与列管理保留）
 # 修改测试（2 个，既有断言未删 / 未放宽）:
-#   - tests/test_library_reader_d82.py（新增 5 例口径一致性：当前压历史 / 无 current 回退展示+筛选 /
-#     无 current 回退排序一致 / 三字段升降序按当前值 / 跨页排序稳定；helper 加 created_at）
-#   - tests/test_ui_library_d82.py（新增 5 例统计穿透：chips 与真实统计一致 / 完结穿透 / 来源穿透 /
+#   - tests/test_library_reader_d82.py（8 例口径 / 定序：当前压历史 / 无 current 回退展示+筛选 /
+#     无 current 回退排序一致 / 三字段升降序按当前值 / 跨页排序稳定 / 多文件留痕取较新文件 /
+#     多条 CURRENT 取较新版本 / 文件留痕同刻按 file_id 兜底；helper 加 created_at）
+#   - tests/test_ui_library_d82.py（6 例统计穿透：chips 与真实统计一致 / 完结 / 未知 / 来源穿透 /
 #     refresh 统计一致 / 空库 0）
 # 导入链核对: 标准库 / SQLAlchemy / PySide6；无 cryptography 直接调用、无真实云盘 / 正式库访问。
 # 依赖预判: 服务层纯 SQLAlchemy + 标准库；UI 层 PySide6 6.12.1 offscreen；Windows 侧待环境接入后实跑确认。
 # 状态: 环境未接入，未在 Windows 实跑；待 Windows 在线后按既有隔离副本口径补跑确认。
 # 覆盖要点（Linux 已验，Windows 待复跑）:
 #   当前版本压过更大历史版本的展示 / 区间筛选 / 升降序一致；无 current 回退最新观测版本的展示 /
-#   筛选 / 排序一致；跨分页排序稳定；统计 chips 来自真实查询并可点击穿透到对应分页结果；空库统计 0；
-#   既有 D8-1 迁移 / 待整理 / 隐私脱敏遍历不回归。
+#   筛选 / 排序一致；多条 CURRENT 与多文件留痕按稳定次序取首条；跨分页排序稳定；统计 chips 来自
+#   真实查询并可点击穿透到对应分页结果；空库统计 0；既有 D8-1 迁移 / 待整理 / 隐私脱敏遍历不回归。
 
 # ============ 3. 既有 F1–F4 / D5 / D6 / D7-F5 / D8-1 / D8-2 用例 · Windows 侧口径（本轮未重跑）============
 # 本轮改动: 上述 2 个源码 + 2 个测试 + docs 台账与日志；未删 / 未放宽 / 未改写既有断言。

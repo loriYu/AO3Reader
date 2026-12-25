@@ -15,16 +15,16 @@
 
 chars、size、chapters 三个字段取值顺序：
 
-1. 当前有效版本：`status = current` 的版本行；
+1. 当前有效版本：`status = current` 的版本行；多条 CURRENT 异常记录时，按 `created_at` 降序、`version_id` 降序取首条；
 2. 无 current 版本时，回退最新观测版本：`created_at` 降序、`version_id` 降序首条；
-3. 仍无版本行时，回退文件留痕（`BookFileRow` 首条）；
+3. 仍无版本行时，回退文件留痕：`created_at` 降序、`file_id` 降序首条；
 4. 都没有则 0。
 
 **落地方式**：
 
-- SQL 层：`_current_value(版本列, 文件回退列)` 标量子查询，`coalesce(current, latest, file_sub, 0)`；区间筛选与排序表达式统一调用它。
-- Python 层：`_aggregate()` 按同口径选 `current or latest`，latest 按 `created_at / version_id` 倒序；无版本行再由文件留痕 `setdefault` 回退。
-- `seq`（版本条目数）口径不变：仍为该书版本留痕条数（`_version_count()`），**不伪称 NCM1 `update_seq` 更号**；不删除历史版本记录，不修改用户既有版本决策。
+- SQL 层：`_current_value(版本列, 文件回退列)` 标量子查询，`coalesce(current, latest, file_sub, 0)`；current / latest / file_sub 三层都带上述稳定 `ORDER BY`；区间筛选与排序表达式统一调用它。
+- Python 层：`_aggregate()` 与 SQL 同一稳定次序：版本行先按 `created_at / version_id` 倒序再取 current 首条；文件留痕先按 `created_at / file_id` 倒序再取首条回退；不依赖数据库未声明顺序。
+- `seq`（版本条目数）口径不变：仍为该书版本留痕条数（`_version_count()`），**不伪称 NCM1 `update_seq` 更号**；不删除历史版本记录，不修改用户既有版本决策；多条 CURRENT 仅在展示取值上定序，不回写或改写既有版本状态。
 
 ### 1.2 统计数字无入口（缺陷二）
 
@@ -44,14 +44,14 @@ chars、size、chapters 三个字段取值顺序：
 
 | 文件 | 逐项 diff 说明 |
 |---|---|
-| `src/ncm2/library/reader.py` | `_version_max()` 替换为 `_current_value(col, fallback_file_col=None)`：current → latest（created_at/version_id 倒序）→ 文件留痕 → 0 的标量子查询；chars / size / chapters 的区间筛选与排序表达式统一改走 `_current_value`；`_aggregate()` 回退 latest 同口径排序；`statistics()` 的 by_rating 对空 rating 归一到 0（空值兜底，不崩）；`seq` 仍用 `_version_count()`，未改。 |
+| `src/ncm2/library/reader.py` | `_version_max()` 替换为 `_current_value(col, fallback_file_col=None)`：current → latest（created_at/version_id 倒序）→ 文件留痕（created_at/file_id 倒序）→ 0 的标量子查询；三层子查询均带稳定 `ORDER BY`；chars / size / chapters 的区间筛选与排序表达式统一改走 `_current_value`；`_aggregate()` 版本行 / 文件留痕按同一倒序取首条；`statistics()` 的 by_rating 对空 rating 归一到 0（空值兜底，不崩）；`seq` 仍用 `_version_count()`，未改。 |
 | `src/ncm2/ui/pages/library_page.py` | 顶部新增统计条容器 `_stat_layout` 与 chips 列表；新增 `_refresh_stat_strip()`：取 `statistics()` 重建 chips、点击套筛选、失败兜底、隐私脱敏；`refresh()` 接线先刷新统计条再刷新列表；既有 13 列表格、筛选 / 排序 / 分页 / 列管理 / 信号与准入按钮保留。 |
 
 ### 2.2 测试（修改，既有断言未删 / 未放宽）
 
 | 文件 | 用例变化 |
 |---|---|
-| `tests/test_library_reader_d82.py` | 新增 5 例口径一致性用例：当前版本压过更大历史版本（展示 + 区间筛选）；无 current 回退最新观测版本（展示 + 筛选）；无 current 回退排序与展示 / 筛选一致；chars / size / chapters 升降序按当前值而非历史最大值；跨分页按当前值排序稳定、无重复无遗漏。helper `_version` 增加 `created_at` 参数。 |
+| `tests/test_library_reader_d82.py` | 8 例口径 / 定序用例：当前版本压过更大历史版本（展示 + 区间筛选）；无 current 回退最新观测版本（展示 + 筛选）；无 current 回退排序一致；chars / size / chapters 升降序按当前值；跨分页排序稳定；无版本记录多文件留痕取较新文件（展示 + 筛选 + 排序）；多条 CURRENT 取较新版本（展示 + 筛选 + 排序）；文件留痕同刻按 file_id 降序兜底；重复查询结果一致。helper `_version` / `_file` 增加 `created_at` 参数。 |
 | `tests/test_ui_library_d82.py` | 新增 6 例统计穿透用例：chips 文案与真实统计一致；点击完结 / 未知状态 / 来源 chip 过滤出对应结果；refresh 后统计条不变、总数与库一致；空库统计条显示「全部 0」。 |
 
 ### 2.3 文档 / 日志（本批交付物）
@@ -77,6 +77,8 @@ chars、size、chapters 三个字段取值顺序：
 5. chars / size / chapters 升序、降序均按列表实际展示值排序。
 6. 无 CURRENT 版本时，回退规则稳定，筛选 / 排序 / 展示一致。
 7. 跨分页结果顺序稳定，无重复、无遗漏。
+8. 多条文件留痕（无版本记录）：展示、区间筛选、升降序使用同一文件记录；同刻按 file_id 降序兜底。
+9. 多条 CURRENT 版本异常数据：展示、筛选、排序选中同一条记录（created_at 较新者）；重复查询结果一致。
 
 ## 四、测试与结果
 
@@ -87,15 +89,14 @@ chars、size、chapters 三个字段取值顺序：
 
 ### 4.2 定向组结果
 
-- D8-2 服务 + UI：`pytest tests/test_library_reader_d82.py tests/test_ui_library_d82.py -v` → **30 passed / 0 failed**（reader 14 + UI 16，4.79s）。逐用例见定向日志。
-- D8-1 迁移 / 待整理回归：`pytest tests/test_schema_migration.py tests/test_pending_service.py tests/test_ui_pending.py -q` → **41 passed / 0 failed**（6.64s）。
-- 既有 reader / UI 装配 / 隐私脱敏适配回归：`pytest tests/test_library_reader.py tests/test_ui_app.py tests/test_d6_d_ui_presentation.py tests/test_d6_d_privacy_leak_closure.py -q` → **45 passed / 0 failed**（5.99s）。
+- D8-2 服务 + UI：`pytest tests/test_library_reader_d82.py tests/test_ui_library_d82.py -v` → **33 passed / 0 failed**（reader 17 + UI 16，4.93s）。逐用例见定向日志。
+- D8-1 迁移 / 待整理 + 既有 reader / UI 装配 / 隐私脱敏适配回归：`pytest tests/test_schema_migration.py tests/test_pending_service.py tests/test_ui_pending.py tests/test_library_reader.py tests/test_ui_app.py tests/test_d6_d_ui_presentation.py tests/test_d6_d_privacy_leak_closure.py -q` → **86 passed / 0 failed**（11.29s）。
 
 ### 4.3 全量回归
 
 - 命令：`PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest tests/ -q`。
-- 结果：**1255 passed / 2 skipped / 0 failed**（140.36s）。全量见 `_full_regression.txt`。
-- 对比上一轮 D8-2 交付 1244 passed / 2 skipped；本轮新增 11 例（reader 5 + UI 6），合计 1255，吻合。
+- 结果：**1258 passed / 2 skipped / 0 failed**（141.32s）。全量见 `_full_regression.txt`。
+- 对比基线 D8-2 交付 1244 passed / 2 skipped；本轮累计新增 14 例（reader 8 + UI 6），合计 1258，吻合。
 - 2 个 skipped 为既有 Windows 专用路径用例，Linux 按设计跳过，非本轮引入。
 - 既有偶发时序 flaky（`test_scheduler.py`、`test_d5_three_paths_chain.py`）与本轮代码路径无交集；本轮全量留证 0 failed。
 

@@ -1,17 +1,17 @@
 # NCM2 第一阶段 B 交付台账
 
-> 任务编号：NCM2-P1-B-IMPLEMENT
+> 任务编号：NCM2-P1-B-IMPLEMENT；复核整改：NCM2-P1-B-REVIEW-FIX
 > 仓库：https://github.com/loriYu/AO3Reader
-> 实施基线：`f5bc14e2ff55a579c5a625cc880438d984df67fe`
+> 本批交付最终 HEAD：`b06174a8091fd5314bcb064ef837ccfb60b5696f`；本批实际功能提交：`55834fc5f47c0c525ecf9baf58582d82d55722c4`
 > NCM1 固定 SHA：`eaa3665830a91b8944e3c68ff9f96152f7ec4eb4`
 
 ## 1. 基线与同步状态
 
 | 项 | 值 |
 | --- | --- |
-| 实施基线 SHA | `f5bc14e2ff55a579c5a625cc880438d984df67fe` |
-| 基线核对 | 提交前本地 main 与远端 origin/main 一致（均为 f5bc14e），无落后/未推送；未覆盖或回退他人提交 |
-| 最终 HEAD SHA | `3ebfc0ab61c9b4ef5b9b8494290d1a94f0a61ffa`（台账自身随最后一笔提交，其 blob SHA 以最终交付回复为准） |
+| 整改基线 SHA | `b06174a8091fd5314bcb064ef837ccfb60b5696f`（本地 main 与 origin/main 一致，未落后/未推送；未覆盖或回退他人提交、未回退已关闭批次） |
+| 基线核对 | 提交前本地 HEAD = `b06174a`，origin/main = `b06174a`，基线为 HEAD 祖先 |
+| 最终 HEAD SHA | 推送后回填（见 §2 提交链末笔） |
 | 远端同步 | 推送后 `origin/main` = 本地 HEAD，逐笔推送，未覆盖他人提交 |
 | 工作区状态 | 本批 tracked 已提交；`__pycache__/`、`dev/`、`logs/` 为未跟踪本地产物，未入库 |
 
@@ -43,19 +43,29 @@
 
 ### 3.3 新增测试
 
-- `tests/test_ncm2_p1b_rules_data.py`（A1–A5，5 例）
+- `tests/test_ncm2_p1b_rules_data.py`（A1–A5 + 摘要完整性，9 例）
 - `tests/test_ncm2_p1b_engine.py`（B1–B5、F1–F4，25 例）
-- `tests/test_ncm2_p1b_ad_diagnosis.py`（C1–C5、G1、F1，19 例）
+- `tests/test_ncm2_p1b_ad_diagnosis.py`（C1–C5、G1、F1、上下文/并发隔离、纯符号正反、changed 对照，31 例）
 - `tests/test_ncm2_p1b_suggestion.py`（D1–D3，7 例）
 - `tests/test_ncm2_p1b_service.py`（E2、G1、留痕，5 例）
 - `tests/test_ncm2_p1b_ui.py`（E1、H1/H2、I1/I2、G2，7 例）
 
-### 3.4 修改既有测试
+### 3.4 本轮整改修改的源码
 
-- `tests/test_ui_app.py`（导航断言随新增导航项同步）
-- `tests/test_ui_b5.py`（导航 labels 期望同步）
+- `src/ncm2/rules/constants.py`（完整内容摘要 compute_rule_digest/rule_digest）
+- `src/ncm2/rules/adlexicon.py`（纯函数重写，删除模块级可变状态，上下文显式传参）
+- `src/ncm2/rules/ad_diagnosis.py`（额外词上下文透传、symbol_deco 纯符号族、changed 短路对齐 NCM1）
+- `src/ncm2/rules/suggestion.py`（suggest 透传额外词参数）
+- `src/ncm2/rules/service.py`（diagnose_file/diagnose_text 透传额外词参数）
 
-### 3.5 交付文档（`docs/`）
+### 3.5 修改既有测试
+
+- `tests/test_ncm2_p1b_rules_data.py`（A5 改上下文传参；新增摘要完整性 4 例）
+- `tests/test_ncm2_p1b_ad_diagnosis.py`（新增隔离/并发/纯符号/changed 用例，A5 上下文对齐）
+- `tests/test_ui_app.py`（导航断言随新增导航项同步，整改前已存在）
+- `tests/test_ui_b5.py`（导航 labels 期望同步，整改前已存在）
+
+### 3.6 交付文档（`docs/`）
 
 - `NCM2第一阶段B规则识别引擎实施报告.md`
 - `NCM2第一阶段B规则数据迁移核对表.md`
@@ -68,21 +78,21 @@
 
 | 项 | 结果 |
 | --- | --- |
-| 本批定向三轮 | 68 passed / 轮（1.35s / 1.44s / 1.66s） |
-| 全量回归 | 1353 passed, 2 skipped（2 skipped 为 Windows 专用） |
+| 本批定向 | 84 passed（rules_data 9 / engine 25 / ad_diagnosis 31 / suggestion 7 / service 5 / ui 7） |
+| 全量回归 | 1369 passed, 2 skipped（2 skipped 为 Windows 专用，Linux 环境如实标注） |
 | 环境 | Ubuntu Linux，Python 3.12.11，pytest 9.2.0，offscreen Qt |
 
 ## 5. 审核材料链接
 
-> 固定 SHA 基于提交 `3ebfc0ab61c9b4ef5b9b8494290d1a94f0a61ffa`；24 个首笔提交文件 Raw 核验 24/24 PASS（HTTP 200，Content-Length=下载字节=本地字节，SHA-256 一致，逐字节相同），后续台账/核对表补丁随最终提交。
+> 固定 SHA 链接在最终 HEAD 推送、Raw 逐字节核验通过后回填（见本表末行）。所有页面使用固定提交 SHA，不使用随 main 改变的链接。
 
 | 材料 | 固定 SHA 页面 | Raw |
 | --- | --- | --- |
-| 实施报告 | [blob](https://github.com/loriYu/AO3Reader/blob/3ebfc0ab61c9b4ef5b9b8494290d1a94f0a61ffa/_tmp-ncm2-stage2d/ncm2/docs/NCM2%E7%AC%AC%E4%B8%80%E9%98%B6%E6%AE%B5B%E8%A7%84%E5%88%99%E8%AF%86%E5%88%AB%E5%BC%95%E6%93%8E%E5%AE%9E%E6%96%BD%E6%8A%A5%E5%91%8A.md) | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/3ebfc0ab61c9b4ef5b9b8494290d1a94f0a61ffa/_tmp-ncm2-stage2d/ncm2/docs/NCM2%E7%AC%AC%E4%B8%80%E9%98%B6%E6%AE%B5B%E8%A7%84%E5%88%99%E8%AF%86%E5%88%AB%E5%BC%95%E6%93%8E%E5%AE%9E%E6%96%BD%E6%8A%A5%E5%91%8A.md) |
-| 规则数据迁移核对表 | [blob](https://github.com/loriYu/AO3Reader/blob/3ebfc0ab61c9b4ef5b9b8494290d1a94f0a61ffa/_tmp-ncm2-stage2d/ncm2/docs/NCM2%E7%AC%AC%E4%B8%80%E9%98%B6%E6%AE%B5B%E8%A7%84%E5%88%99%E6%95%B0%E6%8D%AE%E8%BF%81%E7%A7%BB%E6%A0%B8%E5%AF%B9%E8%A1%A8.md) | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/3ebfc0ab61c9b4ef5b9b8494290d1a94f0a61ffa/_tmp-ncm2-stage2d/ncm2/docs/NCM2%E7%AC%AC%E4%B8%80%E9%98%B6%E6%AE%B5B%E8%A7%84%E5%88%99%E6%95%B0%E6%8D%AE%E8%BF%81%E7%A7%BB%E6%A0%B8%E5%AF%B9%E8%A1%A8.md) |
-| 测试报告 | [blob](https://github.com/loriYu/AO3Reader/blob/3ebfc0ab61c9b4ef5b9b8494290d1a94f0a61ffa/_tmp-ncm2-stage2d/ncm2/docs/NCM2%E7%AC%AC%E4%B8%80%E9%98%B6%E6%AE%B5B%E8%A7%84%E5%88%99%E5%BC%95%E6%93%8E%E4%B8%8E%E8%AF%8A%E6%96%AD%E6%B5%8B%E8%AF%95%E6%8A%A5%E5%91%8A.md) | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/3ebfc0ab61c9b4ef5b9b8494290d1a94f0a61ffa/_tmp-ncm2-stage2d/ncm2/docs/NCM2%E7%AC%AC%E4%B8%80%E9%98%B6%E6%AE%B5B%E8%A7%84%E5%88%99%E5%BC%95%E6%93%8E%E4%B8%8E%E8%AF%8A%E6%96%AD%E6%B5%8B%E8%AF%95%E6%8A%A5%E5%91%8A.md) |
-| 安全核查报告 | [blob](https://github.com/loriYu/AO3Reader/blob/3ebfc0ab61c9b4ef5b9b8494290d1a94f0a61ffa/_tmp-ncm2-stage2d/ncm2/docs/NCM2%E7%AC%AC%E4%B8%80%E9%98%B6%E6%AE%B5B%E5%8F%AA%E8%AF%BB%E8%AF%8A%E6%96%AD%E5%AE%89%E5%85%A8%E6%A0%B8%E6%9F%A5%E6%8A%A5%E5%91%8A.md) | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/3ebfc0ab61c9b4ef5b9b8494290d1a94f0a61ffa/_tmp-ncm2-stage2d/ncm2/docs/NCM2%E7%AC%AC%E4%B8%80%E9%98%B6%E6%AE%B5B%E5%8F%AA%E8%AF%BB%E8%AF%8A%E6%96%AD%E5%AE%89%E5%85%A8%E6%A0%B8%E6%9F%A5%E6%8A%A5%E5%91%8A.md) |
-| 用户操作说明 | [blob](https://github.com/loriYu/AO3Reader/blob/3ebfc0ab61c9b4ef5b9b8494290d1a94f0a61ffa/_tmp-ncm2-stage2d/ncm2/docs/NCM2%E7%AC%AC%E4%B8%80%E9%98%B6%E6%AE%B5B%E8%A7%84%E5%88%99%E8%AF%8A%E6%96%AD%E9%A2%84%E8%A7%88%E4%BD%BF%E7%94%A8%E8%AF%B4%E6%98%8E.md) | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/3ebfc0ab61c9b4ef5b9b8494290d1a94f0a61ffa/_tmp-ncm2-stage2d/ncm2/docs/NCM2%E7%AC%AC%E4%B8%80%E9%98%B6%E6%AE%B5B%E8%A7%84%E5%88%99%E8%AF%8A%E6%96%AD%E9%A2%84%E8%A7%88%E4%BD%BF%E7%94%A8%E8%AF%B4%E6%98%8E.md) |
+| 实施报告 | 回填 | 回填 |
+| 规则数据迁移核对表 | 回填 | 回填 |
+| 测试报告 | 回填 | 回填 |
+| 安全核查报告 | 回填 | 回填 |
+| 用户操作说明 | 回填 | 回填 |
 | 交付台账 | 本文件；链接以最终交付回复给出的 HEAD 为准 | 同左 |
 
 ## 6. 安全边界
@@ -103,6 +113,6 @@
 
 ## 8. 本轮是否修改业务源码/测试/数据库
 
-- 业务源码：新增 rules 包与诊断页；修改 main_window 与 pages 导出（均为本批授权范围内）。
-- 测试代码：新增 6 个 p1b 测试文件；同步 2 个既有 UI 导航断言。
+- 业务源码：首笔新增 rules 包与诊断页；本轮复核整改修改 constants/adlexicon/ad_diagnosis/suggestion/service 五处（仅修复摘要覆盖、全局状态、纯符号行、简介 changed 四项，未扩范围）；main_window 与 pages 导出整改前已存在。
+- 测试代码：新增 6 个 p1b 测试文件；本轮改写 A5 上下文传参并新增摘要完整性、隔离/并发、纯符号正反、changed 对照共 16 例；同步 2 个既有 UI 导航断言（整改前已存在）。
 - 数据库：未修改数据库结构；未写正式库；未执行真实资料处理。

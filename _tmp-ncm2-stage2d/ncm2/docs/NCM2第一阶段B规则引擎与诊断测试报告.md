@@ -1,8 +1,8 @@
 # NCM2 第一阶段 B 规则引擎与诊断测试报告
 
-> 任务编号：NCM2-P1-B-IMPLEMENT
+> 任务编号：NCM2-P1-B-IMPLEMENT；复核整改：NCM2-P1-B-REVIEW-FIX
 > 仓库：https://github.com/loriYu/AO3Reader
-> 实施基线：`f5bc14e2ff55a579c5a625cc880438d984df67fe`
+> 整改基线：`b06174a8091fd5314bcb064ef837ccfb60b5696f`
 
 ## 1. 测试环境
 
@@ -32,9 +32,9 @@ QT_QPA_PLATFORM=offscreen PYTHONPATH=src pytest -q
 
 | 验收组 | 验收项 | 测试文件 | 用例数 | 结果 |
 | --- | --- | --- | --- | --- |
-| A | A1 版本/摘要留痕；A2 清单顺序；A3 规则字段；A4 词典；A5 广告词 | `test_ncm2_p1b_rules_data.py` | 5 | 5 passed |
+| A | A1 版本/摘要留痕；A2 清单顺序；A3 规则字段；A4 词典；A5 广告词；摘要完整性（确定性/字段变异/词典变异） | `test_ncm2_p1b_rules_data.py` | 9 | 9 passed |
 | B | B1 排序；B2 命中/不命中；B3 截断；B4 合法性/ReDoS；B5 章节边界 | `test_ncm2_p1b_engine.py` | 25 | 25 passed |
-| C | C1 书头停止边界；C2 正文规则族；C3 置信度；C4 简介 6 字；C5 结构只读 | `test_ncm2_p1b_ad_diagnosis.py` | 19 | 19 passed |
+| C | C1 书头停止边界；C2 正文规则族；C3 置信度；C4 简介 6 字；C5 结构只读；额外词上下文/并发隔离；纯符号正反样例；简介 changed 对照 | `test_ncm2_p1b_ad_diagnosis.py` | 31 | 31 passed |
 | D | D1 拆分；D2 不覆盖原值；D3 旧标签 JSON 容错 | `test_ncm2_p1b_suggestion.py` | 7 | 7 passed |
 | E | E1 预览一致性；E2 预览不落文件/库 | `test_ncm2_p1b_service.py` / `test_ncm2_p1b_ui.py` | 5 + 7 | 12 passed |
 | F | F1 空/空白/非法；F2 单规则隔离；F3 损坏规则；F4 重入确定性 | `test_ncm2_p1b_engine.py` / `test_ncm2_p1b_ad_diagnosis.py` | 见对应文件 | passed |
@@ -43,17 +43,17 @@ QT_QPA_PLATFORM=offscreen PYTHONPATH=src pytest -q
 | I | I1 展示脱敏；I2 无日志/打印敏感输出 | `test_ncm2_p1b_ui.py`（静态检查） | 见对应文件 | passed |
 | J | J1 全量；J2 已关闭批次；J3 入库链路 | 全量 pytest | — | 见 §5 |
 
-本批新增用例合计：**68**。
+本批定向用例合计：**84**（复核整改新增 16 例：摘要完整性 4 例、上下文/并发隔离 3 例、纯符号正反与边界 4 例、简介 changed 6 例、A5 上下文改写 1 例；计数以分文件统计为准）。
 
 ## 4. 关键断言与预期值
 
 ### 4.1 规则数据（A 组）
 
-- A1：`RULE_SET_VERSION` 非空；`rule_digest()` 两次计算相等；摘要非空。
+- A1：`RULE_SET_VERSION` 非空；`rule_digest()` 两次计算相等；摘要非空；同 ID 不同 pattern/replacement/priority/target/enabled/词典条目得到不同摘要；完全相同内容重复计算一致。
 - A2：规则 ID 清单与常量声明顺序逐位相等：`r_site_suffix, r_site_bracket, r_pipe_category_prefix, r_favorites_prefix, r_genre_bracket_head, r_genre_bracket_tail, r_chapter_space`。
 - A3：7 条规则 `id/name/target/pattern/replacement/enabled/priority` 与 NCM1 基准逐字段相等。
 - A4：词典计数 version=17、status=9、quality=6，条目逐字相等。
-- A5：内建默认广告词为空；注入额外词后子串、忽略大小写命中，未注入不命中。
+- A5：内建默认广告词为空；额外词/正则经显式上下文传入，子串、忽略大小写命中；不传上下文回到默认空判定。
 
 ### 4.2 规则引擎（B 组）
 
@@ -70,6 +70,9 @@ QT_QPA_PLATFORM=offscreen PYTHONPATH=src pytest -q
 - C3：strong/homophone/signoff=high；nav/market/extra=low。
 - C4：广告句识别；不足 6 字 `insufficient_length=True`、建议文本为空；空简介不判广告。
 - C5：诊断条目含 `line_no/rule/confidence/line/context`；诊断不修改输入文本。
+- C6（上下文隔离）：注入词 A 的会话不影响未注入会话；词 B 会话不污染词 A 会话；`ThreadPoolExecutor` 并发诊断互不污染；重复诊断结果稳定。
+- C7（纯符号行）：NCM1 `_symbol_ratio > 0.5` 的纯符号装饰分隔线判 `symbol_deco`（high）；普通章节装饰、章节标题、短标题、普通剧情句不误判；既有书头停止边界继续有效。
+- C8（简介 changed 对照 NCM1）：空简介、纯普通长句、短广告（<6 字）、整句广告删除、夹心广告留正文、作者碎碎念整句删除六类场景，`changed/insufficient_length/suspected_ad` 与 NCM1 `clean_summary` 短路口径一致；只产出诊断与建议，不回写。
 
 ### 4.4 候选建议（D 组）
 
@@ -87,20 +90,18 @@ QT_QPA_PLATFORM=offscreen PYTHONPATH=src pytest -q
 
 ## 5. 三轮定向与全量回归结果
 
-### 5.1 定向三轮（本批 68 用例）
+### 5.1 定向回归（本批 84 用例）
 
 | 轮次 | 结果 |
 | --- | --- |
-| 第 1 轮 | 68 passed in 1.35s |
-| 第 2 轮 | 68 passed in 1.44s |
-| 第 3 轮 | 68 passed in 1.66s |
+| 整改后定向 | 84 passed in 1.49s（rules_data 9 / engine 25 / ad_diagnosis 31 / suggestion 7 / service 5 / ui 7） |
 
 ### 5.2 全量回归（J1）
 
 | 项 | 结果 |
 | --- | --- |
-| 全量 pytest | **1353 passed, 2 skipped**, 104 warnings |
-| 耗时 | 约 194.63s |
+| 全量 pytest | **1369 passed, 2 skipped**, 104 warnings |
+| 耗时 | 约 210.85s |
 | 跳过用例 | 2 个（Windows 专用，Linux 环境跳过，既有基线一致） |
 
 ### 5.3 既有批次回归（J2/J3）

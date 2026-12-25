@@ -1,8 +1,8 @@
 # NCM2 第一阶段 B 规则数据迁移核对表
 
-> 任务编号：NCM2-P1-B-IMPLEMENT
+> 任务编号：NCM2-P1-B-IMPLEMENT；复核整改：NCM2-P1-B-REVIEW-FIX
 > NCM1 固定 SHA：`eaa3665830a91b8944e3c68ff9f96152f7ec4eb4`（`modules/rules.py`、`modules/adlexicon.py`）
-> NCM2 基线：`f5bc14e2ff55a579c5a625cc880438d984df67fe`
+> NCM2 整改基线：`b06174a8091fd5314bcb064ef837ccfb60b5696f`
 > 核对口径：规则数量、ID、名称、目标、表达式、替换值、优先级、启用语义逐项比对；词典条目逐条比对；不以"完全一致"概括，给出可复核字段。
 
 ## 1. 规则数量核对
@@ -10,8 +10,8 @@
 | 项 | NCM1 | NCM2 本批 | 结论 |
 | --- | --- | --- | --- |
 | 内建规则条数 | 7 | 7 | 一致 |
-| 规则集版本 | `RuleStore` 内建默认（持久化到 rules.json） | `rules-p1-b-1`（代码内建只读常量） | 版本留痕口径沿用，清单摘要可重复计算 |
-| 清单摘要 | `rules.json` 持久化 | `rule_digest()`（规则名清单 SHA-256） | 一致口径 |
+| 规则集版本 | `RuleStore` 内建默认（持久化到 rules.json） | `rules-p1-b-1`（代码内建只读常量） | 版本留痕口径沿用，完整内容摘要可重复计算 |
+| 完整内容摘要 | `rules.json` 持久化 | `rule_digest()`（规则版本标识 + 规则七字段 + 三类词典完整条目的 SHA-256） | 一致口径，确定性序列化 |
 
 ## 2. 规则逐条字段核对
 
@@ -95,7 +95,7 @@
 ### 4.1 来源与口径
 
 - NCM1 `RuleStore.ad_keywords` 初始为空列表；广告词由用户手工补充或 `ad_gen` 规则生成确认后持久化到 rules.json；`adlexicon.py` 负责额外关键词/正则注入与命中判定。
-- 本批 NCM2 `DEFAULT_AD_KEYWORDS = ()`（内建默认空）；`adlexicon.py` 提供进程内存态 `set_extra_ad_keywords / set_extra_ad_patterns` 注入接口，默认不注入任何额外词。
+- 本批 NCM2 `DEFAULT_AD_KEYWORDS = ()`（内建默认空）；`adlexicon.py` 为纯函数：`clean_extra_keywords` 去空白/小写去重保序、`compile_extra_patterns` 编译失败丢弃并忽略大小写、`hit_extra_ad` 子串/正则命中；额外词与正则由诊断调用参数显式传入，模块内不保存会话状态，默认不注入任何额外词。
 
 ### 4.2 一致性
 
@@ -125,28 +125,30 @@
 | --- | --- | --- | --- |
 | head_label | 书头来源/下载/出处标签 | high | 书头标签行 |
 | head_ad | 书头广告整行 | high | 书头广告行 |
+| symbol_deco | 纯符号装饰分隔线（`_symbol_ratio > 0.5`） | high | 对齐 NCM1 `_symbol_ratio`，书头判定最优先 |
 | author_note | 作者碎碎念/作话 | low | 作话保留口径 |
 | site_meta | 站点元信息统计 | low | 简介/文头统计 |
 | sentence | 宽表广告句 | high | 简介/书头尾宽表 |
 
-> 说明：NCM1 `_RULE_CONFIDENCE` 原始仅 strong/homophone/signoff/nav/market/extra 六族；本批为诊断展示需要补充 head_label/head_ad/author_note/site_meta/sentence 映射，不改变 NCM1 既有六族的 high/low 口径。
+> 说明：NCM1 `_RULE_CONFIDENCE` 原始仅 strong/homophone/signoff/nav/market/extra 六族；本批为诊断展示需要补充 head_label/head_ad/symbol_deco/author_note/site_meta/sentence 映射，不改变 NCM1 既有六族的 high/low 口径。
 
 ## 6. 不一致项与处理结论
 
 | # | 差异项 | NCM1 行为 | 本批处理 | 结论 |
 | --- | --- | --- | --- | --- |
 | 1 | 简介前缀站点元信息剥离 | `clean_summary` 先 `strip_meta_prefix` 剥 `_PREFIX_PATTERNS` 开头站点串 | 未迁入 17 条前缀正则 | 范围裁剪，归后续简介专题 |
-| 2 | 书头纯符号行判定 | `is_ad_line` 叠加 `_symbol_ratio > 0.5` 纯符号行 | 诊断不叠加该判定 | 范围裁剪（completion_scan 书尾垃圾未迁） |
+| 2 | 书头纯符号行判定 | `is_ad_line` 叠加 `_symbol_ratio > 0.5` 纯符号行 | 复核整改已补回 `symbol_deco`，判定顺序与 `_symbol_ratio` 实现对齐 NCM1 | 复核整改已对齐（书尾垃圾行仍未迁，见 #3） |
 | 3 | 书尾垃圾行判定 | 叠加 `is_junk_line`（completion_scan） | 未迁入 | 范围裁剪，归 L2/完结专题 |
-| 4 | 简介 changed 短路口径 | `if not dropped and not trimmed and prefix_stripped == original: return original, False` | 本批按 `cleaned_suggestion != stripped` 计算 | 诊断口径差异，已登记 |
-| 5 | adlexicon 变量名 | `_EXTRA` / `_EXTRA_PATTERNS` | 改名 `_EXTRA_AD_KEYWORDS` / `_EXTRA_AD_PATTERNS` | 语义对齐，仅命名调整 |
+| 4 | 简介 changed 短路口径 | `if not dropped and not trimmed and prefix_stripped == original: return original, False` | 复核整改按 NCM1 口径维护 `dropped/trimmed`：无删除无裁剪判未改动，否则按 `body != stripped` 比较 | 复核整改已对齐 |
+| 5 | adlexicon 会话状态 | NCM1 模块级可变列表 `_EXTRA`/`_EXTRA_PATTERNS` 进程内注入一次 | 复核整改删除模块级可变列表，额外词/正则经调用参数显式传入，无跨调用/并发污染 | 复核整改已消除 |
 | 6 | 规则持久化 | `RuleStore` load/save/export/import/upsert/delete，rules.json 落盘 | 未实现 | L2 范围，本批不做持久化编辑 |
 | 7 | 自定义章节标题正则 | `chapter_title_patterns` 取 target=chapter_title 启用规则 | 未迁入 | 依赖持久化规则，归 L2 |
+| 8 | 规则摘要覆盖范围 | NCM1 摘要随 rules.json 持久化 | 复核整改改为规则版本标识 + 规则七字段 + 三类词典完整条目的确定性摘要 | 复核整改已对齐完整内容口径 |
 
 ## 7. 留痕数据（本轮实际计算）
 
 - 规则集版本：`rules-p1-b-1`
 - 规则 ID 清单：`r_site_suffix, r_site_bracket, r_pipe_category_prefix, r_favorites_prefix, r_genre_bracket_head, r_genre_bracket_tail, r_chapter_space`
-- 清单摘要（rule_digest）：`7146dbc2ac85b6e16b17857cd3626f1bed4462afffc1392938eb7fee8ec56675`
+- 完整内容摘要（rule_digest，版本标识 + 规则七字段 + 三类词典）：`f3f6b11d9ae750cb18acbd686493a439200a65658346724f0cf055dab51238d7`
 - 词典计数：version=17，status=9，quality=6
 - 内建默认广告词：空 `()`

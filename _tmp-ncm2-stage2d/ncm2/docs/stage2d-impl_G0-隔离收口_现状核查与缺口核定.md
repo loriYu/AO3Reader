@@ -2756,6 +2756,7 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 | 3 | Raw 核验记录 | `d2eee96b6d61b4ad7d5de6eb69449dcccb70ba9a` | `9db8f75e41cddfd2edb3cf3070e7dbd7bf4f6fd1` | 核验记录 1 文件（3/3 PASS） |
 | 4 | 台账补链 | `35dc6f4ef1cee7dbdd46c63ef7efff51841efeda` | `d2eee96b6d61b4ad7d5de6eb69449dcccb70ba9a` | 台账 1 文件（回填笔 2/3 SHA） |
 | 5 | 台账补链 | `ed7c6199b62618f5d6a6817ea2518092c428c88d` | `35dc6f4ef1cee7dbdd46c63ef7efff51841efeda` | 台账 1 文件（回填笔 4 自身 SHA） |
+| 6 | 台账补录 | `a14542fb8b6fc8adecdc2e246c0f051ef58ba427` | `ed7c6199b62618f5d6a6817ea2518092c428c88d` | 台账 1 文件（补录笔 5 提交链） |
 
 Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；ASCII 路径不编码，中文路径段按百分号编码；固定 SHA 核验以 `git show <sha>:<rel>` 字节数与 SHA-256 比对为准。
 
@@ -2769,7 +2770,7 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 
 **6.39.7 复核状态与未销账事项**
 
-- 状态：**待 ChatGPT 独立复核**；本轮为规划盘点，不构成任何功能验收结论。
+- 状态：**待 ChatGPT 独立复核**；本轮为规划盘点，不构成任何功能验收结论。交付链最终 HEAD 以 6.39.5 表末笔及推送后 `origin/main` 为准。
 - 以下事项继续保留、未销账：
   - **挂账①生产授权绑定未接通**：生产形态继续 fail-closed。
   - **Windows 尚未运行**：现有证据均为 Linux offscreen，Linux 测试不能替代 Windows 验证；Windows 未运行记录继续保留。

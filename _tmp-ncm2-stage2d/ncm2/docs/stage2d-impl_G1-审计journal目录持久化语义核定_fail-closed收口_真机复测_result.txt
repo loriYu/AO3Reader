@@ -1,0 +1,240 @@
+================================================================================
+G1 · 审计 journal 目录项持久化语义核定 · Windows 普通用户态 fail-closed 收口 · 真机复测记录
+（待独立复核，未验收，不宣布 G1/G0 通过）
+================================================================================
+
+=== 1. 背景与本轮问题 ===
+
+上一轮（§6.20）在 Windows 上用 `CreateFileW(GENERIC_READ|GENERIC_WRITE,
+FILE_FLAG_BACKUP_SEMANTICS)` 打开目录句柄再 `FlushFileBuffers` 作为目录项持久化
+实现。真机仅证明该调用 API 返回成功、未抛异常；复核指出：**调用成功 ≠ 目录项已
+可靠持久化**。本轮回到证据层重新核定该 Win32 序列是否有官方契约支撑，按查证结果
+决定保留、替代或 fail-closed。
+
+本轮仅处理审计目录持久化语义证据；符号链接测试、PowerShell 5.1 编码问题、W1 ACL
+探测代码、其余安全模块均不在本轮范围。
+
+=== 2. 运行环境（真机实测，非 Linux 替身；Linux 结果单列，不混写）===
+
+| 项 | 真机（KEFIRA，Windows） | 云主机（vm，Linux） |
+|---|---|---|
+| OS | Microsoft Windows NT 10.0.22000.0（Win11 22H2，AMD64） | Ubuntu 22.04.5（Linux 5.15） |
+| 身份 | `KEFIRA\Lori`，非管理员，缺 SeCreateSymbolicLinkPrivilege | 沙箱用户 |
+| 文件系统 | C: / D: / E: / F: 均 NTFS，本地固定盘（DriveType 3），非网络盘 | ext4 |
+| Python | 3.13.16（隔离根 `.venv`） | 3.12.11（`/opt/python3.12/bin/python3`） |
+| pytest | 9.2.0 | 9.2.0 |
+| PowerShell | pwsh 7.6.4；PS 5.1 本轮未实测（口径同 §6.18.5） | 无 pwsh（环境性基线） |
+| 业务基线 | `1be266b65994f04c499dcf83f216d40d58144ac5` | 同左 |
+| 本轮代码 SHA | `df789e4`（源码+测试同一笔） | 同左 |
+
+=== 3. 查证依据、反证与逐项结论 ===
+
+#### 3.1 MSDN `FlushFileBuffers`（fileapi）
+
+- 链接：https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-flushfilebuffers
+- 公开语义：把指定文件句柄的缓冲写入设备；句柄需具备 `GENERIC_WRITE` 访问权；
+  Remarks 讨论文件内容缓冲、卷根 flush（需管理员）、unbuffered I/O。
+- 结论：**全文未声明对目录句柄 flush 会持久化目录索引 / MFT 目录项**；没有把
+  目录句柄 flush 确立为目录项持久化契约的条目。
+
+#### 3.2 MSDN `CreateFileW`（FileAPI）
+
+- 链接：https://learn.microsoft.com/en-us/windows/win32/api/FileAPI/nf-fileapi-createfilew
+- 公开语义：`FILE_FLAG_BACKUP_SEMANTICS` 可打开目录句柄。
+- 结论：仅说明目录可被打开，未承诺目录句柄 flush 的目录项持久化范围。
+
+#### 3.3 MS-FSA §2.1.5.7（Server Requests Flushing Cached Data）
+
+- 链接：https://learn.microsoft.com/en-us/openspecs/Windows_protocols/ms-fsa/0de7dc40-9627-437e-a4df-c4696cdc3d02
+- 协议层要求：DirectoryStream flush 把目录关联的文件系统元数据持久化到稳定存储，
+  伪码先 flush 目录流关联元数据，再 flush 底层物理存储；Note 80 标识该行为为
+  NTFS-specific。
+- 结论：这是 SMB / FSA 协议规范要求；**该要求到本地 Win32 / Native API 序列
+  （句柄访问权、flush 范围）的映射在公开文档中未明确**，不能据协议条文直接认定
+  目录句柄 `FlushFileBuffers` 即满足本地目录项持久化。
+
+#### 3.4 Microsoft Q&A 权威答主（外部复核口径）
+
+- 链接：https://learn.microsoft.com/en-my/answers/questions/6078290/windows-ntfs-what-supported-user-mode-api-can-dura
+- 答主（Microsoft External Staff）结论：未找到可 confidently 推荐的普通非事务
+  NTFS 调用序列；公开 `FlushFileBuffers` 文档未清晰确立父目录持久化保证；MS-FSA
+  要求到本地 API 的映射是公开缺口。
+
+#### 3.5 外部断电 / ETW 实测反证（LevelDB fork 复现实验）
+
+- 链接：https://github.com/takomitkm/leveldb/tree/main/docs/powercut
+- 实验（Win10 Pro 22H2）：E17 父目录句柄 `CreateFileW(GENERIC_WRITE,
+  BACKUP_SEMANTICS)` + `FlushFileBuffers` API 成功返回，但**零设备级 MFT / 索引
+  元数据写入**，断电后新建目录项丢失；重复 flush 无效。E21 实测 flush IRP 与设备
+  写入测量；E29 未从 `MOVEFILE_WRITE_THROUGH` / `FILE_WRITE_THROUGH` 建立可复现的
+  命名空间持久化屏障。
+- 结论：真机 API 成功不能作为目录项已可靠落盘的证据；目录句柄 flush 序列在断电
+  场景下被实测推翻。
+
+#### 3.6 唯一有文档依据的卷级 flush，及其特权限制
+
+- MSDN `FlushFileBuffers` Remarks：flush 卷上全部开放文件需打开卷句柄；卷句柄
+  访问需管理员 / 特权。
+- 本轮真机实测（普通用户 `KEFIRA\Lori`）：
+  - `\\.\C:` `CreateFileW(GENERIC_WRITE, OPEN_EXISTING)` → `lastError=5`
+    （ERROR_ACCESS_DENIED）；
+  - `\\.\D:` 同上 → `lastError=5`。
+- 结论：卷设备 / 卷根句柄 flush 是唯一被外部实验验证能产生必需元数据写入的路径，
+  但普通非提权用户拿不到卷句柄；在目标运行身份下不可用。
+
+#### 3.7 TxF（事务 NTFS）为何不采用
+
+- 链接：https://learn.microsoft.com/en-us/windows/win32/fileio/deprecation-of-txf
+- 微软已弃用 TxF 并建议另寻替代；商品盘存在掉电脆弱期、不能事后补持久化。本轮
+  不把已弃用、行为不稳定的机制作为通用持久化方案。
+
+#### 3.8 上游旁证：目录 fsync 是 Unix VFS 概念
+
+- SQLite 错误码表：https://www3.sqlite.org/matrix/rescode.html （`SQLITE_IOERR_DIR_FSYNC`
+  说明：unix VFS 在创建 / 删除特定文件后尝试 fsync 目录；内置 Windows VFS 无对应
+  目录 fsync 步骤）。
+- Python `os.fsync` 文档：https://docs.python.org/3/library/os.html ；Windows 上
+  走标准库 `_commit()`，标准库不提供目录 fsync。
+- 结论：主流嵌入式数据库在 Windows 侧不靠目录句柄 flush 取得目录项持久化，与本轮
+  缺口判断一致。
+
+#### 3.9 适用范围（不外推）
+
+- 上述结论来自真机本地 NTFS 卷 + 普通非管理员身份。
+- ReFS、FAT/exFAT、网络盘（SMB/云盘）、提权环境及其他 Windows 版本未在本轮取证，
+  结论不外推到这些文件系统 / 身份 / 版本。
+
+=== 4. 决策与代码改动 ===
+
+查证结论：当前目录句柄 `FlushFileBuffers` 序列无公开目录项持久化契约，且有外部
+断电实测反证；卷级 flush 在目标身份下不可用；TxF 已弃用。**普通用户态 Windows 上
+不存在可证明的目录项持久化机制**，按 fail-closed 收口。
+
+**源码 `src/ncm2/security/audit_service.py`（仅 Windows 分支）**
+
+1. 移除无契约依据的 ctypes 目录句柄 + `FlushFileBuffers` 序列。
+2. `_fsync_dir_windows(path)` 直接抛 `OSError`，消息列明机制缺口（目录句柄 flush
+   无契约且实测零元数据写入；卷级 flush 需管理员 / SeManageVolumePrivilege；TxF
+   已弃用），由调用方判 journal 不可用。
+3. `_fsync_dir` 分派骨架保留；POSIX 路径（`os.open(O_RDONLY)` + `os.fsync(fd)`）
+   原样不动，Linux 目录 fsync 行为不退化。
+4. 文件内容刷新链路（`f.flush()` + 文件 fd `os.fsync`）不动；写 journal 顺序、
+   append-only 记录格式、事件顺序、失败阻断规则未改；全代码仍无 `os.replace` /
+   `rename` / 原子替换路径。
+
+**测试 `tests/test_d6_audit_service.py`（随实现对齐）**
+
+1. 移除 `_FakeFunc` / `_FakeKernel32` ctypes 替身（实现不再调用 kernel32 序列）。
+2. `TestWindowsDirSync` 改为：Windows 目录同步恒抛 OSError；`begin_intent` 判
+   `persisted=False` / `medium='unavailable'` / `intent_id=''`，零伪造记录。
+3. 两个目录链 spy 用例的 win32 分支改为 fail-closed 断言（不再 spy 成功路径）；
+   POSIX 分支保留原 `os.open/os.fsync` spy 断言。
+4. 跨平台分派测试保留：win32 分派到 Windows 实现；非 Windows 保持 POSIX 目录 fd
+   路径。
+
+=== 5. 真机回归结果（pwsh 7.6.4，隔离临时目录 + 隔离虚拟环境）===
+
+**D6 审计组三文件**（`test_d6_audit_service.py` / `test_d6_audit_chain.py` /
+`test_d6_c_confirm.py`）：
+
+```
+5 failed, 60 passed, 1 skipped in 10.63s
+```
+
+**上一轮 7 例重新核定（fail-closed 后真机真实结果）**
+
+| # | 用例 | 真机结果 | 形态 |
+|---|---|---|---|
+| 1 | `test_db_failure_journal_ok_is_equivalent_pre_audit` | FAILED | begin_intent `persisted=False` / `medium=unavailable` |
+| 2 | `test_two_dimensions_separated_success_not_downgraded_on_audit_failure` | FAILED | 同上，journal 判不可用 |
+| 3 | `test_journal_append_only_keeps_prior_snapshot_after_update` | FAILED | 同上 |
+| 4 | `test_journal_dir_fsync_on_create_and_append` | PASSED | win32 分支已改 fail-closed 断言 |
+| 5 | `test_journal_multi_level_new_dir_syncs_parent_entries` | PASSED | win32 分支已改 fail-closed 断言 |
+| 6 | `test_journal_recovers_prior_intent_after_corrupted_tail` | FAILED | begin_intent 不可用，无意图可恢复 |
+| 7 | `test_mark_started_falls_back_to_journal_when_db_unavailable` | FAILED | journal 不可用，`medium != journal` |
+
+5 个 FAILED 全部为依赖 journal 落盘成功的用例；失败形态一致：目录同步抛 OSError
+被 `_persist_intent_journal` 捕获后判 `unavailable`，未伪造持久化、未写入伪造审计
+记录。属真实平台限制，本轮未调预期、未跳过、未改正式测试。
+
+**Windows 专用 2 例（真机真实执行，非跳过）**：
+
+| 用例 | 结果 | 断言要点 |
+|---|---|---|
+| `TestWindowsDirSync::test_windows_dir_sync_raises_mechanism_gap` | PASSED | 目录同步恒抛 OSError，不静默返回成功、不做无契约句柄 flush |
+| `TestWindowsDirSync::test_begin_intent_marks_unavailable_without_fabrication` | PASSED | begin_intent `persisted=False` / `medium='unavailable'` / `intent_id=''`，零伪造记录 |
+
+**真机全量**：
+
+```
+8 failed, 1155 passed, 2 skipped, 57 warnings in 164.86s
+```
+
+8 个 FAILED 分两类：
+
+- 本轮 fail-closed 平台限制（5 个，依赖 journal 落盘的审计例，清单见上表 1/2/3/6/7）。
+- 既往 symlink 夹具特权问题（3 个，WinError 1314，缺 SeCreateSymbolicLinkPrivilege），
+  继续挂账，未调预期 / 未跳过 / 未改正式测试：
+  - `tests/test_d7_f5_backup_restore_rollback.py::test_restore_rejects_symlink_escape`
+  - `tests/test_ingest_pipeline.py::test_symlink_file_to_outside_root_rejected`
+  - `tests/test_ingest_pipeline.py::test_symlink_dir_to_outside_not_recursed`
+
+2 个 SKIPPED：POSIX 分派用例 1（平台跳过）+ `test_path_guard.py` symlink 环境跳过 1。
+
+=== 6. Linux（vm）回归结果（与真机分别记录，不混写）===
+
+- D6 三文件：`64 passed, 2 skipped in 8.16s`（2 例 Windows 专用在 Linux 跳过）。
+- 全量：`1163 passed, 2 skipped, 0 failed in 125.16s`（与上一轮基线一致，无回归）。
+- 静态检查 `scripts/check_windows_script_static.py`：结构 / 规则断言 PASS；4 个 FAIL
+  仍为 vm 无 pwsh / AST 解析器的环境性阻断（基线一致，与本轮改动无关），退出码 1；
+  测试清单 87 = 87 一致。
+- `py_compile` 通过；Linux 侧独立探针：`_fsync_dir_windows` 直调恒抛 OSError，
+  `begin_intent` → `persisted=False` / `intent_id=''` / `medium=unavailable`，
+  `mark_started` → `False`。
+
+=== 7. fail-closed 失败注入与阻断证据 ===
+
+- **机制缺口直抛**：真机探针直调 `_fsync_dir_windows` → `OSError`，消息含“普通用户态
+  无可证明的目录项持久化机制 / 目录句柄 FlushFileBuffers 无契约且实测零元数据写入 /
+  卷级 flush 需特权 / TxF 已弃用”。
+- **begin_intent 阻断**：`persisted=False`、`intent_id=''`、`medium='unavailable'`、
+  `audit_state='missing'`；`mark_started` 返回 `False`，不冒充已登记。
+- **跨层阻断用例（真机 / Linux 均 PASSED）**：
+  `test_journal_dir_fsync_failure_marks_intent_unavailable`、
+  `test_audit_dir_sync_failure_blocks_dispatch_no_side_effect`、
+  `test_started_persist_failure_blocks_dispatch_no_side_effect`：目录同步失败阻断
+  副作用、不侧写、不伪造持久化。
+- **未做的降级**：未把 `_fsync_dir` 改成空操作；未吞掉异常后返回成功；未把
+  `persisted=False` 改成 True；未丢弃审计事件；未改 append-only / 写入顺序 / 失败
+  阻断规则；未改 Linux 目录 fsync 行为。
+
+=== 8. 现场与临时目录 ===
+
+- 真机隔离根：`C:\Users\123\AppData\Local\Temp\ncm2-win-verify-20261225-083613-be303df7`
+  （repo + `.venv` + 既有 results/logs/data）；本轮 pytest 直跑，未写 results 目录。
+- pytest 临时目录留 `%TEMP%\pytest-of-Lori\pytest-2072/2073/2074`（夹具空壳 + 失败
+  现场），均在隔离临时区，无正式书库 / 数据库数据。
+- 本轮原始日志留真机临时目录（非交付物）：
+  - `ncm2-d6-afl-r3.log`（D6 三文件，5 failed / 60 passed / 1 skipped，10.63s）
+  - `ncm2-d6-full-r3.log`（全量，8 failed / 1155 passed / 2 skipped，164.86s）
+
+=== 9. 未实测 / 挂账项（本轮不销账）===
+
+- PowerShell 5.1 未实测：脚本 UTF-8 无 BOM，5.1 按 GBK 解码中文 ParserError；
+  公共模块冻结，不补 BOM、不绕过编码问题。
+- 3 例 symlink WinError 1314（缺 SeCreateSymbolicLinkPrivilege）继续挂账，属真实
+  Windows 兼容性问题，未通过调预期、跳过测试或改正式测试消除。
+- 5 例依赖 journal 落盘的审计例在真机 fail-closed 下失败，属平台限制挂账；后续若
+  取得提权环境 / 可证明的目录项持久化机制，再重新核定；本轮不解除对应阻断。
+- 既有挂账：UV-10、D5-2、UV-7、C1–C4；PS 5.1 编码阻断继续保留。
+
+=== 10. 安全边界（本轮未越界）===
+
+未连接小蓝云盘 / 缤纷云 / OneDrive / WebDAV；未使用真实云端凭据；未接触正式书库与
+正式数据库；未执行真实上传/下载/删除/覆盖/迁移；未运行真实生产审计写入；未运行
+Windows 主验证脚本 `Run-WindowsVerify.ps1`（仅手动 pytest）；未解除任何 fail-closed；
+未修改 `src/ncm2/` 其余文件、`tests/` 其余文件、`verify_common.ps1`、
+`Run-WindowsVerify.ps1`、`check_windows_script_static.py`；未进入 G2/G3；未部署；
+未新增 D8。
+状态：停在 G1 真机复测取证阶段，交 ChatGPT 独立复核；不宣布 G1 通过、不宣布 G0 通过、
+不进入正式启用、不解除任何安全限制。

@@ -1,0 +1,27 @@
+[PASS] 首页统计卡 12 张 — 实际 12
+[PASS] 导航项 7 个 — 实际 7
+[PASS] 统计卡进入列表
+[PASS] 完结筛选后 7 条 — 实际 7
+[PASS] 状态筛选下拉=完结
+[PASS] 搜索“科幻”命中 — 实际 7
+[PASS] 按作者排序首行 — 赵砚
+[PASS] 翻到第 2 页
+[PASS] 进入详情页
+[PASS] 详情标题非空 — 雾中站台
+[PASS] 导航可达 tasks
+[PASS] 导航可达 cloud
+[PASS] 导航可达 security
+[PASS] 导航可达 themes
+[PASS] 导航可达 settings
+[PASS] 深色主题背景变化 — rgb(244, 246, 248) → rgb(22, 26, 33)
+[PASS] 编辑器弹窗打开
+[PASS] 编辑器颜色即时预览 — #8844ff
+[PASS] 弹窗关闭
+[PASS] 布局 B 顶栏显示
+[PASS] 布局 C 侧栏+工具栏
+[PASS] 家庭模式切换
+[PASS] 模式按钮高亮
+[PASS] 演示 toast 标注未执行真实操作 — 演示模拟：云端同步（未执行真实操作）
+[PASS] 无页面 JS 报错
+
+全部自测通过（演示数据，未连接真实后端 / 云盘）。

@@ -1,0 +1,34 @@
+........................................................................ [  6%]
+........................................................................ [ 12%]
+.....................ss................................................. [ 18%]
+........................................................................ [ 24%]
+........................................................................ [ 30%]
+........................................................................ [ 36%]
+........................................................................ [ 42%]
+........................................................................ [ 48%]
+........................................................................ [ 54%]
+........................................................................ [ 60%]
+........................................................................ [ 66%]
+........................................................................ [ 72%]
+........................................................................ [ 78%]
+........................................................................ [ 84%]
+........................................................................ [ 90%]
+........................................................................ [ 96%]
+..........................................                               [100%]
+=============================== warnings summary ===============================
+tests/test_d7_f5_backup_restore_rollback.py: 61 warnings
+tests/test_d7_f_batch_integration.py: 5 warnings
+  /home/user/Doubao/chats/38457041479142402/AO3Mirror-repo/_tmp-ncm2-stage2d/ncm2/src/ncm2/core/snapshot_backup.py:786: SADeprecationWarning: The _ConnectionFairy.connection attribute is deprecated; please use 'driver_connection' (deprecated since: 2.0)
+    src_conn = raw.connection  # sqlite3.Connection
+
+tests/test_d7_f5_backup_restore_rollback.py: 31 warnings
+tests/test_d7_f_batch_integration.py: 5 warnings
+  /home/user/Doubao/chats/38457041479142402/AO3Mirror-repo/_tmp-ncm2-stage2d/ncm2/src/ncm2/core/snapshot_backup.py:997: SADeprecationWarning: The _ConnectionFairy.connection attribute is deprecated; please use 'driver_connection' (deprecated since: 2.0)
+    src_conn = raw.connection
+
+tests/test_ingest_archive.py::test_duplicate_exact_name_rejected
+  /opt/python3.12/lib/python3.12/zipfile/__init__.py:1611: UserWarning: Duplicate name: '甲.txt'
+    return self._open_to_write(zinfo, force_zip64=force_zip64)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+1192 passed, 2 skipped, 103 warnings in 244.09s (0:04:04)

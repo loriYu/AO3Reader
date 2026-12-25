@@ -19,8 +19,8 @@
 | 序号 | 提交 SHA | 父提交 | 说明 |
 | --- | --- | --- | --- |
 | C1-1 | `c191714381ff79cf3ad29d7c33dd180297f2d1d3` | `e6252529f473fee863eb448a393218e69bb671d5` | feat(ncm2-c1): 动态广告规则词库持久化与管理（隔离库 ad_rules + CRUD/启停 + 诊断接入）；补仓储/校验/快照/服务接入/fail-closed/页面隔离测试 24 例 |
-| C1-2 | 待回填 | `c191714381ff79cf3ad29d7c33dd180297f2d1d3` | docs(ncm2-c1): 回填实施/迁移核对/测试/安全四份报告与矩阵状态 |
-| C1-3 | 待回填 | C1-2 | docs(ncm2-c1): 台账自指收口，回填 Raw 逐字节核验 PASS 结论 |
+| C1-2 | `26cca28852d49a8a488c84db8ff7d9860812ccc9` | `c191714381ff79cf3ad29d7c33dd180297f2d1d3` | docs(ncm2-c1): 回填实施/迁移核对/测试/安全四份报告与矩阵状态 |
+| C1-3 | 本台账自指收口提交 | `26cca28852d49a8a488c84db8ff7d9860812ccc9` | docs(ncm2-c1): 台账自指收口，回填 Raw 逐字节核验 PASS 结论 |
 
 ## 3. 修改文件清单
 
@@ -64,14 +64,14 @@
 
 ## 5. 审核材料链接（固定 SHA，不随 main 漂移）
 
-### 5.1 四份报告（C1-2，SHA 待回填）
+### 5.1 四份报告（C1-2 `26cca288`）
 
-| 材料 | blob | Raw |
-| --- | --- | --- |
-| 迁移核对表 | 待回填 | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/<C1-2>/_tmp-ncm2-stage2d/ncm2/docs/roadmap-c1-impl_%E8%A7%84%E5%88%99%E8%AF%8D%E5%BA%93%E6%8C%81%E4%B9%85%E5%8C%96_%E8%BF%81%E7%A7%BB%E6%A0%B8%E5%AF%B9%E8%A1%A8.md) |
-| 实施报告 | 待回填 | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/<C1-2>/_tmp-ncm2-stage2d/ncm2/docs/roadmap-c1-impl_%E8%A7%84%E5%88%99%E8%AF%8D%E5%BA%93%E6%8C%81%E4%B9%85%E5%8C%96_%E5%AE%9E%E6%96%BD%E6%8A%A5%E5%91%8A.md) |
-| 测试报告 | 待回填 | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/<C1-2>/_tmp-ncm2-stage2d/ncm2/docs/roadmap-c1-impl_%E8%A7%84%E5%88%99%E8%AF%8D%E5%BA%93%E6%8C%81%E4%B9%85%E5%8C%96_%E6%B5%8B%E8%AF%95%E6%8A%A5%E5%91%8A.md) |
-| 安全核查报告 | 待回填 | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/<C1-2>/_tmp-ncm2-stage2d/ncm2/docs/roadmap-c1-impl_%E8%A7%84%E5%88%99%E8%AF%8D%E5%BA%93%E6%8C%81%E4%B9%85%E5%8C%96_%E5%AE%89%E5%85%A8%E6%A0%B8%E6%9F%A5%E6%8A%A5%E5%91%8A.md) |
+| 材料 | blob SHA1 | 字节 | SHA-256 前 16 | Raw |
+| --- | --- | --- | --- | --- |
+| 迁移核对表 | `520e3dc06fbddfb6880156efdeae1195690c77e7` | 5687 | `2d0e88b28f6cf1fb` | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/26cca28852d49a8a488c84db8ff7d9860812ccc9/_tmp-ncm2-stage2d/ncm2/docs/roadmap-c1-impl_%E8%A7%84%E5%88%99%E8%AF%8D%E5%BA%93%E6%8C%81%E4%B9%85%E5%8C%96_%E8%BF%81%E7%A7%BB%E6%A0%B8%E5%AF%B9%E8%A1%A8.md) |
+| 实施报告 | `6498f05a24a7733268945ba12e0fbbb8699ee012` | 6251 | `398fcb208f2428b7` | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/26cca28852d49a8a488c84db8ff7d9860812ccc9/_tmp-ncm2-stage2d/ncm2/docs/roadmap-c1-impl_%E8%A7%84%E5%88%99%E8%AF%8D%E5%BA%93%E6%8C%81%E4%B9%85%E5%8C%96_%E5%AE%9E%E6%96%BD%E6%8A%A5%E5%91%8A.md) |
+| 测试报告 | `b3099d8bf0d64d8952a4c2810cda8413296ea71e` | 4249 | `1119a95fefbad84f` | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/26cca28852d49a8a488c84db8ff7d9860812ccc9/_tmp-ncm2-stage2d/ncm2/docs/roadmap-c1-impl_%E8%A7%84%E5%88%99%E8%AF%8D%E5%BA%93%E6%8C%81%E4%B9%85%E5%8C%96_%E6%B5%8B%E8%AF%95%E6%8A%A5%E5%91%8A.md) |
+| 安全核查报告 | `18275f9e10527746f56929050be91d946288a9f3` | 3376 | `90ee10c5691a02a9` | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/26cca28852d49a8a488c84db8ff7d9860812ccc9/_tmp-ncm2-stage2d/ncm2/docs/roadmap-c1-impl_%E8%A7%84%E5%88%99%E8%AF%8D%E5%BA%93%E6%8C%81%E4%B9%85%E5%8C%96_%E5%AE%89%E5%85%A8%E6%A0%B8%E6%9F%A5%E6%8A%A5%E5%91%8A.md) |
 
 ### 5.2 源码与测试（C1-1 `c191714`）
 

@@ -257,3 +257,31 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/eaa3665830a91b8
 - **规则持久化口径未定**：本地 `rules.json` vs 入库全局、规则变更与手机脚本联动归属，留待 L2 专题决策，本批不代决。
 - **本轮未修改业务源码、测试与既有交付证据**；未连正式库/正式资料/真实云盘；未启动 L2/L3 或其他实现批次；未将 NCM 2.0 标记为整体完成。
 - 状态：本范围确认报告待 ChatGPT 独立复核及项目负责人授权；**本轮不实施任何功能，不宣布 P1-B 或 NCM 2.0 整体通过。**
+
+---
+
+## 9. 提交记录与固定 SHA 留证
+
+### 9.1 基线与提交链
+
+| 项 | 值 |
+| --- | --- |
+| 上游基线（P1-B 最终 HEAD） | `43e21c39e642fd72a53f7d5ccc1a8583ce97c722` |
+| 本批首笔（报告正文固定版） | `bbd58e5ac9c57d2eb47c21a51547f895690be8fb` |
+| 首笔父提交 | `43e21c39e642fd72a53f7d5ccc1a8583ce97c722` |
+| 收口笔 | 本报告自指小节回填笔（见 §9.3），其 blob 为自指对象，不录入指纹表 |
+| NCM1 参考固定 SHA | `eaa3665830a91b8944e3c68ff9f96152f7ec4eb4` |
+
+### 9.2 固定 SHA 页面与 Raw 链接（首笔 `bbd58e5`）
+
+- 页面：https://github.com/loriYu/AO3Reader/blob/bbd58e5ac9c57d2eb47c21a51547f895690be8fb/_tmp-ncm2-stage2d/ncm2/docs/roadmap-p2-scope_%E5%89%A9%E4%BD%99%E8%A7%84%E5%88%99%E5%A4%84%E7%90%86%E8%83%BD%E5%8A%9B%E8%BF%81%E7%A7%BB%E8%8C%83%E5%9B%B4%E7%A1%AE%E8%AE%A4%E6%8A%A5%E5%91%8A.md
+- Raw：https://raw.githubusercontent.com/loriYu/AO3Reader/bbd58e5ac9c57d2eb47c21a51547f895690be8fb/_tmp-ncm2-stage2d/ncm2/docs/roadmap-p2-scope_%E5%89%A9%E4%BD%99%E8%A7%84%E5%88%99%E5%A4%84%E7%90%86%E8%83%BD%E5%8A%9B%E8%BF%81%E7%A7%BB%E8%8C%83%E5%9B%B4%E7%A1%AE%E8%AE%A4%E6%8A%A5%E5%91%8A.md
+
+### 9.3 指纹与 Raw 逐字节比对
+
+| 文件 | 固定 SHA | blob SHA1 | 字节 | SHA-256 | Raw 核验 |
+| --- | --- | --- | --- | --- | --- |
+| `roadmap-p2-scope_剩余规则处理能力迁移范围确认报告.md`（固定版） | `bbd58e5…0be8fb` | `b026809150c1167822c05b14f6d03363de4a9944` | 27876 | `e11672e8f2f2296d5eb5ae506d3d80ffbfb36c9b9181032a0accd97552e1dada` | HTTP 200；Content-Length = 下载字节 = 本地 git blob 字节；SHA-256 一致；逐字节相同（PASS） |
+
+> 自指口径：收口笔在本小节回填提交链/链接/指纹后，其 blob 哈希会随正文变化；按既有惯例，指纹表只记录首笔固定版（`bbd58e5`），收口笔自身 blob 不列入上表。
+> 本轮未跑业务回归（纯范围核查）；P1-B 既有测试基线（定向 90 passed、全量 1375 passed / 2 skipped）以 P1-B 台账留证为准，未被本轮改动影响。

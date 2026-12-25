@@ -1843,3 +1843,47 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 **6.24.6 边界与停止条件**
 
 本轮未修改 `src/ncm2/`、`tests/`、`verify_common.ps1`、`Run-WindowsVerify.ps1`、`check_windows_script_static.py`；未动符号链接测试、PowerShell 5.1 编码问题与 W1 ACL 探测代码；未改 Windows 审计 fail-closed 限制；未连接真实数据库、正式书库或云盘，未使用真实凭据，未执行真实上传 / 下载 / 删除 / 覆盖 / 迁移 / 恢复。演示按钮与真实功能在文案上明确区分，不绕过授权、二次确认与审计展示位。状态：停在 UI 原型取证阶段，交 ChatGPT 独立复核；不自行宣布 UI 第一轮最终验收通过、不宣布 G1 / G0 通过、不接入真实数据与云端。
+
+### 6.25 NCM 2.0 UI 第一轮修正 · 五条件完整组合筛选测试（仅补测试证据，待独立复核）
+
+**6.25.1 本轮目标与边界**
+
+代码复核未发现作者、标签筛选逻辑错误；本轮只补测试证据，不修改任何 UI 功能代码、其他页面、主题、导航或安全机制。演示数据不新增（五条件交集已存在），未伪造统计结果。
+
+**6.25.2 新增测试内容**
+
+在 Playwright 无头自测中增加一组完整五条件组合：作者、标签、完结状态、归档状态、云端状态同时生效。
+
+- 期望结果全部由 `NCM_DEMO.BOOKS` 在脚本侧动态过滤计算，不写死结果数量或书名。
+- 组合选取：作者=林澈、标签=科幻、完结=completed、归档=yes、云端=yes（演示数据中交集为 b01《长夜余烬》、b04《星落十二行》，由动态计算得出）。
+- 逐项验证：页面显示总数与期望数量一致；书名集合与期望一致；每行同时满足全部五项条件；生效徽标数量为 5、徽标文案正确；单项清除标签条件后，其余四项条件仍保留，结果收敛到四条件期望；清除全部后恢复完整列表。
+
+**6.25.3 自测结果（vm 无头环境，与真机分别记录）**
+
+- 环境：vm Ubuntu 22.04.5，Chromium 146，Python 3.12.11 / Playwright；脚本 `prototype-ui/selftest/selftest.py`，日志 `prototype-ui/selftest/selftest-log.txt`。
+- 结果：112 项检查全部 PASS，0 FAIL（上一轮 101 项全部保留继续通过，本轮新增 11 项断言）。
+- 真机（Win11）本轮未上机：原型为纯前端，不依赖真机桌面环境；未改动 `src/ncm2/`、`tests/`，未跑正式 pytest 全量。
+
+**6.25.4 交付文件指纹（LF，提交后以 `git show` / `sha256sum` 为准）**
+
+| 文件 | 字节（LF） | SHA-256 |
+|---|---|---|
+| `prototype-ui/selftest/selftest.py` | 17380 | `2f588c8ba5e1e596a60b58e5fec0bd787f3a9b366d539c5aebf534b1f1c8c6e3` |
+| `prototype-ui/selftest/selftest-log.txt` | 6779 | `98244e6a8868aeadc540be11067370ed337f69671938788281a92a5939e499ff` |
+| `prototype-ui/README.md` | 6398 | `16bfdb95d634c50505200c6e1b1b6ec8f543bc8a2d5b3155368194080d7a5523` |
+
+本轮未改 `app.js`、`styles.css`、`data.js`、`themes.js`、`index.html`，其指纹沿用 6.24.4 / 6.23.5。
+
+**6.25.5 提交链与 Raw（连续父子，台账自身哈希不回填）**
+
+| 笔 | 类型 | 提交 SHA | 父 SHA | 文件 | 备注 |
+|---|---|---|---|---|---|
+| 114 | 测试（自测脚本） | `9591b18` | `b43a646` | 1 文件，selftest.py +61 | 待推送远端 main |
+| 115 | 文档证据（README + 自测日志） | `6c1904e` | `9591b18` | 2 文件，README、selftest-log | 待推送远端 main |
+| 116 | 台账（本笔） | 提交后生成，不在台账内自引用 | `6c1904e` | 1 文件，台账 改 | 台账自身 blob 指纹以提交后 `git show` / `sha256sum` 为准 |
+
+Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/prototype-ui/<rel>`；截图文件名均为 ASCII，路径段不做 URL 编码；固定 SHA 核验以 `curl -sL` 下载字节与 SHA-256 比对为准。
+
+**6.25.6 边界与停止条件**
+
+本轮未修改正式源码、其他页面、主题、导航与安全机制；未动符号链接测试、PowerShell 5.1 编码问题与 W1 ACL 探测代码；未解除 Windows 审计 fail-closed 限制；未连接真实数据库、正式书库或云盘，未使用真实凭据，未执行真实写操作。状态：停在 UI 原型测试取证阶段，交 ChatGPT 独立复核；不自行宣布 UI 第一轮最终验收通过、不宣布 G1 / G0 通过、不进入下一轮 UI 设计。

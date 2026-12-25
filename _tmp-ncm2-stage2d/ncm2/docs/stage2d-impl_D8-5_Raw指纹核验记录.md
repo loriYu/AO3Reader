@@ -320,3 +320,15 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 
 - 2 个文件：HTTP 200，`Content-Length` 与实际下载字节、预期字节三者一致；下载 SHA-256 与预期一致；下载内容与对应 Git blob 逐字节一致。无不一致项，未发现截断、替换或篡改；预期值未被改写。
 - 本轮仅补 R1.3.1 异常线程测试两条显式断言；R2 未做，未将 D8-5 或 NCM 2.0 标记为整体通过；状态：待 ChatGPT 独立复核及项目负责人确认。
+
+## 四十二、R1.3.1 最终文档 blob 复核（台账补链笔后）
+
+测试文件锚定 `7c677776`，HEAD blob 与第三十九节预期值逐字节一致（21674）。台账经笔 5 补链后最终 blob 如下，已对远端 Raw 复核通过：
+
+| 文件 | 锚定提交 | 字节 | SHA-256 | 远端 Raw |
+|---|---|---:|---|---|
+| `docs/stage2d-impl_G0-隔离收口_现状核查与缺口核定.md` | `995be884698b210c209a6a4745cd96e3d5e1ae49` | 432618 | `ab68b746ff2e4a48740009725c954101780c376d8955905a68d5ba03fe301c8a` | HTTP 200 / Content-Length 432618 / 下载 432618 / SHA 一致 / 逐字节一致，PASS |
+| `docs/stage2d-impl_D8-5_Raw指纹核验记录.md`（本节新增前） | `7b530c291233f088b22ecd1e826a2f9d4451f554` | 30648 | `a6b76978b784ad894a7b772ecbe588355bf8407b5e0316f714ad432d16aa6f96` | HTTP 200 / Content-Length 30648 / 下载 30648 / SHA 一致 / 逐字节一致，PASS |
+
+- 核验记录自身 blob 不回填核验记录；上表核验记录行为本节新增前的历史锚定值。
+- 最终 HEAD：`995be884698b210c209a6a4745cd96e3d5e1ae49`；提交链 `8a3bb3e5 → 7c677776 → a6cbeda1 → 6e51ebc8 → 7b530c29 → 995be884`，连续父子。

@@ -2211,3 +2211,79 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 
 本轮未修改 F1–F4、D4–D7 既有安全机制；未放宽授权、审计、一次性许可或 fail-closed 规则；未改既有软件回滚资料表合并、正文配对与恢复链路意图关联逻辑；未连真实小蓝云盘 / 缤纷云，未使用真实凭据，未操作正式数据库与正式资料目录，未执行真实上传 / 下载 / 删除 / 覆盖 / 迁移 / 恢复；未新增演示数据以外的业务对象；`core/backup_storage.py` 的 Protocol 与 Placeholder 保留不动。Windows 未运行，证据均为 Linux offscreen，不以 Linux 结果替代。状态：停在待 ChatGPT 独立复核；不宣布 D7-F 整体通过，不自行销账 UV-5，不进入下一批，不开始功能整合开发。
 
+### 6.32 NCM 2.0 D8-1 第一批 · 待整理业务能力迁入（隔离库驱动，独立一级页签，待独立复核）
+
+**6.32.1 本轮目标与边界**
+
+任务：在固定基线 `95d041cf26207ec3dfffa2d8cafd89c83a4ffc70`（推送前本地与 origin/main 一致）上，把 NCM1（参考基线 `eaa3665830a91b8944e3c68ff9f96152f7ec4eb4`，目录 `_tmp-ncm1-source-audit/`）已有的「待整理（ConfirmPage）」能力迁入 NCM2，由真实隔离库业务服务驱动，作为独立一级页签；优先沿用 NCM1 成熟流程，不另造不兼容流程。本批只做核心闭环；一键定版、整组拆书、同名跨书判定、本地优先记忆、页内联编辑元数据、删除/退回等破坏性动作列入功能映射表「待后续整合」，不实现、不用简化版替代、不自动改变用户已作出的版本选择。
+
+**6.32.2 实现要点**
+
+- 服务层 `library/pending_service.py`：只读 `list_pending / list_versions_for / list_candidates`；受控动作 `confirm_books`（单条/批量）、`resolve_candidate`（同书/不同书决议）。确认后置 `confirmed=True`，按剩余未处理原因（pending 候选 / 作者待补 / 完结未知 / 书名待定）重算 `needs_confirm`，对齐 NCM1 `confirm_book` 的 `stays` 语义；候选仅 pending 可决议，拒绝覆盖既有决定，不自动合并 / 选版 / 删正文。
+- 审计前置 `_open_intent`：audit=None、意图未持久化、STARTED 未持久化均在任何写库副作用前阻断；闭环 `_close_intent` 返回 recorded/pending_repair/missing，`pending_repair` 不谎报成功，留待受控核对与幂等补写。复用既有 `AuditService`，不另建绕过门禁的路径。
+- 版本比较字段落库：`book_files / book_versions` 追加 `chars / chapter_count / last_chapter`；入库流水线解析后统计（字数＝去空白字符数，章节数＝`signal.chapter_count`，末章＝信号证据末条标题）；视图模型与只读视图在 `library/models.py`。
+- UI 层 `ui/pages/pending_page.py`：原因 / 完结筛选、刷新、勾选列表、版本/文件线索区、确认与决议按钮；空态 / 错误 / 阻断文案；数据全部来自注入服务，无静态演示数据。主窗口导航新增一级「待整理」页签，未装配服务时隐藏；纳入切页刷新与隐私/准入结论刷新遍历。
+
+**6.32.3 测试与环境**
+
+- 环境：vm Ubuntu 22.04.5；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；cryptography 51.0.1；PySide6 6.12.1；`QT_QPA_PLATFORM=offscreen`。隔离 SQLite、临时目录、虚构资料，未连真实云盘、未碰正式库/正式资料。
+- 服务 + UI 定向组：`test_pending_service.py` 19 例 + `test_ui_pending.py` 8 例，**27 passed / 0 failed**（3.29s）。
+- schema 定向组：`test_schema_migration.py`，**10 passed / 0 failed**（1.72s），含新增 `test_pending_version_compare_columns_present`。
+- 全量回归：`pytest tests/ -q`，**1221 passed / 2 skipped / 0 failed**（120.69s）；基线 1193 passed / 2 skipped，本批新增 28 例（19 服务 + 8 UI + 1 schema 列断言）。2 个 skipped 为既有 Windows 专用用例（`test_d6_audit_service.py:391/396`），Linux 按设计跳过，非本轮引入。
+
+**6.32.4 交付文件指纹（源码/测试/文档分笔，内容 SHA-256，`git show` HEAD blob 为准）**
+
+源码（笔 1 `c015699`）：
+
+| 文件 | 字节 | SHA-256 |
+|---|---:|---|
+| `src/ncm2/library/pending_service.py` | 16095 | `6bd9a3d88e2a9122a368e308dec377fba0742f1582f25f5fa164224dc8d0e46f` |
+| `src/ncm2/ui/pages/pending_page.py` | 10088 | `d65cfa38d771b7e4f5bc46356652dccc214a6dd3d2784293ff9206c5cbe7610f` |
+| `src/ncm2/library/orm.py` | 47583 | `372bd46c5f3e4c7dda429212046d749de8377863117799a1d069069ffd18336e` |
+| `src/ncm2/library/ingest/versioning.py` | 8583 | `970985b685fac93118f5104caebf214ad0450d14b239624faa1d0d21b384f75d` |
+| `src/ncm2/library/ingest/service.py` | 40241 | `93922660b97890fbfff72fee435e6d19133b50f0a1f0d2718aceac1cc7998653` |
+| `src/ncm2/library/models.py` | 10764 | `6469b3c7c988da212748e22caedff3f4ae0526f692037bd3ed66a9f2162883b2` |
+| `src/ncm2/db/database.py` | 4003 | `133fff8d41584f47b888c97630bbda7858d9c016b87cb8f9c992ef32cd1c9e83` |
+| `src/ncm2/ui/main_window.py` | 17235 | `b56e1465e2d221a9134fc2a1013573409d49a70c619c05840068b29b83824067` |
+| `src/ncm2/ui/app.py`（CRLF） | 7941 | `d3cd3c8e372dd7d30cf1de095a15d5fffb152f35475233aa71f7686573d52110` |
+| `src/ncm2/ui/pages/__init__.py` | 302 | `fc3a9a1ceab151d12421b54f0ea8bd974eb1868ee94f14578592c116d95cf794` |
+
+测试（笔 2 `c859951`）：
+
+| 文件 | 字节 | SHA-256 |
+|---|---:|---|
+| `tests/test_pending_service.py` | 16369 | `c4e004265bf349a2b7188be76360cdfe11d7f175e0899dd3fd57301570c5413e` |
+| `tests/test_ui_pending.py` | 8227 | `7106e8ce391863f0a01aa2d6d9813581c43e8b438355e8c06c42eca8c04daf08` |
+| `tests/test_schema_migration.py`（CRLF） | 12186 | `2ac582735cd26077bc9476ab4aeea9fac4f9be564ad0a18dbb80250cb6ece646` |
+
+文档 / 日志（笔 3 `39769ec`）：
+
+| 文件 | 字节 | SHA-256 |
+|---|---:|---|
+| `docs/stage2d-impl_D8-1_待整理迁移_功能映射.md` | 11623 | `1b01089ac08b7013e3b706be8e2422e9b9279963139bbd0c78fda48226f1b86f` |
+| `docs/stage2d-impl_D8-1_待整理迁移_交付说明.md` | 10752 | `99d0bd8006d59878ab79f5b83b0dbfe1af5c51cc8287b0ca6f41c6a7453b0938` |
+| `docs/stage2d-impl_D8-1_待整理迁移_Linux_result.txt` | 2813 | `d3e5a6f1d16ca399184facd436b83eaa0f71564448eb0352d4bfdd4347f19042` |
+| `docs/stage2d-impl_D8-1_待整理迁移_schema_result.txt` | 99 | `9752c0c7d29e038c5133f9d81d4c113ce5969c96d4a7480d3f3605134edd84f1` |
+| `docs/stage2d-impl_D8-1_待整理迁移_full_regression.txt` | 2603 | `c77936412a3ccdbcb7532083ab05455f448fef8ba7af8f624cf56a980bffb195` |
+| `docs/stage2d-impl_D8-1_待整理迁移_windows_未运行记录.txt` | 4041 | `41e784db7f70a2e3f2c14239f5b80c2195fe14a572fc65e1b6dd58717e609d5b` |
+
+**6.32.5 提交链与 Raw（连续父子，台账自身哈希不回填）**
+
+| 笔 | 类型 | 提交 SHA | 父 SHA | 文件范围 |
+|---|---|---|---|---|
+| 基线 | — | `95d041cf26207ec3dfffa2d8cafd89c83a4ffc70` | — | 推送前 origin/main |
+| 1 | 源码 | `c0156998886ff143f8acd2f78f68ee835a11723b` | `95d041cf26207ec3dfffa2d8cafd89c83a4ffc70` | 10 个源码文件（服务/视图/ORM/入库/接线/导航） |
+| 2 | 测试 | `c8599518241656e9a314d75dc7eea60ea55d22b1` | `c0156998886ff143f8acd2f78f68ee835a11723b` | 3 个测试文件 |
+| 3 | 文档 | `39769ec2193e5981a817d2cb755fce2b0fa5dae1` | `c8599518241656e9a314d75dc7eea60ea55d22b1` | 映射表 / 交付说明 / 三份结果日志 / Windows 未运行记录 |
+| 4 | 台账回填（本笔） | 提交后生成，不在台账内自引用 | `39769ec2193e5981a817d2cb755fce2b0fa5dae1` | 台账 1 文件 |
+
+Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；ASCII 路径不编码，中文路径段按百分号编码；固定 SHA 核验以 `git show <sha>:<rel>` 字节数与 SHA-256 比对为准。
+
+**6.32.6 边界与未决项（如实记录，不伪成功）**
+
+- 未改 F1–F4、D4–D7 既有安全机制；未放宽授权、审计、一次性许可或 fail-closed；未解除生产门禁。
+- 历史既有库新列补全迁移未验证：三列对全新隔离库由 `create_all()` 建出；既有项目老库列补全迁移脚本不在本批验证范围。
+- Windows 未运行：全部证据来自 Linux offscreen，不以 Linux 结果替代；既有 Windows 未运行记录继续保留。
+- 未接入真实云端操作；缤纷 S3 暂停，不新上传 / 分流 / 迁移 / 自动备份 / 对账修复 / 删除已有对象；旧任务账户 ID 不绕过该策略。
+- 高级动作（一键定版 / 拆书 / 同名跨书判定 / 本地记忆 / 页内联编辑 / 破坏性更多操作）列入映射表待后续整合，本批不实现。
+- 状态：停在待 ChatGPT 独立复核；不宣布本批 / D8 整体通过，不自行销账 UV-5，不进入第二批，不开始后续功能迁移。

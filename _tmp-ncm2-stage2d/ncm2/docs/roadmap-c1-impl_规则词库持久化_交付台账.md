@@ -20,7 +20,8 @@
 | --- | --- | --- | --- |
 | C1-1 | `c191714381ff79cf3ad29d7c33dd180297f2d1d3` | `e6252529f473fee863eb448a393218e69bb671d5` | feat(ncm2-c1): 动态广告规则词库持久化与管理（隔离库 ad_rules + CRUD/启停 + 诊断接入）；补仓储/校验/快照/服务接入/fail-closed/页面隔离测试 24 例 |
 | C1-2 | `26cca28852d49a8a488c84db8ff7d9860812ccc9` | `c191714381ff79cf3ad29d7c33dd180297f2d1d3` | docs(ncm2-c1): 回填实施/迁移核对/测试/安全四份报告与矩阵状态 |
-| C1-3 | 本台账自指收口提交 | `26cca28852d49a8a488c84db8ff7d9860812ccc9` | docs(ncm2-c1): 台账自指收口，回填 Raw 逐字节核验 PASS 结论 |
+| C1-3 | `0722eb4bd5028156e9b891a363815a9053885119` | `26cca28852d49a8a488c84db8ff7d9860812ccc9` | docs(ncm2-c1): 台账提交链、固定 SHA 链接与指纹明细（台账自指收口） |
+| C1-4 | 本台账核验结论回填提交 | `0722eb4bd5028156e9b891a363815a9053885119` | docs(ncm2-c1): 回填 §5.3 Raw 逐字节核验 17/17 PASS 结论与映射表指纹 |
 
 ## 3. 修改文件清单
 
@@ -72,6 +73,7 @@
 | 实施报告 | `6498f05a24a7733268945ba12e0fbbb8699ee012` | 6251 | `398fcb208f2428b7` | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/26cca28852d49a8a488c84db8ff7d9860812ccc9/_tmp-ncm2-stage2d/ncm2/docs/roadmap-c1-impl_%E8%A7%84%E5%88%99%E8%AF%8D%E5%BA%93%E6%8C%81%E4%B9%85%E5%8C%96_%E5%AE%9E%E6%96%BD%E6%8A%A5%E5%91%8A.md) |
 | 测试报告 | `b3099d8bf0d64d8952a4c2810cda8413296ea71e` | 4249 | `1119a95fefbad84f` | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/26cca28852d49a8a488c84db8ff7d9860812ccc9/_tmp-ncm2-stage2d/ncm2/docs/roadmap-c1-impl_%E8%A7%84%E5%88%99%E8%AF%8D%E5%BA%93%E6%8C%81%E4%B9%85%E5%8C%96_%E6%B5%8B%E8%AF%95%E6%8A%A5%E5%91%8A.md) |
 | 安全核查报告 | `18275f9e10527746f56929050be91d946288a9f3` | 3376 | `90ee10c5691a02a9` | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/26cca28852d49a8a488c84db8ff7d9860812ccc9/_tmp-ncm2-stage2d/ncm2/docs/roadmap-c1-impl_%E8%A7%84%E5%88%99%E8%AF%8D%E5%BA%93%E6%8C%81%E4%B9%85%E5%8C%96_%E5%AE%89%E5%85%A8%E6%A0%B8%E6%9F%A5%E6%8A%A5%E5%91%8A.md) |
+| 新旧功能映射表 | `7f267fa9499697e37fba4e2904a0352fc52d1a58` | 47680 | `2820e2fe03d86941` | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/26cca28852d49a8a488c84db8ff7d9860812ccc9/_tmp-ncm2-stage2d/ncm2/docs/NCM2.0_%E6%96%B0%E6%97%A7%E5%8A%9F%E8%83%BD%E6%98%A0%E5%B0%84%E8%A1%A8.md) |
 
 ### 5.2 源码与测试（C1-1 `c191714`）
 
@@ -89,6 +91,16 @@
 | `ui/pages/rules_library_page.py` | `b57c5791f4b7b215d71ee25fe8909649f0397345` | 10304 | `feeafef6b5fef5e2` | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/c191714381ff79cf3ad29d7c33dd180297f2d1d3/_tmp-ncm2-stage2d/ncm2/src/ncm2/ui/pages/rules_library_page.py) |
 | `test_ncm2_c1_rule_store.py` | `795ac6d52a52b6ee79c123c472c875e97b845fe1` | 9272 | `a5bf40c4cdaf201b` | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/c191714381ff79cf3ad29d7c33dd180297f2d1d3/_tmp-ncm2-stage2d/ncm2/tests/test_ncm2_c1_rule_store.py) |
 | `test_ncm2_c1_rule_ui.py` | `e966fbcbd066270ec695ea7b6f08719664cef349` | 2767 | `fcbeb44317cbab64` | [raw](https://raw.githubusercontent.com/loriYu/AO3Reader/c191714381ff79cf3ad29d7c33dd180297f2d1d3/_tmp-ncm2-stage2d/ncm2/tests/test_ncm2_c1_rule_ui.py) |
+
+### 5.3 Raw 逐字节核验结论
+
+推送后按各文件对应提交 SHA 从 `raw.githubusercontent.com` 下载核验：
+
+- 覆盖范围：§5.1 全部 5 份文档 + §5.2 全部 12 份源码/测试，共 **17 份**。
+- 核验口径：HTTP 状态码 `200`；`Content-Length` = 实际下载字节数 = 本地文件字节数；下载体 SHA-256 与本地文件逐字节一致（blob SHA1 与 §5.1/§5.2 表一致）。
+- 结果：**17/17 PASS，0 FAIL**；无截断、无编码转义、无远端与本地不一致。
+- 核验环境：Debian/Ubuntu Linux x86_64，Python 3.12.11 `urllib`；中文路径经 `urllib.parse.quote(safe="/")` 编码。
+- 台账自身 blob 随收口笔变化，按自指口径不列入指纹表。
 
 ## 6. 安全边界
 

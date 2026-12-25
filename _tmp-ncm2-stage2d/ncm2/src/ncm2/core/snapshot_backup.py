@@ -717,10 +717,15 @@ class LocalSnapshotBackup:
             # 清理半成品发布目录，不留被误认为有效的发布单元。
             if dst_dir.exists():
                 shutil.rmtree(dst_dir, ignore_errors=True)
-            self._complete_audit(
-                audit_handle, success=False, action="register_release",
-                ref=source_backup_id,
-                reason=f"{type(exc).__name__}: {exc}")
+            # 失败闭环单独容错：闭环本身不可靠时不叠加新异常掩盖原始业务
+            # 失败原因；意图保留待 D6 受控核对后幂等补写，不伪造审计成功。
+            try:
+                self._complete_audit(
+                    audit_handle, success=False, action="register_release",
+                    ref=source_backup_id,
+                    reason=f"{type(exc).__name__}: {exc}")
+            except Exception:
+                pass
             raise
 
     def mark_release_failed(self, version_id: str) -> dict[str, Any]:

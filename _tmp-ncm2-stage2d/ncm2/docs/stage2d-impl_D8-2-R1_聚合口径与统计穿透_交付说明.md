@@ -52,7 +52,7 @@ chars、size、chapters 三个字段取值顺序：
 | 文件 | 用例变化 |
 |---|---|
 | `tests/test_library_reader_d82.py` | 新增 5 例口径一致性用例：当前版本压过更大历史版本（展示 + 区间筛选）；无 current 回退最新观测版本（展示 + 筛选）；无 current 回退排序与展示 / 筛选一致；chars / size / chapters 升降序按当前值而非历史最大值；跨分页按当前值排序稳定、无重复无遗漏。helper `_version` 增加 `created_at` 参数。 |
-| `tests/test_ui_library_d82.py` | 新增 5 例统计穿透用例：chips 文案与真实统计一致；点击完结 chip 过滤出对应结果；点击来源 chip 过滤出对应结果；refresh 后统计条不变、总数与库一致；空库统计条显示「全部 0」。 |
+| `tests/test_ui_library_d82.py` | 新增 6 例统计穿透用例：chips 文案与真实统计一致；点击完结 / 未知状态 / 来源 chip 过滤出对应结果；refresh 后统计条不变、总数与库一致；空库统计条显示「全部 0」。 |
 
 ### 2.3 文档 / 日志（本批交付物）
 
@@ -87,15 +87,15 @@ chars、size、chapters 三个字段取值顺序：
 
 ### 4.2 定向组结果
 
-- D8-2 服务 + UI：`pytest tests/test_library_reader_d82.py tests/test_ui_library_d82.py -v` → **29 passed / 0 failed**（reader 14 + UI 15，4.53s）。逐用例见定向日志。
+- D8-2 服务 + UI：`pytest tests/test_library_reader_d82.py tests/test_ui_library_d82.py -v` → **30 passed / 0 failed**（reader 14 + UI 16，4.79s）。逐用例见定向日志。
 - D8-1 迁移 / 待整理回归：`pytest tests/test_schema_migration.py tests/test_pending_service.py tests/test_ui_pending.py -q` → **41 passed / 0 failed**（6.64s）。
 - 既有 reader / UI 装配 / 隐私脱敏适配回归：`pytest tests/test_library_reader.py tests/test_ui_app.py tests/test_d6_d_ui_presentation.py tests/test_d6_d_privacy_leak_closure.py -q` → **45 passed / 0 failed**（5.99s）。
 
 ### 4.3 全量回归
 
 - 命令：`PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest tests/ -q`。
-- 结果：**1254 passed / 2 skipped / 0 failed**（139.71s）。全量见 `_full_regression.txt`。
-- 对比上一轮 D8-2 交付 1244 passed / 2 skipped；本轮新增 10 例（reader 5 + UI 5），合计 1254，吻合。
+- 结果：**1255 passed / 2 skipped / 0 failed**（140.36s）。全量见 `_full_regression.txt`。
+- 对比上一轮 D8-2 交付 1244 passed / 2 skipped；本轮新增 11 例（reader 5 + UI 6），合计 1255，吻合。
 - 2 个 skipped 为既有 Windows 专用路径用例，Linux 按设计跳过，非本轮引入。
 - 既有偶发时序 flaky（`test_scheduler.py`、`test_d5_three_paths_chain.py`）与本轮代码路径无交集；本轮全量留证 0 failed。
 

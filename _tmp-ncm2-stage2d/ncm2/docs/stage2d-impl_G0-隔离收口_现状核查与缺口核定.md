@@ -2482,10 +2482,10 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 | 笔 | 类型 | 提交 SHA | 父 SHA | 文件范围 |
 |---|---|---|---|---|
 | 基线 | — | `6a87c1b662e3997114b05940ce55b4334437c7bd` | `3bb944e28882f97d21489d90476a6b284323e725` | 推送前 origin/main |
-| 1 | 源码 | `9c4408b` | `6a87c1b662e3997114b05940ce55b4334437c7bd` | reader.py / library_page.py |
-| 2 | 测试 | `bbaf3ab` | `9c4408b` | 两份 D8-2 测试 |
-| 3 | 文档 | `6a452a4` | `bbaf3ab` | 交付说明 / 定向与全量日志 / Windows 记录 |
-| 4 | 台账回填（本笔） | 提交后生成，不在台账内自引用 | `6a452a4` | 台账 1 文件 |
+| 1 | 源码 | `9c4408b8aa9cefc18fc555d9928c5393ad5ae708` | `6a87c1b662e3997114b05940ce55b4334437c7bd` | reader.py / library_page.py |
+| 2 | 测试 | `bbaf3ab793a7f374c46695a25d22180229a2412f` | `9c4408b8aa9cefc18fc555d9928c5393ad5ae708` | 两份 D8-2 测试 |
+| 3 | 文档 | `6a452a49d635546b3d4f535da53b3a4165e645ed` | `bbaf3ab793a7f374c46695a25d22180229a2412f` | 交付说明 / 定向与全量日志 / Windows 记录 |
+| 4 | 台账回填（本笔） | 提交后生成，不在台账内自引用 | `6a452a49d635546b3d4f535da53b3a4165e645ed` | 台账 1 文件 |
 
 Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；ASCII 路径不编码，中文路径段按百分号编码；固定 SHA 核验以 `git show <sha>:<rel>` 字节数与 SHA-256 比对为准。
 

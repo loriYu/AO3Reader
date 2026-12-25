@@ -1154,3 +1154,268 @@ def test_reopen_failure_audit_persist_failure_fails_closed(env, monkeypatch):
     assert intent["outcome"] != "failed"
     assert audit_state["successes"] == 0
     assert audit_state["failures"] == 0
+
+
+# --------------------------------------------------------------------------- #
+# 15. 备份摘要：记录数量、数据范围标注与探针无残留
+# --------------------------------------------------------------------------- #
+
+def _table_count(db: Database, table: str) -> int:
+    from sqlalchemy import text
+    with db.session() as s:
+        return int(s.execute(text(f"SELECT count(*) FROM {table}")).scalar() or 0)
+
+
+def _live_counts(db: Database) -> dict[str, int]:
+    return {
+        "books": len(_books(db)),
+        "book_files": _table_count(db, "book_files"),
+        "book_versions": _table_count(db, "book_versions"),
+        "auth_grants": _table_count(db, "auth_grants"),
+        "mode_state": _table_count(db, "mode_state"),
+    }
+
+
+def test_backup_summary_records_counts_and_scope(env):
+    """备份摘要记录关键表数量，并标注软件数据 / 正文的数据范围口径。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    rec = svc.backup(label="数量口径基线")
+
+    summary = rec["summary"]
+    counts = summary["counts"]
+    live = _live_counts(db)
+    for key in ("books", "book_files", "book_versions", "auth_grants", "mode_state"):
+        assert counts[key] == live[key], f"备份摘要数量不符: {key}"
+    assert counts["books"] == 1
+    assert counts["book_files"] == 1
+    # 数据范围说明明确区分 DB 软件运行数据与 Library 正文条目。
+    assert "db=" in summary["data_scope"] and "library/" in summary["data_scope"]
+
+
+def test_restore_matches_record_counts(env):
+    """恢复后关键表记录数量与备份摘要一致，且探针行不残留。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    rec = svc.backup(label="基线")
+
+    # 当前库被改动：追加第二本及文件。
+    _seed_second(db, hs, paths, name="第二本.txt", suffix="，追加独有段落。")
+
+    svc.restore(rec["backup_id"])
+
+    reopened = _reopen(paths)
+    try:
+        live = _live_counts(reopened)
+        for key, want in rec["summary"]["counts"].items():
+            assert live[key] == want, f"恢复后数量不符: {key}"
+        # 读写自检探针不得残留为正式记录。
+        assert not [b for b in _books(reopened) if b["book_id"] == "f5-io-probe"]
+    finally:
+        reopened.close()
+
+
+def test_rollback_matches_record_counts(env):
+    """发布回滚到上一版本后，记录数量与 v1 快照一致。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    b1 = svc.backup(label="v1 快照")
+
+    lib2 = paths.library / "第二本.txt"
+    lib2.write_bytes(BODY)
+    bid2 = uuid.uuid4().hex
+    fid2 = uuid.uuid4().hex
+    with db.session() as s:
+        s.add(BookRow(book_id=bid2, title="第二本", author="x"))
+        s.add(BookFileRow(
+            file_id=fid2, book_id=bid2, source_path=str(lib2),
+            sha256=hs.hash_file(lib2), size=lib2.stat().st_size,
+            original_name=lib2.name,
+        ))
+    b2 = svc.backup(label="v2 快照")
+
+    svc.register_release("v1", b1["backup_id"])
+    svc.register_release("v2", b2["backup_id"])
+    svc.mark_release_failed("v2")
+
+    svc.rollback_release("v1")
+
+    reopened = _reopen(paths)
+    try:
+        live = _live_counts(reopened)
+        for key, want in b1["summary"]["counts"].items():
+            assert live[key] == want, f"回滚后数量不符: {key}"
+        assert not [b for b in _books(reopened) if b["book_id"] == "f5-io-probe"]
+    finally:
+        reopened.close()
+
+
+def test_io_probe_write_failure_fails_closed(env, monkeypatch):
+    """读写自检写入失败：fail-closed 抛 SnapshotError，探针不留存，原始数据不变。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    svc.backup(label="自检失败基线")
+
+    class _BoomSession:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def add(self, *_a, **_k):
+            raise SQLAlchemyError("模拟探针写入失败")
+
+        def get(self, *_a, **_k):
+            return None
+
+        def delete(self, *_a, **_k):
+            pass
+
+    monkeypatch.setattr(db, "session", lambda: _BoomSession())
+
+    with pytest.raises(SnapshotError):
+        svc._post_restore_io_check(db)
+
+    reopened = _reopen(paths)
+    try:
+        assert not [b for b in _books(reopened) if b["book_id"] == "f5-io-probe"]
+        assert len(_books(reopened)) == 1
+    finally:
+        reopened.close()
+
+
+# --------------------------------------------------------------------------- #
+# 方案 2：软件数据 / 资料正文拆分备份单元
+# --------------------------------------------------------------------------- #
+
+def test_software_backup_excludes_body_and_pairing(env):
+    """软件单元独立备份：只含 DB 软件运行数据，不采集 Library 正文与配对清单。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    rec = svc.backup_software(label="软件配置备份")
+
+    assert rec["unit"] == "software"
+    assert rec["snapshot_id"]
+    rels = [e["rel"] for e in rec["entries"]]
+    assert "db/ncm2.db" in rels
+    # 软件配置备份不得混入资料正文文件条目。
+    assert not any(r.startswith("library/") for r in rels)
+    # 软件单元不携带正文 ↔ DB 配对清单。
+    assert rec["pairing"] == []
+
+    # 落盘目录内不复制 Library 正文实体。
+    unit = paths.root / "Backup" / rec["backup_id"]
+    assert not (unit / "library").exists()
+
+    # 对照：完整批次（full）必须含正文条目与配对清单。
+    full = svc.backup(label="完整批次")
+    full_rels = [e["rel"] for e in full["entries"]]
+    assert any(r.startswith("library/") for r in full_rels)
+    assert len(full["pairing"]) == _table_count(db, "book_files")
+    assert full["unit"] == "full"
+
+
+def test_software_restore_keeps_user_body(env):
+    """软件独立回滚只替换受控 DB，用户 Library 正文保持不变。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    svc.backup(label="full 基线")
+
+    # v2 时点：追加第二本及正文文件。
+    bid2, lib2 = _seed_second(db, hs, paths, name="第二本.txt", suffix="，独有段落。")
+    sw = svc.backup_software(label="v2 软件快照")
+    assert sw["unit"] == "software"
+    assert sw["pairing"] == []
+
+    # 模拟发布到 v2 后软件层回滚：恢复软件单元，正文不应被覆盖或删除。
+    svc.restore_software(sw["backup_id"])
+
+    reopened = _reopen(paths)
+    try:
+        titles = {b["title"] for b in _books(reopened)}
+        # DB 回到软件快照时点（两本元数据）。
+        assert titles == {"第二本", "河上月色"}
+    finally:
+        reopened.close()
+
+    # 用户新增 / 更新的正文文件仍在 Library，未被软件回滚删除。
+    assert lib.exists()
+    assert lib2.exists()
+    assert lib2.read_bytes() == BODY + "，独有段落。".encode("utf-8")
+
+
+def test_release_rollback_software_unit_keeps_body(env):
+    """软件单元发布回滚：只恢复 DB，不回滚用户新增的 Library 正文。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+
+    # v1 软件快照：仅 DB 元数据（一本）。
+    sw_v1 = svc.backup_software(label="v1 软件快照")
+    svc.register_release("v1", sw_v1["backup_id"])
+
+    # v2：追加第二本及正文，完整批次登记为失败发布单元。
+    bid2, lib2 = _seed_second(db, hs, paths, name="第二本.txt", suffix="，v2 新增。")
+    b2 = svc.backup(label="v2 完整批次")
+    svc.register_release("v2", b2["backup_id"])
+    svc.mark_release_failed("v2")
+
+    # 当前库为 v2（两本 + 两正文）。
+    pre = _reopen(paths)
+    try:
+        assert len(_books(pre)) == 2
+    finally:
+        pre.close()
+
+    # 回滚到 v1 软件单元：restore_body=False，正文不参与回退。
+    rolled = svc.rollback_release("v1")
+    assert rolled["unit"] == "software"
+    assert rolled["restore_body"] is False
+
+    reopened = _reopen(paths)
+    try:
+        titles = [b["title"] for b in _books(reopened)]
+        # DB 回到 v1 软件快照身份。
+        assert titles == ["河上月色"]
+    finally:
+        reopened.close()
+
+    # 用户在 v2 新增的正文仍保留在 Library，未被软件回滚删除。
+    assert lib.exists()
+    assert lib2.exists()
+
+
+def test_full_restore_pairing_consistency(env):
+    """完整批次恢复后，正文 ↔ DB 配对清单与实际文件、指纹逐项一致。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    rec = svc.backup(label="完整批次")
+
+    # 当前库被改动：追加第二本后再完整恢复回基线。
+    _seed_second(db, hs, paths, name="第二本.txt", suffix="，追加。")
+    svc.restore(rec["backup_id"])
+
+    reopened = _reopen(paths)
+    try:
+        # 配对清单条数与 DB 记录一致；逐项核对存在性、大小与哈希。
+        live_files = _table_count(reopened, "book_files")
+        assert len(rec["pairing"]) == live_files == 1
+        svc._verify_pairing(reopened, rec["pairing"])
+    finally:
+        reopened.close()
+
+
+def test_pairing_mismatch_fails_closed(env):
+    """配对清单与正文指纹 / DB 记录不一致时，校验 fail-closed 抛错。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    rec = svc.backup(label="完整批次")
+
+    # 篡改配对清单中的正文哈希：与实际文件不符，必须被配对校验识别。
+    bad_pairing = [dict(p) for p in rec["pairing"]]
+    bad_pairing[0]["sha256"] = "0" * 64
+
+    with pytest.raises(RestoreVerificationError):
+        svc._verify_pairing(db, bad_pairing)
+
+    # 配对清单多出一条 DB 不存在的记录，同样 fail-closed。
+    orphan = [dict(p) for p in rec["pairing"]]
+    orphan.append({"file_id": "no-such-file", "book_id": "no-such-book",
+                   "original_name": "x.txt", "library_rel": "x.txt",
+                   "sha256": "0" * 64, "size": 0})
+    with pytest.raises(RestoreVerificationError):
+        svc._verify_pairing(db, orphan)
+
+    # 未被篡改的原配对清单应通过校验。
+    svc._verify_pairing(db, rec["pairing"])

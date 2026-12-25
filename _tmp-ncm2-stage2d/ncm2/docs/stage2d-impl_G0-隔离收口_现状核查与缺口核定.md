@@ -1935,3 +1935,71 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 **6.26.6 边界与停止条件**
 
 本轮未修改正式源码、正式测试、其他页面、主题、导航与安全机制；未动符号链接测试、PowerShell 5.1 编码问题与 W1 ACL 探测代码；未解除 Windows 审计 fail-closed 限制；未新增演示数据；未连接真实数据库、正式书库或云盘，未使用真实凭据，未执行真实写操作。状态：停在 UI 原型测试取证阶段，交 ChatGPT 独立复核；不自行宣布 UI 第一轮验收通过、不宣布 G1 / G0 通过、不进入下一轮 UI 设计。
+
+### 6.27 NCM 1.0 v0.4.207 源码收集 / 脱敏 / 上传 / 功能盘点（源码审计交付，待独立复核）
+
+**6.27.1 本轮目标与边界**
+
+任务：把当前使用的 NCM 1.0 v0.4.207 完整脱敏源码收集、脱敏后上传到 GitHub `loriYu/AO3Reader` 独立目录 `_tmp-ncm1-source-audit/`，并附文件清单（相对路径 + 字节数 + SHA-256）与功能盘点文档。本轮**只做源码收集、脱敏、上传、功能盘点**，未开发、未修改 NCM 1.0 / NCM 2.0 任何功能逻辑、规则、断言或安全机制。
+
+基线 HEAD（推送前本地与 origin/main 一致）：`ac918b34ae03c0d121c5dbbbf5c2b47cf1e02b2d`。
+
+**6.27.2 版本与来源核对**
+
+- 版本：`APP_VERSION = "0.4.207"`（`source/novelcloud/constants.py`）。
+- 主取源：真机 `F:\NCM\app`（当前运行工作区，以工作区字节为准，非本地 git 已提交快照）。
+- 对照源：`F:\NCM\release\NCM-0.4.207\app` 发布快照、`docs` 过程文档。
+- 比对结论（明细 `evidence/app_classified.csv`、`evidence/release_classified.csv`、`evidence/diff-report.md`）：
+  - release 无独有文件；app 工作区独有 21 个文件（core 安全/启动片段、`real_*` 探针、新增测试、强制启动 bat）。
+  - 7 个共有文件工作区侧已更新（models、accounts、cloudreve_api、upload、pages、test_cloudreve_api、test_upload_state），以 app 工作区为准。
+
+**6.27.3 纳入 / 排除与脱敏**
+
+- 纳入 227 个文件（MANIFEST 口径，不含自身；git 跟踪含 MANIFEST 共 228），总字节 3,232,219。后缀：`.py 204`（含 database-schema 副本 2）、`.bat 3`、`.html 1`、`.js 2`、`.ps1 2`、`.png 2`、`.md 9`、`.txt 1`、`.csv 2`、`.json 1`、`.sha256 1`。
+- 刻意未上传：真实数据库/WAL/SHM、书库正文、归档 ZIP、密码库内容、真实账号/密码/Token/密钥、个人隐私配置；`__pycache__/.pyc/.pytest_cache`、运行日志、界面预览截图、真实取样 CSV、历史 `.bak` 副本、0 字节垃圾；发布目录 26 份过程验收/测试/台账报告；便携运行时与数据目录。
+- 脱敏：源码内无硬编码真实凭据；内嵌 JS 的 S3 密钥/端点/桶为 `__S3_*__` 占位符；探针脚本凭据来自环境变量；密码/令牌入库 Fernet 密文。仅 3 个源码文件 + 1 个文档做身份/域名泛化（真实盘域名 → `pan.example.cn`，真实邮箱 → `*@example.com`），其余纳入文件经 SHA-256 与真机字节级一致。
+
+**6.27.4 交付文件指纹（提交后以 `git show` / `sha256sum` 为准）**
+
+| 文件 | 字节（LF） | SHA-256 |
+|---|---:|---|
+| `_tmp-ncm1-source-audit/README.md` | 8303 | `089449e172ed6162c1aef585e189e21f8c3694eda95e7093a0048ec713a169ed` |
+| `_tmp-ncm1-source-audit/MANIFEST.sha256` | 23531 | `85089fecce9e1fffb970a7b84eb7490608e005fccde529e9a0d39fc726202ef2` |
+| `_tmp-ncm1-source-audit/inventory/NCM1_FEATURE_INVENTORY.md` | 29706 | `f8b5a6c7d8732e45850f06f26e592fc882b90dece6fbdb9a776b1e8b3fb8293b` |
+| `_tmp-ncm1-source-audit/evidence/diff-report.md` | 8678 | `02e9a38acff6d19ccbb15e28e6f5a3abfaea4810f43b9b07a11e3eabcaf6d91c` |
+| `_tmp-ncm1-source-audit/config-template/config.example.json` | 1621 | `24b1bcbd5748681601e3f791a50c3f339c7873b3674b5949ff5561d3d3fa6312` |
+| `_tmp-ncm1-source-audit/database-schema/SCHEMA.md` | 6874 | `7aeb5885aff147e195de2da1b5eca3cc731c9da2a8df3d2ee60bd44bcb8f1d13` |
+| `_tmp-ncm1-source-audit/database-schema/models.py` | 19749 | `63c60ebc2118c6d2a70b5a611dcc453a86b1cee70e4fef0bffbf762f60d897b4` |
+| `_tmp-ncm1-source-audit/database-schema/session.py` | 19564 | `beb2eb51fffe8fd1d5e4f8a3214e9fe69496d08272c5aa08a7335e87c5a80f8e` |
+| `_tmp-ncm1-source-audit/source/main.py` | 7117 | `76dc9c3f9b4532860e240073d45de9e3b1795dfb8510f22a101a1089c1b290ab` |
+| `_tmp-ncm1-source-audit/source/requirements.txt` | 136 | `94ef5cbf5776b7a0b58ecb5672c63b436c7b44b65b986b42cac9ce637971f460` |
+| `_tmp-ncm1-source-audit/source/novelcloud/constants.py` | 3199 | `4169fb339a3280c9d11bd33a33cec45884c4016c90b42c9be664ffdd8d8ded25` |
+| `_tmp-ncm1-source-audit/source/novelcloud/modules/dedupe.py` | 4187 | `054e5d0891d21363b6f27602f55cf3c335a07ed8568570c754d59de2171af442` |
+| `_tmp-ncm1-source-audit/source/novelcloud/modules/version_update.py` | 53900 | `f21fdc6b649460239534ea77109ffd8a29b1b3d4fd00672e984cdced8b048918` |
+| `_tmp-ncm1-source-audit/source/novelcloud/ui/pages.py` | 478365 | `25e167930b2aa73dedc7556036fb4cd58fb263726fbbdaae1daa160e7d955dd4` |
+
+全量逐文件字节/SHA-256 见 `MANIFEST.sha256`；未列入上表的源码/测试/资源以 MANIFEST 为准。
+
+**6.27.5 自测与远端核验**
+
+- 环境：vm Ubuntu 22.04.5，Python 3.12.11；202 个交付 `.py` 经 AST/`py_compile` 语法解析通过（4 个带 BOM 文件 `py_compile` 可编译，BOM 为真机原貌未改）；未在本环境执行业务 pytest、未连真实库与云端。
+- 远端核验：推送后 `origin/main` 与本地 HEAD 一致；全量 227 个纳入文件经 Raw 链接逐一下载，HTTP 200，字节数与 SHA-256 与 MANIFEST 记录一致（227/227，失败 0）；回填后的 README、MANIFEST 单独复核一致。
+
+**6.27.6 提交链与 Raw（连续父子，台账自身哈希不回填）**
+
+| 笔 | 类型 | 提交 SHA | 父 SHA | 文件范围 | 文件数 |
+|---|---|---|---|---|---:|
+| 基线 | — | `ac918b34ae03c0d121c5dbbbf5c2b47cf1e02b2d` | — | 推送前 origin/main | — |
+| 1 | 源码 | `1b383795aa93a4e02d7064ae0b5bb7b30d076bed` | `ac918b34ae03c0d121c5dbbbf5c2b47cf1e02b2d` | `source/` | 124 |
+| 2 | 测试 | `6b53debe30d9efa9f077f442bf9c627bbaa88c3c` | `1b383795aa93a4e02d7064ae0b5bb7b30d076bed` | `tests/` | 89 |
+| 3 | 文档 | `dc6f143911c5c031712d4f068a93e89a050ce7ba` | `6b53debe30d9efa9f077f442bf9c627bbaa88c3c` | `docs/` | 5 |
+| 4 | 模板 / 表结构 | `7e97eb1281ab8865b7c7542d76e691860d994fb9` | `dc6f143911c5c031712d4f068a93e89a050ce7ba` | `config-template/`、`database-schema/` | 4 |
+| 5 | 盘点 / 证据 / 清单 | `7cb04295d847e7b4d9a9e146c57254c641ec7a3d` | `7e97eb1281ab8865b7c7542d76e691860d994fb9` | `inventory/`、`evidence/`、`README.md`、`MANIFEST.sha256` | 6 |
+| 6 | 文档回填 | `e5b413095cbb3d7847def5a169bec2f908c1960e` | `7cb04295d847e7b4d9a9e146c57254c641ec7a3d` | `README.md`、`MANIFEST.sha256` | 2 |
+| 7 | 台账（本笔） | 提交后生成，不在台账内自引用 | `e5b413095cbb3d7847def5a169bec2f908c1960e` | 台账 1 文件 | — |
+
+Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm1-source-audit/<rel>`；ASCII 路径不编码，中文路径段按百分号编码；固定 SHA 核验以 `curl -sL` 下载字节与 SHA-256 比对为准。台账自身 Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_G0-隔离收口_现状核查与缺口核定.md`。
+
+**6.27.7 边界与停止条件**
+
+本轮未修改 NCM 1.0 / NCM 2.0 正式源码、正式测试、主题、导航与已通过的安全机制；未解除 Windows 审计 fail-closed 限制；未连接真实数据库、正式书库或云盘，未使用真实凭据，未执行真实上传/下载/删除/覆盖/迁移/恢复；未改三个符号链接失败用例与 PS 5.1 验证脚本。状态：停在源码审计交付状态，交 ChatGPT 独立源码审核；不自行宣布源码审核通过，不开始 NCM 1.0 与 2.0 整合开发。

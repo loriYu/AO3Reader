@@ -2967,3 +2967,61 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 - 未改业务源码、测试、数据库或既有已通过批次；未连正式库/正式资料/真实云盘；缤纷 S3 继续暂停。
 - RAR / 7z / EPUB / MOBI / PDF / AZW 等继续 unsupported；Windows 尚未运行，Linux offscreen 结果不替代 Windows 验证。
 - 本轮未实施任何功能，未将 D8-5 或 NCM 2.0 标记为通过；状态：待 ChatGPT 独立复核及项目负责人授权。
+
+
+### 6.44 NCM 2.0 D8-5 R1：归档浏览与版本历史只读视图（实施落地，待独立复核）
+
+**6.44.1 本轮目标与边界**
+
+经项目负责人授权，按已通过的 D8-5 规划实施 R1「归档浏览与版本历史只读视图」；本轮只做 R1，**未启动 R2**。落实数据库分页、单条/单书独立核验、异步执行、隐私脱敏、稳定排序、真实状态展示与只读无副作用；使用隔离数据库与隔离归档目录测试，不接触正式资料与真实云盘；挂账①继续 fail-closed，缤纷 S3 继续暂停；不连接正式库/正式资料/真实云盘；不启动 C2 / C3 / D11；不重开已通过批次。
+
+**6.44.2 落地改动（严格限于 R1 范围）**
+
+- **服务层（只读查询 + 单条只读核验）**：
+  - `ArchiveService.count_entries(book_id=None)`：DB `count` 统计，不载入行；`list_entries_page(book_id=None, offset=0, limit=20)`：DB `LIMIT/OFFSET` 分页，稳定排序 `created_at` + `entry_id` 升序；纯查询不回写。既有 `list_entries()` 全量方法保留，签名与返回兼容既有测试。
+  - `ArchiveProbe.probe_entry(entry_id)`：按单条归档记录只读核验，不连带同书其他条目；记录不存在返回 `None`；不回写库、不改历史状态。
+- **页面层（只读浏览）**：
+  - 新增 `ArchivePage`：跨书归档条目分页列表 + 选中条目版本历史 / 归档明细只读展示；未核验条目显式标注「未核验」；记录状态与本次观察分列；观察结果仅存本次会话内存，不落库。
+  - 按需异步核验：单条 / 单书两档互不连带；`QThread` 后台线程只读探针，测试路径可注入同步 runner；空态 / 错误态兜底；路径 / 指纹 / 文件名走 `PresentationController` 脱敏；版本历史排序沿用 `HistoryReader` 既有稳定次序（`created_at` + `version_id`）。
+  - `main_window` 注册导航项与栈（`archive_service` 为 `None` 时不挂导航）；`app.py` 注入既有 `archive_service`。
+- **明确排除**：未做归档写入 / 删除 / 覆盖 / 回刷 / 重新归档 / 清理临时文件 / 云端归档；未提供任何写、删、覆盖、回刷、云端触发入口；未绑定可触发副作用的 handler；未读取正文内容；分页未引入新的写库、缓存持久化或云端行为。
+
+**6.44.3 测试与环境**
+
+- 定向隔离用例 `tests/test_ui_archive_d85.py`：9 例通过，覆盖 R1-T1~T10（打开不触发核验、DB 分页与稳定排序、版本历史次序稳定、空态、读取失败兜底、隐私脱敏、单条/单书核验范围不连带、未核验不标 verified、只读无副作用）。
+- 全量回归：`1282 passed, 2 skipped`（含本轮新增 9 例；既有用例未删除、未放宽安全断言）。
+- 环境：vm Ubuntu 22.04.5；Python 3.12.11；隔离临时库 / 隔离归档目录；`QT_QPA_PLATFORM=offscreen`。Windows 尚未运行，Linux offscreen 结果不替代 Windows / NTFS 验证。
+
+**6.44.4 交付文件指纹（内容 SHA-256，`git show` 对应提交 blob；台账与核验记录自身哈希不回填台账）**
+
+| 文件 | 提交 SHA | 字节 | SHA-256 |
+|---|---|---:|---|
+| `src/ncm2/library/archive_service.py` | `3bfb8f0246d1e30c61bc6b87f2813b90288e91b7` | 29862 | `318c52491b9ee89d45af65e2ba33a9eca876825994f11ddd12c227b606b83e40` |
+| `src/ncm2/library/archive_probe.py` | `3bfb8f0246d1e30c61bc6b87f2813b90288e91b7` | 8185 | `7665ea8cc8a80b6bd592216957076182f9cb33dcf8b53a9f380436beb41946cb` |
+| `src/ncm2/ui/pages/archive_page.py` | `3bfb8f0246d1e30c61bc6b87f2813b90288e91b7` | 15919 | `1347acbed688719aab4a2716c8650a8452e5e0b2c39fc58fb06ac5142ff05663` |
+| `src/ncm2/ui/pages/__init__.py` | `3bfb8f0246d1e30c61bc6b87f2813b90288e91b7` | 416 | `09b8e6aee34c67b0b55d96c065d319e49807459d49a15f210ed6c21cd9067dea` |
+| `src/ncm2/ui/main_window.py` | `3bfb8f0246d1e30c61bc6b87f2813b90288e91b7` | 19079 | `2c1fbf5279268500e3e1e7b031ec9c612a99185114f52f2c2299ca336bf57d45` |
+| `src/ncm2/ui/app.py` | `3bfb8f0246d1e30c61bc6b87f2813b90288e91b7` | 8198 | `6e70b2465274dc34505a122de5a9502f8b31d489e563dab7fdb9fefb9674d6ea` |
+| `tests/test_ui_archive_d85.py` | `3bfb8f0246d1e30c61bc6b87f2813b90288e91b7` | 12190 | `6ae60beef6ed4f253787ce9d555bd0bfd323d317eecd295bea3fa3fdd8d16beb` |
+
+**6.44.5 提交链与 Raw（连续父子，台账自身哈希不回填）**
+
+| 笔 | 类型 | 提交 SHA | 父 SHA | 文件范围 |
+|---|---|---|---|---|
+| 基线 | — | `87aeaffe28c705ac97b483bc312a70c19a3c606b` | `7e060587d6dd1bf37c6443d1e90fc33e91ac97eb` | D8-5 R2 最终 HEAD |
+| 1 | feat 服务层 | `a1d2615` | `87aeaffe28c705ac97b483bc312a70c19a3c606b` | archive_service.py / archive_probe.py |
+| 2 | feat UI | `3446616` | `a1d2615` | archive_page.py / pages/__init__.py / main_window.py / app.py |
+| 3 | test | `3bfb8f0246d1e30c61bc6b87f2813b90288e91b7` | `3446616` | test_ui_archive_d85.py |
+| 4 | 台账回填 | （本笔，提交后回填） | `3bfb8f0246d1e30c61bc6b87f2813b90288e91b7` | 台账 1 文件 |
+| 5 | Raw 核验记录（预期值） | （提交后回填） | （笔 4） | 核验记录 1 文件 |
+| 6 | Raw 核验记录（远端实测回填） | （提交后回填） | （笔 5） | 核验记录 1 文件 |
+| 7 | 台账补链 | （提交后回填） | （笔 6） | 台账 1 文件（回填笔 4/5/6 SHA） |
+
+Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；ASCII 路径段不编码，中文路径段按百分号编码；固定 SHA 核验以 `git show <sha>:<rel>` 字节数与 SHA-256 比对为准。
+
+**6.44.6 未实现 / 边界与停止条件**
+
+- 未接通挂账①生产授权绑定；生产形态继续 fail-closed；云端写、删除及其他受保护副作用在闸门独立验收前不得获得开发 / 执行许可。
+- R2「规则词库内置规则只读浏览」本轮未实施；未启动 C2 / C3 / D11；未重开已通过批次；未连正式库 / 正式资料 / 真实云盘；缤纷 S3 继续暂停。
+- RAR / 7z / EPUB / MOBI / PDF / AZW 等继续 unsupported；Windows 尚未运行，Linux offscreen 结果不替代 Windows / NTFS 验证（原子替换、路径大小写、长路径、文件锁 / 占用、重解析点 / 软链 / ACL、目录项持久化等待实测）。
+- 本轮仅实施 R1，未将 R2、D8-5 或 NCM 2.0 标记为整体通过；状态：待 ChatGPT 独立复核及项目负责人确认。

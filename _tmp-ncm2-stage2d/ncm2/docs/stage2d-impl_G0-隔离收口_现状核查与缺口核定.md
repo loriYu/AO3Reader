@@ -2832,3 +2832,45 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 - 未改 D4–D7 安全机制、D8-1 Schema 迁移、D8-2 与 C1 已验收成果；未连正式数据库、正式资料目录或真实云盘；缤纷 S3 继续暂停。
 - RAR / 7z / EPUB / MOBI / PDF / AZW 等继续 unsupported；Windows 尚未运行，Linux offscreen 结果不替代 Windows 验证。
 - 本轮未实施任何功能，未将 D8-4 标记为通过；状态：待 ChatGPT 独立复核。
+
+### 6.41 NCM 2.0 D8-5：下一批只读视图范围与依赖拆分（纯规划，待独立复核）
+
+**6.41.1 本轮目标与边界**
+
+基于已通过的全量迁移矩阵，规划下一批两项本地只读视图：R1 归档浏览与版本历史只读视图、R2 规则词库内置规则只读浏览。本轮只核对源码/服务/页面/数据/测试依赖、判断并行性、界定最小范围与排除项、给出隔离测试与验收标准；不写业务代码、不启动实现、不修改既有提交。
+
+**6.41.2 规划要点（详见 D8-5 规划文档 §2–§7）**
+
+- **R1 归档浏览与版本历史只读视图**：服务层已备——`HistoryReader`（`reader.py:475`）、`ArchiveService.list_entries`（纯查询）、`ArchiveProbe.probe_entries`（只读观察不写库）、`VersionView`/`ArchiveEntryView`；缺口为独立跨书归档浏览页与导航/栈注册。排除 `verify_book`（回写状态）、`archive`、`reconcile_pending` 及一切删除/回刷/云端动作。
+- **R2 规则词库内置规则只读浏览**：真实可展示为 `RULE_SET_VERSION` / `RULE_SET_RULES`（4 条规则名）/ `rule_digest()` / `clean_body`·`clean_summary` 动作简述；NCM1 的正则规则、词典、广告词、用户规则在 NCM2 不存在，页面不得伪造；规则持久化、增删改、启停、导入导出、ReDoS 实验室后置。
+- **并行性**：两项服务层、数据层、页面层相互独立，可拆两个独立批次并具备并行条件；唯一公共面是 `main_window._NAV_ITEMS` 与 `QStackedWidget` 注册，并行需协调合并顺序。推荐 R1 先行、R2 随后，人力允许时可并行。
+- **测试口径**：隔离库 + offscreen；R1 复用 `test_ui_c2_history.py` / `test_archive_service.py` / `test_archive_probe_c2r1.py` 夹具模式；验收要求真实数据、无 Mock 冒充、稳定排序、空态/错误态兜底、隐私脱敏、只读无副作用、不放宽既有安全断言。
+
+**6.41.3 测试与环境**
+
+本轮纯规划，未跑业务回归；无 schema 变更，`schema_version` 保持 14；既有全量回归基线以 6.38.3 为准。环境：vm Ubuntu 22.04.5；Python 3.12.11；隔离库原型；`QT_QPA_PLATFORM=offscreen`。
+
+**6.41.4 交付文件指纹（内容 SHA-256，`git show` 对应提交 blob；台账与核验记录自身哈希不回填台账）**
+
+| 文件 | 提交 SHA | 字节 | SHA-256 |
+|---|---|---:|---|
+| `docs/stage2d-impl_D8-5_下一批只读视图范围与依赖拆分.md` | `1d85687fe22e46d7a8bab100cda889e5eb1e8277` | 21897 | `2c04a43ac029a5d54b4f147d2ce6bed67028724aac06c4f444998ea6c87ead87` |
+
+**6.41.5 提交链与 Raw（连续父子，台账自身哈希不回填）**
+
+| 笔 | 类型 | 提交 SHA | 父 SHA | 文件范围 |
+|---|---|---|---|---|
+| 基线 | — | `006ac9c619dfb31d35abb743a7c74a76d2751c52` | `4fc18093ad57937d3507fe1369e860f909ae7d44` | D8-4 R1 最终 HEAD |
+| 1 | 规划文档 | `1d85687fe22e46d7a8bab100cda889e5eb1e8277` | `006ac9c619dfb31d35abb743a7c74a76d2751c52` | D8-5 规划文档 1 文件 |
+| 2 | 台账回填 | （待回填） | （待回填） | 台账 1 文件 |
+| 3 | Raw 核验记录 | （待回填） | （待回填） | 核验记录 1 文件 |
+| 4 | 台账补链 | （待回填） | （待回填） | 台账 1 文件（回填笔 2/3 SHA） |
+
+Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；ASCII 路径不编码，中文路径段按百分号编码；固定 SHA 核验以 `git show <sha>:<rel>` 字节数与 SHA-256 比对为准。
+
+**6.41.6 未实现 / 边界与停止条件**
+
+- 未接通挂账①生产授权绑定；生产形态继续 fail-closed；云端写、删除及其他受保护副作用在闸门独立验收前不得获得开发/执行许可。
+- 未改业务源码、测试、数据库或既有已通过批次；未连正式库/正式资料/真实云盘；缤纷 S3 继续暂停。
+- RAR / 7z / EPUB / MOBI / PDF / AZW 等继续 unsupported；Windows 尚未运行，Linux offscreen 结果不替代 Windows 验证。
+- 本轮未实施任何功能，未将 D8-5 标记为通过；状态：待 ChatGPT 独立复核及项目负责人授权。

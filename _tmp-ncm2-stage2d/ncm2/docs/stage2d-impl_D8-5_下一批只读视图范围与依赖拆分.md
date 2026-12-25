@@ -36,7 +36,7 @@
 |---|---|---|---|
 | 版本历史只读查询 | `src/ncm2/library/reader.py:475 HistoryReader`；`list_versions(book_id)` 491、`get_current_version(book_id)` 505、`list_archive_entries(book_id)` 521 | 只查 `book_versions` / `book_archive_entries`，不提供恢复/替换/删除/覆盖/重新归档；查询异常向上传播，展示层兜底"读取失败"，不伪造空成功 | S2 |
 | 归档条目查询 | `src/ncm2/library/archive_service.py:378 ArchiveService.list_entries(book_id=None)` | `book_id` 为空时返回全量记录（**当前一次返回全部，无分页，待补 DB 分页接口**）；按 `created_at`、`entry_id` 升序；纯查询 | S2 |
-| 归档条目只读核验 | `src/ncm2/library/archive_probe.py:55 ArchiveProbe`；`probe_entries(book_id)` 66 | 只读回读记录 + 检查当前文件存在性/大小/哈希/关联；**不写库、不动文件**；返回 `ArchiveProbeResult`（`recorded_status` / `observed` / `conflict` / `detail`） | S2 |
+| 归档条目只读核验 | `src/ncm2/library/archive_probe.py:55 ArchiveProbe`；`probe_entries(book_id)` 66 | 只读回读记录 + 检查当前文件存在性/大小/哈希/关联；**不写库、不动文件**；返回 `ArchiveProbeResult`（`recorded_status` / `observed` / `conflict` / `detail`）。**现接口仅按 `book_id` 核验该书全部条目，不支持传入 `entry_id` 做单条核验** | S2 |
 | 视图模型 | `src/ncm2/library/models.py:292 ArchiveEntryView`、`331 VersionView` | 字段缺省以空串 / `None` 表示，展示层标"未知"，不猜测补造 | S2 |
 | ORM 留痕表 | `src/ncm2/library/orm.py:162 book_archive_entries`、`483 book_versions` | 既有隔离库表 | S2 |
 | 详情页内嵌只读展示 | `src/ncm2/ui/pages/detail_page.py:210-339`（版本历史 / 归档副本列表）；主窗 `main_window.py:208 _open_detail` 经 `HistoryReader` / `ArchiveProbe` 拉取传入 | 单书详情内的版本/归档只读展示已接线 | S2 |
@@ -46,13 +46,13 @@
 
 - **无独立归档浏览页**：现有版本/归档只读展示只挂在单书详情页内；缺少跨书全量归档条目列表、跨书版本历史汇总、条目核验状态总览的一级页面。
 - **导航与栈注册缺失**：`main_window.py:43 _NAV_ITEMS` 仅资料/导入/待整理/任务中心/操作记录；`QStackedWidget` 未注册归档浏览页。
-- **全量只读核验入口未接 UI**：`ArchiveProbe.probe_entries` 为单书方法，实际读取归档文件并计算 SHA-256；独立浏览页不得在打开或列表加载时自动批量触发，只能在用户主动选择单条/单书后按需、异步核验。
+- **全量只读核验入口未接 UI**：`ArchiveProbe.probe_entries` 为单书方法，按 `book_id` 核验该书全部归档条目、不支持单条 `entry_id`；实际读取归档文件并计算 SHA-256；独立浏览页不得在打开或列表加载时自动批量触发，只能在用户主动选择单条/单书后按需、异步核验。单条核验需新增只读核验接口，列为未来 R1 实施内容，本轮不改源码。
 - **分页查询缺失**：`ArchiveService.list_entries()` 一次返回全部记录，无数据库分页接口；跨书全量条目不能一次性加载到 UI，需补分页查询（列为未来 R1 实施内容）。
 
 ### 2.4 明确排除项（本批 R1 不做）
 
 - 不调用 `ArchiveService.verify_book()`（`archive_service.py:390`，会重算哈希并**回写**条目状态）；不调用 `archive()`（201，归档写入）、`reconcile_pending()`（412，待处置回写）。
-- 不在页面打开或列表加载时自动批量读取归档文件并计算哈希；核验只在用户主动选择单条/单书后按需、异步触发；不读取正文内容；分页不在 Python 侧全量切片。
+- 不在页面打开或列表加载时自动批量读取归档文件并计算哈希；核验只在用户主动选择单条/单书后按需、异步触发；单条核验只核验该条、不连带同书其他条目；不读取正文内容；分页不在 Python 侧全量切片。
 - 不做归档后原始正文删除、备份盘跟随、云端归档、条目回刷写回、清理临时文件、包内索引重写。
 - 不引入归档包解压/重打包、A-Z 分包编排、到期清理规则（属 07 / 路线 C 后置）。
 - 不做 D11 跨书查重分组、四项高级版本动作（一键定版/拆书/跨书判定/偏好记忆）。
@@ -98,7 +98,7 @@
         ├── R1 归档浏览与版本历史只读视图
         │      ├── HistoryReader（reader.py，纯查询，已备）
         │      ├── ArchiveService.list_entries（纯查询；全量返回，待补分页接口）
-        │      ├── ArchiveProbe.probe_entries（只读观察，按需异步，不写库，已备）
+        │      ├── ArchiveProbe.probe_entries（只读观察，按需异步，不写库，已备；仅单书全条目，单条核验接口待未来 R1 新增）
         │      ├── 视图模型 VersionView / ArchiveEntryView（已备）
         │      └── 新增：独立归档浏览 Page + main_window 导航/栈注册
         │
@@ -137,10 +137,13 @@
    - 现有 `ArchiveService.list_entries()` 一次返回全部记录，不满足分页要求；**新增分页查询接口列为未来 R1 实施内容，本轮不修改源码**。
 2. **只读核验按需触发、异步执行**：
    - 页面打开时**只读取数据库归档留痕**，不自动对归档文件执行哈希核验；不得在列表加载时批量调用 `probe_entries`。
-   - 仅当用户主动选择单条或单书后，才对对应条目/书籍发起只读核验；核验采用异步方式（后台线程/任务），不阻塞 UI。
-   - 展示核验进度、真实结果与失败状态；未核验的条目**不得显示为 `verified`**（记录状态与本次观察结论分列）。
+   - 核验范围分两档，互不连带：
+     - **单条核验**：用户在列表中主动选中某一条归档记录时，**只核验该条记录**，不得顺带核验同一本资料的其他归档条目；现有 `ArchiveProbe.probe_entries(book_id)` 仅按 `book_id` 返回该书全部条目、不支持传入 `entry_id`，**无法满足单条核验；如需单条核验，须新增单条只读核验接口，列为未来 R1 实施内容，本轮不修改源码**。
+     - **单书（整本）核验**：仅当用户主动选择整本资料时，才核验该资料的全部归档记录（对应现有 `probe_entries(book_id)` 全条目范围）。
+   - 单条与单书核验都必须**异步**（后台线程/任务）、**只读**、**不落库**、**不修改原始记录状态**；核验结果不覆盖既有记录。
+   - 进度与结果**按实际核验范围展示**：单条核验只报告该条结果；不得把部分条目核验显示成整本核验完成，也不得在单条核验完成时把同书其他条目标为已核验。
    - 全程只读：不调用 `verify_book()`、`reconcile_pending()` 或任何回写方法；核验结果不落库、不覆盖既有记录状态。
-3. **只读核验状态展示**：`recorded_status` / `observed` / `conflict` / `detail` 分列；区分"记录状态"与"本次只读观察"，不把观察失败伪装成成功。
+3. **只读核验状态展示**：`recorded_status` / `observed` / `conflict` / `detail` 分列；区分"记录状态"与"本次只读观察"，不把观察失败伪装成成功；观察结论与本次核验范围（单条 / 单书）一并标注。
 4. 接入既有隐私脱敏（`PresentationController`）：名称、路径、指纹、作者/标题等按既有脱敏规则在展示层处理，不落库明文回显。
 5. 导航项与栈注册：在 `main_window` 追加归档浏览页入口与 `QStackedWidget` 注册。
 6. 空态 / 错误态：无条目显示明确空态；读取异常不吞掉，展示层显示"读取失败"并保留错误来源，不伪造空成功；字段缺失标"未知"。
@@ -171,9 +174,10 @@
 | R1-T4 | 空库 / 无条目 | 显示明确空态，不报错、不伪造条目 |
 | R1-T5 | 服务查询抛异常（monkeypatch 抛错） | 页面显示"读取失败"，不吞异常、不回退到空成功；错误态可追溯 |
 | R1-T6 | 隐私模式开关 | 名称/路径/指纹/作者/标题按既有规则脱敏；关闭隐私后回显；脱敏只改展示不改库 |
-| R1-T7 | 按需触发核验 | 未主动选择时不调用 `probe_entries`；选中单条/单书后才触发对应核验；核验异步执行不阻塞 UI；展示进度、真实结果与失败状态 |
+| R1-T7 | 按需触发核验 | 未主动选择时不调用 `probe_entries`；选中单条/单书后才触发对应核验；核验异步执行不阻塞 UI；展示进度、真实结果与失败状态；单条核验只触发该条，单书核验才覆盖该书全部条目 |
 | R1-T8 | 未核验不得标 verified | 未核验条目显示"未核验/未知"，不得显示 `verified`；记录状态与本次观察结论分列；观察缺失/不符时标 `conflict`，不把失败标成成功 |
 | R1-T9 | 只读无副作用 | 浏览前后隔离库表哈希/条目数不变；未调用 `verify_book` / `archive` / `reconcile_pending` / 任何回写方法；未产生写文件、删除、云端请求；核验结果不落库 |
+| R1-T10 | 核验范围不连带、不夸大 | 选中单条时只核验该条，同书其他条目不被触发、不被标已核验；单书核验完成才标记该书范围；部分核验不得显示为整本核验完成；结果与本次核验范围（单条/单书）一致 |
 
 ### 6.3 R2 隔离测试用例（建议）
 

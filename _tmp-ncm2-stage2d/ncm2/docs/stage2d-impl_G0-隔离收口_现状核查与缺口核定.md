@@ -2169,3 +2169,45 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 
 本轮未修改 F1–F4、D4–D7 既有安全机制；未放宽授权、审计、一次性许可或 fail-closed 规则；未改既有软件回滚资料表合并与正文配对逻辑；未连真实小蓝云盘 / 缤纷云，未使用真实凭据，未操作正式数据库与正式资料目录，未执行真实上传 / 下载 / 删除 / 覆盖 / 迁移 / 恢复；未新增演示数据以外的业务对象；`core/backup_storage.py` 的 Protocol 与 Placeholder 保留不动。Windows 未运行，证据均为 Linux offscreen，不以 Linux 结果替代。状态：停在待 ChatGPT 独立复核；不宣布 D7-F 整体通过，不自行销账 UV-5，不进入下一批，不开始功能整合开发。
 
+### 6.31 NCM 2.0 D7-F · F5 四轮复核整改（`register_release` 失败闭环异常不掩盖原始业务异常，待独立复核）
+
+**6.31.1 本轮目标与边界**
+
+任务：在固定基线 `13d6d539d921b9aeca6ab56ad5ddc6e5d1173e9f`（推送前本地与 origin/main 一致）上，只修复第四轮独立复核指出的一处异常处理缺口；第三轮三项审计整改已通过源码核对。既有 56 例 F5 测试与全部断言保留，不删减、不放宽；只用隔离库 / 临时目录 / 虚构数据 / 模拟发布环境。
+
+**6.31.2 缺口整改**
+
+- 缺口（失败闭环覆盖原始异常）：`register_release()` except 分支在清理半成品目录后直接调用 `_complete_audit(success=False)`，未捕获闭环自身异常；`complete_intent()` 抛异常时闭环异常会替换原始复制 / 登记异常。本轮将失败闭环单独包一层 `try/except Exception`，闭环异常被收口不向上传播，原始业务异常原样 `raise`；半成品目录清理逻辑保留不变；未伪造审计成功，未闭环意图留待 D6 受控核对与幂等补写，不自动重放副作用。
+
+**6.31.3 测试与环境**
+
+- 环境：vm Ubuntu 22.04.5；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；cryptography 51.0.1；PySide6 6.12.1；`QT_QPA_PLATFORM=offscreen`。
+- F5 定向组：`tests/test_d7_f5_backup_restore_rollback.py`，**57 passed / 0 failed**（11.76s）；既有 56 例保留未删，本轮新增 1 例 `test_register_release_failure_audit_loop_error_keeps_original`（copytree 原始异常叠加 `complete_intent` 闭环异常：断言原始 OSError 保留、半成品目录已清理、无登记成功事件、意图未闭环 success）。
+- 全量回归：`pytest tests/ -q`，**1193 passed / 2 skipped / 0 failed**（123.26s）；2 个 skipped 为既有 Windows 专用用例（`test_d6_audit_service.py:391/396`），Linux 按设计跳过，非本轮引入；本轮全量留证跑为 0 failed，未复现既有时序 flaky。
+
+**6.31.4 交付文件指纹（源码/测试/文档分笔，内容 SHA-256，`git show` 为准）**
+
+| 文件 | 字节（LF） | SHA-256 |
+|---|---:|---|
+| `_tmp-ncm2-stage2d/ncm2/src/ncm2/core/snapshot_backup.py` | 78460 | `45b08cb88f6bb76a68b7382b4f3405f8f72d0c838566613bcb6e4d2807896f21` |
+| `_tmp-ncm2-stage2d/ncm2/tests/test_d7_f5_backup_restore_rollback.py` | 73819 | `f6e0dec14a70d94842413a52f8ac323ee7d0365846d9a8ec9223fddfac13bf10` |
+| `_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_D7-F5_四轮复核整改_闭环异常容错交付说明.md` | 4793 | `c298be4e39fda81f62043c0884f9dfd1e4effbd9023d0066dfa64184bdc653ca` |
+| `_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_D7-批次F5_备份恢复回滚_四轮复核整改_Linux_result.txt` | 7343 | `6eaa5057032215bed6f0f5d6612acc7b7dddd6e384be7f8aa51ce688b79f3cb2` |
+| `_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_D7-批次F5_备份恢复回滚_四轮复核整改_full_regression.txt` | 2603 | `bca296ee81af65d183783920991139797229b2924a36eded8b930e72a4b70804` |
+
+**6.31.5 提交链与 Raw（连续父子，台账自身哈希不回填）**
+
+| 笔 | 类型 | 提交 SHA | 父 SHA | 文件范围 |
+|---|---|---|---|---|
+| 基线 | — | `13d6d539d921b9aeca6ab56ad5ddc6e5d1173e9f` | — | 推送前 origin/main |
+| 1 | 源码 | `252c5e9e3080cb827b3478eda0713041f764f36c` | `13d6d539d921b9aeca6ab56ad5ddc6e5d1173e9f` | `src/ncm2/core/snapshot_backup.py` |
+| 2 | 测试 | `d5b115a2493c67cd141e319c6798ff19efe32277` | `252c5e9e3080cb827b3478eda0713041f764f36c` | `tests/test_d7_f5_backup_restore_rollback.py` |
+| 3 | 文档 | `fb51ed6bec79b4fc73b8c3fd2ce425153ad22f0a` | `d5b115a2493c67cd141e319c6798ff19efe32277` | 交付说明 + 两份结果日志 |
+| 4 | 台账回填（本笔） | 提交后生成，不在台账内自引用 | `fb51ed6bec79b4fc73b8c3fd2ce425153ad22f0a` | 台账 1 文件 |
+
+Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；ASCII 路径不编码，中文路径段按百分号编码；固定 SHA 核验以 `git show <sha>:<rel>` 字节数与 SHA-256 比对为准。
+
+**6.31.6 边界与停止条件**
+
+本轮未修改 F1–F4、D4–D7 既有安全机制；未放宽授权、审计、一次性许可或 fail-closed 规则；未改既有软件回滚资料表合并、正文配对与恢复链路意图关联逻辑；未连真实小蓝云盘 / 缤纷云，未使用真实凭据，未操作正式数据库与正式资料目录，未执行真实上传 / 下载 / 删除 / 覆盖 / 迁移 / 恢复；未新增演示数据以外的业务对象；`core/backup_storage.py` 的 Protocol 与 Placeholder 保留不动。Windows 未运行，证据均为 Linux offscreen，不以 Linux 结果替代。状态：停在待 ChatGPT 独立复核；不宣布 D7-F 整体通过，不自行销账 UV-5，不进入下一批，不开始功能整合开发。
+

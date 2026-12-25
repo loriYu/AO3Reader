@@ -287,3 +287,36 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 
 - 核验记录自身 blob 不回填核验记录；上表核验记录行为本节新增前的历史锚定值。
 - 最终 HEAD：`3bdd5e6b9b48db8c522e1d9ec01045762b4f0923`；提交链 `3691725 → 3fa4dcd → 2dc82c0 → 3a98223 → daec101 → 3bdd5e6`，连续父子。
+
+## 三十七、R1.3.1 核验范围与基线
+
+- R1.3.1 基线：`8a3bb3e5e88871248e54746b8887886bd1073f36`（D8-5 R1.3 最终 HEAD）。
+- 本轮仅在异常线程用例补 `thread_present`、`worker_on_background` 两条显式断言；未改业务源码、分页、进度功能、核验范围、屏障顺序与只读边界；未连正式库 / 正式资料 / 真实云盘；未接通挂账①，未解除 fail-closed；缤纷 S3 继续暂停；未进入 R2 / C2 / C3 / D11。
+
+## 三十八、R1.3.1 提交与文件对应关系
+
+| 提交 SHA | 文件 |
+|---|---|
+| `7c677776c4e06b0616795e150e123fcaa206ee90` | `tests/test_ui_archive_d85.py` |
+| `a6cbeda137e28af2d874381273dd01ae4fed6982` | `docs/stage2d-impl_G0-隔离收口_现状核查与缺口核定.md` |
+
+## 三十九、R1.3.1 逐文件核验结果（预期值，远端实测回填见第四十节）
+
+| # | 文件 | 提交 SHA | 预期字节 | 预期 SHA-256 |
+|---:|---|---|---:|---|
+| 1 | `tests/test_ui_archive_d85.py` | `7c677776c4e06b0616795e150e123fcaa206ee90` | 21674 | `08f8723452177320bdd88301db39b7fff23689439d03993a16be023ee368a670` |
+| 2 | `docs/stage2d-impl_G0-隔离收口_现状核查与缺口核定.md` | `a6cbeda137e28af2d874381273dd01ae4fed6982` | 432426 | `ab7f981714a02aadb6d8b2a5f17f4bb45ad592f78378bb4e49b9569125a9375d` |
+
+## 四十、R1.3.1 远端 Raw 实测回填（待远端实测回填）
+
+| # | 文件 | 提交 SHA | HTTP | Content-Length | 下载字节 | 预期字节 | 下载 SHA-256 | 预期 SHA-256 | 下载 == Git blob | 结果 |
+|---:|---|---|---:|---:|---:|---:|---|---|---|---|
+| 1 | `tests/test_ui_archive_d85.py` | `7c677776c4e06b0616795e150e123fcaa206ee90` | 待回填 | 待回填 | 待回填 | 21674 | 待回填 | `08f8723452177320bdd88301db39b7fff23689439d03993a16be023ee368a670` | 待回填 | 待回填 |
+| 2 | `docs/stage2d-impl_G0-隔离收口_现状核查与缺口核定.md` | `a6cbeda137e28af2d874381273dd01ae4fed6982` | 待回填 | 待回填 | 待回填 | 432426 | 待回填 | `ab7f981714a02aadb6d8b2a5f17f4bb45ad592f78378bb4e49b9569125a9375d` | 待回填 | 待回填 |
+
+Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；ASCII 路径段不编码，中文路径段按百分号编码。
+
+## 四十一、R1.3.1 结论
+
+- 预期 2 个文件：`Content-Length` 与实际下载字节、预期字节三者一致；下载 SHA-256 与预期一致；下载内容与对应 Git blob 逐字节一致。远端实测结果回填见第四十节。
+- 本轮仅补 R1.3.1 异常线程测试两条显式断言；R2 未做，未将 D8-5 或 NCM 2.0 标记为整体通过；状态：待 ChatGPT 独立复核及项目负责人确认。

@@ -127,6 +127,7 @@ class Ncm2Application:
             writer=self.writer, repo=self.repo, scheduler=self.scheduler,
             grant_tasks=self.grant_tasks, history_reader=self.history_reader,
             archive_probe=self.archive_probe,
+            archive_service=self.archive_service,
             pending_service=self.pending_service,
             policy_gate=self.context.get("policy_gate"),
             mode_switch=self.mode_switch,

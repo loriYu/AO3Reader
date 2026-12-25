@@ -25,6 +25,7 @@ from ..security import Action, Category, GrantObject, Scope, Source
 from ..tasks.repository import TaskRepository
 from .dialogs import BatchEditDialog, EditBookDialog
 from .pages import (
+    ArchivePage,
     DetailPage,
     ImportPage,
     LibraryPage,
@@ -44,6 +45,7 @@ _NAV_ITEMS = (
     ("资料", "library_page"),
     ("导入", "import_page"),
     ("待整理", "pending_page"),
+    ("归档", "archive_page"),
     ("任务中心", "tasks_page"),
     ("操作记录", "records_page"),
 )
@@ -63,6 +65,7 @@ class MainWindow(QMainWindow):
         grant_tasks=None,
         history_reader=None,
         archive_probe=None,
+        archive_service=None,
         policy_gate=None,
         mode_switch=None,
         presentation: PresentationController | None = None,
@@ -83,6 +86,7 @@ class MainWindow(QMainWindow):
         self._grant_tasks = grant_tasks
         self._history_reader = history_reader
         self._archive_probe = archive_probe
+        self._archive_service = archive_service
         self._pending_service = pending_service
         self._paths = paths
         # D-2 准入策略闸门：Provider 绑定可信注册表；未注入（隔离形态）时由服务层 /
@@ -109,6 +113,7 @@ class MainWindow(QMainWindow):
             (label, attr) for label, attr in _NAV_ITEMS
             if not (attr == "records_page" and writer is None)
             and not (attr == "pending_page" and pending_service is None)
+            and not (attr == "archive_page" and archive_service is None)
         )
         for label, attr in nav_items:
             item = QListWidgetItem(label)
@@ -146,6 +151,13 @@ class MainWindow(QMainWindow):
             grant_tasks=self._grant_tasks, paths=self._paths,
             presentation=self._pres,
         )
+        self.archive_page = (
+            ArchivePage(
+                archive_service, self._history_reader, archive_probe,
+                presentation=self._pres,
+            )
+            if archive_service is not None else None
+        )
         self.stack.addWidget(self.library_page)
         self.stack.addWidget(self.detail_page)
         self.stack.addWidget(self.tasks_page)
@@ -153,6 +165,8 @@ class MainWindow(QMainWindow):
             self.stack.addWidget(self.records_page)
         if self.pending_page is not None:
             self.stack.addWidget(self.pending_page)
+        if self.archive_page is not None:
+            self.stack.addWidget(self.archive_page)
         self.stack.addWidget(self.import_page)
         layout.addWidget(self.stack, stretch=1)
 
@@ -183,7 +197,8 @@ class MainWindow(QMainWindow):
             toggle.setChecked(enabled)
             toggle.blockSignals(False)
         for page in (self.library_page, self.detail_page, self.tasks_page,
-                     self.records_page, self.pending_page, self.import_page):
+                     self.records_page, self.pending_page, self.archive_page,
+                     self.import_page):
             if page is not None:
                 refresh = getattr(page, "refresh_presentation", None)
                 if callable(refresh):
@@ -204,6 +219,8 @@ class MainWindow(QMainWindow):
             self.pending_page.refresh()
         elif attr == "import_page":
             self.import_page.refresh()
+        elif attr == "archive_page" and self.archive_page is not None:
+            self.archive_page.refresh()
 
     def _open_detail(self, book_id: str) -> None:
         detail = self._library_reader.get_detail(book_id)

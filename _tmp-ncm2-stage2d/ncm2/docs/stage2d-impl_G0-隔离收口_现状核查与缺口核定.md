@@ -2752,9 +2752,9 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 |---|---|---|---|---|
 | 基线 | — | `89ed27edf0c2b3297a95feacefb3681b1822d982` | `3cf7173d3b54394927980d3cfde7fcb2e0fda115` | C1 R1 复核通过 HEAD |
 | 1 | 文档 | `da38893cb920b99a2e418991f95adac2f7665a13` | `89ed27edf0c2b3297a95feacefb3681b1822d982` | 矩阵刷新 + 规划文档 2 文件 |
-| 2 | 台账回填 | （待回填） | （待回填） | 台账 1 文件 |
-| 3 | Raw 核验记录 | （待回填） | （待回填） | 核验记录 1 文件 |
-| 4 | 台账补链 | （待回填） | （待回填） | 台账 1 文件（回填笔 2/3 SHA） |
+| 2 | 台账回填 | `9db8f75e41cddfd2edb3cf3070e7dbd7bf4f6fd1` | `da38893cb920b99a2e418991f95adac2f7665a13` | 台账 1 文件 |
+| 3 | Raw 核验记录 | `d2eee96b6d61b4ad7d5de6eb69449dcccb70ba9a` | `9db8f75e41cddfd2edb3cf3070e7dbd7bf4f6fd1` | 核验记录 1 文件（3/3 PASS） |
+| 4 | 台账补链 | （本笔，提交后 HEAD 回填） | `d2eee96b6d61b4ad7d5de6eb69449dcccb70ba9a` | 台账 1 文件（回填笔 2/3 SHA） |
 
 Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；ASCII 路径不编码，中文路径段按百分号编码；固定 SHA 核验以 `git show <sha>:<rel>` 字节数与 SHA-256 比对为准。
 

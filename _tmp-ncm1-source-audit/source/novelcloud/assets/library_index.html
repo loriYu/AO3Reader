@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>书库索引</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--line:#e5e8ee;--text:#1f2430;--muted:#6b7280;--accent:#2f6fed;--ok:#1f9d55;--warn:#b7791f;--gray:#8a94a6}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--text);font:14px/1.55 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+body{padding:0 0 30px;overflow-x:hidden}
+header{position:sticky;top:0;z-index:30;background:rgba(246,247,249,.94);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);padding:14px 18px 10px}
+h1{margin:0 0 2px;font-size:19px;letter-spacing:.5px}
+.meta{color:var(--muted);font-size:12px}
+.stats{display:flex;gap:14px;flex-wrap:wrap;margin-top:8px;font-size:12.5px;color:var(--muted)}
+.stats b{color:var(--text);font-weight:600}
+.toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px}
+#q{flex:1 1 320px;min-width:200px;padding:9px 12px;border:1px solid var(--line);border-radius:9px;background:#fff;font-size:14.5px;outline:none}
+#q:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(47,111,237,.12)}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{padding:6px 12px;border:1px solid var(--line);border-radius:999px;background:#fff;cursor:pointer;font-size:12.5px;color:var(--muted);user-select:none}
+.chip.on{background:#eaf1ff;border-color:#b9cdfb;color:#1d4ed8;font-weight:600}
+select{padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:#fff;font-size:13px}
+main{padding:0 12px}
+.bar{display:flex;justify-content:space-between;align-items:center;margin:12px 0 6px;color:var(--muted);font-size:12.5px}
+.listwrap{max-height:calc(100vh - 230px);overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;padding:2px 0 8px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:10px;align-items:start}
+.book-card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 12px 10px;min-width:0;box-shadow:0 1px 2px rgba(16,24,40,.03)}
+.card-top{display:flex;align-items:flex-start;gap:8px}
+.card-main{flex:1 1 auto;min-width:0}
+.title{font-weight:650;color:#111827;font-size:15px;line-height:1.35;overflow-wrap:anywhere}
+.sub{color:#9aa3b2;font-size:11.5px;margin-top:2px;word-break:break-all;overflow-wrap:anywhere}
+.card-dl{flex:0 0 auto}
+.card-meta{display:flex;flex-wrap:wrap;gap:5px 8px;align-items:center;margin-top:7px;font-size:12px;color:#4b5563}
+.author{max-width:100%;overflow-wrap:anywhere;color:#374151}
+.stat{color:#6b7280;white-space:nowrap;font-variant-numeric:tabular-nums}
+.tag{display:inline-block;padding:2px 8px;border-radius:6px;font-size:11.5px;white-space:nowrap}
+.tag.ok{background:#e8f7ef;color:var(--ok)}.tag.warn{background:#fdf3e3;color:var(--warn)}.tag.gray{background:#eef1f5;color:var(--gray)}
+.card-tags{display:flex;gap:4px;flex-wrap:wrap;margin-top:7px;min-width:0}
+.ttag{background:#f1f4f9;color:#4b5768;border-radius:5px;padding:1px 7px;font-size:11.5px;white-space:nowrap}
+.tmore{color:#9aa3b2;font-size:11px}
+.card-actions{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px}
+.toggle,.copy{border:1px solid var(--line);background:#fff;border-radius:7px;padding:4px 9px;font-size:11.5px;color:var(--muted);cursor:pointer;white-space:nowrap;text-decoration:none}
+.toggle:hover,.copy:hover{border-color:#b9cdfb;color:var(--accent)}.copy.ok{border-color:#b7e3c8;color:var(--ok)}
+.card-extra[hidden]{display:none}
+.card-extra{margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)}
+.desc{color:#5b6472;font-size:12.5px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
+.updated{margin-top:7px;font-size:11.5px;color:#8b93a3;overflow-wrap:anywhere}
+.updated b{color:#4b5563;font-weight:500}
+.all-tags{display:flex;gap:4px;flex-wrap:wrap;margin-top:8px}
+.facts{display:flex;flex-wrap:wrap;gap:5px 12px;margin-top:8px;font-size:11.5px;color:#8b93a3}
+.facts b{color:#4b5563;font-weight:500}
+.path{font-size:11.5px;color:#8b93a3;word-break:break-all;overflow-wrap:anywhere;margin-top:8px}
+.dl{border:1px solid var(--line);background:#fff;border-radius:7px;padding:4px 10px;font-size:11.5px;color:var(--muted);cursor:pointer;white-space:nowrap;text-decoration:none}
+.dl:hover{border-color:#b9cdfb;color:var(--accent)}
+footer{margin-top:14px;color:#a3abba;font-size:11.5px;text-align:center;line-height:1.7}
+#more{margin:12px auto 0;display:block;padding:9px 22px;border:1px solid var(--line);border-radius:9px;background:#fff;color:var(--muted);cursor:pointer}
+#more:hover{color:var(--accent);border-color:#b9cdfb}
+#error{display:none;margin:14px 0;padding:12px;border:1px solid #f0c7c7;border-radius:9px;background:#fff5f5;color:#9c2626;font-size:13px}
+@media (max-width:820px){
+  header{padding:10px 12px 8px}
+  h1{font-size:18px}
+  .meta{font-size:11.5px;line-height:1.45}
+  .stats{gap:8px 12px;margin-top:6px;font-size:12px}
+  .toolbar{gap:8px;margin-top:8px}
+  #q{flex:1 1 100%;width:100%;min-width:0;padding:8px 10px;font-size:16px}
+  .chips{flex:1 1 100%;gap:5px}
+  .chip{padding:5px 10px;font-size:12px}
+  select{flex:1 1 100%;padding:7px 9px;font-size:16px}
+  main{padding:0 10px}
+  .bar{margin:8px 0 6px}
+  .listwrap{max-height:none;overflow:visible;padding-bottom:0}
+  .cards{grid-template-columns:1fr;gap:9px}
+  .book-card{padding:11px}
+  .title{font-size:15px}
+  .card-meta{gap:5px 8px}
+  .card-actions{margin-top:7px}
+  .toggle,.copy,.dl{padding:5px 9px;font-size:11.5px}
+  footer{font-size:11px}
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>书库索引</h1>
+  <div class="meta">生成时间 __GEN__ · 共 __TOTAL__ 本 · 简介按 __SUMMARY_NOTE__ 字截断，默认收起</div>
+  <div class="stats">
+    <span>共 <b id="stTotal">0</b> 本</span>
+    <span>已完结 <b id="stOk">0</b></span>
+    <span>未完结 <b id="stNo">0</b></span>
+    <span>状态未知 <b id="stUn">0</b></span>
+    <span>当前筛出 <b id="stShown">0</b></span>
+  </div>
+  <div class="toolbar">
+    <input id="q" placeholder="搜书名、作者、标签、简介、路径">
+    <div class="chips" id="chips">
+      <div class="chip on" data-c="全部">全部</div>
+      <div class="chip" data-c="已完结">已完结</div>
+      <div class="chip" data-c="未完结">未完结</div>
+      <div class="chip" data-c="未知">未知</div>
+    </div>
+    <select id="sort">
+      <option value="u">按更新时间</option><option value="t">按书名</option><option value="a">按作者</option>
+      <option value="ch">按章节数</option><option value="z">按字数</option><option value="s">按文件大小</option>
+    </select>
+  </div>
+</header>
+<main>
+  <div id="error"></div>
+  <div class="bar"><span id="hint">下滑加载更多</span><span id="loadinfo"></span></div>
+  <div class="listwrap" id="wrap">
+    <div class="cards" id="body"></div>
+  </div>
+  <button id="more">加载更多</button>
+  <footer>单文件离线可用 · 简介默认收起，点卡片下方按钮展开<br>
+  索引数据压缩嵌入，搜索覆盖全库；页面只渲染当前可见部分</footer>
+</main>
+<script>
+const DATA_B64 = "__DATA_B64__";
+const WEB = __WEB__;
+const SUMMARY_LIMIT = __SUMMARY_LIMIT__;
+const FIELDS = ['t','a','c','n','s','z','u','up','tg','sm','p','ch','d'];
+const $ = id => document.getElementById(id);
+let BOOKS = [], filterC = '全部', sortK = 'u', sortAsc = false, q = '', list = [], shown = 0;
+const PAGE = 100;
+const fmtSize = b => b >= 1048576 ? (b/1048576).toFixed(1)+' MB' : b >= 1024 ? (b/1024).toFixed(0)+' KB' : (b||0)+' B';
+const fmtChar = n => n >= 10000 ? (n/10000).toFixed(1)+' 万' : (n||0)+'';
+const cls = c => c==='已完结' ? 'ok' : c==='未完结' ? 'warn' : 'gray';
+const esc = s => String(s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const cloudLink = b => {
+  const p = b.p || '';
+  if (!p) return '';
+  // S3（缤纷云）对象没有 WebDAV 文件页，桌面浏览器不新开链接；下载由阅读器按盘标识取。
+  if (b.d === 's3') return '';
+  return WEB.replace(/\/$/,'') + '/home?path=cloudreve://my/' + p.split('/').map(encodeURIComponent).join('/');
+};
+function expandBook(b){
+  if(!Array.isArray(b)) return b;
+  const o={}; FIELDS.forEach((k,i)=>o[k]=b[i]);
+  if(o.p && !String(o.p).startsWith('小说书库/')) o.p='小说书库/'+o.p;
+  if(!o.n && o.p) o.n=String(o.p).split('/').pop();
+  return o;
+}
+function showError(msg){
+  const e = $('error'); e.style.display='block'; e.textContent=msg;
+  $('hint').textContent='索引加载失败'; $('loadinfo').textContent='';
+}
+async function loadData(){
+  try{
+    if(!window.DecompressionStream) throw new Error('当前浏览器不支持压缩索引，请用新版 Chrome / Edge / Safari 打开');
+    const bytes = Uint8Array.from(atob(DATA_B64), c => c.charCodeAt(0));
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    const text = await new Response(stream).text();
+    BOOKS = JSON.parse(text).map(expandBook);
+  }catch(err){ showError('索引加载失败：' + err.message); return; }
+  stats(); apply();
+}
+function stats(){
+  $('stTotal').textContent=BOOKS.length;
+  $('stOk').textContent=BOOKS.filter(b=>b.c==='已完结').length;
+  $('stNo').textContent=BOOKS.filter(b=>b.c==='未完结').length;
+  $('stUn').textContent=BOOKS.filter(b=>b.c==='未知').length;
+}
+function apply(){
+  const terms=q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  list=BOOKS.filter(b=>{
+    if(filterC!=='全部' && b.c!==filterC) return false;
+    if(!terms.length) return true;
+    return terms.every(t=>((b.t||'')+' '+(b.a||'')+' '+(b.n||'')+' '+(b.c||'')+' '+(b.p||'')+' '+((b.tg||[]).join(' '))+' '+(b.sm||'')).toLowerCase().includes(t));
+  });
+  const dir=sortAsc?1:-1;
+  const cmp=(x,y)=>{
+    let vx=x[sortK],vy=y[sortK];
+    if(sortK==='c'){const r={'已完结':0,'未完结':1,'未知':2};return (r[vx]-r[vy])*dir;}
+    if(sortK==='up'){const n=s=>{const m=/更(\d+)/.exec(s||'');return m?+m[1]:-1};return (n(vx)-n(vy))*dir;}
+    if(typeof vx==='number') return (vx-vy)*dir;
+    return String(vx).localeCompare(String(vy),'zh')*dir;
+  };
+  if(terms.length){
+    const score=b=>{
+      const title=(b.t||'').toLowerCase(), author=(b.a||'').toLowerCase(),
+        tags=(b.tg||[]).join(' ').toLowerCase(), summary=(b.sm||'').toLowerCase();
+      let s=0;
+      for(const t of terms){
+        if(title===t) s+=120;
+        else if(title.startsWith(t)) s+=80;
+        else if(title.includes(t)) s+=45;
+        if(author.includes(t)) s+=22;
+        if(tags.includes(t)) s+=14;
+        if(summary.includes(t)) s+=8;
+      }
+      return s;
+    };
+    list.sort((x,y)=>score(y)-score(x)||cmp(x,y));
+  } else list.sort(cmp);
+  $('stShown').textContent=list.length;
+  $('hint').textContent=q.trim()?`包含「${q.trim()}」`:(filterC==='全部'?'全部书籍':filterC);
+  shown=0;$('body').innerHTML='';renderMore();
+}
+function tagChips(tags){
+  if(!tags.length) return '<span class="tmore">—</span>';
+  return tags.map(t=>`<span class="ttag">${esc(t)}</span>`).join('');
+}
+function bookCard(b){
+  const path=b.p||'—', tags=b.tg||[];
+  const dl=cloudLink(b);
+  const dlAttr=dl?`href="${esc(dl)}"`:'';
+  const allTags=tagChips(tags);
+  const hasExtra=!!(b.sm || b.p || b.ch);
+  const toggleLabel=b.sm?'展开简介':'展开详情';
+  const facts=[];
+  if(b.ch) facts.push(`<span>章节 <b>${b.ch}</b></span>`);
+  return `<article class="book-card">
+    <div class="card-top">
+      <div class="card-main">
+        <div class="title">${esc(b.t||b.n||'（无书名）')}</div>
+        ${b.n?`<div class="sub">${esc(b.n)}</div>`:''}
+      </div>
+      ${b.p?`<div class="card-dl"><a class="dl" data-path="${esc(b.p||'')}" data-d="${esc(b.d||'webdav')}" ${dlAttr} target="_blank" rel="noopener">下载</a></div>`:''}
+    </div>
+    <div class="card-meta">
+      <span class="author">${esc(b.a||'—')}</span>
+      <span class="tag ${cls(b.c)}">${esc(b.c)}</span>
+      ${b.s?`<span class="stat">大小 ${fmtSize(b.s)}</span>`:''}
+      ${b.z?`<span class="stat">${fmtChar(b.z)}字</span>`:''}
+    </div>
+    <div class="card-tags">${allTags}</div>
+    ${hasExtra?`<div class="card-actions">
+      <button class="toggle" type="button" aria-expanded="false">${toggleLabel}</button>
+      ${b.p?`<button class="copy" type="button" data-p="${esc(b.p)}">复制路径</button>`:''}
+    </div>
+    <div class="card-extra" hidden>
+      ${b.sm?`<div class="desc">${esc(b.sm)}</div>`:''}
+      ${b.up?`<div class="updated">更新至 <b>${esc(b.up)}</b></div>`:''}
+      ${facts.length?`<div class="facts">${facts.join('')}</div>`:''}
+      ${b.p?`<div class="path">${esc(path)}</div>`:''}
+    </div>`:''}
+  </article>`;
+}
+function renderMore(){
+  if(shown>=list.length){ $('more').style.display='none'; return; }
+  const end=Math.min(shown+PAGE,list.length); let html='';
+  for(let i=shown;i<end;i++) html+=bookCard(list[i]);
+  $('body').insertAdjacentHTML('beforeend',html); shown=end;
+  $('loadinfo').textContent=list.length?`已显示 ${shown} / ${list.length}`:'';
+  $('more').style.display=shown<list.length?'block':'none';
+}
+function copyText(t){
+  if(navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(t);
+  const ta=document.createElement('textarea');ta.value=t;ta.style.position='fixed';ta.style.opacity=0;
+  document.body.appendChild(ta);ta.select();document.execCommand('copy');ta.remove();return Promise.resolve();
+}
+let queue=0;
+function schedule(){queue++;const my=queue;setTimeout(()=>{if(my===queue)apply();},180);}
+$('q').addEventListener('input',e=>{q=e.target.value;schedule();});
+$('chips').addEventListener('click',e=>{const c=e.target.closest('.chip');if(!c)return;[...$('chips').children].forEach(x=>x.classList.toggle('on',x===c));filterC=c.dataset.c;apply();});
+$('sort').addEventListener('change',e=>{sortK=e.target.value;sortAsc=(sortK==='t'||sortK==='a');apply();});
+$('more').addEventListener('click',renderMore);
+$('wrap').addEventListener('scroll',()=>{const w=$('wrap');if(w.scrollTop+w.clientHeight>=w.scrollHeight-320)renderMore();},{passive:true});
+window.addEventListener('scroll',()=>{if(window.innerHeight+window.scrollY>=document.documentElement.scrollHeight-360)renderMore();},{passive:true});
+$('body').addEventListener('click',e=>{
+  const toggle=e.target.closest('.toggle');
+  if(toggle){
+    const card=toggle.closest('.book-card');
+    const extra=card&&card.querySelector('.card-extra');
+    if(!extra)return;
+    const opening=extra.hasAttribute('hidden');
+    if(opening){extra.removeAttribute('hidden');toggle.textContent='收起';}
+    else{extra.setAttribute('hidden','');const hasSummary=!!card.querySelector('.desc');toggle.textContent=hasSummary?'展开简介':'展开详情';}
+    toggle.setAttribute('aria-expanded', opening?'true':'false');
+    return;
+  }
+  const el=e.target.closest('.copy');
+  if(!el)return;
+  copyText(el.dataset.p).then(()=>{const old=el.textContent;el.textContent='已复制';el.classList.add('ok');setTimeout(()=>{el.textContent=old;el.classList.remove('ok');},1200);});
+});
+document.addEventListener('keydown',e=>{if(e.key==='/'&&document.activeElement!==$('q')){e.preventDefault();$('q').focus();}});
+loadData();
+</script>
+</body>
+</html>

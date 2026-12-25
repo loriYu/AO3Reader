@@ -1,10 +1,10 @@
 # NCM 2.0 D8-4 全量功能迁移矩阵核对 · 缺口清单与下一批规划（仅盘点，不含实现）
 
 > 性质：本轮只做盘点、对照与规划，**不写业务代码、不启动实现、不修改既有提交**。
-> 基线：NCM2 当前 HEAD `89ed27edf0c2b3297a95feacefb3681b1822d982`（D8-3 / C1 R1 已复核通过关闭）；NCM1 参考源码固定 SHA `eaa3665830a91b8944e3c68ff9f96152f7ec4eb4`（`_tmp-ncm1-source-audit/`）。
-> 核对口径：逐项对照 NCM2 当前实际源码 `src/ncm2/` 与已验收交付记录；区分六档（S1 已迁入·有证据 / S2 已实现·未充分验证 / S3 仅 UI·占位 / S4 尚未迁入 / S5 暂缓 / S6 明确不支持）。未在隔离环境实测的能力不标 S1；占位/Mock 不标已迁入可用。
+> 基线：NCM2 当前 HEAD `58942f85e4ac0b1db1dc8b52f4fe7525f1e8b6cd`（D8-5 R1 归档浏览与版本历史只读视图已复核通过、批次关闭）；NCM1 参考源码固定 SHA `eaa3665830a91b8944e3c68ff9f96152f7ec4eb4`（`_tmp-ncm1-source-audit/`）。
+> 核对口径：逐项对照 NCM2 当前实际源码 `src/ncm2/`、`tests/` 与已验收交付记录；区分六档（S1 已迁入·有证据 / S2 已实现·未充分验证 / S3 仅 UI·占位 / S4 尚未迁入 / S5 暂缓 / S6 明确不支持）。未在隔离环境实测的能力不标 S1；占位/Mock 不标已迁入可用；规划文档、UI 占位、接口占位或未验证功能不标已完成。
 > 配套矩阵：`docs/NCM2.0_新旧功能映射表.md`（本规划文档只补缺口、依赖、候选与证据索引，不另建重复台账）。
-> 边界：不连正式库、正式资料目录或真实云盘；不做真实上传/下载/删除/覆盖/迁移/清理；缤纷 S3 继续暂停；不擅自启动 C2 / C3 / D11 或其他实现批次；不重开已通过的 D8-1 / D8-2 / C1。
+> 边界：不连正式库、正式资料目录或真实云盘；不做真实上传/下载/删除/覆盖/迁移/清理；缤纷 S3 继续暂停；不擅自启动 R2 / C2 / C3 / D11 或其他实现批次；不重开已通过的 D8-1 / D8-2 / D8-3 C1 / D8-5 R1。
 
 ## 1. 现状总览
 
@@ -15,14 +15,15 @@
 | D8-1 待整理迁移 | 待确认列表、原因/完结筛选、单条+批量确认、候选同书/不同书决议、版本区大小/字数/章节/末章对照、确认与决议经授权+审计门禁 | `test_pending_service.py`、`test_ui_pending.py` |
 | D8-2 资料管理 | 真实隔离库列表、13 字段、分页、多字段筛选、组合筛选、升降序、跨页筛选排序、列显隐/列序/列宽持久化、搜索穿透、空值兜底、准入/隐私门禁 | `test_library_reader_d82.py`、`test_ui_library_d82.py`、`test_library_reader.py` |
 | D8-3 / C1 本地导入 | 文件/文件夹递归枚举、ZIP 受理、批次结果只读回看、最近任务确定性选择、未知真实状态原样展示 | `test_ui_import_d83.py`、`test_ingest_pipeline.py`、`test_d7_f1_local_ingest_chain.py` |
+| D8-5 R1 归档只读视图 | 跨书归档条目 DB 分页列表、选中条目版本历史/归档明细只读、单条/单书按需异步只读核验、未核验不标 verified、观察结果仅存会话不落库、隐私脱敏与稳定排序 | `test_ui_archive_d85.py`、`test_archive_service.py`、`test_archive_probe_c2r1.py` |
 | D4–D7 基础与安全 | 路径守卫、哈希、本地网关、执行入口/许可/审计/上下文快照、任务状态机/调度/恢复、身份留痕、Vault 加密、云端只读/上传/删除/清洗/复核 Mock 编排、本地快照备份回滚 | 见 §5 证据索引 |
 
 ### 1.2 六档分布（按矩阵条目归类，口径见映射表）
 
-- **S1 已迁入·有证据**：资料列表/筛选/排序/分页/列配置、详情只读、待整理确认与决议、导入 TXT/ZIP 链路、元数据写回（书名/作者/完结/标签/简介/星级）、任务中心只读观察、证据/候选/版本/归档条目表、Vault 加密条目、本地快照备份回滚、基础安全与任务中心机制。
-- **S2 已实现·未充分验证**：归档服务与条目留痕、清洗闭环编排（Mock）、精洗复核服务持久化、云端只读对账引擎、上传/删除编排（Mock）、身份/版本留痕、标签解析、完结入库探测、标签/平台归一、任务恢复与重试机制、审计事件留痕、凭据 Vault 服务。
+- **S1 已迁入·有证据**：资料列表/筛选/排序/分页/列配置、详情只读、待整理确认与决议、导入 TXT/ZIP 链路、元数据写回（书名/作者/完结/标签/简介/星级）、任务中心只读观察、证据/候选/版本/归档条目表、归档条目只读浏览与版本历史/按需只读核验（D8-5 R1）、Vault 加密条目、本地快照备份回滚、基础安全与任务中心机制。
+- **S2 已实现·未充分验证**：归档写入/校验/替换留痕、清洗闭环编排（Mock）、精洗复核服务持久化、云端只读对账引擎、上传/删除编排（Mock）、身份/版本留痕、标签解析、完结入库探测、标签/平台归一、任务恢复与重试机制、审计事件留痕、凭据 Vault 服务、待整理原因基础标记（细分枚举未迁）、内置清洗规则集元数据常量（版本/规则名清单/摘要）。
 - **S3 仅 UI / 占位**：备份入口协议 `BackupStorage` 占位、通用确认/输入组件、退出生命周期骨架、设置路径配置。
-- **S4 尚未迁入**：回收站/待删区/待删队列、归档浏览页、规则词库页与规则持久化、审计日志浏览页、设置页、云端账户管理页、对账页、密码库/账户/规则表单 UI、查重分组对照（D11）、四项高级版本动作、多卷合并、批量投递、CSV/JSON 导出、设备同步、索引/OPDS/发布产物、软件备份完整业务、定时检查、监控目录、任务续跑授权继承。
+- **S4 尚未迁入**：回收站/待删区/待删队列、规则词库浏览页与规则持久化、审计日志浏览页、设置页、云端账户管理页、对账页、密码库/账户/规则表单 UI、查重分组对照（D11）、四项高级版本动作、多卷合并、整库大批量投递（`bulk_delivery`）、旧版遗留名修正（`legacyfix`）、CSV/JSON 导出、设备同步、索引/OPDS/发布产物、软件备份完整业务、定时检查、监控目录、任务续跑授权继承、正文预览（`preview.py`）。
 - **S5 暂缓**：监控目录 watcher、启动定时检查、任务续跑（均待核实是否夹带云端触发 / 授权继承规则）。
 - **S6 明确不支持**：百度分享导入/百度账号；RAR / 7z / iso / tar / gz / bz2 / xz 解压；EPUB / MOBI / PDF / AZW / AZW3 解析（安全校验未通过前维持 unsupported）。
 
@@ -45,9 +46,10 @@
 |---|---|---|---|---|---|
 | 四项高级版本动作：一键定版、整组拆书、跨书撞名判定、偏好旧版记忆 | `version_update.py:97/112`、`library.py:188/224`、`identify.py` | 三列统计量仅落库供比较展示；无批量选留/拆书/冲突标记/偏好建议 | S4 | 前置：跨书判定先于一键定版；属本地破坏性写，需授权+审计+回滚保护 | 路线 B 后续，单列准入；本轮排除 |
 | 识别归组动作（重识别、分类回填、完结标记、打星） | D9/A17/A08/A03/H01 | 元数据写回 Writer 已备；识别归组对照界面与三作用域未接 | S2 | 依赖识别纯函数完善；只改本地记录 | 路线 B 余项 |
+| 待整理原因细分归类 | `reasons.py` 9 类枚举（作者缺失/书名待定/版本差异/状态冲突/文件名编码/疑似番外/残缺截断/疑似重复/其他） | 已有 5 类基础标记（候选/作者待补/完结待核/书名待定/其他），由既有标记推导；细分枚举未迁 | S2 | 一条可命中多类；枚举固定约束；与既有 5 类合并，不另造一套 | 路线 B 余项 |
 | 完结扫描后台任务与对照回写 | `completion_scan.py` `CompletionScanDialog` | `ingest/completion.py` 仅入库期探测 | S2→S4 | 整库扫描、判定依据对照、勾选回写、不确定送待处理；依赖任务中心本地 handler | 路线 B 后续 |
 | 简介重抽 / 书名建议 / 署名提取 | `intro_clean.py` `titleclean.py` `byline.py` | 无对应服务 | S4 | 只读/建议类纯函数候选；是否随识别批次迁入另行准入 | 路线 B 后续 |
-| 待整理正文预览 | `ConfirmBookDialog` 原文预览 | 无正文预览 | S4 | 本地正文经网关读取；依赖详情/预览组件 | 路线 B 后续 |
+| 待整理正文预览 | `ConfirmBookDialog`；`modules/preview.py`（本地路径或归档 ZIP 读开头、多编码识别） | 无正文预览 | S4 | 本地正文经网关读取；依赖详情/预览组件；ZIP 开头读取与编码识别 | 路线 B 后续 |
 
 ### 2.3 导入与解压（C1 余项）
 
@@ -63,7 +65,7 @@
 
 | 缺口 | NCM1 依据 | NCM2 现状 | 档 | 遗留 / 依赖 | 建议归属 |
 |---|---|---|---|---|---|
-| 规则/词库本地只读浏览 | `RulesPage` 三分区；`rules.py` `RuleStore` | 无规则表/`rules.json`/词库视图 | S4（只读候选） | 只读展示仅用 NCM2 当前真实存在的内置规则数据，不得展示不存在的 NCM1 用户规则 | 候选 C2（未授权） |
+| 规则/词库本地只读浏览 | `RulesPage` 三分区；`rules.py` `RuleStore` | 内置规则集常量 `clean_service.py`（`RULE_SET_VERSION`/`RULE_SET_RULES` 4 条/`rule_digest()`）已备；无规则浏览页、无规则表/`rules.json`/词库视图 | **S2（内置规则元数据）/ S4（浏览页）** | 只读展示仅用 NCM2 当前真实存在的内置规则，不得展示不存在的 NCM1 正则/词典/广告词/用户规则；规则顺序固定为元组原序，摘要按原始常量计算 | D8-5 R2 候选（未授权） |
 | 用户规则增删改/启停/优先级/导入导出 | `adlexicon.py` `rules.py` | 无 | S4 | 规则存本地 rules.json 还是入库全局待拍板；规则变更回调与手机脚本联动归属未定 | 后置，待口径拍板 |
 | 广告规则生成候选（ad_gen）+ ReDoS 测试实验室 | `ad_gen.py` `rules.py:check_pattern` | 无 | S4 | 依赖规则持久化口径；生成结果人工确认保存，不自动生效 | 后置 |
 | 完整广告规则 / 夹心片段判定 | `adclean.py` `body_clean.py` | `ingest/clean.py` 仅换行/空白/简介截断骨架 | S2 | 书头/书尾/简介/正文共用规则、夹心广告按句/片段判定、误杀比例保护未迁 | 07 清洗闭环批次 |
@@ -88,6 +90,8 @@
 | 三方对账与同步体检 | `reconcile.py` `consistency.py` `sync_audit.py` | `reconcile.py` 引擎 + `read_service.py` Mock；无对账页 | S2 | 幽灵/不一致/错位/重复分类展示；修复操作后置；挂载盘缓存误判规避 | E1 只读先行 |
 | 云端账户 CRUD / 连接探测 / 目录浏览 | `accounts.py` AccountsPage | Vault 通用凭据；无账户角色/后端类型/探测 | S4 | 依赖 08 Vault 与 05 抽象；只读检查与写入探针分离 | E1/E4 |
 | 外部变更 `changes` 采集 | `ChangeRecord` 表 | 无 | S4 | 采集链路是否启用待核实 | 后置 |
+| 整库大批量投递（目录树编排） | `bulk_delivery.py`：硬链接拼「完结/未完结/未知/A-Z」目录树，robocopy 进挂载盘，传后只读对账登记已校验 | 无目录树编排/批量投递服务 | S4 | 高风险云端批量动作；依赖 05 真实传输 + 闸门生产接入 + 对账引擎；前置未满足前不排本地批次 | E2/E3 后置 |
+| 旧版遗留名修正（云端 MOVE + 台账回写） | `legacyfix.py`：扫描「（番外）」旧文件名，确认后网盘 MOVE → 本地改名 → 更新台账 | 无扫描/修正服务 | S4 | 远端 MOVE + 本地改名 + 台账回写，破坏性/远端动作，需授权 + 审计 + 回滚保护 | E3 后置 |
 
 ### 2.7 凭据 Vault（08）
 
@@ -101,7 +105,7 @@
 
 | 缺口 | NCM1 依据 | NCM2 现状 | 档 | 遗留 / 依赖 | 建议归属 |
 |---|---|---|---|---|---|
-| 归档浏览页 | `ArchivePage` ZIP 成品库/校验/回刷/清理暂存 | `archive_service.py` 服务 + 条目表；无页面 | S2 | 归档包列表/条目明细/完整性校验展示/回刷预览/暂存清理清单 | 路线 C 余项（服务已备，补 UI） |
+| 归档浏览页（只读视图） | `ArchivePage` ZIP 成品库/校验/回刷/清理暂存 | `ui/pages/archive_page.py` + `archive_service.py`（DB 分页）+ `archive_probe.py`（单条/单书只读核验）+ 条目表；只读浏览/版本历史/按需核验已落地 | **S1**（D8-5 R1 复核通过） | 遗留：回刷条目预览、暂存清理清单、归档包重打包/A-Z 分包、到期清理、归档后原始正文自动删除、云端归档 | 已落地；写/回刷/清理动作后置 |
 | 五级身份与不可变版本标识 | 07 专题口径 | `identity.py` 五级身份快照 + `book_versions` 留痕 | S2 | 原始版本留痕（哈希/大小/路径/时间）、版本状态推进、并发版本锁定、归档条目级内容校验 | 07 完整闭环随 E4 |
 | 多卷/番外合并 | `merge.py` `merger.py` MergeDialog | 无 | S4 | 只合并当前版本可提取正文；UTF-8 无 BOM/CRLF；合并校验 | 后续整理专题 |
 | 成品库打包编排 | `archiver.py` A-Z 分组 | 归档写入/校验/替换已备；压包编排与到期清理规则未完整 | S2 | 归档成功≠可删原始正文；删除前校验 ZIP 完整性/条目对应/内容校验/台账状态 | 路线 C |
@@ -124,7 +128,7 @@
 
 | 借鉴点 | 归类 | NCM1 现状 | NCM2 现状 | 档 | 优先级 | 依赖 |
 |---|---|---|---|---|---|---|
-| 停放原因码 + 详情枚举（A1） | 借鉴增量 | 原因靠推导/自由文本 | 无结构化原因码 | S4 | P0 | 待整理改造；枚举固定约束 |
+| 待整理原因细分枚举（A1，原借鉴增量校准为 NCM1 既有） | **NCM1 既有功能待迁** | `reasons.py` 9 类固定枚举，一条可命中多类 | 5 类基础标记已由既有状态推导；细分枚举未迁 | S2 | P1 | 与既有 5 类合并；枚举固定约束；待整理改造 |
 | 入库前预检顺序清单（A2） | 借鉴增量 | 现场判定 | 无前置预检结果结构 | S4 | P1 | 确认前校验链；预览/执行同源 |
 | 合并/退役引用重映射规则表 + 守卫测试（A3） | 借鉴增量 | 无显式规则表 | 无退役流程 | S4 | P0 | 先做外键清单；合并流程前置 |
 | 字段挑选规则 + 字段锁定（A4/B2） | 借鉴增量 | 无字段锁；有可撤销记录 | 无锁定/空值才补规则 | S4 | P0（随 A3） | 与合并/定版接入；人工 override > 锁 > 非空 > 补空 |
@@ -168,34 +172,38 @@
 
 ## 4. 下一批候选范围（建议，须项目负责人授权后生效；不擅自开工）
 
-> 排序遵循既有原则：先形成可运行产品体验、旧版成熟高频优先、被依赖优先、高风险与正式数据后置。以下均为【建议】候选块，不是已决需求；每块默认保留 NCM1 既有业务行为，只迁移入口、模式、分组与步骤呈现，不改变判定口径。
+> 排序遵循既有原则：先形成可运行产品体验、旧版成熟高频优先、被依赖优先、高风险与正式数据后置；同时权衡日常使用价值、依赖成熟度、现有代码复用、安全风险与测试成本。以下均为【建议】候选块，不是已决需求；每块默认保留 NCM1 既有业务行为，只迁移入口、模式、分组与步骤呈现，不改变判定口径。
+>
+> **已关闭项**：归档浏览与版本历史只读视图（原候选 1）已由 D8-5 R1 落地并复核通过（S1），从下一批候选移除；其回刷、清理、打包、自动删除等写动作仍后置，见 §2.8。
 
-### 候选 1（建议优先级最高，本地只读 / 服务已备）：归档浏览与版本历史只读视图
+### 候选 1（推荐首选，本地只读 / 纯常量 / 服务已备）：规则词库内置规则只读浏览（D8-5 R2）
 
-- **内容**：接入既有 `ArchiveService` / `HistoryReader`，落地归档条目列表、版本历史、归档条目校验状态只读展示；不做回刷、不做原始正文删除、不接云端。
-- **依赖**：路线 A 台账模型；`archive_service.py`、`archive_storage.py`、`HistoryReader`（已备 S2）。
-- **风险 / 正式数据**：普通—重要；否（隔离归档目录 + 隔离库）。
-- **测试要求**：隔离归档包浏览、条目明细、校验状态与服务层一致；版本历史按稳定排序；空态/错误态兜底；不产生写库/写文件副作用。
-- **安全门禁**：只读；不经入口不触达适配器写/删/替换；审计不可用 fail-closed。
-- **明确不做**：归档后原始正文自动删除、备份盘跟随、云端归档、条目回刷写回。
+- **内容**：独立只读页面展示 NCM2 当前真实存在的内置清洗规则元数据——规则集版本号、内置规则名清单（`RULE_SET_RULES` 4 条，元组原序）、清单摘要（`rule_digest()`）、对应清洗动作简述；不含增删改、不含规则入库、不含测试实验室。
+- **依赖**：内置规则常量 `clean_service.py`（已备 S2）；09 UI 导航/栈注册；不依赖 02 模型、不依赖文件观察。
+- **排序理由**：① 安全风险最低——纯代码常量只读，无 DB 读取、无文件读取、无受保护副作用；② 现有代码复用最充分，规则版本/清单/摘要与动作简述均已存在，只需补只读视图；③ 测试成本小，夹具依赖少，可隔离验收；④ 不挂闸门生产接入，不触发云端动作。短板是当前可展示内容有限（仅 4 条规则名 + 版本 + 摘要），规则主体待 C2 口径拍板，但补齐规则可见性本身有独立价值。
+- **风险 / 正式数据**：普通；否（隔离库/无数据读取）。
+- **测试要求**：展示与 `RULE_SET_VERSION`/`RULE_SET_RULES`/`rule_digest()` 逐条一致；条数/名称不增删；显示顺序与常量原序一致、不按字母重排；摘要按原始常量计算；不出现 NCM1 正则/词典/广告词/用户规则；打开页面不写库、不写文件、不触发清洗任务、不发云端请求；空态/错误态兜底。
+- **安全门禁**：只读；规则编辑/启停/导入导出后置；不绑定可触发副作用的 handler。
+- **明确不做**：用户规则持久化、规则生效回调/手机脚本联动、广告规则生成、正则 ReDoS 实验室、夹心片段规则编辑、规则入库。
 
-### 候选 2（建议，本地只读）：规则词库内置规则只读浏览
+### 候选 2（本地写回 / 需门禁，日常价值高）：识别归组、原因细分归类与完结扫描后台化
 
-- **内容**：仅展示 NCM2 当前真实存在的内置规则/词库/关键词现状；不含增删改、不含规则入库、不含测试实验室。
-- **依赖**：02 模型；09 UI。
-- **风险 / 正式数据**：普通；否。
-- **测试要求**：只读展示，无写库路径；隐私脱敏回显沿用既有 `PresentationController`；展示内容与代码内建规则一致，不虚构 NCM1 用户规则。
-- **安全门禁**：只读；规则编辑/启停/导入导出后置。
-- **明确不做**：用户规则持久化、规则生效回调、广告规则生成、正则 ReDoS 实验室。
-
-### 候选 3（待前置确认，本地整理余项）：识别归组与完结扫描后台化
-
-- **内容**：待整理识别归组对照（三作用域：选中/全部/单包）、完结扫描本地任务化与对照回写；纯函数识别（署名/简介/书名建议）按准入并入。
-- **依赖**：Writer 元数据写回（已备 S1）；任务中心本地 handler；识别纯函数完善。
+- **内容**：待整理识别归组对照（三作用域：选中/全部/单包）、待整理原因细分枚举对齐 NCM1 `reasons.py`、完结扫描本地任务化与对照回写；纯函数识别（署名/简介/书名建议）按准入并入。
+- **依赖**：Writer 元数据写回（已备 S1）；任务中心本地 handler 与状态机；识别纯函数完善；原因枚举与既有 5 类标记合并。
+- **排序理由**：① 日常使用价值高——待整理是 NCM2 主线流程，归组/完结判定/原因筛选直接影响整理效率；② 本地记录改动，不触云端，风险面受控；③ Writer/任务内核/待整理服务已有基础，复用度较高。排候选 1 之后：本块属本地写回动作，须经统一入口 + `METADATA_WRITE` 许可 + 审计，测试要覆盖预览先行、可回退、失败不回写，成本与门禁要求高于候选 1；且部分口径（批量作用域、完结置信度、是否并入纯函数建议）待前置确认。
 - **风险 / 正式数据**：重要；否（隔离库）。
-- **测试要求**：预览先行、可回退；改动落隔离库任务记录与审计；不触发云端上传/MOVE；失败可回退。
-- **安全门禁**：写回经 M5b 入口 + `METADATA_WRITE` 许可 + 审计；审计不可用 fail-closed。
-- **前置待确认**：批量选择作用域口径；完结置信度口径；是否随本批并入简介重抽/书名建议纯函数。
+- **测试要求**：预览先行、可回退；改动落隔离库任务记录与审计；不触发云端上传/MOVE；失败可回退；原因细分一条可命中多类；不把不确定项标为已确认。
+- **安全门禁**：写回经 M5b 入口 + `METADATA_WRITE` 许可 + 审计；审计不可用 fail-closed；不继承已失效授权。
+- **前置待确认**：批量选择作用域口径；完结置信度口径；原因枚举与既有 5 类的合并方式；是否随本批并入简介重抽/书名建议纯函数。
+
+### 候选 3（本地只读 / 轻交互，体验余项）：资料浏览与预览补齐
+
+- **内容**：资料页区间筛选控件（服务层 `BookQuery` 已支持字符/大小/条目/版本区间，工具栏补上下限控件）、统计首页/仪表盘卡片与既有穿透挂载点、待整理/详情正文预览（本地路径或归档 ZIP 读开头、多编码识别）。
+- **依赖**：资料页工具栏；`BookQuery`（已备）；详情/预览组件；路径守卫与本地网关（已备 S1）。
+- **排序理由**：均为本地只读或轻交互体验补齐，风险低；但相对候选 1/2，日常价值偏边缘、部分依赖页面骨架调整，故列第三。区间筛选与统计卡片可独立成小批，正文预览依赖预览组件，可拆分为更小准入单元。
+- **风险 / 正式数据**：普通；否（隔离库 + 隔离目录）。
+- **测试要求**：区间筛选服务层与界面一致；统计数字与穿透结果同源；预览读取不触正文写操作；脱敏沿用既有 `PresentationController`。
+- **明确不做**：FTS 全文检索（归后续检索专题）；正文编辑；云端预览。
 
 ### 候选 4（高风险前置，未授权，单列）：闸门生产接入（挂账①）
 
@@ -213,7 +221,7 @@
 - **BookOrbit 借鉴增量**：NCM1、NCM2 均无的机制（原因码、退役规则表、字段挑选/锁定、强键档、保存视图等），按报告 §9 价值与风险排序，且必须落在 NCM 已冻结的两级闸门之内。
 - **去重规则**：同一能力若 NCM2 已有对应实现（如统一任务内核、哈希判重、版本身份、待整理人工确认口径），只补其明确缺口，不照搬 BookOrbit 结构（如各类型自建状态聚合层）。
 - **借鉴项优先级映射**（与 §2.10 对应，供排期参考，非已决开发项）：
-  - P0（先做设计，本地、低风险前置）：A1 停放原因码、A3 退役引用规则表+守卫测试、A4 字段挑选/锁定。A3/A4 属合并/定版流程，须单独准入与审计保护，不混入只读浏览候选。
+  - P0（先做设计，本地、低风险前置）：A3 退役引用规则表+守卫测试、A4 字段挑选/锁定。A3/A4 属合并/定版流程，须单独准入与审计保护，不混入只读浏览候选。（A1 原因细分枚举已校准为 NCM1 既有待迁，见 §2.10，随候选 2 评估。）
   - P1（本地只读/低风险）：A2 预检顺序、A5 判重强键、A6 保存视图、B6 needs-you 视图。
   - P2（工程健壮性）：A8 原子替换/指纹回写、B4 持久化暂停、B7 忽略目录清单、B6 续跑游标。
   - P3（高风险，前置满足后）：A7 迁移计划工件 + NCM 自建回滚。
@@ -233,6 +241,7 @@
 - **D11 查重分组对照**：独立专题，不并入待整理或导入；依赖跨书判定与免查重对界面。
 - **四项高级版本动作**：一键定版/拆书/跨书判定/偏好记忆，待跨书判定前置保护满足后单列准入。
 - **云端 E1–E4**：真实上传/核验/补缺、删除工作流、凭据正式迁移、清洗闭环实写；前置闸门生产接入 + 07 身份 + 隔离演练通过。
+- **整库大批量投递 / 旧版遗留名修正**：`bulk_delivery` 目录树编排投递、`legacyfix` 云端 MOVE + 本地改名 + 台账回写；高风险云端批量/远端动作，前置真实传输 + 闸门生产接入 + 对账引擎满足后再排。
 - **RAR/7z/EPUB 等解析后端**：安全校验通过前维持 unsupported。
 - **百度通道**：独立例外，办公默认禁止。
 - **产物发布/设备同步/软件备份完整业务/设置页/导出**：后置专题。
@@ -248,13 +257,13 @@
 | 待整理 | `library/pending_service.py`、`ui/pages/pending_page.py` |
 | 元数据写回 | `library/writer.py`、`library/validation.py`、`library/tags.py`、`core/metadata_gateway.py`、`ui/pages/records_page.py` |
 | 导入流水线 | `library/ingest/`（`service.py` `handler.py` `metadata.py` `normalize.py` `encoding.py` `clean.py` `completion.py` `dedupe.py` `versioning.py` `models.py`）、`library/ingest/archive/`（`zip_extractor.py` `rar.py` `safety.py` `limits.py`） |
-| 归档 / 版本身份 | `library/archive_service.py`、`library/archive_probe.py`、`library/identity.py`、`core/archive_storage.py` |
+| 归档 / 版本身份 | `library/archive_service.py`、`library/archive_probe.py`、`library/identity.py`、`core/archive_storage.py`、`ui/pages/archive_page.py` |
 | 清洗 / 复核 | `library/clean_service.py`、`library/review_service.py`、`library/ingest/clean.py` |
 | 云端 Mock 编排 | `cloud/`（`read_service.py` `reconcile.py` `upload_service.py` `upload_transport.py` `delete_service.py` `delete_transport.py` `authorizer.py` `base.py` `cloudreve.py` `s3.py`） |
 | 安全 / 授权 / 审计 / Vault | `security/`（`entry_point.py` `permit.py` `policy_gate.py` `policy.py` `audit_service.py` `grant_service.py` `grant_binding.py` `vault.py` `vault_migration.py` `mode_registry.py` `confirm_service.py` `result.py`） |
 | 任务中心 | `tasks/`（`scheduler.py` `repository.py` `models.py` `status.py` `recovery.py` `recovery_recheck.py` `grant_task_service.py`）、`library/tasks_reader.py` |
 | 基础层 | `core/`（`path_guard.py` `hash_service.py` `local_gateway.py` `crypto.py` `ui_state.py` `snapshot_backup.py` `backup_storage.py`）、`db/`、`config.py` |
-| UI 装配 | `ui/main_window.py`（导航 5 页：资料/导入/待整理/任务中心/操作记录）、`ui/app.py`、`ui/presentation.py`、`ui/theme.py`、`ui/pages/`（`library_page.py` `import_page.py` `pending_page.py` `tasks_page.py` `records_page.py` `detail_page.py`） |
+| UI 装配 | `ui/main_window.py`（导航 6 页：资料/导入/待整理/归档/任务中心/操作记录）、`ui/app.py`、`ui/presentation.py`、`ui/theme.py`、`ui/pages/`（`library_page.py` `import_page.py` `pending_page.py` `archive_page.py` `tasks_page.py` `records_page.py` `detail_page.py`） |
 
 ### 5.2 对应测试文件（`tests/`）
 
@@ -264,7 +273,7 @@
 | 待整理 | `test_pending_service.py`、`test_ui_pending.py` |
 | 导入流水线/归档解压 | `test_ui_import_d83.py`、`test_ingest_pipeline.py`、`test_ingest_archive.py`、`test_ingest_innext_a.py`、`test_d7_f1_local_ingest_chain.py` |
 | 元数据写回/标签 | `test_writer_metadata.py`、`test_writer_batch_scope.py`、`test_writer_batch_task.py`、`test_writer_preview_consistency.py`、`test_tags_group_preservation.py` |
-| 归档服务/任务/探针 | `test_archive_service.py`、`test_archive_task.py`、`test_archive.py`、`test_archive_probe_c2r1.py`、`test_versions_c1.py`、`test_history_reader_c2.py` |
+| 归档服务/任务/探针/只读视图 | `test_archive_service.py`、`test_archive_task.py`、`test_archive.py`、`test_archive_probe_c2r1.py`、`test_ui_archive_d85.py`、`test_versions_c1.py`、`test_history_reader_c2.py` |
 | 清洗/复核/身份 | `test_d7_e4_clean_service.py`、`test_d7_e4_review_service.py`、`test_d7_e4r1_1_review_persist_redact.py`、`test_d7_e4r1_review_gate.py`、`test_d7_e4_identity.py`、`test_d7_e4r1_clean_identity.py`、`test_d7_e4r1_2_remote_link_reverify.py`、`test_d7_e4r1_3_remote_version_authority.py` |
 | 云端 Mock（只读/上传/删除/对账） | `test_d7_e1_cloud_reconcile.py`、`test_d7_e1_r1_cloud_read_assembly.py`、`test_d7_e2_upload_service.py`、`test_d7_e3_delete_service.py` |
 | Vault / 凭据 | `test_d7_e4_crypto_vault.py`、`test_d7_e4r1_vault_unlock.py`、`test_d7_e4_vault_migration.py`、`test_d7_e4r1_redact_wiring.py`、`test_d7_e4_redact_ext.py` |
@@ -272,7 +281,7 @@
 | 任务中心 | `test_tasks.py`、`test_scheduler.py`、`test_recovery.py`、`test_task_entry_integration.py`、`test_task_recovery_runtime.py`、`test_progress.py` |
 | 基础层/备份回滚 | `test_path_guard.py`、`test_hash_service.py`、`test_gateway.py`、`test_database.py`、`test_schema_migration.py`、`test_d7_f5_backup_restore_rollback.py`、`test_d7_f4_concurrency_idempotency.py`、`test_d7_f_batch_integration.py` |
 
-> 测试基线：最近一次全量回归 1273 passed / 2 skipped / 0 failed（2 skipped 为既有 Windows 专用用例，Linux 按设计跳过）；本轮未跑业务回归（纯文档盘点），基线数字以台账 6.38.3 为准。
+> 测试基线：最近一次全量回归 1285 passed / 2 skipped / 0 failed（2 skipped 为既有 Windows 专用用例，Linux 按设计跳过）；本轮未跑业务回归（纯文档盘点），基线数字以台账 R1.3.1 留证为准。
 
 ### 5.3 研究依据（BookOrbit 专项，只读引用）
 
@@ -290,6 +299,6 @@
 - **Windows 尚未运行**：现有证据均为 Linux offscreen，Linux 测试不能替代 Windows 验证；既有 Windows 未运行记录继续保留。
 - **RAR / 7z / EPUB 等继续 unsupported**：安全校验另行通过前不接通对应后端。
 - **缤纷 S3 继续暂停**：不恢复上传、分流、迁移、对账修复或删除已有对象。
-- 本轮未修改业务源码、测试与既有交付证据；未连正式库/正式资料/真实云盘；未启动 C2 / C3 / D11 或其他实现批次；未将 D8-3 或 NCM 2.0 标记为整体完成。
+- 本轮未修改业务源码、测试与既有交付证据；未连正式库/正式资料/真实云盘；未启动 R2 / C2 / C3 / D11 或其他实现批次；D8-5 R2「规则词库内置规则只读浏览」仍未实施、未获得自动实施授权；未将 D8-3 或 NCM 2.0 标记为整体完成。
 - **BookOrbit 调研未验证边界**：调研基于固定 commit `55b93f66…` 源码逐文件阅读 + 字节/SHA256 校验；未运行 BookOrbit 实例、未执行其测试套件；在线元数据 provider 字段级合并、批量编辑事务边界、scanner 重扫哈希历史、各任务类型重启恢复细节未逐行核对（报告 §10.1）。借鉴项在 NCM 落地前须以 NCM 隔离测试为准，不把 BookOrbit 静态推断当作已验证行为。
 - 状态：停在待 ChatGPT 独立复核；下一批候选须经项目负责人明确授权后再开工。

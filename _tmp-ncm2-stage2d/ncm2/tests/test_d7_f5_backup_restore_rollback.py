@@ -1312,7 +1312,7 @@ def test_software_backup_excludes_body_and_pairing(env):
 
 
 def test_software_restore_keeps_user_body(env):
-    """软件独立回滚只替换受控 DB，用户 Library 正文保持不变。"""
+    """软件独立回滚只合并软件状态表，用户资料元数据与 Library 正文保持不变。"""
     paths, db, guard, hs, audit, svc, bid, lib = env
     svc.backup(label="full 基线")
 
@@ -1322,14 +1322,16 @@ def test_software_restore_keeps_user_body(env):
     assert sw["unit"] == "software"
     assert sw["pairing"] == []
 
-    # 模拟发布到 v2 后软件层回滚：恢复软件单元，正文不应被覆盖或删除。
+    # 模拟发布到 v2 后软件层回滚：恢复软件单元，正文与新增元数据不被覆盖 / 删除。
     svc.restore_software(sw["backup_id"])
 
     reopened = _reopen(paths)
     try:
         titles = {b["title"] for b in _books(reopened)}
-        # DB 回到软件快照时点（两本元数据）。
+        # 资料元数据保留当前（两本），不被软件快照回退抹除。
         assert titles == {"第二本", "河上月色"}
+        # DB 记录 ↔ 当前正文双向核对一致。
+        svc._verify_pairing(reopened, svc._collect_pairing(reopened))
     finally:
         reopened.close()
 
@@ -1367,9 +1369,12 @@ def test_release_rollback_software_unit_keeps_body(env):
 
     reopened = _reopen(paths)
     try:
-        titles = [b["title"] for b in _books(reopened)]
-        # DB 回到 v1 软件快照身份。
-        assert titles == ["河上月色"]
+        titles = {b["title"] for b in _books(reopened)}
+        # 软件回滚不整库覆盖：发布后新增的用户资料元数据（第二本）不得被抹除，
+        # 两本书的 DB 记录都保留；软件状态表才回滚到快照时点。
+        assert titles == {"第二本", "河上月色"}
+        # 回滚后 DB 记录 ↔ 当前 Library 正文双向核对一致，不留静默孤儿。
+        svc._verify_pairing(reopened, svc._collect_pairing(reopened))
     finally:
         reopened.close()
 
@@ -1419,3 +1424,200 @@ def test_pairing_mismatch_fails_closed(env):
 
     # 未被篡改的原配对清单应通过校验。
     svc._verify_pairing(db, rec["pairing"])
+
+
+# --------------------------------------------------------------------------- #
+# 复核整改（一轮）：软件回滚不脱节 + 强制审计 fail-closed
+# --------------------------------------------------------------------------- #
+
+def _svc_no_audit(paths, db, guard, hs):
+    return LocalSnapshotBackup(paths, db, guard, hs, audit=None)
+
+
+def test_software_rollback_keeps_new_book_metadata(env):
+    """发布后新增资料：软件回滚保留新增 Book/BookFile 元数据与正文，配对通过。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    sw_v1 = svc.backup_software(label="v1 软件快照")
+    _seed_second(db, hs, paths, name="第二本.txt", suffix="，v2 新增。")
+
+    svc.restore_software(sw_v1["backup_id"])
+
+    reopened = _reopen(paths)
+    try:
+        assert len(_books(reopened)) == 2
+        assert _table_count(reopened, "book_files") == 2
+        svc._verify_pairing(reopened, svc._collect_pairing(reopened))
+        svc._verify_body_orphans(reopened)
+    finally:
+        reopened.close()
+
+
+def test_software_rollback_keeps_updated_body_and_hash(env):
+    """发布后更新原正文：软件回滚保留更新后正文，DB 哈希与正文仍匹配。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    sw_v1 = svc.backup_software(label="v1 软件快照")
+
+    # 更新原正文并同步 DB 哈希 / 大小。
+    new_body = BODY + "，更新后追加段落。".encode("utf-8")
+    lib.write_bytes(new_body)
+    with db.session() as s:
+        f = s.scalars(select(BookFileRow)).one()
+        f.sha256 = hs.hash_file(lib)
+        f.size = lib.stat().st_size
+
+    svc.restore_software(sw_v1["backup_id"])
+
+    reopened = _reopen(paths)
+    try:
+        assert lib.read_bytes() == new_body
+        with reopened.session() as s:
+            f = s.scalars(select(BookFileRow)).one()
+            assert f.sha256 == hs.hash_file(lib)
+            assert f.size == lib.stat().st_size
+        svc._verify_pairing(reopened, svc._collect_pairing(reopened))
+        svc._verify_body_orphans(reopened)
+    finally:
+        reopened.close()
+
+
+def test_software_rollback_keeps_deleted_body_removed(env):
+    """发布后删除资料：软件回滚不把已删资料恢复回来。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    sw_v1 = svc.backup_software(label="v1 软件快照")
+    bid2, lib2 = _seed_second(db, hs, paths, name="第二本.txt", suffix="，v2 新增。")
+
+    # 删除第二本资料：DB 记录 + 正文。
+    with db.session() as s:
+        for f in s.scalars(select(BookFileRow)).all():
+            if f.book_id == bid2:
+                s.delete(f)
+        b = s.get(BookRow, bid2)
+        if b is not None:
+            s.delete(b)
+    lib2.unlink()
+
+    svc.restore_software(sw_v1["backup_id"])
+
+    reopened = _reopen(paths)
+    try:
+        titles = {b["title"] for b in _books(reopened)}
+        assert titles == {"河上月色"}
+        assert not lib2.exists()
+    finally:
+        reopened.close()
+
+
+def test_software_rollback_body_hash_mismatch_fails_closed(env):
+    """发布后正文被改、DB 哈希未同步：软件回滚配对核对 fail-closed。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    sw_v1 = svc.backup_software(label="v1 软件快照")
+    _seed_second(db, hs, paths, name="第二本.txt", suffix="，v2 新增。")
+
+    # 篡改第二本正文内容，DB 哈希保持旧值。
+    lib2 = paths.library / "第二本.txt"
+    lib2.write_bytes("被篡改的不同内容".encode("utf-8"))
+
+    with pytest.raises(RestoreVerificationError):
+        svc.restore_software(sw_v1["backup_id"])
+
+    # 失败回退：切换前数据未被破坏（两本都在）。
+    reopened = _reopen(paths)
+    try:
+        assert len(_books(reopened)) == 2
+    finally:
+        reopened.close()
+
+
+def test_software_rollback_orphan_body_fails_closed(env):
+    """发布后删 DB 记录留孤儿正文：软件回滚孤儿扫描 fail-closed。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    sw_v1 = svc.backup_software(label="v1 软件快照")
+    bid2, lib2 = _seed_second(db, hs, paths, name="第二本.txt", suffix="，v2 新增。")
+
+    # 只删 DB 记录，正文保留为孤儿。
+    with db.session() as s:
+        for f in s.scalars(select(BookFileRow)).all():
+            if f.book_id == bid2:
+                s.delete(f)
+        b = s.get(BookRow, bid2)
+        if b is not None:
+            s.delete(b)
+
+    with pytest.raises(RestoreVerificationError):
+        svc.restore_software(sw_v1["backup_id"])
+
+    reopened = _reopen(paths)
+    try:
+        # 回退到回滚动作开始前：DB 记录为删除后状态（一本），孤儿正文未被删除。
+        assert len(_books(reopened)) == 1
+        assert lib2.exists()
+    finally:
+        reopened.close()
+
+
+def test_dangerous_ops_blocked_without_audit(env):
+    """审计入口缺失：备份/恢复/软件回滚/发布失败标记/回滚全部 fail-closed。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    no_audit = _svc_no_audit(paths, db, guard, hs)
+
+    with pytest.raises(SnapshotError):
+        no_audit.backup(label="无审计备份")
+    assert no_audit.list_backups() == []
+
+    # 先在带审计服务下做一个有效备份并登记发布单元。
+    rec = svc.backup(label="基线")
+    svc.register_release("v1", rec["backup_id"])
+
+    with pytest.raises(SnapshotError):
+        no_audit.restore(rec["backup_id"])
+    with pytest.raises(SnapshotError):
+        no_audit.restore_software(rec["backup_id"])
+    with pytest.raises(SnapshotError):
+        no_audit.mark_release_failed("v1")
+    with pytest.raises(SnapshotError):
+        no_audit.rollback_release("v1")
+
+    # 副作用未发生：当前库仍是基线一本。
+    reopened = _reopen(paths)
+    try:
+        assert len(_books(reopened)) == 1
+    finally:
+        reopened.close()
+
+
+def test_backup_blocked_when_intent_unpersisted(env, monkeypatch):
+    """begin_intent 返回 persisted=False：执行前审计不可用，阻断备份。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+
+    class _BadHandle:
+        persisted = False
+        intent_id = ""
+
+    monkeypatch.setattr(audit, "begin_intent", lambda **kw: _BadHandle())
+    with pytest.raises(SnapshotError):
+        svc.backup(label="审计不可用")
+    assert svc.list_backups() == []
+
+
+def test_backup_blocked_when_begin_intent_raises(env, monkeypatch):
+    """审计登记抛异常：视为审计不可用，阻断备份。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+
+    def _raise(**kw):
+        raise RuntimeError("审计登记失败")
+
+    monkeypatch.setattr(audit, "begin_intent", _raise)
+    with pytest.raises(SnapshotError):
+        svc.backup(label="审计异常")
+    assert svc.list_backups() == []
+
+
+def test_result_event_persist_failure_fails_closed(env, monkeypatch):
+    """结果事件落库未持久化：成功路径补记审计时 fail-closed。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    rec = svc.backup(label="基线")  # 首次备份正常落审计。
+
+    # 后续恢复动作的结果事件持久化失败。
+    monkeypatch.setattr(audit, "record_event", lambda *a, **k: ("", False))
+    with pytest.raises(SnapshotError):
+        svc.restore(rec["backup_id"])

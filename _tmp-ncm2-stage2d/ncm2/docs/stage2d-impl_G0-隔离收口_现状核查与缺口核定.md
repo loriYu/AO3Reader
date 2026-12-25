@@ -2567,3 +2567,78 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 - 未改 D4–D7 安全机制；未放宽授权、审计、一次性许可或 fail-closed；未连真实云盘、未操作正式数据库与正式资料目录。
 - Windows 未运行：证据均为 Linux offscreen，不以 Linux 结果替代；既有 Windows 未运行记录继续保留。
 - 状态：停在待 ChatGPT 最终复核，不宣布本批 / D8 整体通过，不自行销账 UV-5，不进入 D8-3。
+
+### 6.37 NCM 2.0 D8-3 / C1：本地导入页迁入（待独立复核）
+
+**6.37.1 本轮目标与边界**
+
+D8-3 范围梳理通过独立审核后，首批仅实施 C1：把 NCM1 导入页在本地导入范围内的既有能力迁入 NCM2，复用既有 `IngestService` / `import-books` 调度链路与任务中心，不另造后台。任务书固定基线 `199332bb79d08146d2913588159dda91d12e3cf1`；其间并入 8 笔只读 BookOrbit 调研文档（`c06f6a0`…`9e46b82`，不含源码 / 测试改动），本轮实际父提交为 `9e46b82`。本批只做 C1，不启动 C2（规则词库）、C3（云端 / 批量动作分组）、D11（查重分组对照）；不改 D4–D7 安全机制，不改 D8-1 Schema 13→14 迁移，不连正式库 / 正式资料 / 真实云盘。
+
+**6.37.2 迁移范围与口径**
+
+- **已迁入**：文件多选导入（`.txt / .zip`）；文件夹递归导入；打开本地资料目录（只读浏览）；最近导入任务表（任务中心按 `import-books` 过滤，时间 / 状态 / 说明 / 进度）；批次结果按真实条目状态分组只读回看；重复提交幂等；进度展示；隐私脱敏；刷新不写库。
+- **暂缓**：监控目录 watcher（增 / 移除 / 立即扫描 / 强制重导入 / 启用开关）——后台自动扫描线程未接入，是否夹带云端触发待核实。
+- **明确不支持及原因**：按包正则导入（规则 / 识别链路，归 C2 后续）；百度分享 / 百度账号（独立历史例外通道，办公默认禁止）；RAR / 7z / iso / tar / gz / bz2 / xz、EPUB / MOBI / PDF / AZW（对应解压 / 解析后端未通过安全校验，维持 unsupported）。
+- **状态来源**：成功 / 待确认 / 重复 / 跳过 / 不支持 / 待复核 / 失败等分组与条目明细全部来自 `task_results.detail_json` 真实落库记录，UI 不补造分组、状态或统计值。
+- **生产绑定**：挂账①未接通（ModeRegistry / 上下文 / PolicyGate 生产链未装配 + 新入库对象授权快照模型未定型）；生产形态（`grant_tasks` 非 None）fail-closed，不在无授权绑定下创建入库任务；隔离旧链仅用于隔离测试。
+
+**6.37.3 测试与环境**
+
+- 环境：vm Ubuntu 22.04.5；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；SQLite 3.49.1；`QT_QPA_PLATFORM=offscreen`。
+- 定向组（C1 新测试 + 既有 ingest / UI 既有适配回归）：**150 passed / 0 failed**（27.02s）。
+- 全量回归：**1269 passed / 2 skipped / 0 failed**（233.49s）；2 个 skipped 为既有 Windows 专用路径用例，非本轮引入。
+- 新增 `test_ui_import_d83.py` 11 例：单文件 / 多文件 / 文件夹、ZIP 受理与穿越成员拒绝、不支持格式留痕不入库、重复提交幂等、结果回看分组与真实报告一致、空记录兜底、生产绑定缺失 fail-closed、隐私脱敏、刷新不写库。既有 ingest / UI 用例未删；`test_ui_app.py` / `test_ui_b5.py` 仅随新增导入页更新导航项数量与顺序，断言未删 / 未放宽。
+- 本批无 schema 变更，`schema_version` 保持 14。
+
+**6.37.4 交付文件指纹（内容 SHA-256，`git show` 对应提交 blob 为准）**
+
+源码（笔 1 `ffdbb94`）：
+
+| 文件 | 字节 | SHA-256 |
+|---|---:|---|
+| `src/ncm2/ui/pages/import_page.py` | 13587 | `9b6c72427f7a953e65fcef56eb9d868b7194426c1cb85a96a86e547ac9f3dbe2` |
+| `src/ncm2/library/tasks_reader.py` | 3061 | `c24b15648f4f9c03d7b9eb18e29256b68347277916eec5e445b007a1e008a12c` |
+| `src/ncm2/library/ingest/handler.py` | 3772 | `520cf1c0c04cacb8741bc0a993fec496b3f48afca10ffee2838414fda2f4a437` |
+| `src/ncm2/ui/main_window.py` | 18391 | `9a4251bb9f0d44919b864bc1dccaaccd4b8b9810bb0d6851e834468a7ac6e482` |
+| `src/ncm2/ui/pages/__init__.py` | 363 | `2bbcb44ba0040fe119df7f8e2a47438ff51dad1a13e9bfc2e932c1e52498d83d` |
+| `src/ncm2/ui/app.py` | 8147 | `e8ed8b6c755b6dae51582e7b128cab8439cab7b8b080bc7034f1b53eaa45c57e` |
+
+测试（笔 2 `f688731`）：
+
+| 文件 | 字节 | SHA-256 |
+|---|---:|---|
+| `tests/test_ui_import_d83.py` | 12132 | `202b0f2e8f7bf740d5ef6b6df10bb2e88c1376ca8d8a89dcebaca3f325dbcb1f` |
+| `tests/test_ui_app.py` | 4061 | `646c9d0a7e99b3aeafe1b014a6a4ca26d8e33bb59f2d4b55aeb8f5285dfec9d7` |
+| `tests/test_ui_b5.py` | 5485 | `e890f7bdd59d22e03d85ecfe0c36b638897a9fee3584c49c4be4f4abe639ffce` |
+
+文档 / 日志（笔 3 `271c444`）：
+
+| 文件 | 字节 | SHA-256 |
+|---|---:|---|
+| `docs/stage2d-impl_D8-3-C1_本地导入_交付说明.md` | 8650 | `bb2bc0597fb9c7da9fa46cadad8b7ba10aab8ad37c9c914bced75dd409a951e5` |
+| `docs/stage2d-impl_D8-3-C1_本地导入_功能映射.md` | 7072 | `b190a78b48d6838dfdc22b7887e1df5efc3611ab21db3dc9db1df9161d8bf43b` |
+| `docs/stage2d-impl_D8-3-C1_本地导入_Linux定向_result.txt` | 14180 | `61cf3c6fd87642e6d7c7c02321e7eb0deb0a4d5a64b14c8c6593a2417eb62c8a` |
+| `docs/stage2d-impl_D8-3-C1_本地导入_full_regression.txt` | 2683 | `2dd65524a3ffbb5b4b50eabb8533467c091a213cba582ed5bcd09b7e566fda62` |
+| `docs/stage2d-impl_D8-3-C1_本地导入_windows_未运行记录.txt` | 4439 | `d70ec6c36b9cc7062cf46e75a43eacc56d0f51287865a16a49ff32d0150c2c55` |
+
+**6.37.5 提交链与 Raw（连续父子，台账自身哈希不回填）**
+
+| 笔 | 类型 | 提交 SHA | 父 SHA | 文件范围 |
+|---|---|---|---|---|
+| 基线 | — | `199332bb79d08146d2913588159dda91d12e3cf1` | `72942e03c41de38b3cd16ba02e6b40170bbc2953` | 任务书固定基线 |
+| 并入只读调研 | 文档 | `9e46b820071a07ca274501acf657b8ffe8b75934` | `1d648a2…`（8 笔 research 文档链尾） | BookOrbit 调研报告，无源码 / 测试改动 |
+| 1 | 源码 | `ffdbb94c002b6b07b19c8a518ce6199d4d0a5d90` | `9e46b820071a07ca274501acf657b8ffe8b75934` | 6 个源码文件 |
+| 2 | 测试 | `f6887317e504800d8b8d061b397924d781ee740f` | `ffdbb94c002b6b07b19c8a518ce6199d4d0a5d90` | 3 个测试文件 |
+| 3 | 文档 | `271c444804d0a0cf4d0168166fcc380324964be9` | `f6887317e504800d8b8d061b397924d781ee740f` | 交付说明 / 功能映射 / 定向与全量日志 / Windows 记录 |
+| 4 | 台账回填（本笔） | 提交后生成，不在台账内自引用 | `271c444804d0a0cf4d0168166fcc380324964be9` | 台账 1 文件 |
+
+Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；ASCII 路径不编码，中文路径段按百分号编码；固定 SHA 核验以 `git show <sha>:<rel>` 字节数与 SHA-256 比对为准。
+
+**6.37.6 未实现 / 边界与停止条件**
+
+- 未迁入重复查重（D11）、四项高级版本动作、广告清洗与规则词库（C2）、批量写操作与云端动作分组（C3）；本批不新增自动清洗、自动查重、自动批量修改，不新增云端上传 / 下载 / 删除 / 覆盖 / 迁移 / MOVE。
+- 未通过安全校验的解压 / 解析后端（RAR / 7z / tar / gz / EPUB / MOBI / PDF / AZW）维持 unsupported，待后续批次安全校验通过后再接。
+- 未改 D4–D7 安全机制；未放宽授权、审计、一次性许可或 fail-closed；未解除生产门禁；未连真实云盘、未操作正式数据库与正式资料目录。
+- Windows 未运行：证据均为 Linux offscreen，不以 Linux 结果替代；既有 Windows 未运行记录继续保留。
+- 缤纷 S3 继续暂停（不上传 / 不分流 / 不迁移 / 不对账修复 / 不删已有对象），本批不触发真实云端操作。
+- 状态：停在待 ChatGPT 独立复核，不宣布本批 / D8-3 整体通过，不自行销账挂账①，不进入 C2 / C3 / D11。

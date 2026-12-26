@@ -568,3 +568,98 @@ R2-R1 到此停止，等待 ChatGPT 独立复核预览页脱敏与勾选同步�
 ### 13.8 R2-R2 停止状态
 
 R2-R2 到此停止，等待 ChatGPT 独立复核清空残留修复源码、隔离测试证据与只读边界。复核通过前不宣布 A26-R2 关闭、不开发回填链路、不接归档旧名 / 备份来源，不启动下一批。
+
+## 14. A26-R3 历史标题标签受控回填与撤销编排 · 交付记录
+
+### 14.1 基线与同步状态
+
+| 项 | 值 |
+| --- | --- |
+| R3 开工基线 | `af45a79c67de1ee21c6249d57e6d32bf14600c06`（R2-R2 收口），与 `origin/main` 一致；0 ahead / 0 behind，工作区干净 |
+| NCM1 固定参考 | `eaa3665830a91b8944e3c68ff9f96152f7ec4eb4` |
+| 范围 | 仅服务层受控回填 / 撤销编排 + 隔离 SQLite 测试；R2 预览页回填 / 撤销按钮接线留后续批次；不写回真实库、不连正式目录 / 云端 |
+
+### 14.2 提交链
+
+> 收口笔按最终 HEAD 回填父子 SHA 与链接；下表业务笔先占位，收口笔补齐。
+
+| 笔 | HEAD | 父提交 | 说明 |
+| --- | --- | --- | --- |
+| R3-1 | `80210e019713d2d617bff0e3663837b3bc67c35c` | `af45a79c67de1ee21c6249d57e6d32bf14600c06` | feat(ncm2-a26-r3): 标签恢复受控回填/撤销编排服务 + 隔离测试；补报告/映射表/矩阵 R3 口径 |
+| R3-2 | _台账收口笔，SHA 见 git log_ | `80210e019713d2d617bff0e3663837b3bc67c35c` | docs(ncm2-a26-r3): 台账提交链 / 指纹 / Raw 核验结论回填 |
+| R3-3 | _自指回填笔，SHA 见 git log_ | _R3-2_ | docs(ncm2-a26-r3): 回填 R3-2 自身提交 SHA（收口笔自指回填，非业务改动） |
+
+### 14.3 修改文件清单
+
+#### 14.3.1 业务源码
+
+- `src/ncm2/library/tag_recovery_writer.py`（新增）：`TagRecoveryWriter`，单本 / 批量回填编排。写入前二次只读核对（关联有效、版本归属符合预览、原简介快照一致、标签仍属允许集合、并发快照无冲突）；标签置简介首行、原简介逐字节保留，只改 `summary`；历史 / 待核实 / 歧义 / 未核实候选拒绝，排除项不写入；重复执行不重复堆叠标签；批量逐本独立结果、`scope` 白名单闸门、失败不自动重试；撤销委托底层通用受控撤销。复用既有 entry / gateway / record / writer，不另造平行写回体系。
+- `src/ncm2/library/models.py`（修改）：追加操作类型常量 `OP_TAG_RECOVERY = "tag_recovery"`；其余只读数据结构未改。
+
+#### 14.3.2 隔离测试
+
+- `tests/test_tag_recovery_writer.py`（新增，20 例）：真实生产 Writer / entry / 网关 / 授权审计骨架 + 隔离 SQLite + 虚构夹具，覆盖任务书 15 条场景（单本 / 批量回填、排除项、四类拒绝、简介逐字节保留、身份字段不变、重复去重、简介 / 版本两类冲突拒绝、失败隔离、可撤销、撤销遇后续修改拒绝覆盖、审计不可用拒绝、授权屏障拒绝、留痕一致）。
+
+#### 14.3.3 文档
+
+- `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md`：追加 §10.12 R3 段，更新 §10.5 测试数字（R1 服务 21 / R3 编排 20 / UI 20 / 合计 61 / 全量 1522）。
+- `docs/NCM2.0_新旧功能映射表.md`：A26 条目补 R3 受控回填 / 撤销编排口径与状态。
+- `docs/NCM2.0_第二阶段专题覆盖矩阵.md`：§07 第 7 条同步 R3 进展与隔离测试数 20。
+- `docs/stage2d-impl_A26_历史标签恢复_windows_实测_result.txt`：调查批次历史 Windows 记录，本轮未改、不改写。
+
+> 本轮 `tag_recovery_service.py` / `test_tag_recovery_service.py` 与 R2 既有 `ui/pages/__init__.py` / `ui/main_window.py` / `ui/app.py` 未改动；R2 页面 `tag_recovery_page.py` / `test_tag_recovery_ui.py` 未改，blob 沿用已核验值。
+
+### 14.4 文件指纹（提交前本地口径，收口笔按最终 HEAD 重算）
+
+| 文件 | blob SHA1 | 字节 | SHA-256 前 16 | 备注 |
+| --- | --- | --- | --- | --- |
+| `src/ncm2/library/tag_recovery_writer.py` | `95a12c50a2d8736852c7a6290005f10ac56ffe38` | 14501 | `d1b4a3d958d93ddb` | R3 回填 / 撤销编排服务（新增） |
+| `src/ncm2/library/models.py` | `85a0043e160e5fad2f525bf6f065f3d3237a0556` | 16193 | `686880bd3ac9ec7f` | 仅追加 `OP_TAG_RECOVERY` 常量 |
+| `tests/test_tag_recovery_writer.py` | `5c700316b917876d0f33be4979bb7554d1f727b8` | 13008 | `89743f604718f8e0f` | R3 隔离测试 20 例（新增） |
+| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | `855522cbedbeb5ddf596fdc0e20514ac4fa7d361` | 61012 | `07a74174814b2d19` | §10.12 R3 段 |
+| `docs/NCM2.0_新旧功能映射表.md` | `66eccd0d6c96e6393c7a785f27d050c4dd2bc559` | 53307 | `8ddd0b6b52f7a140` | A26 补 R3 口径 |
+| `docs/NCM2.0_第二阶段专题覆盖矩阵.md` | `c5ed57458a5ded51a09ec224c8a5175f19fda7c5` | 39518 | `71da5493090d443d` | §07 第 7 条 |
+
+> 台账自身 blob 随收口笔变化，按自指口径不列入指纹表。R2 既有未改文件与服务层 `tag_recovery_service.py` / `test_tag_recovery_service.py` 沿用已核验指纹。
+
+### 14.5 测试结果
+
+**Linux（云主机 vm）**
+- 环境：Debian/Ubuntu Linux x86_64；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.10；`QT_QPA_PLATFORM=offscreen`；`PYTHONPATH=src`。
+- R1 服务层定向：`pytest tests/test_tag_recovery_service.py -q` → **21 passed**。
+- R3 回填 / 撤销编排定向：`pytest tests/test_tag_recovery_writer.py -q` → **20 passed**。
+- R2/R2-R1/R2-R2 UI 定向：`pytest tests/test_tag_recovery_ui.py -q` → **20 passed**。
+- 服务 + 编排 + UI 合计定向：**61 passed**。
+- 全量命令：`pytest tests/ -q` → **1522 passed, 2 skipped, 0 failed**（R2-R2 基线 1502 + R3 新增 20；2 skipped 为 Windows 专用用例；104 条 warning 为既有 zipfile 重复名夹具告警，非断言失败）。
+
+**Windows（KEFIRA 本地 PC）**
+- R3 回填 / 撤销编排测试本轮**未在 Windows 复跑**；Linux 结果仅对 Linux 环境负责，不用 Linux 冒充 Windows 通过。
+- 调查批次历史 Windows 记录保留不改写，明细见 `stage2d-impl_A26_历史标签恢复_windows_实测_result.txt`。
+
+**未覆盖**：Qt/UI 独立进程组、base 全量未在 Windows 复跑；真实库 / 归档 / 备份不可达，真实恢复率与各类标签数量未实测；未接归档旧名 / 备份来源、未接回填 / 撤销 UI 按钮与落库界面；生产环境写入放行未开通。
+
+### 14.6 Raw 逐字节核验
+
+> 收口笔按 R3-1 最终 HEAD 从 `raw.githubusercontent.com` 逐件下载核验 HTTP 200 / Content-Length / 下载字节 / 本地字节 / SHA-256 / blob，回填下表。台账自身 blob 自指豁免，不列入。
+
+| 文件 | blob SHA1 | 字节 | 下载核验 | 结论 |
+| --- | --- | --- | --- | --- |
+| `src/ncm2/library/tag_recovery_writer.py` | `95a12c50a2d8736852c7a6290005f10ac56ffe38` | 14501 | HTTP 200 / CL 14501 / 下载 14501 / 本地 14501 / SHA-256 `d1b4a3d9…a1dc0435` 一致 | PASS |
+| `src/ncm2/library/models.py` | `85a0043e160e5fad2f525bf6f065f3d3237a0556` | 16193 | HTTP 200 / CL 16193 / 下载 16193 / 本地 16193 / SHA-256 `686880bd…f4b88b49` 一致 | PASS |
+| `tests/test_tag_recovery_writer.py` | `5c700316b917876d0f33be4979bb7554d1f727b8` | 13008 | HTTP 200 / CL 13008 / 下载 13008 / 本地 13008 / SHA-256 `89743f60…5dab3bdf` 一致 | PASS |
+| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | `855522cbedbeb5ddf596fdc0e20514ac4fa7d361` | 61012 | HTTP 200 / CL 61012 / 下载 61012 / 本地 61012 / SHA-256 `07a74174…7e314fa5` 一致 | PASS |
+| `docs/NCM2.0_新旧功能映射表.md` | `66eccd0d6c96e6393c7a785f27d050c4dd2bc559` | 53307 | HTTP 200 / CL 53307 / 下载 53307 / 本地 53307 / SHA-256 `8ddd0b6b…19031e0e` 一致 | PASS |
+| `docs/NCM2.0_第二阶段专题覆盖矩阵.md` | `c5ed57458a5ded51a09ec224c8a5175f19fda7c5` | 39518 | HTTP 200 / CL 39518 / 下载 39518 / 本地 39518 / SHA-256 `71da5493…5064b14a` 一致 | PASS |
+
+**R3 合计 6/6 PASS，0 FAIL**；无截断、无编码转义、无远端本地不一致。台账自身 blob 随收口笔变化，按自指口径不列入核验表。R2 既有未改文件与服务层 `tag_recovery_service.py` / `test_tag_recovery_service.py` 沿用已核验值。
+
+### 14.7 R3 边界与挂账
+
+- 复用既有安全骨架：`ProtectedOperationEntry`（授权 / 审计 / 屏障 / 批次上下文 / 分发）、`MetadataGateway`（事务 / 乐观并发 / 白名单兜底 / 前后快照 / 撤销冲突检测）、`MetadataOpRecord`（留痕 / 可撤销标记 / 撤销留痕）、`LibraryWriter` 通用撤销；未另造平行写回体系。
+- 未连接正式旧库、正式资料目录、小蓝云盘或缤纷 S3；未执行任何真实资料回填或真实撤销；未解除现有生产授权屏障；隔离 SQLite 结果不宣称生产写入已获准；未为让 UI 按钮可用而绕过 Writer / 授权 / 审计机制；未接归档旧名 / 历史备份来源；未启动 A25 广告 C2；未顺手重构无关页面或安全模块。
+- 挂账待后续：R2 预览页回填 / 撤销按钮接线与落库界面、生产环境写入放行授权、正式库只读全量统计、归档条目名核对、历史备份可用性核实、民间标签词表补充、多来源冲突比对、多版本错挂风险核对。
+
+### 14.8 R3 停止状态
+
+R3 到此停止，等待 ChatGPT 独立复核受控回填 / 撤销编排源码、隔离测试证据与安全边界。复核通过前不自行宣布 A26 全部完成、不开发真实回填生产放行、不接归档旧名 / 备份来源，不启动下一批。
+

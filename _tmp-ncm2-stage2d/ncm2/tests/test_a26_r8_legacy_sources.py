@@ -167,6 +167,7 @@ def test_ledger_csv_parsed(tmp_path: Path):
     assert r.raw_name == "【旧名】历史名.txt"
     assert r.sha256 == "c" * 64
     assert r.source_type == models.SRC_ARCHIVE_LEDGER
+    assert r.is_current is False  # 历史台账记录属历史来源，不继承默认当前状态
     assert "行2" in r.locator
 
 
@@ -225,22 +226,36 @@ def _archive_cand(entry, tag: str) -> LegacySourceRecord | None:
                  if c.tag == tag and c.evidence == models.SRC_ARCHIVE_ENTRY), None)
 
 
-def test_fingerprint_match_attached_current(tmp_path: Path):
-    rec = _archive_record(sha256="a" * 64, raw_name="〈瓶邪〉归档一致.txt")
+def test_L4_same_sha_not_entered_into_preview(tmp_path: Path):
+    # L4 仅证明索引存在对应条目，不等于正文 SHA 已核验；即使索引 SHA 与库内相同，
+    # 也必须标待核实，不进入当前版拟恢复简介。
+    rec = _archive_record(sha256="a" * 64, raw_name="〈L4专属〉归档条目.txt")
     svc = _service_with(tmp_path, [rec])
     entry = svc.preview_for_book("b1")
-    c = _archive_cand(entry, "瓶邪")
+    c = _archive_cand(entry, "L4专属")
+    assert c is not None
+    assert c.match_basis == models.MATCH_FINGERPRINT
+    assert c.version == models.TAG_VERSION_UNVERIFIED
+    assert "L4专属" not in entry.preview_tags
+
+
+def test_L5_fingerprint_entered_into_preview(tmp_path: Path):
+    # 具备可信 L5 正文 SHA 核验凭据，且与库内当前文件指纹一致，才允许进当前版预览。
+    rec = _archive_record(sha256="a" * 64, level=models.LEVEL_L5,
+                          raw_name="〈L5专属〉L5核验.txt")
+    svc = _service_with(tmp_path, [rec])
+    entry = svc.preview_for_book("b1")
+    c = _archive_cand(entry, "L5专属")
     assert c is not None
     assert c.match_basis == models.MATCH_FINGERPRINT
     assert c.version == models.TAG_VERSION_CURRENT
     assert c.evidence == models.SRC_ARCHIVE_ENTRY
     assert c.source_record_id == "arch-1"
-    # 指纹一致的当前版候选进入预览标签。
-    assert "瓶邪" in entry.preview_tags
+    assert "L5专属" in entry.preview_tags
 
 
-def test_sha_conflict_not_overridden_by_path(tmp_path: Path):
-    # 双方 SHA 非空但不一致 → 冲突；路径 / 题名不得覆盖。
+def test_L4_sha_conflict_kept_as_conflict(tmp_path: Path):
+    # 双方 SHA 非空但不一致 → 冲突；路径 / 题名不得覆盖；冲突证据保留在本书明细。
     rec = _archive_record(sha256="y" * 64, path="/lib/f1.txt",
                           raw_name="〈冲突〉归档冲突.txt", title="当前版书名")
     svc = _service_with(tmp_path, [rec])
@@ -252,15 +267,16 @@ def test_sha_conflict_not_overridden_by_path(tmp_path: Path):
     assert "冲突" not in entry.preview_tags
 
 
-def test_path_fallback_one_side_sha_missing(tmp_path: Path):
-    # 记录 SHA 缺失、路径完全一致 → 允许路径降级。
+def test_archive_path_fallback_stays_unverified(tmp_path: Path):
+    # 归档条目即使一方缺 SHA、路径完全一致，归档层级未达 L5 也不升当前版。
     rec = _archive_record(sha256="", path="/lib/f1.txt", raw_name="〈降级〉路径一致.txt")
     svc = _service_with(tmp_path, [rec])
     entry = svc.preview_for_book("b1")
     c = _archive_cand(entry, "降级")
     assert c is not None
     assert c.match_basis == models.MATCH_PATH_FALLBACK
-    assert c.version == models.TAG_VERSION_CURRENT
+    assert c.version == models.TAG_VERSION_UNVERIFIED
+    assert "降级" not in entry.preview_tags
 
 
 def test_multi_source_conflict_kept_separate(tmp_path: Path):
@@ -289,16 +305,47 @@ def test_legacy_historical_not_attached_to_current(tmp_path: Path):
     assert "旧版" not in entry.preview_tags
 
 
-def test_unmatched_record_marked_unverified(tmp_path: Path):
-    # SHA 缺失、路径不一致、题名也不一致 → 无法可靠关联，标 unmatched。
+def test_ledger_same_sha_still_historical(tmp_path: Path):
+    # 历史台账记录即使历史 SHA 与当前文件相同，历史文件名标签也不挂当前版。
+    rec = LegacySourceRecord(
+        source_type=models.SRC_ARCHIVE_LEDGER, record_id="led-1",
+        raw_name="〈旧名〉历史台账.txt", sha256="a" * 64,
+        is_current=False, title="当前版书名", locator="ledger.csv:行2", book_ref="b1",
+    )
+    svc = _service_with(tmp_path, [rec])
+    entry = svc.preview_for_book("b1")
+    c = next(c for c in entry.candidates if c.evidence == models.SRC_ARCHIVE_LEDGER)
+    assert c.version == models.TAG_VERSION_HISTORICAL
+    assert "旧名" not in entry.preview_tags
+
+
+def test_unmatched_not_assigned_to_book(tmp_path: Path):
+    # 未关联记录不挂到每本书详情；进入独立未关联证据分组，不归属任何单本。
     rec = _archive_record(sha256="", path="/lib/other.txt",
                           title="完全不同的书", raw_name="〈无名〉对不上.txt")
     svc = _service_with(tmp_path, [rec])
     entry = svc.preview_for_book("b1")
-    c = _archive_cand(entry, "无名")
+    assert all(c.match_basis != models.MATCH_UNMATCHED for c in entry.candidates)
+
+    unmatched = svc.legacy_unmatched()
+    u = next(c for c in unmatched if c.tag == "无名")
+    assert u.match_basis == models.MATCH_UNMATCHED
+    assert u.book_id == ""
+    assert u.version == models.TAG_VERSION_UNVERIFIED
+    assert "无名" not in entry.preview_tags
+
+
+def test_legacy_record_keeps_locator_and_evidence(tmp_path: Path):
+    rec = _archive_record(sha256="y" * 64, raw_name="〈冲突〉定位证据.txt",
+                          locator="X.zip:f1")
+    svc = _service_with(tmp_path, [rec])
+    entry = svc.preview_for_book("b1")
+    c = _archive_cand(entry, "冲突")
     assert c is not None
-    assert c.match_basis == models.MATCH_UNMATCHED
-    assert c.version == models.TAG_VERSION_UNVERIFIED
+    assert c.source_record_id == "arch-1"
+    assert c.source_sha256 == "y" * 64
+    assert c.source_level == models.LEVEL_L4
+    assert c.source_locator == "X.zip:f1"
 
 
 def test_service_read_only_no_writeback(tmp_path: Path):

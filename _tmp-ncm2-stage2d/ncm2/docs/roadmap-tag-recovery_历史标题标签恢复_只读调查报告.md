@@ -1136,4 +1136,78 @@ R4 接入后独立复核发现：`tag_recovery_page.py` 的 `_apply_action_state
 - 未改动 R1–R7 已通过的候选提取、预览、受控回填、撤销、准入与指纹 / 路径 / 版本归属 fail-closed 规则；未放宽任何安全规则；未启动广告 C2。
 - 本轮通过只代表归档 / 历史备份来源的只读接入准备在服务层落地，**不代表 A26 全部完成、不代表历史标签已恢复、不代表正式回填已获授权**；R8 到此停止，等待 ChatGPT 独立复核。
 
+### 10.21 R8-R1：归档层级闸门 / 台账历史归属 / 分组展示与未关联独立分组（复核整改，只读，未回填）
+
+> 开工基线 `6a1f3057114c958f03bccd8cdc8c2d1e5e98ebe4`（R8 最终 HEAD）。ChatGPT 对 R8 独立复核结论为暂不通过，提出三处 fail-closed 缺口；本轮只针对 R8 做 R1 整改，不扩大范围、不启动下一批。整改仍为只读来源接入、候选关联与预览，**不执行任何回填**；未修改 NCM1 / NCM2 正式数据库，未连接云端或缤纷 S3，未上传 / 删除 / 覆盖 / 迁移归档文件，未绕过 R3 Writer 与 R4 `ProtectedOperationEntry`，未开放生产写入，未改变已通过的 SHA / 路径冲突 / 版本归属 / 歧义 fail-closed 规则，未启动广告 C2。
+
+#### 10.21.1 问题一：归档 L4 未经 L5 核验不得进入当前版预览
+
+**复核指出**：`read_archive_zip()` 将索引记录标为 L4，但 `_legacy_version()` 原先未按 `source_level` 限制当前版资格；L4 仅证明归档索引存在对应条目，不能单独证明正文 SHA 已核验。
+
+**整改口径**（`tag_recovery_service.py` `_legacy_version` 归档分支）：
+
+- 归档条目（`SRC_ARCHIVE_ENTRY`）旧版记录（`is_current=False`）归 `historical`；
+- 当前版归档条目**必须同时**满足 `source_level == L5` 且 `match_basis == fingerprint`（双方 SHA 非空且一致），才允许归 `current` 进入拟恢复简介；
+- 仅有 L4 / L3 / L1 / 空层级，或路径降级、题名辅助线索，即使索引中的 SHA 字段与库内 SHA 相同，一律归 `unverified`，不进当前版预览；
+- **索引中的 SHA 字段本身不算 L5 核验凭据**：L5 必须来自 R7 §10.19.4 那种流读正文后回算 SHA256 并与索引一致的核验结果；
+- 复用 R7 已完成的 674 条 L5 核验结果时，必须通过明确的记录身份（`record_id` / `book_ref`）与指纹对应关系接入，不能仅凭文件名或数量推定；
+- 指纹冲突记录无论层级如何，一律 `unverified`，冲突证据保留在本书明细。
+
+#### 10.21.2 问题二：历史台账 CSV 强制标记为历史来源
+
+**复核指出**：`read_ledger_csv()` 读取的是历史文件名、历史 SHA 和历史归档信息，但 `LegacySourceRecord.is_current` 原先继承默认 `True`，导致历史台账被默认当成当前版。
+
+**整改口径**（`legacy_sources.py` `read_ledger_csv`）：
+
+- 台账记录强制 `is_current=False`，明确归历史来源；
+- 历史台账即使历史 SHA 与当前文件 SHA 相同，也不得仅凭这一点把历史文件名中的标签挂到当前版，归 `historical`；
+- 如未来存在可证明的当前版本台账记录，必须有明确的当前版本字段或独立可信证据，不得猜测；本轮未臆造当前版台账记录。
+
+#### 10.21.3 问题三：分组单列展示与未关联记录独立分组
+
+**复核指出**：原页面只有一张候选表，未落实“明细留证并分组单列”；服务层还会把所有外部记录添加到每本书的候选中，未关联记录看似归属每本书。
+
+**整改口径**（服务层 `tag_recovery_service.py` + UI `tag_recovery_page.py`）：
+
+- **服务层剥离**：`preview_for_book()` 中 `match_basis == unmatched` 的记录不再进入本书 `candidates`；新增 `legacy_unmatched()` 批次级方法，遍历库内全部书，对所有书都未可靠关联的记录归入独立未关联证据分组，候选 `book_id=""`、`version=unverified`、`match_basis=unmatched`，保留全部证据字段。
+- **候选表四组分组**：正常关联当前版、历史版本、指纹冲突、证据不足 / 待核实分别分组渲染，每组前插跨列分组标题行；冲突记录保留双方证据分别展示，不自动合并、不择一；历史版本与当前版本分开。
+- **独立未关联分组**：新增 `unmatched_table`，跨本展示未关联记录的标签 / 原始文件名 / 来源 / 记录 ID / 关联依据 / 层级 / 指纹 / 来源定位；未关联记录不归属任何单本。
+- **来源定位**：候选与未关联明细均保留 `source_locator`（归档包名 + 条目 / 来源文件名 / CSV 行号 / JSON 记录位置）、来源记录 ID、原始名称、匹配依据、核验层级和 SHA；指纹展示前缀，层级空显 `—`。
+- **脱敏与只读**：所有展示文本继续走现有 `_mask()` 脱敏；内存业务对象与库内原简介保留原始内容，脱敏不反写。分组只是展示与证据整理，**不增加回填、自动修复或自动合并行为**。
+
+#### 10.21.4 改动文件与未越界边界
+
+- 业务源码（3 个）：`src/ncm2/library/tag_recovery_service.py`（L5 闸门重写、未关联剥离、`legacy_unmatched()`）；`src/ncm2/library/legacy_sources.py`（台账 `is_current=False`）；`src/ncm2/ui/pages/tag_recovery_page.py`（分组常量 / 判定、`unmatched_table`、行填充与未关联刷新、清空残留）。
+- 隔离测试（2 个）：`tests/test_a26_r8_legacy_sources.py`；`tests/test_tag_recovery_ui.py`。
+- **未改动**：`models.py`（复用既有常量与字段）、`tag_recovery_writer.py`、ORM、DB、Cloud；读取器仍只读，Writer / ORM / DB / Cloud 未扩大修改范围。
+
+#### 10.21.5 隔离测试覆盖与回归结果
+
+新增 / 改写定向回归用例覆盖复核要求的全部情形：
+
+- L4 同 SHA 不进预览；可信 L5 同 SHA 才进预览；L4 SHA 冲突仍保留冲突证据；归档路径降级保持待核实；
+- 台账同 SHA 仍归历史版、不进当前版预览；
+- 未关联记录不归属本书、进入独立未关联分组（`book_id=""`）；来源定位与证据字段留证；
+- 分组标题行与四组分列；未关联表定位列展示；隐私开时候选与未关联明细脱敏；只读无写回、Writer 未装配时回填 / 撤销入口保持禁用。
+
+**Linux（云主机 vm）**
+- A26 定向：service 21 + writer 37 + UI 49 + R7 隔离原型 6 + R8 隔离 17 = **130 passed**。
+- 全量回归：**1591 passed, 2 skipped, 0 failed**（2 skipped 为 Windows 专用用例；warning 为既有 zipfile 重复名 / SQLAlchemy 弃用告警，非断言失败）。
+
+**Windows（KEFIRA 本地 PC）**：本轮 R8-R1 隔离测试未在 Windows 复跑；Linux 结果仅对 Linux 环境负责，不用 Linux 冒充 Windows / NTFS 实测，历史 Windows 记录保留不改写。
+
+#### 10.21.6 仍无法验证的事项与后续必要条件
+
+- 真实外部来源应用装配接线仍未接：读取器 → service 注入留待 NCM2 有可隔离访问的真实资料 / 归档副本；接线前不得宣称归档 / 备份来源已进入候选提取。
+- 生产恢复率不可测：本地 NCM2 空库，跨库 NCM1→NCM2 关联率、冲突比例待 NCM2 导入真实资料后按 R5-R1 出分桶；隔离夹具结果不冒充生产恢复率。
+- 旧整包 db / staging 库 / 1,969 条旧归档条目沿用 R7 §10.19.10 挂账；弱关联 `imported.json` 仍不接入。
+- 未来任何回填仍须走 R3 `TagRecoveryWriter` 快照绑定 / 二次校验 / 乐观并发 / 留痕撤销与 R4 准入闸门；授权绑定 / 审计 / 锁 / 模式屏障 / `MetadataGateway` / `LibraryWriter` 齐备，缺一即 fail-closed。
+
+#### 10.21.7 R8-R1 停止状态
+
+- 本轮为复核整改：未修改 NCM1 / NCM2 正式数据库，未执行标签 / 标题 / 简介回填或撤销；未做归档重打包、覆盖、删除或迁移；未进行云端上传 / 下载 / 迁移 / 对账，未接触缤纷 S3，未将真实资料上传外部服务；未影响 NCM1 正常使用。
+- 未改动 R1–R7 已通过部分，未放宽任何安全规则；未启动广告 C2。
+- 本轮通过只代表 R8 三处复核缺口完成整改，**不代表 A26 全部完成、不代表历史标签已恢复、不代表正式回填已获授权**；R8-R1 到此停止，等待 ChatGPT 再次独立复核。
+
+
 

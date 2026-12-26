@@ -26,6 +26,7 @@ from ncm2.db.database import Database
 from ncm2.library import models, orm
 from ncm2.library.orm import BookRow, MetadataOpRecord
 from ncm2.library.tag_recovery_service import TagRecoveryService
+from ncm2.library.legacy_sources import LegacySourceRecord
 from ncm2.library.tag_recovery_writer import TagRecoveryWriter
 from ncm2.library.tasks_reader import TaskReader
 from ncm2.library.writer import LibraryWriter
@@ -977,4 +978,161 @@ def test_r4r1_privacy_toggle_keeps_disabled_when_gate_missing(tmp_path: Path, qa
     for btn in _action_buttons(page):
         assert not btn.isEnabled()
     db.close()
+
+
+# =====================================================================
+# A26-R8-R1：外部历史来源分组展示 / 未关联独立分组 / 来源定位与脱敏
+# =====================================================================
+
+
+def _legacy_records() -> list[LegacySourceRecord]:
+    """构造覆盖 L5 当前版 / L4 待核实 / 指纹冲突 / 台账历史 / 未关联 的隔离记录。"""
+    sha = "a" * 64
+    return [
+        # 可信 L5 正文核验 + 指纹一致 → 当前版可预览。
+        LegacySourceRecord(
+            source_type=models.SRC_ARCHIVE_ENTRY, record_id="l5-1",
+            raw_name="〈L5甲〉核验归档.txt", sha256=sha, level=models.LEVEL_L5,
+            is_current=True, title="当前版书名", author="文九", locator="l5.zip:f1",
+        ),
+        # L4 仅索引条目存在，未达 L5 正文核验 → 待核实，不进预览。
+        LegacySourceRecord(
+            source_type=models.SRC_ARCHIVE_ENTRY, record_id="l4-1",
+            raw_name="〈L4乙〉待核实归档.txt", sha256=sha, level=models.LEVEL_L4,
+            is_current=True, title="当前版书名", author="文九", locator="l4.zip:f1",
+        ),
+        # 双方 SHA 非空但不一致 → 指纹冲突，分别留证，不自动合并。
+        LegacySourceRecord(
+            source_type=models.SRC_ARCHIVE_ENTRY, record_id="cf-1",
+            raw_name="〈冲突丙〉指纹冲突.txt", sha256="z" * 64, level=models.LEVEL_L4,
+            is_current=True, title="当前版书名", author="文九", locator="cf.zip:f1",
+        ),
+        # 历史台账记录：强制历史来源，同 SHA 也不挂当前版。
+        LegacySourceRecord(
+            source_type=models.SRC_ARCHIVE_LEDGER, record_id="led-1",
+            raw_name="〈台账丁〉历史台账.txt", sha256=sha, is_current=False,
+            title="当前版书名", author="文九", locator="ledger.csv:行2",
+        ),
+        # 对全部书都未可靠关联 → 独立未关联证据分组，不归属任何单本。
+        LegacySourceRecord(
+            source_type=models.SRC_ARCHIVE_ENTRY, record_id="un-1",
+            raw_name="〈未关联戊〉孤立记录.txt", sha256="", path="/lib/nope.txt",
+            level=models.LEVEL_L4, title="另一本书", author="佚名", locator="un.zip:f9",
+        ),
+    ]
+
+
+@pytest.fixture()
+def legacy_env(tmp_path: Path):
+    db = _make_db(tmp_path)
+    _seed(db)
+    svc = TagRecoveryService(db, legacy_records=_legacy_records())
+    pres = PresentationController(privacy=False)
+    page = TagRecoveryPage(svc, presentation=pres)
+    yield db, svc, page
+    db.close()
+
+
+def _table_texts(table: QTableWidget) -> list[str]:
+    texts: list[str] = []
+    for r in range(table.rowCount()):
+        for c in range(table.columnCount()):
+            it = table.item(r, c)
+            if it and it.text():
+                texts.append(it.text())
+    return texts
+
+
+def test_r8r1_groups_separately_and_unmatched_has_own_group(legacy_env, qapp):
+    db, svc, page = legacy_env
+    page.load_single("b1")
+
+    texts = _table_texts(page.candidates_table)
+    # 四类候选分别分组展示。
+    for head in ("当前版可预览", "历史版本", "指纹冲突", "证据不足 / 待核实"):
+        assert head in texts
+
+    # 仅可信 L5 进当前预览；L4 / 冲突 / 台账历史均不进拟恢复简介。
+    active = page.active_tags_for("b1")
+    assert "L5甲" in active
+    for banned in ("L4乙", "冲突丙", "台账丁"):
+        assert banned not in active
+
+    # 未关联记录不进本书候选明细。
+    assert "未关联戊" not in texts
+
+    # 未关联记录进入独立未关联证据分组。
+    unmatched_texts = _table_texts(page.unmatched_table)
+    assert "未关联戊" in unmatched_texts
+    # 定位列保留来源定位（包名 + 条目）。
+    assert "un.zip:f9" in unmatched_texts
+
+    # 独立分组候选不归属任何单本。
+    unmatched = svc.legacy_unmatched()
+    u = next(c for c in unmatched if c.tag == "未关联戊")
+    assert u.book_id == ""
+    assert u.match_basis == models.MATCH_UNMATCHED
+    assert u.version == models.TAG_VERSION_UNVERIFIED
+    entry = page.current_entry()
+    assert all(c.match_basis != models.MATCH_UNMATCHED for c in entry.candidates)
+
+
+def test_r8r1_candidate_rows_keep_locator_evidence(legacy_env, qapp):
+    db, svc, page = legacy_env
+    page.load_single("b1")
+
+    rows = _rows_by_tag(page)
+    # L5 归档行：记录 ID / 依据 / 层级 / 指纹留证。
+    l5 = rows["L5甲"]
+    assert page.candidates_table.item(l5, 7).text() == "l5-1"
+    assert page.candidates_table.item(l5, 8).text() == "指纹一致"
+    assert page.candidates_table.item(l5, 9).text() == "L5"
+    assert page.candidates_table.item(l5, 10).text().startswith("aaaaaaaa")
+
+    # 台账历史行版本归属为历史版。
+    led = rows["台账丁"]
+    assert page.candidates_table.item(led, 2).text() == "历史版"
+    assert page.candidates_table.item(led, 6).text() == "历史台账"
+
+
+def test_r8r1_privacy_redacts_legacy_evidence(legacy_env, qapp):
+    db, svc, page = legacy_env
+    # 打开隐私脱敏：候选 / 未关联展示层不含明文标签、指纹与定位。
+    page._pres.set_privacy_mode(True)  # noqa: SLF001
+    page.load_single("b1")
+
+    cand_texts = " ".join(_table_texts(page.candidates_table))
+    un_texts = " ".join(_table_texts(page.unmatched_table))
+    for plain in ("L5甲", "L4乙", "冲突丙", "台账丁", "未关联戊", "un.zip:f9"):
+        assert plain not in cand_texts
+        assert plain not in un_texts
+    # 内存业务对象仍保留原始内容，脱敏不反写。
+    entry = page.current_entry()
+    assert any(c.tag == "L5甲" for c in entry.candidates)
+    assert any(c.tag == "未关联戊" for c in svc.legacy_unmatched())
+
+
+def test_r8r1_legacy_view_read_only_no_writeback(legacy_env, qapp):
+    db, svc, page = legacy_env
+    before = _book_records(db)
+    before_ops = _op_record_count(db)
+
+    page.load_batch()
+    page.load_single("b1")
+    # 勾选 / 切书只在内存形成预览选择，不触发写回。
+    rows = _rows_by_tag(page)
+    box = _row_checkbox(page, rows["L5甲"])
+    if box.isEnabled():
+        box.setChecked(False)
+        box.setChecked(True)
+
+    after = _book_records(db)
+    after_ops = _op_record_count(db)
+    assert before == after
+    assert before_ops == after_ops
+    # Writer 未装配：回填 / 撤销入口保持禁用。
+    assert page.has_writer() is False
+    assert not page.apply_single_btn.isEnabled()
+    assert not page.apply_batch_btn.isEnabled()
+
 

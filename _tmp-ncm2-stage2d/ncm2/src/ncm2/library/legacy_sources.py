@@ -184,6 +184,9 @@ def read_ledger_csv(csv_path: Path) -> tuple[list[LegacySourceRecord], list[str]
             sha256=str((row.get(c_sha) or "") if c_sha else "").strip(),
             path=str((row.get(c_zip) or "") if c_zip else "").strip(),
             level="",  # 台账仅记录指向，层级以归档包核验为准
+            # 历史版本台账记录的是历史文件名 / 历史 SHA / 历史归档信息，属历史来源，
+            # 不继承默认当前状态；即使历史 SHA 与当前文件相同，历史文件名标签也不挂当前版。
+            is_current=False,
             title=str((row.get(c_title) or "") if c_title else "").strip(),
             author=str((row.get(c_author) or "") if c_author else "").strip(),
             locator=f"{locator}:行{row_no}",

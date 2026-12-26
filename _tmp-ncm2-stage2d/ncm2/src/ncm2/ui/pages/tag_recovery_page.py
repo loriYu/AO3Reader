@@ -112,6 +112,31 @@ _RESULT_COLUMNS = ("资料", "状态", "是否变更", "原因 / 说明")
 # R4 历史回填记录表头。
 _RECORD_COLUMNS = ("时间", "资料", "变更摘要", "状态", "可撤销")
 
+# R8-R1 候选分组：正常关联 / 历史版本 / 指纹冲突 / 证据不足。未关联记录不进本表，
+# 单列在独立未关联证据分组（见 ``unmatched_table``）。
+_GROUP_ORDER: tuple[tuple[str, str], ...] = (
+    ("current", "当前版可预览"),
+    ("historical", "历史版本"),
+    ("conflict", "指纹冲突"),
+    ("unverified", "证据不足 / 待核实"),
+)
+
+# 独立未关联证据分组表头（跨本展示，不归属任何单本；仅供人工核实）。
+_UNMATCHED_COLUMNS = (
+    "标签", "原始文件名", "来源", "记录 ID", "关联依据", "层级", "指纹", "来源定位",
+)
+
+
+def _group_key(candidate: models.TagCandidate) -> str:
+    """候选分组判定（仅展示 / 证据整理，不改变回填、合并或归属行为）。"""
+    if candidate.match_basis == models.MATCH_CONFLICT:
+        return "conflict"
+    if candidate.version == models.TAG_VERSION_HISTORICAL:
+        return "historical"
+    if candidate.version == models.TAG_VERSION_CURRENT:
+        return "current"
+    return "unverified"
+
 
 class TagRecoveryPage(QWidget):
     """历史标题标签恢复只读预览页（单本 / 批次，内存选择，不写库）。"""
@@ -213,6 +238,17 @@ class TagRecoveryPage(QWidget):
         self.candidates_table.setSelectionBehavior(QTableWidget.SelectRows)
         self.candidates_table.setAlternatingRowColors(True)
         right_layout.addWidget(self.candidates_table, stretch=1)
+
+        # R8-R1 独立未关联证据分组：对库内所有书都未可靠关联的外部记录，
+        # 不归属任何单本，单列展示来源 / 依据 / 层级 / 定位，仅供人工核实。
+        right_layout.addWidget(QLabel("未关联历史来源（不归属任何单本，待人工核实）："))
+        self.unmatched_table = QTableWidget(0, len(_UNMATCHED_COLUMNS))
+        self.unmatched_table.setHorizontalHeaderLabels(_UNMATCHED_COLUMNS)
+        self.unmatched_table.verticalHeader().setVisible(False)
+        self.unmatched_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.unmatched_table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.unmatched_table.setAlternatingRowColors(True)
+        right_layout.addWidget(self.unmatched_table, stretch=1)
 
         right_layout.addWidget(QLabel("原简介（逐字节保留，只读）："))
         self.original_summary_view = QPlainTextEdit()
@@ -382,53 +418,102 @@ class TagRecoveryPage(QWidget):
             active.append(c.tag)
         return active
 
+    def _append_candidate_row(self, book_id: str, c: models.TagCandidate,
+                              excluded: set[str]) -> None:
+        """向候选表追加一条候选明细行（勾选框 + 11 列证据字段）。"""
+        row = self.candidates_table.rowCount()
+        self.candidates_table.insertRow(row)
+
+        eligible = self._eligible(c)
+        checkbox = QCheckBox()
+        checkbox.setEnabled(eligible)
+        checkbox.setChecked(eligible and c.tag.casefold() not in excluded)
+        if eligible:
+            checkbox.toggled.connect(
+                lambda checked, tag=c.tag: self._toggle_candidate(book_id, tag, checked)
+            )
+        self.candidates_table.setCellWidget(row, 0, checkbox)
+
+        record_id = c.source_record_id or c.file_id
+        fp = c.source_sha256 or ""
+        fp_view = (fp[:8] + "…") if len(fp) > 8 else fp
+        basis_view = _MATCH_LABELS.get(c.match_basis, c.match_basis) if c.match_basis else ""
+        level_view = c.source_level or "—"
+        values = (
+            self._mask(c.tag),
+            _VERSION_LABELS.get(c.version, c.version),
+            _CATEGORY_LABELS.get(c.category, c.category),
+            self._mask(c.ambiguity_reason) if c.ambiguous else "",
+            self._mask(c.original_name),
+            _EVIDENCE_LABELS.get(c.evidence, c.evidence),
+            self._mask(record_id),
+            basis_view,
+            level_view,
+            self._mask(fp_view),
+            _REVIEW_LABELS.get(c.review, c.review),
+        )
+        for col, value in enumerate(values, start=1):
+            item = QTableWidgetItem(str(value))
+            item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+            self.candidates_table.setItem(row, col, item)
+
+    def _refresh_unmatched(self) -> None:
+        """填充独立未关联证据分组；服务不可用或读取异常时清空，不抛断页面。"""
+        self.unmatched_table.setRowCount(0)
+        if self._svc is None:
+            return
+        try:
+            unmatched = self._svc.legacy_unmatched()
+        except Exception:  # noqa: BLE001 - 展示兜底，未关联明细缺失不影响已加载明细
+            return
+        for c in unmatched:
+            row = self.unmatched_table.rowCount()
+            self.unmatched_table.insertRow(row)
+            fp = c.source_sha256 or ""
+            fp_view = (fp[:8] + "…") if len(fp) > 8 else fp
+            values = (
+                self._mask(c.tag),
+                self._mask(c.original_name),
+                _EVIDENCE_LABELS.get(c.evidence, c.evidence),
+                self._mask(c.source_record_id or c.file_id),
+                _MATCH_LABELS.get(c.match_basis, c.match_basis),
+                c.source_level or "—",
+                self._mask(fp_view),
+                self._mask(c.source_locator),
+            )
+            for col, value in enumerate(values):
+                item = QTableWidgetItem(str(value))
+                item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+                self.unmatched_table.setItem(row, col, item)
+
     def _render_detail(self, entry: models.TagRecoveryPreview) -> None:
         self.title_label.setText(f"书名：{self._mask(entry.title) or '—'}")
         self.author_label.setText(f"作者：{self._mask(entry.author) or '—'}")
         # 原简介只对展示文本脱敏；内存条目与库内原简介保持原样，不回写。
         self.original_summary_view.setPlainText(self._mask(entry.original_summary or ""))
 
-        # 候选明细。
+        # 候选明细：按 当前版 / 历史版 / 冲突 / 待核实 分组展示，每组前插分组标题行。
         self.candidates_table.blockSignals(True)
         self.candidates_table.setRowCount(0)
         excluded = self._excluded.setdefault(entry.book_id, set())
+        grouped: dict[str, list[models.TagCandidate]] = {key: [] for key, _ in _GROUP_ORDER}
         for c in entry.candidates:
-            row = self.candidates_table.rowCount()
-            self.candidates_table.insertRow(row)
-
-            eligible = self._eligible(c)
-            checkbox = QCheckBox()
-            checkbox.setEnabled(eligible)
-            checkbox.setChecked(eligible and c.tag.casefold() not in excluded)
-            if eligible:
-                checkbox.toggled.connect(
-                    lambda checked, tag=c.tag: self._toggle_candidate(entry.book_id, tag, checked)
-                )
-            self.candidates_table.setCellWidget(row, 0, checkbox)
-
-            record_id = c.source_record_id or c.file_id
-            fp = c.source_sha256 or ""
-            fp_view = (fp[:8] + "…") if len(fp) > 8 else fp
-            basis_view = _MATCH_LABELS.get(c.match_basis, c.match_basis) if c.match_basis else ""
-            level_view = c.source_level or "—"
-            values = (
-                self._mask(c.tag),
-                _VERSION_LABELS.get(c.version, c.version),
-                _CATEGORY_LABELS.get(c.category, c.category),
-                self._mask(c.ambiguity_reason) if c.ambiguous else "",
-                self._mask(c.original_name),
-                _EVIDENCE_LABELS.get(c.evidence, c.evidence),
-                self._mask(record_id),
-                basis_view,
-                level_view,
-                self._mask(fp_view),
-                _REVIEW_LABELS.get(c.review, c.review),
-            )
-            for col, value in enumerate(values, start=1):
-                item = QTableWidgetItem(str(value))
-                item.setFlags(item.flags() & ~Qt.ItemIsEditable)
-                self.candidates_table.setItem(row, col, item)
+            grouped[_group_key(c)].append(c)
+        for group_key, group_label in _GROUP_ORDER:
+            bucket = grouped[group_key]
+            if not bucket:
+                continue
+            head_row = self.candidates_table.rowCount()
+            self.candidates_table.insertRow(head_row)
+            self.candidates_table.setSpan(head_row, 0, 1, len(_CAND_COLUMNS))
+            head_item = QTableWidgetItem(self._mask(group_label))
+            head_item.setFlags(head_item.flags() & ~Qt.ItemIsEditable)
+            self.candidates_table.setItem(head_row, 0, head_item)
+            for c in bucket:
+                self._append_candidate_row(entry.book_id, c, excluded)
         self.candidates_table.blockSignals(False)
+
+        self._refresh_unmatched()
 
         self._refresh_preview_views(entry)
 
@@ -761,6 +846,7 @@ class TagRecoveryPage(QWidget):
         self.book_id_edit.clear()
         self.book_list.clear()
         self.candidates_table.setRowCount(0)
+        self.unmatched_table.setRowCount(0)
         self.original_summary_view.setPlainText("")
         self.proposed_summary_view.setPlainText("")
         self.result_table.setRowCount(0)
@@ -806,3 +892,12 @@ class TagRecoveryPage(QWidget):
 
     def recovery_records(self) -> list[Any]:
         return list(self._records)
+
+    def unmatched_candidates(self) -> tuple[models.TagCandidate, ...]:
+        """独立未关联证据分组的只读明细（不归属任何单本，仅供人工核实）。"""
+        if self._svc is None:
+            return ()
+        try:
+            return self._svc.legacy_unmatched()
+        except Exception:  # noqa: BLE001
+            return ()

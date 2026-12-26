@@ -242,9 +242,12 @@ class TagRecoveryService:
 
         # R8：外部历史来源候选（归档条目 / 台账 / 备份 original_name / 改名记录）。
         # 关联判定保守：指纹优先，冲突不被路径覆盖；题名 / 作者仅辅助线索。
-        # 冲突、未关联、历史版候选保留在明细并标注依据，不进拟恢复标签。
+        # 冲突、历史版、证据不足候选保留在本书明细并标注依据；未关联记录不归属
+        # 本书，进独立未关联证据分组（见 legacy_unmatched），不挂到每本书详情。
         for record in self._legacy:
             basis = self._match_legacy(files, record, row)
+            if basis == models.MATCH_UNMATCHED:
+                continue
             legacy_version = self._legacy_version(record, basis)
             for item in extract_candidates(record.raw_name or ""):
                 candidates.append(models.TagCandidate(
@@ -407,14 +410,78 @@ class TagRecoveryService:
 
     @staticmethod
     def _legacy_version(record: LegacySourceRecord, basis: str) -> str:
-        """外部来源候选的版本归属：冲突 / 未关联归 unverified；旧版记录归 historical。"""
+        """外部来源候选的版本归属（保守闸门）。
+
+        - 指纹冲突 → ``unverified``；
+        - 归档条目：旧版条目归 ``historical``；当前版索引条目**必须具备 L5 正文
+          SHA 核验凭据且指纹一致**才允许 ``current``。L4 / L3 / L1 / 空层级或
+          路径降级 / 题名辅助线索，即使索引 SHA 与库内相同也归 ``unverified``——
+          索引中的 SHA 字段本身不算 L5 核验凭据；
+        - 台账 / 备份 / 改名等非归档来源：历史记录（``is_current=False``）归
+          ``historical``；当前记录仅在指纹一致或路径降级时归 ``current``；
+        - 其余 → ``unverified``。
+        """
         if basis == models.MATCH_CONFLICT:
             return models.TAG_VERSION_UNVERIFIED
+
+        if record.source_type == models.SRC_ARCHIVE_ENTRY:
+            if not record.is_current:
+                return models.TAG_VERSION_HISTORICAL
+            if record.level == models.LEVEL_L5 and basis == models.MATCH_FINGERPRINT:
+                return models.TAG_VERSION_CURRENT
+            return models.TAG_VERSION_UNVERIFIED
+
         if not record.is_current:
             return models.TAG_VERSION_HISTORICAL
         if basis in (models.MATCH_FINGERPRINT, models.MATCH_PATH_FALLBACK):
             return models.TAG_VERSION_CURRENT
         return models.TAG_VERSION_UNVERIFIED
+
+    def legacy_unmatched(self) -> tuple[models.TagCandidate, ...]:
+        """对库内所有书都未可靠关联的外部记录，归入独立未关联证据分组。
+
+        未关联记录不归属任何单本，明细保留来源类型 / 记录 ID / 原始名 / 指纹 /
+        层级 / 定位，仅供人工核实；一律 ``unverified``，不进入拟恢复简介。
+        """
+        with self._db.session() as s:
+            rows = list(s.scalars(select(BookRow).order_by(BookRow.book_id)).all())
+            books: list[tuple[BookRow, list[BookFileRow]]] = []
+            for row in rows:
+                files = list(s.scalars(
+                    select(BookFileRow).where(BookFileRow.book_id == row.book_id)
+                    .order_by(BookFileRow.file_id)
+                ).all())
+                books.append((row, files))
+
+        unmatched: list[models.TagCandidate] = []
+        for record in self._legacy:
+            associated = False
+            for row, files in books:
+                basis = self._match_legacy(files, record, row)
+                if basis != models.MATCH_UNMATCHED:
+                    associated = True
+                    break
+            if associated:
+                continue
+            for item in extract_candidates(record.raw_name or ""):
+                unmatched.append(models.TagCandidate(
+                    tag=item["tag"],
+                    book_id="",
+                    file_id=record.record_id,
+                    original_name=record.raw_name,
+                    version=models.TAG_VERSION_UNVERIFIED,
+                    category=item["category"],
+                    review=models.TAG_REVIEW_MANUAL,
+                    ambiguous=item["ambiguous"] == "true",
+                    ambiguity_reason=item["ambiguity_reason"],
+                    evidence=record.source_type,
+                    source_record_id=record.record_id,
+                    source_sha256=record.sha256,
+                    match_basis=models.MATCH_UNMATCHED,
+                    source_level=record.level,
+                    source_locator=record.locator,
+                ))
+        return tuple(unmatched)
 
     @staticmethod
     def _version_note(

@@ -66,5 +66,5 @@ D8-7 既有 UI 用例（`test_ui_meta_edit_loop.py`）以 `seed_sample` 预置�
 - 基线 HEAD：`4278efed5372ddb7df0a9b2a988af4a7d424ef20`（= origin/main）。
 - 业务提交：`f7aded060a212460b8aea699964277440bb327f8`（新增贯通测试；父 = 基线 `4278efe`）。
 - 文档 / 结果提交：`1543723040308e2b26a18511f5a022e91c0638c1`（映射表 / 矩阵 / 结果记录 / 本交付说明；父 = 业务提交 `f7aded0`）。
-- 收口笔：`见 git log`（Raw 指纹核验记录 + 本说明交付链回填，无业务改动；父 = 文档提交 `1543723`）。
-- 父子关系：`4278efe → f7aded0（业务）→ 1543723（文档/结果）→ 收口笔`；最终 HEAD 以 `git rev-parse HEAD` / `git rev-parse origin/main` 为准；Raw 核验见 `stage2d-impl_D8-7-R1_Raw指纹核验记录.md`。
+- 收口笔：`c2cfd8f4ae69b296e2dc5a70dcf75d064636e100`（交付链 SHA 回填；父 = 文档提交 `1543723`）；Raw 核验记录 `6ef6ff2afc26ba1f37e8eff7919ac5026f8b8a96`（父 = 收口笔 `c2cfd8f`）。
+- 父子关系：`4278efe → f7aded0（业务）→ 1543723（文档/结果）→ c2cfd8f（收口笔）→ 6ef6ff2（Raw 记录）`；最终 HEAD 以 `git rev-parse HEAD` / `git rev-parse origin/main` 为准；Raw 核验见 `stage2d-impl_D8-7-R1_Raw指纹核验记录.md`。

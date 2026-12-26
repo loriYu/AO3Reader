@@ -52,7 +52,7 @@
 | D10 | RegexCleanDialog `dialogs.py:1452` | 正则批量改名/来源，预览后应用 | Writer 仅支持元数据字段写回；无正则批量改名对话框 | **S4** | 本地改名经网关的批量正则链路未迁 |
 | D11 | SameBookDialog `dialogs.py:1691` | 分组对照；放入待确认/标记不同书 | 候选决议 `PendingService.resolve_candidate` 单本/单候选；无分组对照视图 | **S2（免查重对决议）/ S4（分组对照）** | 免查重对表 `book_distinct_pairs` 已存在；分组扫描对照属 D11，未授权 |
 | D12 | ImportConfirmDialog `dialogs.py:1869` | 批次结果页签（留库/待确认/重复/失败） | 导入结果回看 `ImportResultDialog`（`ui/pages/import_page.py`） | **S1** | 按真实任务结果状态分组，未知状态原样展示；证据 `test_ui_import_d83.py`。遗留：只读/写模式切换条件未涉及 |
-| D13 | EditBookDialog `dialogs.py:2127` | 元数据/完结/版本/分类/简介表单；本地/云端状态；服务端改名选项 | Writer `library/writer.py`（title/author/completion/tags/summary/rating）；编辑入口在资料/记录页按准入门禁呈现 | **S1（本地元数据写回）**；服务端改名/MOVE **S4** | 证据 `test_writer_metadata.py`、`test_writer_batch_scope.py`、`test_writer_batch_task.py`。遗留：版本/分类/来源平台表单字段、云端改名选项未接 |
+| D13 | EditBookDialog `dialogs.py:2127` | 元数据/完结/版本/分类/简介表单；本地/云端状态；服务端改名选项 | Writer `library/writer.py`（title/author/completion/tags/summary/rating）；编辑入口在资料/记录页按准入门禁呈现 | **S1（本地元数据写回闭环）**；服务端改名/MOVE **S4**；`update_seq` 更号 / 来源平台 / 系统派生字段 **S4（未开放编辑）** | 证据 `test_writer_metadata.py`、`test_writer_metadata_edit_loop.py`（D8-7 服务层隔离库 E2E：六字段逐字段回读、多字段同改、系统/派生字段保留、非法越界拒绝、列表详情一致、连续与并发、非白名单剥离）、`test_ui_meta_edit_loop.py`（D8-7 UI 端到端：详情→主窗口回调→落库→重进一致）、`test_writer_batch_scope.py`、`test_writer_batch_task.py`。遗留：`update_seq` 更号（NCM2 `BookRow` 无对应列，未扩 schema）、来源平台表单字段、云端改名选项未接；字符数/章节/大小/版本数/同步状态为文件/版本/云端派生展示，不人工编辑 |
 | D14 | SplitBookDialog `dialogs.py:2293` | 同记录两版本拆成两本独立记录 | 无 | **S4** | 分组重建属破坏性写操作，需授权/审计/回滚保护 |
 | D15 | SerialUpdateDialog `dialogs.py:2552` | 新旧版本对比与保留策略（留新/留旧/两版都留） | 版本区只读展示；无留版决策对话框与版本更新链路 | **S4** | 留新/留旧对旧副本处置范围待确认；不静默丢失旧版本 |
 | D16 | CompletionScanDialog `dialogs.py:2715` | 结尾判定对照；勾选写入完结/送待处理 | `ingest/completion.py` 入库期完结探测；无独立扫描对话框 | **S2（入库探测）/ S4（后台扫描任务/回写确认 UI）** | 证据 `test_ingest_innext_a.py`。遗留：整库扫描、判定依据对照、勾选回写、不确定送待处理未做 |
@@ -94,7 +94,7 @@
 
 | ID | 旧版位置 | 业务职责 | NCM2 落点 | 状态 | 证据 / 遗留 |
 |---|---|---|---|---|---|
-| H01 | 行右键·分级打星 `pages.py:1524` | 改 `books.rating` | Writer `rating` 字段写回；星级枚举 0/2/3（1 为程序定级标记） | **S1** | 证据 `test_writer_metadata.py`。星级不授云端/删除/覆盖/迁移/清理/自动同步权限 |
+| H01 | 行右键·分级打星 `pages.py:1524` | 改 `books.rating` | Writer `rating` 字段写回；星级枚举 0/2/3（1 为程序定级标记） | **S1** | 证据 `test_writer_metadata.py`、`test_writer_metadata_edit_loop.py`。星级不授云端/删除/覆盖/迁移/清理/自动同步权限 |
 | H02 | 行右键·自动清洗并同步（N 本） | 同 A06 | 同 A06 | **S2** | 同 A06 |
 | H03 | 行右键·精洗复核（N 本） | 同 A07 | 同 A07 | **S2** | 同 A07 |
 | H04 | 列头右键·列显隐/恢复默认/筛选此列 `library_widgets.py:444-463` | 表格视觉布局与筛选 | 资料页列显隐/列序/列宽持久化（`core/ui_state.py`） | **S1** | 证据 `test_ui_library_d82.py`。遗留：恢复默认、筛选此列未铺 |

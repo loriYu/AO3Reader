@@ -118,6 +118,24 @@ class BookDetail:
 
 
 @dataclass(frozen=True)
+class BookPreview:
+    """详情页正文只读预览结果：只读取本地当前版本文件的首尾样例，不写库、不动文件。
+
+    ``ok`` 仅表示本地样例是否成功读出；``reliable`` 反映解码可信度，两者分开表达。
+    """
+
+    ok: bool
+    book_id: str
+    path: str
+    encoding: str
+    size: int
+    head: str
+    tail: str
+    note: str
+    reliable: bool
+
+
+@dataclass(frozen=True)
 class TaskView:
     """任务中心只读行：由 M6 ``TaskRepository`` 记录映射，供 UI 展示。"""
 

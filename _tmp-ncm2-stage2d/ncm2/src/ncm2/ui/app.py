@@ -23,6 +23,7 @@ from ..library.archive_probe import ArchiveProbe
 from ..library.archive_service import ArchiveService, build_archive_handler
 from ..library.ingest import IngestService, build_import_handler
 from ..library.pending_service import PendingService
+from ..library.preview_service import PreviewService
 from ..library.reader import HistoryReader, LibraryReader
 from ..library.seed import seed_sample
 from ..library.tag_recovery_service import TagRecoveryService
@@ -79,6 +80,8 @@ class Ncm2Application:
         self.history_reader = HistoryReader(db)
         # 归档副本只读核验：只读取回记录并检查当前文件，不回写库状态。
         self.archive_probe = ArchiveProbe(db, self.context.paths)
+        # 资料正文只读预览：本地当前版本 TXT 首尾样例，只读不落库、不动文件。
+        self.preview_service = PreviewService(db, self.context.paths)
         self.task_reader = TaskReader(db)
         grant_service = self.context.get("grant_service")
         self.writer = LibraryWriter(db, entry, grant_service)
@@ -146,6 +149,7 @@ class Ncm2Application:
             rule_store=self.rule_store,
             tag_recovery_service=self.tag_recovery_service,
             tag_recovery_writer=self.tag_recovery_writer,
+            preview_service=self.preview_service,
         )
 
         # 启动恢复：归位未完成任务（PENDING→QUEUED；RUNNING/CANCEL_REQUESTED→

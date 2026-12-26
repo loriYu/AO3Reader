@@ -1,0 +1,147 @@
+"""资料正文只读预览（本地当前版本 TXT 首尾样例）。
+
+职责：按资料标识定位当前版本登记的本地文件，经路径守卫复核后只读读出受限的
+开头 / 结尾样例并做编码识别，供详情页核对正文。
+
+只读边界（严格保持）：
+- 不写数据库、不改动任何业务记录；
+- 不写 / 删 / 移动 / 覆盖本地文件，不触发归档、清洗或云端动作；
+- 路径先经 ``PathGuard`` 限定在隔离资料 / 归档 / 临时根内；
+- 只读取受限字节数（开头 ``HEAD_BYTES``、结尾 ``TAIL_BYTES``），不把整本载入内存；
+- 仅支持本地 TXT 文本样例；EPUB / MOBI / PDF / AZW 等解析后端在本批维持 unsupported，
+  归档包内条目正文预览不在本批范围。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import select
+
+from ..core.path_guard import PathGuard, PathGuardError
+from ..db.database import Database
+from .ingest.encoding import DecodedText, decode_bytes
+from .models import BookPreview
+from .orm import BookFileRow, BookVersionRow, VERSION_STATUS_CURRENT
+
+HEAD_BYTES = 64 * 1024
+TAIL_BYTES = 16 * 1024
+HEAD_CHARS = 800
+TAIL_CHARS = 400
+
+
+def _read_bounded(p: Path) -> tuple[bytes, bytes]:
+    """只读开头与结尾受限字节；文件不大于开头预算时返回全文、空结尾。"""
+    size = p.stat().st_size
+    with p.open("rb") as f:
+        head = f.read(HEAD_BYTES)
+        if size <= HEAD_BYTES:
+            return head, b""
+        f.seek(max(0, size - TAIL_BYTES))
+        tail = f.read(TAIL_BYTES)
+        return head, tail
+
+
+class PreviewService:
+    """本地资料正文只读预览服务：只读取回样例，不回写库、不动文件。"""
+
+    def __init__(self, db: Database, paths: Any) -> None:
+        self._db = db
+        self._guard = PathGuard([paths.library, paths.archive, paths.temp])
+
+    def preview(self, book_id: str) -> BookPreview:
+        """返回某书本地当前版本的正文首尾样例；不可用情形一律 ``ok=False`` 并给原因。"""
+        if not book_id:
+            return BookPreview(
+                ok=False, book_id="", path="", encoding="", size=0,
+                head="", tail="", note="缺少资料标识", reliable=False,
+            )
+
+        source_path = self._resolve_local_path(book_id)
+        if not source_path:
+            return BookPreview(
+                ok=False, book_id=book_id, path="", encoding="", size=0,
+                head="", tail="", note="无本地文件记录（历史 / 归档版本本批不提供预览）",
+                reliable=False,
+            )
+
+        try:
+            p = self._guard.resolve(source_path)
+        except PathGuardError as exc:
+            return BookPreview(
+                ok=False, book_id=book_id, path=source_path, encoding="", size=0,
+                head="", tail="", note=f"路径复核拒绝: {exc}", reliable=False,
+            )
+        if not p.exists():
+            return BookPreview(
+                ok=False, book_id=book_id, path=source_path, encoding="", size=0,
+                head="", tail="", note="本地文件缺失", reliable=False,
+            )
+        if p.is_dir():
+            return BookPreview(
+                ok=False, book_id=book_id, path=source_path, encoding="", size=0,
+                head="", tail="", note="路径是目录，不是正文文件", reliable=False,
+            )
+
+        try:
+            size = p.stat().st_size
+            head, tail = _read_bounded(p)
+        except OSError as exc:
+            return BookPreview(
+                ok=False, book_id=book_id, path=source_path, encoding="", size=0,
+                head="", tail="", note=f"读取失败: {exc}", reliable=False,
+            )
+
+        decoded = decode_bytes(head) if head else DecodedText(
+            text="", encoding="", resolved=False, reliable=True,
+        )
+        head_text = decoded.text[:HEAD_CHARS]
+        tail_text = self._decode_tail(tail, decoded.encoding)
+        note = self._note(decoded, size)
+        return BookPreview(
+            ok=True, book_id=book_id, path=source_path, encoding=decoded.encoding,
+            size=size, head=head_text, tail=tail_text, note=note,
+            reliable=decoded.reliable,
+        )
+
+    # ---- 内部 ----
+
+    def _resolve_local_path(self, book_id: str) -> str:
+        """优先取当前版本登记的本地路径；回退到文件记录路径。"""
+        with self._db.session() as s:
+            versions = list(
+                s.scalars(
+                    select(BookVersionRow)
+                    .where(BookVersionRow.book_id == book_id)
+                    .order_by(BookVersionRow.created_at.desc(), BookVersionRow.version_id.asc())
+                ).all()
+            )
+            current = next(
+                (v for v in versions if v.status == VERSION_STATUS_CURRENT),
+                versions[0] if versions else None,
+            )
+            if current is not None and current.source_path:
+                return current.source_path
+            file_row = s.scalars(
+                select(BookFileRow).where(BookFileRow.book_id == book_id)
+            ).first()
+            return file_row.source_path if file_row is not None else ""
+
+    @staticmethod
+    def _decode_tail(tail: bytes, encoding: str) -> str:
+        if not tail:
+            return ""
+        try:
+            text = tail.decode(encoding, errors="replace")
+        except LookupError:
+            text = tail.decode("utf-8", errors="replace")
+        # 结尾样例保留最后 TAIL_CHARS 字符，避免末段被截断。
+        return text[-TAIL_CHARS:]
+
+    @staticmethod
+    def _note(decoded: DecodedText, size: int) -> str:
+        notes: list[str] = [f"编码 {decoded.encoding or '未知'} · {size} 字节"]
+        if not decoded.reliable:
+            notes.append("编码可信度不足，样例可能为乱码；本批不提供手动编码切换")
+        return "；".join(notes)

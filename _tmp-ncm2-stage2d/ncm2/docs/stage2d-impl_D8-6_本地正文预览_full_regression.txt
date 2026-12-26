@@ -1,0 +1,150 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.11, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/user/Doubao/chats/38457041479142402/AO3Mirror-repo/_tmp-ncm2-stage2d/ncm2
+plugins: anyio-4.16.0, libtmux-0.70.0, platformdirs-4.16.0
+collected 1620 items
+
+tests/test_a26_r7_archive_source_probe.py ......                         [  0%]
+tests/test_a26_r8_legacy_sources.py ................................     [  2%]
+tests/test_archive.py .....                                              [  2%]
+tests/test_archive_probe_c2r1.py ..........                              [  3%]
+tests/test_archive_service.py ...................................        [  5%]
+tests/test_archive_task.py .....                                         [  5%]
+tests/test_context.py ........                                           [  6%]
+tests/test_d4_grant_entry.py ........................                    [  7%]
+tests/test_d5_grant_task_chain.py ..............                         [  8%]
+tests/test_d5_r2_batch_grant.py .........                                [  9%]
+tests/test_d5_r2_empty_change.py ......                                  [  9%]
+tests/test_d5_r3_empty_change_production.py ........                     [ 10%]
+tests/test_d5_task_chain_concurrency.py ...                              [ 10%]
+tests/test_d5_three_paths_chain.py ...................                   [ 11%]
+tests/test_d6_audit_chain.py ...                                         [ 11%]
+tests/test_d6_audit_service.py ................ss..                      [ 12%]
+tests/test_d6_c_confirm.py ...........................................   [ 15%]
+tests/test_d6_c_workflow_version.py .....                                [ 15%]
+tests/test_d6_d_privacy_leak_closure.py ...............                  [ 16%]
+tests/test_d6_d_privacy_platform_search.py .......                       [ 17%]
+tests/test_d6_d_ui_presentation.py .............                         [ 17%]
+tests/test_d6_entry_audit_gate.py ...                                    [ 18%]
+tests/test_d6_mode_switch.py .....................                       [ 19%]
+tests/test_d6_mode_version.py ....                                       [ 19%]
+tests/test_d6_permission_denied_audit.py ..........                      [ 20%]
+tests/test_d7_batch_d_production_gate.py ..................              [ 21%]
+tests/test_d7_batch_d_r2_application_boot.py .........                   [ 21%]
+tests/test_d7_batch_d_r2_trusted_mode.py .............                   [ 22%]
+tests/test_d7_e1_cloud_reconcile.py ...........................          [ 24%]
+tests/test_d7_e1_r1_cloud_read_assembly.py ...........                   [ 25%]
+tests/test_d7_e2_upload_service.py ..........................            [ 26%]
+tests/test_d7_e3_delete_service.py ..................................... [ 28%]
+.........                                                                [ 29%]
+tests/test_d7_e4_clean_service.py ..............                         [ 30%]
+tests/test_d7_e4_crypto_vault.py .....................                   [ 31%]
+tests/test_d7_e4_identity.py ..................                          [ 32%]
+tests/test_d7_e4_redact_ext.py ...........                               [ 33%]
+tests/test_d7_e4_review_service.py ...........                           [ 34%]
+tests/test_d7_e4_vault_migration.py .....                                [ 34%]
+tests/test_d7_e4r1_1_review_persist_redact.py .......                    [ 34%]
+tests/test_d7_e4r1_2_remote_link_reverify.py ............                [ 35%]
+tests/test_d7_e4r1_3_remote_version_authority.py ...........             [ 36%]
+tests/test_d7_e4r1_clean_identity.py ......                              [ 36%]
+tests/test_d7_e4r1_redact_wiring.py ....                                 [ 36%]
+tests/test_d7_e4r1_review_gate.py ......                                 [ 37%]
+tests/test_d7_e4r1_vault_unlock.py .............                         [ 38%]
+tests/test_d7_f1_local_ingest_chain.py ........                          [ 38%]
+tests/test_d7_f2_permission_task_chain.py ...........                    [ 39%]
+tests/test_d7_f3_cloud_isolation_chain.py ....                           [ 39%]
+tests/test_d7_f4_concurrency_idempotency.py ...                          [ 39%]
+tests/test_d7_f5_backup_restore_rollback.py ............................ [ 41%]
+.............................                                            [ 43%]
+tests/test_d7_f_batch_integration.py ......                              [ 43%]
+tests/test_database.py ......                                            [ 43%]
+tests/test_detail_preview_ui.py ...                                      [ 44%]
+tests/test_entry_contract.py ...                                         [ 44%]
+tests/test_entry_point.py .............................................. [ 47%]
+.....                                                                    [ 47%]
+tests/test_g0_d5_10_write_bypass_four_check.py .....                     [ 47%]
+tests/test_g0_d5_6_delete_identity_recheck.py .......                    [ 48%]
+tests/test_g0_d5_9_empty_change_audit_events.py .....                    [ 48%]
+tests/test_g0_d5_9_grant_only_deny_audit.py ...                          [ 48%]
+tests/test_gateway.py .........                                          [ 49%]
+tests/test_grant_service.py ............................................ [ 51%]
+.......................................                                  [ 54%]
+tests/test_grant_startup_resilience.py ...                               [ 54%]
+tests/test_hash_service.py ........                                      [ 55%]
+tests/test_history_reader_c2.py ........                                 [ 55%]
+tests/test_ingest_archive.py .........................................   [ 58%]
+tests/test_ingest_innext_a.py .........................................  [ 60%]
+tests/test_ingest_pipeline.py ............................               [ 62%]
+tests/test_library_reader.py .........                                   [ 62%]
+tests/test_library_reader_d82.py .................                       [ 63%]
+tests/test_ncm2_c1_app_integration.py .....                              [ 64%]
+tests/test_ncm2_c1_rule_store.py .....................                   [ 65%]
+tests/test_ncm2_c1_rule_ui.py ...                                        [ 65%]
+tests/test_ncm2_c1_target_scope.py ..........                            [ 66%]
+tests/test_ncm2_p1b_ad_diagnosis.py .................................... [ 68%]
+................................                                         [ 70%]
+tests/test_ncm2_p1b_engine.py .........................                  [ 72%]
+tests/test_ncm2_p1b_rules_data.py .............                          [ 72%]
+tests/test_ncm2_p1b_service.py .......                                   [ 73%]
+tests/test_ncm2_p1b_suggestion.py .......                                [ 73%]
+tests/test_ncm2_p1b_ui.py .......                                        [ 74%]
+tests/test_ncm2_tag_recovery_investigation.py ..........                 [ 74%]
+tests/test_path_guard.py ................                                [ 75%]
+tests/test_pending_service.py ...................                        [ 76%]
+tests/test_permit.py .............                                       [ 77%]
+tests/test_policy_gate.py ...........................................    [ 80%]
+tests/test_preview_service.py .........                                  [ 80%]
+tests/test_progress.py ......                                            [ 81%]
+tests/test_recovery.py .......                                           [ 81%]
+tests/test_scheduler.py .........                                        [ 82%]
+tests/test_schema_migration.py ..............                            [ 83%]
+tests/test_tag_recovery_service.py .....................                 [ 84%]
+tests/test_tag_recovery_ui.py .......................................... [ 87%]
+.......                                                                  [ 87%]
+tests/test_tag_recovery_writer.py .....................................  [ 89%]
+tests/test_tags_group_preservation.py ...                                [ 90%]
+tests/test_task_entry_integration.py .....                               [ 90%]
+tests/test_task_recovery_runtime.py .....                                [ 90%]
+tests/test_tasks.py ..........                                           [ 91%]
+tests/test_ui_app.py ........                                            [ 91%]
+tests/test_ui_archive_d85.py ............                                [ 92%]
+tests/test_ui_b5.py .....                                                [ 92%]
+tests/test_ui_c2_history.py ......                                       [ 93%]
+tests/test_ui_c2_r2_privacy.py ........                                  [ 93%]
+tests/test_ui_import_d83.py ...............                              [ 94%]
+tests/test_ui_library_d82.py ................                            [ 95%]
+tests/test_ui_pending.py ........                                        [ 96%]
+tests/test_ui_preview_consistency.py ............                        [ 96%]
+tests/test_versions_c1.py ..................                             [ 97%]
+tests/test_writer_batch_scope.py ......                                  [ 98%]
+tests/test_writer_batch_task.py ..                                       [ 98%]
+tests/test_writer_metadata.py .................                          [ 99%]
+tests/test_writer_preview_consistency.py ....                            [ 99%]
+tests/test_zzz_grant_startup_wiring.py .....                             [100%]
+
+=============================== warnings summary ===============================
+tests/test_a26_r7_archive_source_probe.py::test_duplicate_member_detected_not_silently_dedup
+tests/test_a26_r8_legacy_sources.py::test_duplicate_entry_detected_not_silently_dedup
+  /opt/python3.12/lib/python3.12/zipfile/__init__.py:1611: UserWarning: Duplicate name: 'same.txt'
+    return self._open_to_write(zinfo, force_zip64=force_zip64)
+
+tests/test_a26_r8_legacy_sources.py::test_zip_duplicate_entry_not_unique_rejected
+  /opt/python3.12/lib/python3.12/zipfile/__init__.py:1611: UserWarning: Duplicate name: 'x.txt'
+    return self._open_to_write(zinfo, force_zip64=force_zip64)
+
+tests/test_d7_f5_backup_restore_rollback.py: 62 warnings
+tests/test_d7_f_batch_integration.py: 5 warnings
+  /home/user/Doubao/chats/38457041479142402/AO3Mirror-repo/_tmp-ncm2-stage2d/ncm2/src/ncm2/core/snapshot_backup.py:791: SADeprecationWarning: The _ConnectionFairy.connection attribute is deprecated; please use 'driver_connection' (deprecated since: 2.0)
+    src_conn = raw.connection  # sqlite3.Connection
+
+tests/test_d7_f5_backup_restore_rollback.py: 31 warnings
+tests/test_d7_f_batch_integration.py: 5 warnings
+  /home/user/Doubao/chats/38457041479142402/AO3Mirror-repo/_tmp-ncm2-stage2d/ncm2/src/ncm2/core/snapshot_backup.py:1002: SADeprecationWarning: The _ConnectionFairy.connection attribute is deprecated; please use 'driver_connection' (deprecated since: 2.0)
+    src_conn = raw.connection
+
+tests/test_ingest_archive.py::test_duplicate_exact_name_rejected
+  /opt/python3.12/lib/python3.12/zipfile/__init__.py:1611: UserWarning: Duplicate name: '甲.txt'
+    return self._open_to_write(zinfo, force_zip64=force_zip64)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+========== 1618 passed, 2 skipped, 107 warnings in 284.40s (0:04:44) ===========

@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QPushButton,
     QScrollArea,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -120,10 +121,12 @@ class DetailPage(QWidget):
     edit_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None,
-                 presentation: object | None = None) -> None:
+                 presentation: object | None = None,
+                 preview_service: object | None = None) -> None:
         super().__init__(parent)
         self._detail: BookDetail | None = None
         self._pres = presentation
+        self._preview_service = preview_service
         # 版本历史 / 归档副本只读数据（由主窗经只读 HistoryReader 拉取后传入）。
         self._versions: list | None = None
         self._archives: list | None = None
@@ -219,10 +222,19 @@ class DetailPage(QWidget):
         self.archive_list.setEditTriggers(QListWidget.NoEditTriggers)
         self.archive_list.setDragEnabled(False)
 
+        # ---- 正文只读预览（本地当前版本 TXT 首尾样例，只读不落库）----
+        self.preview_title = QLabel("正文预览")
+        self.preview_view = QTextEdit()
+        self.preview_view.setObjectName("PreviewView")
+        self.preview_view.setReadOnly(True)
+        self.preview_view.setMaximumHeight(180)
+
         form.addRow(self.version_title)
         form.addRow(self.version_list)
         form.addRow(self.archive_title)
         form.addRow(self.archive_list)
+        form.addRow(self.preview_title)
+        form.addRow(self.preview_view)
 
         scroll.setWidget(body)
         root.addWidget(scroll, stretch=1)
@@ -253,6 +265,7 @@ class DetailPage(QWidget):
                           self.updated_label):
                 label.setText("—")
             self._render_history()
+            self._render_preview(None)
             return
 
         b = detail.base
@@ -299,6 +312,31 @@ class DetailPage(QWidget):
         self.updated_label.setText(_fmt_time(b.updated_at))
         self._apply_entry_states()
         self._render_history()
+        self._render_preview(detail.base.book_id)
+
+    # ---- 正文只读预览渲染 ----
+
+    def _render_preview(self, book_id: str | None) -> None:
+        if self._preview_service is None:
+            self.preview_view.setPlainText("正文预览未接入")
+            return
+        if not book_id:
+            self.preview_view.setPlainText("（未选择资料）")
+            return
+        result = self._preview_service.preview(book_id)
+        if not result.ok:
+            self.preview_view.setPlainText(self._pres_error_text(result.note))
+            return
+
+        path_text = self._pres.path(result.path) if self._pres is not None else result.path
+        lines = [f"来源：{path_text} · {result.note}"]
+        if result.head:
+            lines.append("—— 开头 ——")
+            lines.append(result.head)
+        if result.tail:
+            lines.append("—— 结尾 ——")
+            lines.append(result.tail)
+        self.preview_view.setPlainText("\n".join(lines))
 
     # ---- 版本历史 / 归档副本只读渲染（C-2）----
 

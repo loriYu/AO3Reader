@@ -3,10 +3,10 @@
 ## 一、核验范围与基线
 
 - 任务书基线：`4278efed5372ddb7df0a9b2a988af4a7d424ef20`（= origin/main，D8-7 最终 HEAD，已冻结）。
-- 本轮交付链：`4278efe → f7aded0（业务提交：贯通 E2E 测试）→ 1543723（文档 / 结果提交）→ c2cfd8f（交付链回填收口笔）`；核验时最终 HEAD `c2cfd8f4ae69b296e2dc5a70dcf75d064636e100`。
+- 本轮交付链：`4278efe → f7aded0（业务提交：贯通 E2E 测试）→ 1543723（文档 / 结果提交）→ c2cfd8f（交付链回填收口笔）→ ad71fbc（Raw 核验记录）`；核验时最终 HEAD `ad71fbc303000109d53da350933cd4c106e30ae1`。
 - 核验环境：vm Linux（Python 3.12.11，pytest 9.2.0，QT_QPA_PLATFORM=offscreen，SQLAlchemy 2.1.9）；网络直连 `raw.githubusercontent.com`。
 - 核验方法：
-  1. 按最终 HEAD `c2cfd8f` 下载 Raw 文件（测试在业务提交 `f7aded0` 后未再改动；文档 / 结果在 `1543723`；交付说明经 `c2cfd8f` 回填交付链 SHA，其 blob 为收口笔版本）；
+  1. 按最终 HEAD `ad71fbc` 下载 Raw 文件（测试在业务提交 `f7aded0` 后未再改动；文档 / 结果在 `1543723`；交付说明经 `c2cfd8f` 回填交付链 SHA，其 blob 为收口笔版本）；
   2. 记录 HTTP 状态码、响应 `Content-Length`、实际下载字节数；
   3. 对下载文件计算 SHA-256；
   4. 与 `git show HEAD:<文件>` 导出的 Git blob 字节数、SHA-256 逐字节比对；
@@ -20,8 +20,9 @@
 | `f7aded060a212460b8aea699964277440bb327f8` | 业务提交 | 贯通 E2E 测试 1 例 |
 | `1543723040308e2b26a18511f5a022e91c0638c1` | 文档 / 结果提交 | 映射表、专题矩阵、3 份结果记录、交付说明 |
 | `c2cfd8f4ae69b296e2dc5a70dcf75d064636e100` | 收口笔 | 交付说明交付链 SHA 回填；无业务改动 |
+| `ad71fbc303000109d53da350933cd4c106e30ae1` | Raw 核验记录 | 本记录自身；核验 7 个交付文件 |
 
-## 三、逐文件核验结果（7/7 通过，最终 HEAD `c2cfd8f`）
+## 三、逐文件核验结果（7/7 通过，最终 HEAD `ad71fbc`）
 
 | # | 文件 | HTTP | Content-Length | 下载字节 | Git blob 字节 | 下载 == Git blob | 结果 |
 |---:|---|---:|---:|---:|---:|---|---|

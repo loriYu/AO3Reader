@@ -961,4 +961,98 @@ R3-R2 到此停止，等待 ChatGPT 独立复核快照捕获时序源码、隔�
 
 R4 到此停止，等待 ChatGPT 独立复核回填 / 撤销 UI 接入源码、隔离测试证据与安全边界。复核通过前不自行宣布 A26 全部完成、不开发真实回填生产放行、不接归档旧名 / 备份来源，不启动下一批。
 
+## 18. A26-R4-R1 复核修复：受控回填 / 撤销界面准入不可用状态 fail-closed · 交付记录
+
+### 18.1 基线与同步状态
+
+| 项 | 值 |
+| --- | --- |
+| R4-R1 开工基线 | `711e156bf0619fe117226ee734bc19f322b14c66`（R4 收口），与 `origin/main` 一致；0 ahead / 0 behind，工作区干净 |
+| NCM1 固定参考 | `eaa3665830a91b8944e3c68ff9f96152f7ec4eb4` |
+| 范围 | 仅修正回填 / 撤销界面准入不可用状态判定；不扩展功能、不重做 R3 服务层；不改 ProtectedOperationEntry / 审计 / 许可 / 锁 / 模式栅栏 / MetadataGateway / LibraryWriter 既有安全机制；不连正式库 / 目录 / 云端，不执行真实回填或撤销 |
+
+### 18.2 提交链
+
+> 收口笔按最终 HEAD 回填父子 SHA 与链接；下表业务笔先占位，收口笔补齐。
+
+| 笔 | HEAD | 父提交 | 说明 |
+| --- | --- | --- | --- |
+| R4-R1-1 | `cc650b2821453f30d903a83239da8f1a59078427` | `711e156bf0619fe117226ee734bc19f322b14c66` | fix(ncm2-a26-r4-r1): 回填/撤销准入 fail-closed，unavailable/disabled/hidden 一律禁用，处理函数保留执行前准入复核；补隔离测试与报告/映射/矩阵口径 |
+| R4-R1-2 | （收口笔回填） | R4-R1-1 | docs(ncm2-a26-r4-r1): 台账提交链 / 指纹 / Raw 核验结论回填 |
+| R4-R1-3 | （收口笔回填） | R4-R1-2 | docs(ncm2-a26-r4-r1): 回填 R4-R1-2 自身提交 SHA（收口笔自指回填，非业务改动） |
+
+### 18.3 修改文件清单
+
+#### 18.3.1 业务源码
+
+- `src/ncm2/ui/pages/tag_recovery_page.py`（修改）：新增 `_action_allowed()`，仅 Writer 已装配且准入状态明确为 `enabled` 才放行；`unavailable` / `disabled` / `hidden` 一律不可操作。`_apply_action_states()` 按该判定启用 / 禁用，`hidden` 隐藏入口，其余不可用态可见但禁用并给只读提示；`entry_state` 调用包异常兜底为 `disabled`。三个处理函数（单本回填 / 批量回填 / 撤销）保留执行前检查：Writer 装配判断之外再经 `_action_allowed()` 复核准入，不只依赖按钮 enabled；不可用直接提示返回，不调用写回入口。
+
+#### 18.3.2 隔离测试
+
+- `tests/test_tag_recovery_ui.py`（修改，45 例）：新增 10 例——Writer 未装配三按钮禁用；Writer 装配但闸门未装配（unavailable）三按钮禁用；决策不可取得（gate 返回 None）三按钮禁用；DENIED → hidden 隐藏且禁用；RESTRICTED 可见但禁用；ALLOWED + Writer 装配才启用；直接调用处理函数在 unavailable / denied 态不写库不留痕；隐私切换与刷新后按钮态保持正确。既有成功回填、撤销、授权失败、审计失败用例保留（授权 / 审计用例注入允许桩闸门放行 UI，再由 Writer 执行层拒绝）。
+
+#### 18.3.3 文档
+
+- `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md`：追加 §10.16 R4-R1 段，更新测试数字（UI 45 / 合计 103 / 全量 1564）。
+- `docs/NCM2.0_新旧功能映射表.md`：A26 条目补 R4-R1 准入 fail-closed 口径与测试数。
+- `docs/NCM2.0_第二阶段专题覆盖矩阵.md`：§07 第 7 条同步 R4-R1 进展与隔离测试数 45。
+
+> 本轮 R3 服务层 `tag_recovery_service.py` / `tag_recovery_writer.py` / `models.py` 与 `test_tag_recovery_writer.py` / `test_tag_recovery_service.py` 未改动，blob 沿用已核验值。
+
+### 18.4 文件指纹（提交前本地口径，收口笔按最终 HEAD 重算）
+
+| 文件 | blob SHA1 | 字节 | SHA-256 前 16 | 备注 |
+| --- | --- | --- | --- | --- |
+| `src/ncm2/ui/pages/tag_recovery_page.py` | `87e9fe7e8ad488fa415c29d50a86adc0ed29b52c` | 34100 | `bbd21c9342d4b69` | 准入 fail-closed 判定与执行前复核 |
+| `tests/test_tag_recovery_ui.py` | `6b2e0cba59baa9d708b3d471fc29a1df610eaaee` | 35854 | `6736acdf700e6306` | R4-R1 隔离测试 45 例 |
+| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | `b2922d96b379ea2a98d7d908a61605f3a53e42be` | 76070 | `295e0dcc1470ed0` | §10.16 R4-R1 段 |
+| `docs/NCM2.0_新旧功能映射表.md` | `d058cba1ae697c4c0563f1b2ca3d43c979df3e9b` | 55800 | `0788345900cccf1` | A26 补 R4-R1 口径 |
+| `docs/NCM2.0_第二阶段专题覆盖矩阵.md` | `4a7b19f7ddd4d91eac4e5e76b75c884b602690da` | 41664 | `8f87b0b0ca6b54b` | §07 第 7 条 |
+
+> 台账自身 blob 随收口笔变化，按自指口径不列入指纹表。R3 既有未改文件与 `test_tag_recovery_service.py` 沿用已核验指纹。
+
+### 18.5 测试结果
+
+**Linux（云主机 vm）**
+- 环境：Debian/Ubuntu Linux x86_64；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.10；`QT_QPA_PLATFORM=offscreen`；`PYTHONPATH=src`。
+- R1 服务层定向：`pytest tests/test_tag_recovery_service.py -q` → **21 passed**。
+- R3 回填 / 撤销编排定向：`pytest tests/test_tag_recovery_writer.py -q` → **37 passed**。
+- R2/R2-R1/R2-R2/R4/R4-R1 UI 定向：`pytest tests/test_tag_recovery_ui.py -q` → **45 passed**。
+- 服务 + 编排 + UI 合计定向：**103 passed**（另历史调查批次 10 例自包含模拟，与生产链路分开）。
+- 全量命令：`pytest -q`
+  - **开发阶段首次全量**：**1 failed, 1563 passed, 2 skipped**；唯一失败 `tests/test_scheduler.py::test_concurrent_limit_one`（3.0s 等待阈值内未进入 succeeded）。
+  - **定位排查**：本轮 `711e156..HEAD` diff 未触碰 `src/ncm2/db`、`src/ncm2/tasks` 及 scheduler 任何代码；在基线 `711e156` 独立 worktree 单跑该用例 3 次均通过；删除当前仓全部陈旧 `__pycache__` 后 `tests/test_scheduler.py` 整组 **9 passed**；判定为环境负载下的偶发时序抖动，非本轮业务改动引入。
+  - **清缓存后全量复跑**：**1564 passed, 2 skipped, 0 failed**（309.25s）。
+  - **收口前全量复跑（task-10）**：**1564 passed, 2 skipped, 0 failed**（304.72s，104 warnings），无新增失败。2 skipped 为 Windows 专用用例；104 条 warning 为既有 zipfile 重复名夹具告警与 SQLAlchemy 弃用告警，非断言失败。开发阶段首次失败记录如实保留，未抹掉。
+
+**Windows（KEFIRA 本地 PC）**
+- R4-R1 UI / 服务 / 编排测试本轮**未在 Windows 复跑**；Linux 结果仅对 Linux 环境负责，不用 Linux 冒充 Windows 通过。
+- 调查批次历史 Windows 记录保留不改写，明细见 `stage2d-impl_A26_历史标签恢复_windows_实测_result.txt`。
+
+**未覆盖**：Qt/UI 独立进程组、base 全量未在 Windows 复跑；真实库 / 归档 / 备份不可达，真实恢复率与各类标签数量未实测；未接归档旧名 / 备份来源；生产环境写入放行未开通。
+
+### 18.6 Raw 逐字节核验
+
+> 收口笔按 R4-R1-1 最终 HEAD 从 `raw.githubusercontent.com` 逐件下载核验 HTTP 200 / Content-Length / 下载字节 / 本地字节 / SHA-256 / blob，回填下表。台账自身 blob 自指豁免，不列入。
+
+| 文件 | blob SHA1 | 字节 | 下载核验 | 结论 |
+| --- | --- | --- | --- | --- |
+| `src/ncm2/ui/pages/tag_recovery_page.py` | `87e9fe7e8ad488fa415c29d50a86adc0ed29b52c` | 34100 | HTTP 200；Content-Length 34100；下载 34100 / 本地 34100；SHA-256 `bbd21c9342d4b6923dc76ae73d8cf95241e1ba6e770b8ef18b183fdb26dab503` 两端一致 | 通过 |
+| `tests/test_tag_recovery_ui.py` | `6b2e0cba59baa9d708b3d471fc29a1df610eaaee` | 35854 | HTTP 200；Content-Length 35854；下载 35854 / 本地 35854；SHA-256 `6736acdf700e63068701549d1e5b3086a95bda7c4580405f5263cd5d7f8650c5` 两端一致 | 通过 |
+| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | `b2922d96b379ea2a98d7d908a61605f3a53e42be` | 76070 | HTTP 200；Content-Length 76070；下载 76070 / 本地 76070；SHA-256 `295e0dcc1470ed09afb5f1651464046263706ae305e468c66338f57acbe1eb40` 两端一致 | 通过 |
+| `docs/NCM2.0_新旧功能映射表.md` | `d058cba1ae697c4c0563f1b2ca3d43c979df3e9b` | 55800 | HTTP 200；Content-Length 55800；下载 55800 / 本地 55800；SHA-256 `0788345900cccf1c138cd9ea02fe367f36e9ee9b5bcaeeae9bd0e397612cf483` 两端一致 | 通过 |
+| `docs/NCM2.0_第二阶段专题覆盖矩阵.md` | `4a7b19f7ddd4d91eac4e5e76b75c884b602690da` | 41664 | HTTP 200；Content-Length 41664；下载 41664 / 本地 41664；SHA-256 `8f87b0b0ca6b54b9266c8e92a728fe55d89acfc6f05815ec6b48cfe4a878c8a8` 两端一致 | 通过 |
+
+Raw 前缀：`https://raw.githubusercontent.com/loriYu/AO3Reader/cc650b2821453f30d903a83239da8f1a59078427/_tmp-ncm2-stage2d/ncm2/`（中文路径 URL 编码后下载）。5 件 blob 与本地 `git hash-object` 一致，字节逐字节相等。
+
+### 18.7 R4-R1 边界与挂账
+
+- 未改动已通过的标签提取、版本归属、指纹匹配、快照捕获、简介拼接、回填、撤销业务逻辑；未绕过 `ProtectedOperationEntry` / `MetadataGateway` / `LibraryWriter`，未放宽授权或审计；未将 unavailable 转换为 enabled，未通过 isolated_test / legacy 或其他方式绕过准入；未在 UI 层直连数据库写入；未连接正式资料库 / 正式资料目录 / 云端，未执行真实资料回填或撤销；未解除生产授权屏障；隔离 SQLite 结果不冒充生产写入获准；未接归档旧名 / 历史备份来源；未启动广告 C2。
+- 本轮没有任何真实资料写回；隔离 SQLite 结果不宣称生产写入已获准。
+- 挂账待后续：生产环境写入放行授权、正式库只读全量统计、归档条目名核对、历史备份可用性核实、民间标签词表补充、多来源冲突比对、多版本错挂风险核对；回调入队链路保留参数位，待生产放行形态接入。
+
+### 18.8 R4-R1 停止状态
+
+R4-R1 到此停止，等待 ChatGPT 独立复核准入 fail-closed 源码、隔离测试证据与安全边界。复核通过前不自行宣布 A26 完成、不开发真实回填生产放行、不接归档旧名 / 备份来源，不启动下一批。
+
 

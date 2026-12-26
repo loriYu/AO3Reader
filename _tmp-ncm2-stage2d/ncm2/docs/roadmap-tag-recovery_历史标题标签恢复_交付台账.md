@@ -1244,9 +1244,10 @@ R5-R1 到此停止，等待 ChatGPT 独立复核表述口径与文档证据。�
 | R6-1 | `0352f378153ce3f4b196770ccd23374531494d54` | `50cf915d26086a94ed1270245a8798ceb3e36bcb` | docs(ncm2-a26-r6): 真实历史来源只读调查报告 + 映射表/矩阵口径 |
 | R6-2 | `df5ec6cefda6822fcf5f00891ff2e4ee49b73659` | `0352f378153ce3f4b196770ccd23374531494d54` | docs(ncm2-a26-r6): 台账提交链 / 指纹 / Raw 核验回填 |
 | R6-3 | `a143b4af8f345d31f3598a1a3347d0ea88a483f3` | `df5ec6cefda6822fcf5f00891ff2e4ee49b73659` | docs(ncm2-a26-r6): 台账 R6-2 HEAD 自指回填 |
-| R6-4 | `d751d04fabd238c898b13a393d515a9154cc09ce` | `a143b4af8f345d31f3598a1a3347d0ea88a483f3` | docs(ncm2-a26-r6): 报告 tags 覆盖措辞收口 + 台账指纹回填（最终收口笔） |
+| R6-4 | `d751d04fabd238c898b13a393d515a9154cc09ce` | `a143b4af8f345d31f3598a1a3347d0ea88a483f3` | docs(ncm2-a26-r6): 报告 tags 覆盖措辞收口 + 台账指纹回填 |
+| R6-5 | `1b6185e16c3e7aa053febe7dff927b3f00823202` | `d751d04fabd238c898b13a393d515a9154cc09ce` | docs(ncm2-a26-r6): 台账 R6-4 HEAD 自指回填（最终收口笔） |
 
-> R6-4 为最终定稿收口笔（无业务改动）；其后若仍有台账自指回填笔，最终 HEAD 以 `git rev-parse HEAD` 实取为准。台账自身 blob 随收口笔变化，按自指口径不列入指纹 / Raw 核验表。
+> R6-5 为最终定稿收口笔（无业务改动）；其后若仍有台账自指回填笔，最终 HEAD 以 `git rev-parse HEAD` 实取为准。台账自身 blob 随收口笔变化，按自指口径不列入指纹 / Raw 核验表。
 
 ### 21.5 测试结果
 

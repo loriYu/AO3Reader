@@ -33,6 +33,30 @@ from . import models
 
 
 @dataclass(frozen=True)
+class ArchiveL5Proof:
+    """归档条目 L5 正文流读核验凭据（R8-R2）。
+
+    ``level`` 只是普通可赋值的留证字段，**不能凭手工填入 ``L5`` 认定可信**；
+    只有携带本凭据且满足：核验结果有效、条目身份与记录对应、正文流读回算 SHA
+    与索引 SHA 一致，才构成可信 L5 凭据。R7 已流读核验的 674 条结果若尚未形成
+    稳定身份映射接入，对应记录不构造本凭据，保持 ``unverified``，不伪造可信 L5。
+
+    属性:
+        archive_id: 归档包身份（ZIP 文件名 / 稳定包标识）。
+        entry_ref: 归档条目稳定身份（``record_id`` / ``book_ref`` 等效键）。
+        index_sha256: 包内索引记录的 SHA256。
+        body_sha256: 流读正文后回算的 SHA256。
+        verified: 核验结果是否有效（正文 SHA == 索引 SHA 且身份对应）。
+    """
+
+    archive_id: str
+    entry_ref: str
+    index_sha256: str
+    body_sha256: str
+    verified: bool
+
+
+@dataclass(frozen=True)
 class LegacySourceRecord:
     """一条来自外部历史来源的证据记录（内存对象，不落库、不回填）。
 
@@ -48,6 +72,8 @@ class LegacySourceRecord:
         title / author: 来源侧题名 / 作者，仅作辅助线索。
         locator: 来源定位（归档包名 / 文件名 / 行号等）。
         book_ref: 来源侧书籍标识（book_id 或辅助键），不用于跨库可靠归并。
+        l5_proof: L5 正文流读核验凭据；缺省 ``None`` 表示无可信 L5 凭据，
+            归档记录不得仅凭 ``level=L5`` 进入当前版预览。
     """
 
     source_type: str
@@ -63,6 +89,7 @@ class LegacySourceRecord:
     author: str = ""
     locator: str = ""
     book_ref: str = ""
+    l5_proof: Optional[ArchiveL5Proof] = None
 
 
 # ---------------------------------------------------------------------------

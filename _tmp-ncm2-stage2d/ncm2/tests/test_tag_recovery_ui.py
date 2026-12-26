@@ -26,7 +26,7 @@ from ncm2.db.database import Database
 from ncm2.library import models, orm
 from ncm2.library.orm import BookRow, MetadataOpRecord
 from ncm2.library.tag_recovery_service import TagRecoveryService
-from ncm2.library.legacy_sources import LegacySourceRecord
+from ncm2.library.legacy_sources import ArchiveL5Proof, LegacySourceRecord
 from ncm2.library.tag_recovery_writer import TagRecoveryWriter
 from ncm2.library.tasks_reader import TaskReader
 from ncm2.library.writer import LibraryWriter
@@ -115,7 +115,7 @@ def test_single_book_shows_current_only_in_preview(assembled, qapp):
     # 明细展示文件来源（原始文件名）与人工确认状态；拟恢复标签单列展示。
     rows = _rows_by_tag(page)
     src_col = page.candidates_table.item(rows["瓶邪"], 6).text()
-    review_col = page.candidates_table.item(rows["瓶邪"], 11).text()
+    review_col = page.candidates_table.item(rows["瓶邪"], 12).text()
     assert src_col == "原始文件名"
     assert review_col == "待人工确认"
     assert "瓶邪" in page.proposed_tags_label.text()
@@ -989,11 +989,16 @@ def _legacy_records() -> list[LegacySourceRecord]:
     """构造覆盖 L5 当前版 / L4 待核实 / 指纹冲突 / 台账历史 / 未关联 的隔离记录。"""
     sha = "a" * 64
     return [
-        # 可信 L5 正文核验 + 指纹一致 → 当前版可预览。
+        # 可信 L5 正文流读核验凭据 + 指纹一致 → 当前版可预览。
         LegacySourceRecord(
             source_type=models.SRC_ARCHIVE_ENTRY, record_id="l5-1",
             raw_name="〈L5甲〉核验归档.txt", sha256=sha, level=models.LEVEL_L5,
             is_current=True, title="当前版书名", author="文九", locator="l5.zip:f1",
+            book_ref="b1",
+            l5_proof=ArchiveL5Proof(
+                archive_id="l5.zip", entry_ref="l5-1",
+                index_sha256=sha, body_sha256=sha, verified=True,
+            ),
         ),
         # L4 仅索引条目存在，未达 L5 正文核验 → 待核实，不进预览。
         LegacySourceRecord(
@@ -1082,17 +1087,19 @@ def test_r8r1_candidate_rows_keep_locator_evidence(legacy_env, qapp):
     page.load_single("b1")
 
     rows = _rows_by_tag(page)
-    # L5 归档行：记录 ID / 依据 / 层级 / 指纹留证。
+    # L5 归档行：记录 ID / 依据 / 层级 / 指纹 / 定位留证。
     l5 = rows["L5甲"]
     assert page.candidates_table.item(l5, 7).text() == "l5-1"
     assert page.candidates_table.item(l5, 8).text() == "指纹一致"
     assert page.candidates_table.item(l5, 9).text() == "L5"
     assert page.candidates_table.item(l5, 10).text().startswith("aaaaaaaa")
+    assert page.candidates_table.item(l5, 11).text() == "l5.zip:f1"
 
     # 台账历史行版本归属为历史版。
     led = rows["台账丁"]
     assert page.candidates_table.item(led, 2).text() == "历史版"
     assert page.candidates_table.item(led, 6).text() == "历史台账"
+    assert page.candidates_table.item(led, 11).text() == "ledger.csv:行2"
 
 
 def test_r8r1_privacy_redacts_legacy_evidence(legacy_env, qapp):
@@ -1103,7 +1110,7 @@ def test_r8r1_privacy_redacts_legacy_evidence(legacy_env, qapp):
 
     cand_texts = " ".join(_table_texts(page.candidates_table))
     un_texts = " ".join(_table_texts(page.unmatched_table))
-    for plain in ("L5甲", "L4乙", "冲突丙", "台账丁", "未关联戊", "un.zip:f9"):
+    for plain in ("L5甲", "L4乙", "冲突丙", "台账丁", "未关联戊", "un.zip:f9", "l5.zip:f1", "ledger.csv:行2"):
         assert plain not in cand_texts
         assert plain not in un_texts
     # 内存业务对象仍保留原始内容，脱敏不反写。

@@ -1209,5 +1209,59 @@ R4 接入后独立复核发现：`tag_recovery_page.py` 的 `_apply_action_state
 - 未改动 R1–R7 已通过部分，未放宽任何安全规则；未启动广告 C2。
 - 本轮通过只代表 R8 三处复核缺口完成整改，**不代表 A26 全部完成、不代表历史标签已恢复、不代表正式回填已获授权**；R8-R1 到此停止，等待 ChatGPT 再次独立复核。
 
+### 10.22 R8-R2：L5 真实核验凭据结构 / 单本候选来源定位列（复核整改，只读，未回填）
+
+> 开工基线 `9777bc59350c4f23056d96361b418876bad76fa5`（R8-R1 收口 HEAD）。ChatGPT 二次复核仍暂不通过，剩两项最小整改：① L5 不能只信 `level` 字段，必须绑定真实核验凭据；② 单本候选表补齐来源定位列。本轮只做 R8-R2 最小整改，不扩大范围、不启动下一批；仍为只读来源接入、候选关联与预览，未回填、未连云端 / 缤纷 S3、未绕过 R3 Writer 与 R4 准入、未开放生产写入、未改变既有 fail-closed 规则、未启动广告 C2。
+
+#### 10.22.1 L5 必须绑定真实核验凭据，`level` 字段单独不可信
+
+**复核指出**：`_legacy_version()` 原先只检查 `record.level == L5` 与 `basis == fingerprint`；`level` 是普通可赋值字段，测试可手工构造 L5 记录，并未证明其来自 R7 真实正文流读 SHA 核验。
+
+**整改口径**（`legacy_sources.py` 新增 `ArchiveL5Proof`，`tag_recovery_service.py` 收紧准入）：
+
+- 新增不可变凭据结构 `ArchiveL5Proof`，至少绑定：归档包身份 `archive_id`、归档条目身份 `entry_ref`（`record_id` / `book_ref` 等效稳定身份）、索引 SHA `index_sha256`、正文流读回算 SHA `body_sha256`、核验结果 `verified`。
+- `LegacySourceRecord` 增可选字段 `l5_proof`，缺省 `None` 即无可信 L5 凭据。
+- 归档条目进入当前版 `current` 须**同时**满足：`verified=True`；凭据 `entry_ref` 对应记录 `record_id` 或 `book_ref`；`body_sha256 == index_sha256` 且非空；记录指纹 `sha256` 与 `index_sha256` 一致；关联依据为 `fingerprint`（与 NCM2 当前文件 SHA 一致）；`level=L5` 仅作留证层级，不作为可信依据。
+- 不得仅凭文件名、数量、题名或人工填入的 L5 字段建立可信关系；凭据身份不匹配、正文 / 索引 SHA 不一致、记录指纹与索引不一致、核验标记失败，一律 `unverified`。
+- **R7 674 条流读核验结果尚未形成可用的稳定身份映射接入**：读取器 `read_archive_zip` 目前不构造 `l5_proof`，这些归档记录保持 `unverified`，如实记为待接入，不宣称已经复用 R7 核验结果。
+
+#### 10.22.2 单本候选表补齐来源定位列
+
+**复核指出**：`_UNMATCHED_COLUMNS` 有来源定位列，但 `_CAND_COLUMNS` 与 `_append_candidate_row()` 未展示 `source_locator`。
+
+**整改口径**（`tag_recovery_page.py`）：
+
+- 候选表在「指纹」与「确认状态」之间新增「来源定位」列，与未关联表使用一致定位语义：归档包名及条目、CSV 文件名及行号、JSON 文件及记录位置、备份 DB 文件名等实际定位信息。
+- 定位字段继续经现有 `_mask()` 脱敏；列索引随新列顺延（确认状态列由 11 调整为 12）。
+- 候选与未关联明细定位口径一致；分组仅展示与证据整理，不增加回填 / 自动修复 / 自动合并行为。
+
+#### 10.22.3 改动文件与未越界边界
+
+- 业务源码（3 个）：`src/ncm2/library/legacy_sources.py`（`ArchiveL5Proof` + `l5_proof` 字段）；`src/ncm2/library/tag_recovery_service.py`（`_l5_proof_trusted` 可信校验 + 归档准入收紧）；`src/ncm2/ui/pages/tag_recovery_page.py`（候选表定位列）。
+- 隔离测试（2 个）：`tests/test_a26_r8_legacy_sources.py`；`tests/test_tag_recovery_ui.py`。
+- **未改动**：`models.py`、`tag_recovery_writer.py`、ORM、DB、Cloud；读取器仍只读，Writer / ORM / DB / Cloud 未扩大修改范围。
+
+#### 10.22.4 隔离测试覆盖与回归结果
+
+新增 / 改写定向回归：
+
+- 反向：手工 `level=L5` 无凭据不进预览；凭据身份不匹配、正文 ≠ 索引 SHA、记录指纹 ≠ 索引 SHA、`verified=False` 均不进预览；
+- 正向：有效凭据 + 当前库 SHA 一致才进当前版预览；
+- 候选行与未关联行均展示来源定位；隐私开启时候选与未关联的标签、指纹、定位均脱敏，内存业务对象保留原始内容；只读无写回、Writer 未装配时入口禁用。
+
+**Linux（云主机 vm）**
+- A26 定向：service 21 + writer 37 + UI 49 + R7 隔离原型 6 + R8 隔离 22 = **135 passed**。
+- 全量回归：**1596 passed, 2 skipped, 0 failed**（2 skipped 为 Windows 专用用例；warning 为既有 zipfile 重复名 / SQLAlchemy 弃用告警，非断言失败）。
+
+**Windows（KEFIRA 本地 PC）**：本轮 R8-R2 隔离测试未在 Windows 复跑；Linux 结果仅对 Linux 环境负责，不用 Linux 冒充 Windows / NTFS 实测，历史 Windows 记录保留不改写。
+
+#### 10.22.5 仍无法验证的事项与停止状态
+
+- R7 674 条 L5 结果的稳定身份映射接入、真实外部来源装配接线仍待 NCM2 具备可隔离访问副本后；接线前不得宣称归档 / 备份来源已进入可信候选提取。
+- 生产恢复率不可测：本地 NCM2 空库，跨库 NCM1→NCM2 分桶待导入真实资料后按 R5-R1 出；隔离夹具结果不冒充生产恢复率。
+- 未修改 NCM1 / NCM2 正式数据库，未回填 / 撤销，未重打包 / 覆盖 / 删除 / 迁移归档，未接触缤纷 S3；未改动 R1–R7 已通过部分，未放宽安全规则；未启动广告 C2。
+- 本轮通过只代表 R8-R2 两项复核缺口完成整改，**不代表 A26 全部完成、不代表历史标签已恢复、不代表正式回填已获授权**；R8-R2 到此停止，等待 ChatGPT 再次独立复核。
+
+
 
 

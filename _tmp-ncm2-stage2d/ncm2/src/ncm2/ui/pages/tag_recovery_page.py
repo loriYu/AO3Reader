@@ -103,7 +103,7 @@ def _fmt_time(value: Any) -> str:
 # 候选明细表头（首列为勾选框，其余为只读文本）。
 _CAND_COLUMNS = (
     "勾选", "标签", "版本归属", "分类", "歧义原因",
-    "原始文件名", "文件来源", "记录 ID", "关联依据", "层级", "指纹", "确认状态",
+    "原始文件名", "文件来源", "记录 ID", "关联依据", "层级", "指纹", "来源定位", "确认状态",
 )
 
 # R4 回填结果表头。
@@ -439,6 +439,7 @@ class TagRecoveryPage(QWidget):
         fp_view = (fp[:8] + "…") if len(fp) > 8 else fp
         basis_view = _MATCH_LABELS.get(c.match_basis, c.match_basis) if c.match_basis else ""
         level_view = c.source_level or "—"
+        locator_view = c.source_locator or "—"
         values = (
             self._mask(c.tag),
             _VERSION_LABELS.get(c.version, c.version),
@@ -450,6 +451,7 @@ class TagRecoveryPage(QWidget):
             basis_view,
             level_view,
             self._mask(fp_view),
+            self._mask(locator_view),
             _REVIEW_LABELS.get(c.review, c.review),
         )
         for col, value in enumerate(values, start=1):

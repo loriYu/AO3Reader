@@ -409,14 +409,37 @@ class TagRecoveryService:
         return models.MATCH_UNMATCHED
 
     @staticmethod
+    def _l5_proof_trusted(record: LegacySourceRecord) -> bool:
+        """归档 L5 凭据是否可信（R8-R2）。
+
+        ``level`` 字段单独不可信；必须携带 ``l5_proof`` 且同时满足：
+        核验结果有效；凭据条目身份对应记录（``record_id`` / ``book_ref``）；
+        正文流读回算 SHA 与索引 SHA 一致且非空；记录指纹与索引 SHA 一致。
+        任一不满足即返回 False，不凭文件名、数量、题名或手工 L5 字段建立可信关系。
+        """
+        proof = record.l5_proof
+        if proof is None or not proof.verified:
+            return False
+        if not proof.entry_ref or proof.entry_ref not in (
+            record.record_id, record.book_ref,
+        ):
+            return False
+        if not proof.index_sha256 or proof.body_sha256 != proof.index_sha256:
+            return False
+        if record.sha256 != proof.index_sha256:
+            return False
+        return True
+
+    @staticmethod
     def _legacy_version(record: LegacySourceRecord, basis: str) -> str:
         """外部来源候选的版本归属（保守闸门）。
 
         - 指纹冲突 → ``unverified``；
-        - 归档条目：旧版条目归 ``historical``；当前版索引条目**必须具备 L5 正文
-          SHA 核验凭据且指纹一致**才允许 ``current``。L4 / L3 / L1 / 空层级或
-          路径降级 / 题名辅助线索，即使索引 SHA 与库内相同也归 ``unverified``——
-          索引中的 SHA 字段本身不算 L5 核验凭据；
+        - 归档条目：旧版条目归 ``historical``；当前版归档条目**必须携带可信 L5
+          正文流读核验凭据**（见 ``_l5_proof_trusted``）且指纹一致，才允许
+          ``current``。仅 ``level=L5`` 字段、L4 / L3 / L1 / 空层级、路径降级 /
+          题名辅助线索，即使索引 SHA 与库内相同也归 ``unverified``；索引中的
+          SHA 字段本身不算 L5 核验凭据；
         - 台账 / 备份 / 改名等非归档来源：历史记录（``is_current=False``）归
           ``historical``；当前记录仅在指纹一致或路径降级时归 ``current``；
         - 其余 → ``unverified``。
@@ -427,7 +450,11 @@ class TagRecoveryService:
         if record.source_type == models.SRC_ARCHIVE_ENTRY:
             if not record.is_current:
                 return models.TAG_VERSION_HISTORICAL
-            if record.level == models.LEVEL_L5 and basis == models.MATCH_FINGERPRINT:
+            if (
+                record.level == models.LEVEL_L5
+                and basis == models.MATCH_FINGERPRINT
+                and TagRecoveryService._l5_proof_trusted(record)
+            ):
                 return models.TAG_VERSION_CURRENT
             return models.TAG_VERSION_UNVERIFIED
 

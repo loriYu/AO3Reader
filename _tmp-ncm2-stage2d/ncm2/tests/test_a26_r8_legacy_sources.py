@@ -23,6 +23,7 @@ import pytest
 from ncm2.db.database import Database
 from ncm2.library import models, orm
 from ncm2.library.legacy_sources import (
+    ArchiveL5Proof,
     LegacySourceRecord,
     read_archive_zip,
     read_ledger_csv,
@@ -239,19 +240,97 @@ def test_L4_same_sha_not_entered_into_preview(tmp_path: Path):
     assert "L4专属" not in entry.preview_tags
 
 
-def test_L5_fingerprint_entered_into_preview(tmp_path: Path):
-    # 具备可信 L5 正文 SHA 核验凭据，且与库内当前文件指纹一致，才允许进当前版预览。
+def _proof(sha: str, *, entry_ref: str = "arch-1", index: str | None = None,
+           body: str | None = None, verified: bool = True) -> ArchiveL5Proof:
+    return ArchiveL5Proof(
+        archive_id="X.zip", entry_ref=entry_ref,
+        index_sha256=index or sha, body_sha256=body or sha, verified=verified,
+    )
+
+
+def test_L5_level_field_alone_without_proof_not_entered(tmp_path: Path):
+    # 仅手工把 level 填成 L5、无核验凭据，不构成可信 L5；即使指纹一致也待核实。
     rec = _archive_record(sha256="a" * 64, level=models.LEVEL_L5,
-                          raw_name="〈L5专属〉L5核验.txt")
+                          raw_name="〈L5无凭据〉伪造L5.txt")
     svc = _service_with(tmp_path, [rec])
     entry = svc.preview_for_book("b1")
-    c = _archive_cand(entry, "L5专属")
+    c = _archive_cand(entry, "L5无凭据")
+    assert c is not None
+    assert c.version == models.TAG_VERSION_UNVERIFIED
+    assert "L5无凭据" not in entry.preview_tags
+
+
+def test_L5_valid_proof_enters_preview(tmp_path: Path):
+    # 有效 L5 凭据（核验有效 + 身份对应 + 正文==索引 + 与当前库 SHA 一致）才进预览。
+    rec = _archive_record(
+        sha256="a" * 64, level=models.LEVEL_L5, raw_name="〈L5有效〉核验.txt",
+        l5_proof=_proof("a" * 64),
+    )
+    svc = _service_with(tmp_path, [rec])
+    entry = svc.preview_for_book("b1")
+    c = _archive_cand(entry, "L5有效")
     assert c is not None
     assert c.match_basis == models.MATCH_FINGERPRINT
     assert c.version == models.TAG_VERSION_CURRENT
     assert c.evidence == models.SRC_ARCHIVE_ENTRY
     assert c.source_record_id == "arch-1"
-    assert "L5专属" in entry.preview_tags
+    assert "L5有效" in entry.preview_tags
+
+
+def test_L5_proof_identity_mismatch_rejected(tmp_path: Path):
+    # 凭据条目身份与记录 record_id / book_ref 都不对应 → 不可信，待核实。
+    rec = _archive_record(
+        sha256="a" * 64, level=models.LEVEL_L5, raw_name="〈身份不符〉凭据.txt",
+        l5_proof=_proof("a" * 64, entry_ref="other-entry"),
+    )
+    svc = _service_with(tmp_path, [rec])
+    entry = svc.preview_for_book("b1")
+    c = _archive_cand(entry, "身份不符")
+    assert c is not None
+    assert c.version == models.TAG_VERSION_UNVERIFIED
+    assert "身份不符" not in entry.preview_tags
+
+
+def test_L5_proof_body_index_sha_mismatch_rejected(tmp_path: Path):
+    # 正文回算 SHA 与索引 SHA 不一致 → 核验不成立，待核实。
+    rec = _archive_record(
+        sha256="a" * 64, level=models.LEVEL_L5, raw_name="〈指纹不符〉凭据.txt",
+        l5_proof=_proof("a" * 64, body="b" * 64),
+    )
+    svc = _service_with(tmp_path, [rec])
+    entry = svc.preview_for_book("b1")
+    c = _archive_cand(entry, "指纹不符")
+    assert c is not None
+    assert c.version == models.TAG_VERSION_UNVERIFIED
+    assert "指纹不符" not in entry.preview_tags
+
+
+def test_L5_proof_record_sha_differs_from_index_rejected(tmp_path: Path):
+    # 记录指纹与凭据索引 SHA 不一致 → 不可信，待核实。
+    rec = _archive_record(
+        sha256="a" * 64, level=models.LEVEL_L5, raw_name="〈记录不符〉凭据.txt",
+        l5_proof=_proof("c" * 64),
+    )
+    svc = _service_with(tmp_path, [rec])
+    entry = svc.preview_for_book("b1")
+    c = _archive_cand(entry, "记录不符")
+    assert c is not None
+    assert c.version == models.TAG_VERSION_UNVERIFIED
+    assert "记录不符" not in entry.preview_tags
+
+
+def test_L5_proof_verified_flag_false_rejected(tmp_path: Path):
+    # 核验结果标记为失败 → 不可信，待核实。
+    rec = _archive_record(
+        sha256="a" * 64, level=models.LEVEL_L5, raw_name="〈核验失败〉凭据.txt",
+        l5_proof=_proof("a" * 64, verified=False),
+    )
+    svc = _service_with(tmp_path, [rec])
+    entry = svc.preview_for_book("b1")
+    c = _archive_cand(entry, "核验失败")
+    assert c is not None
+    assert c.version == models.TAG_VERSION_UNVERIFIED
+    assert "核验失败" not in entry.preview_tags
 
 
 def test_L4_sha_conflict_kept_as_conflict(tmp_path: Path):

@@ -80,7 +80,8 @@
 ## 四、交付链记录
 
 - 基线 HEAD：`8b8e0373fde6c1fcf05fcddd03d144d91f26b4da`（= `origin/main`）。
-- 源码 / 测试 / 台账提交：（提交后回填）。
-- Raw 指纹核验记录提交：（提交后回填）。
-- 最终 HEAD 以 `git rev-parse HEAD` / `git rev-parse origin/main` 为准。
+- 源码 / 测试 / 台账提交：`8e23fed6fa7d97f0213132746dfa49320b5eeefd`（父 = 基线 `8b8e0373`）。
+- Raw 指纹核验记录提交：`d5064790fd733d8224a51d37c7d3433c49fda429`（父 = 台账提交 `8e23fed`）。
+- 收口笔：本说明回填交付链 SHA，无业务改动；最终 HEAD 以 `git rev-parse HEAD` / `git rev-parse origin/main` 为准。
 - Raw 核验见 `stage2d-impl_P02-J.1_导入忽略清单_Raw指纹核验记录.md`。
+- 父子关系：`8b8e0373（基线）→ 8e23fed（源码/测试/台账）→ d506479（Raw 记录）→ 收口笔（本说明回填）`。

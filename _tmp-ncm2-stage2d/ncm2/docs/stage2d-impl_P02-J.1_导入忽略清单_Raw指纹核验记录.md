@@ -5,7 +5,7 @@
 - 任务书基线：`8b8e0373fde6c1fcf05fcddd03d144d91f26b4da`（= `origin/main`，开工前工作区干净）。
 - NCM1 固定审计基线：`eaa3665830a91b8944e3c68ff9f96152f7ec4eb4`（v0.4.207）。
 - 源码 / 测试 / 台账提交：`8e23fed6fa7d97f0213132746dfa49320b5eeefd`（父 = 基线 `8b8e0373`）。
-- 本轮 Raw 核验记录提交：（提交后回填）。
+- 本轮 Raw 核验记录提交：`d5064790fd733d8224a51d37c7d3433c49fda429`（父 = 台账提交 `8e23fed`）。
 - 收口笔：（回填交付链 SHA 与说明终版指纹，无业务改动）；最终 HEAD 以 `git rev-parse HEAD` / `git rev-parse origin/main` 为准。
 - 核验环境：vm Linux（Python 3.12.11，pytest 9.2.0，QT_QPA_PLATFORM=offscreen，SQLAlchemy 2.1.9）；网络直连 `raw.githubusercontent.com`。
 - 核验方法：

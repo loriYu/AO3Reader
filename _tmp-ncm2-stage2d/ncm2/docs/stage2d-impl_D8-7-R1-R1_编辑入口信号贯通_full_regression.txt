@@ -1,0 +1,5 @@
+1642 passed, 2 skipped, 107 warnings in 290.75s (0:04:50)
+
+- 0 failed；2 skipped 为既有 Windows 专用用例（Linux 按设计跳过）；107 warnings 为既有告警。
+- 全量在 Linux（Python 3.12.11，pytest 9.2.0，QT_QPA_PLATFORM=offscreen，SQLAlchemy 2.1.9）执行。
+- 基线 D8-7-R1 全量为 1642 passed / 2 skipped；本批仅补强既有贯通用例的接线方式，用例数不变，合计 1642 passed。

@@ -1,0 +1,6 @@
+..................................................                       [100%]
+50 passed in 11.86s
+
+- 定向套件：test_writer_metadata_edit_loop.py、test_ui_meta_edit_loop.py、test_ui_import_meta_edit_loop.py、test_ui_import_d83.py、test_writer_metadata.py。
+- 环境：vm Linux（Python 3.12.11，pytest 9.2.0，QT_QPA_PLATFORM=offscreen，SQLAlchemy 2.1.9）。
+- 0 failed；本批补强用例为 test_ui_import_meta_edit_loop.py（D8-7-R1-R1）。

@@ -21,7 +21,10 @@
 | C1-1 | `c191714381ff79cf3ad29d7c33dd180297f2d1d3` | `e6252529f473fee863eb448a393218e69bb671d5` | feat(ncm2-c1): 动态广告规则词库持久化与管理（隔离库 ad_rules + CRUD/启停 + 诊断接入）；补仓储/校验/快照/服务接入/fail-closed/页面隔离测试 24 例 |
 | C1-2 | `26cca28852d49a8a488c84db8ff7d9860812ccc9` | `c191714381ff79cf3ad29d7c33dd180297f2d1d3` | docs(ncm2-c1): 回填实施/迁移核对/测试/安全四份报告与矩阵状态 |
 | C1-3 | `0722eb4bd5028156e9b891a363815a9053885119` | `26cca28852d49a8a488c84db8ff7d9860812ccc9` | docs(ncm2-c1): 台账提交链、固定 SHA 链接与指纹明细（台账自指收口） |
-| C1-4 | 本台账核验结论回填提交 | `0722eb4bd5028156e9b891a363815a9053885119` | docs(ncm2-c1): 回填 §5.3 Raw 逐字节核验 17/17 PASS 结论与映射表指纹 |
+| C1-4 | `661339027aab3211dd2809319219677057eeacee` | `0722eb4bd5028156e9b891a363815a9053885119` | docs(ncm2-c1): 回填 §5.3 Raw 逐字节核验 17/17 PASS 结论与映射表指纹 |
+| C1-R1-1 | `219b306f073fb257eb7bc4076af3302440b764a8` | `661339027aab3211dd2809319219677057eeacee` | fix(ncm2-c1-r1): 规则 target 部位过滤、诊断链路接入同一词库 + 部位隔离/装配集成测试 |
+| C1-R1-2 | `8a6535c43cfa76c6c4251946c2174e520c152d1d` | `219b306f073fb257eb7bc4076af3302440b764a8` | docs(ncm2-c1-r1): 复核修复报告与矩阵状态回填 |
+| C1-R1-3 | 本台账 R1 收口提交 | `8a6535c43cfa76c6c4251946c2174e520c152d1d` | docs(ncm2-c1-r1): 台账 R1 提交链、指纹与 Raw 核验结论收口 |
 
 ## 3. 修改文件清单
 
@@ -123,3 +126,71 @@
 - 业务源码：见 §3.1，未扩出规则持久化与管理范围。
 - 测试代码：见 §3.2，仅本批新增两份隔离测试。
 - 数据库：新增 `ad_rules` 表（schema 14→15）；未写正式库；未执行真实资料处理。
+
+---
+
+## 9. C1-R1 复核修复追加记录
+
+### 9.1 复核问题与修复
+
+- **范围未生效**：初版 `diagnosis_context()` 扁平合并全部启用规则，`target` 被丢弃；R1 新增 `diagnosis_target_contexts()` 按 body/head/summary 分组（all 三处生效，body/head/summary 仅对应部位），诊断编排按部位取对应分组快照。
+- **链路未接通**：初版诊断预览页默认新建无仓储服务；R1 主窗口持有同一 `rule_store` 并据此构造诊断服务，诊断页复用该实例。
+- **摘要口径**：`compute_rule_digest` 增加按部位分组的 `store_rules` 载荷；空 / 全停用时不写该键，P1-B 基线摘要值不变。
+- **如实说明**：导入流水线（`library/ingest/`）当前不调用广告诊断服务，新书导入不自动识别，属后续批次；本批接通的是既有只读诊断预览入口。
+
+### 9.2 R1 修改文件清单
+
+**源码（C1-R1-1 `219b306`）**
+
+- `src/ncm2/rules/rule_store.py`：新增 `diagnosis_target_contexts()` 部位分组快照；`_enabled_views` / `_build_context` 抽取复用；扁平 `diagnosis_context()` 保留兼容。
+- `src/ncm2/rules/service.py`：按部位合并显式 extra 与词库分组，分别传入 body/head/summary/建议；摘要按部位分组记录词库规则；补 `orm` 导入。
+- `src/ncm2/rules/constants.py`：`compute_rule_digest` 增加 `store_rules` 分组载荷（空则不入摘要）；新增 `_store_rules_payload`。
+- `src/ncm2/ui/main_window.py`：注入 `RuleDiagnosisService`（复用同一 `rule_store`）并传给诊断预览页。
+
+**测试（C1-R1-1 `219b306`）**
+
+- `tests/test_ncm2_c1_target_scope.py`：部位隔离 / 分组快照 / 停用排除 / 启停改范围改内容 / 摘要回退基线 / 与显式 extra 分离，共 10 例。
+- `tests/test_ncm2_c1_app_integration.py`：真实装配同一实例 / 即时变化 / 重启复读 / 缺表 fail-closed，共 5 例。
+
+**文档（C1-R1-2 `8a6535c4`）**
+
+- `docs/roadmap-c1-impl_规则词库持久化_复核修复报告_R1.md`
+- `docs/NCM2.0_新旧功能映射表.md`：P12 / A25 范围过滤与装配接通状态回填。
+
+### 9.3 R1 指纹明细
+
+**源码与测试（C1-R1-1 `219b306f073fb257eb7bc4076af3302440b764a8`）**
+
+| 文件 | blob SHA1 | 字节 | SHA-256 前 16 |
+| --- | --- | --- | --- |
+| `rules/constants.py` | `1ba266beb394fb18e94b3c282ffe1e130d14ac77` | 10471 | `500304b8e74ea082` |
+| `rules/rule_store.py` | `822e8fca5af6e41c0e9dea5b99655fed73faa4dc` | 11002 | `c7982ecc836517e3` |
+| `rules/service.py` | `f5a474dfb68ed6c01ee0e5e7c1c7b89775d4d880` | 7839 | `5985af1250d23826` |
+| `ui/main_window.py` | `cd2aa1320477a68370c15adab5b47b5850897205` | 20294 | `39a265842c7c4025` |
+| `test_ncm2_c1_target_scope.py` | `ec120b7291444fbd6f0f696ed089120183c0c0db` | 8132 | `3039c0defa2bf9cd` |
+| `test_ncm2_c1_app_integration.py` | `ddacdd5719862a4b2bc83c5d5aaefc88a0b27fc6` | 5315 | `f818c7ef8a3eaf04` |
+
+**文档（C1-R1-2 `8a6535c43cfa76c6c4251946c2174e520c152d1d`）**
+
+| 文件 | blob SHA1 | 字节 | SHA-256 前 16 |
+| --- | --- | --- | --- |
+| `NCM2.0_新旧功能映射表.md` | `fc35d8905e746ed2c95e6ae88325fe0a629b3bab` | 48656 | `84610726fab05a86` |
+| `复核修复报告_R1.md` | `76645ae5de418b14d43b2480934ab704e6d63dca` | 6770 | `9a43236db08d2fc1` |
+
+### 9.4 R1 测试结果
+
+| 项 | 结果 |
+| --- | --- |
+| R1 定向（C1 + P1B + 新增部位隔离/集成） | **114 passed** |
+| 全量回归 | **1451 passed, 2 skipped, 0 failed** |
+| 基线对照 | C1 关闭时 1436 passed / 2 skipped；R1 新增 15 例（10 部位隔离 + 5 装配集成），无回归 |
+| 环境 | Debian/Ubuntu Linux x86_64，Python 3.12.11，pytest 9.2.0，offscreen Qt |
+| Windows | **本批未运行 Windows 测试**，2 skipped 为 Windows 专用用例，Linux 结果不冒充 Windows |
+
+### 9.5 R1 Raw 逐字节核验
+
+推送后按对应提交 SHA 下载核验，结论回填于此（HTTP 200 / Content-Length = 下载字节 = 本地字节 / SHA-256 一致）。
+
+### 9.6 R1 边界
+
+未实施 C2 重扫、C3 预览确认、C4 清洗写回、C5 保护恢复；未做规则导入导出/实验室、简介重抽、书尾垃圾行、命名清理、byline/titleclean；未连接正式库/目录/云端；未削弱既有授权、审计、fail-closed 与写入保护。

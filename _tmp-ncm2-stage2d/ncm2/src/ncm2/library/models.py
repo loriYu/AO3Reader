@@ -157,6 +157,8 @@ OP_BATCH_COMPLETION = "batch_completion"
 OP_BATCH_RATING = "batch_rating"
 OP_BATCH_TAGS = "batch_tags"
 OP_UNDO = "undo"
+# A26-R3：历史标题标签受控回填（标签置简介首行，原简介保留）。
+OP_TAG_RECOVERY = "tag_recovery"
 
 # 单条变更在预览 / 执行后的状态。
 CHANGE_OK = "ok"

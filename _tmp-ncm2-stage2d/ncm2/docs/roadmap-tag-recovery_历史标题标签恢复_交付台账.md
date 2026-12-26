@@ -20,7 +20,7 @@
 | --- | --- | --- | --- |
 | TR-1 | `57d5f81efd705b8dda10d7b79a3d9b4bcb96f8e9` | `3d5316b025523d462c7ca42029e856a6e3640e42` | docs(ncm2-a26-inv): 历史标题标签恢复只读调查报告 + 隔离测试 + 矩阵回填 |
 | TR-2 | `ae70eb133f939b386582130cb8a7d6c6b7d1a88f` | `57d5f81efd705b8dda10d7b79a3d9b4bcb96f8e9` | docs(ncm2-a26-inv): 台账收口（提交链 / 指纹 / Raw 核验结论回填） |
-| TR-3 | （提交后回填） | `ae27250ec787d229073ef188bf747f6cd836bda9` | docs(ncm2-a26-inv): Windows 补测结果并入报告与台账（新增 Windows 实测记录文件） |
+| TR-3 | `01213056df42a07d1c8e409da0f60dea3a55ab7e` | `ae27250ec787d229073ef188bf747f6cd836bda9` | docs(ncm2-a26-inv): Windows 补测结果并入报告与台账（新增 Windows 实测记录文件） |
 
 ## 3. 修改文件清单
 
@@ -108,12 +108,14 @@
 | `docs/NCM2.0_新旧功能映射表.md` | 200 | 49804 | 49804 | 49804 | 一致 | PASS |
 | `docs/NCM2.0_第二阶段专题覆盖矩阵.md` | 200 | 36251 | 36251 | 36251 | 一致 | PASS |
 
-### 8.2 TR-3（SHA 提交后回填）
+### 8.2 TR-3（`01213056df42a07d1c8e409da0f60dea3a55ab7e`）
 
 | 文件 | blob SHA1 | 字节 | 下载核验 | 结论 |
 | --- | --- | --- | --- | --- |
-| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | `c68ab2f37351b7375780981ebbde5fb6c193ae70` | 23913 | 提交后回填 | 待核验 |
-| `docs/stage2d-impl_A26_历史标签恢复_windows_实测_result.txt` | `96475a288724227dec5f43c661f26026f5732cce` | 3112 | 提交后回填 | 待核验 |
+| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | `c68ab2f37351b7375780981ebbde5fb6c193ae70` | 23913 | HTTP 200 / CL 23913 / 下载 23913 / 本地 23913 / SHA-256 一致 | PASS |
+| `docs/stage2d-impl_A26_历史标签恢复_windows_实测_result.txt` | `96475a288724227dec5f43c661f26026f5732cce` | 3112 | HTTP 200 / CL 3112 / 下载 3112 / 本地 3112 / SHA-256 一致 | PASS |
+
+**TR-3 合计 2/2 PASS，0 FAIL**；无截断、无编码转义、无远端本地不一致。
 
 > 台账自身 blob 随收口笔变化，按自指口径不列入指纹表。
 

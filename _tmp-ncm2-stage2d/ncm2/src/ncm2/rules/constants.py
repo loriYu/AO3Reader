@@ -169,21 +169,43 @@ def _patterns_payload(patterns: object) -> list[dict[str, object]]:
     return out
 
 
+def _store_rules_payload(store_rules: object) -> dict[str, dict[str, object]]:
+    """按部位规整持久化词库规则载荷（确定性键序 / 次序）。
+
+    入参为 ``{部位: {"keywords": [...], "patterns": [...]}}``；未参与某部位的规则
+    不进入该部位分组，摘要因此能区分规则实际适用范围。空 / 缺省返回空 dict。
+    """
+    out: dict[str, dict[str, object]] = {}
+    for target, group in (store_rules or {}).items():
+        group = group or {}
+        keywords = tuple(str(word) for word in (group.get("keywords") or ()))
+        patterns = _patterns_payload(group.get("patterns") or ())
+        if not keywords and not patterns:
+            continue
+        out[str(target)] = {"keywords": keywords, "patterns": patterns}
+    return out
+
+
 def compute_rule_digest(
     rules: object = DEFAULT_RULES,
     lexicon: dict[str, tuple[str, ...]] = DEFAULT_LEXICON,
     version: str = RULE_SET_VERSION,
     extra_keywords: object = (),
     extra_patterns: object = (),
+    store_rules: object = None,
 ) -> str:
     """规则集完整内容摘要（可注入规则 / 词典 / 版本 / 本次诊断上下文，供留痕复用）。
 
     摘要纳入：规则集版本标识、每条规则的 id/name/target/pattern/replacement/
-    enabled/priority、三类固定词典完整条目，以及本次诊断实际使用的额外广告词
-    与额外正则（正则含表达式内容与 flags）。序列化采用确定性 ``json`` 编码
-    （键序、列表顺序固定，``ensure_ascii=False``）；相同规则内容、相同顺序得到
-    相同摘要，任一规则表达式、替换值、优先级、目标、启用状态、词典条目，或
-    本次额外广告词 / 正则的增删改、flags 变化，摘要必然变化。
+    enabled/priority、三类固定词典完整条目、本次显式传入的额外广告词 / 正则
+    （正则含表达式内容与 flags），以及持久化词库按部位分组的规则（``store_rules``）。
+    序列化采用确定性 ``json`` 编码（键序、列表顺序固定，``ensure_ascii=False``）；
+    相同规则内容、相同顺序得到相同摘要，任一规则表达式、替换值、优先级、目标、
+    启用状态、词典条目，或本次额外广告词 / 正则、词库分组规则的增删改、flags 变化，
+    摘要必然变化。
+
+    ``store_rules`` 按部位分组记录本次评估到的词库规则；被范围排除的规则不进入
+    对应部位分组。无词库注入时该字段为空 dict，摘要与 P1-B 基线完全一致。
 
     额外词 / 正则仅参与单向哈希计算，明文不写入结果、日志或普通审计记录。
     """
@@ -194,6 +216,11 @@ def compute_rule_digest(
         "extra_keywords": tuple(str(word) for word in (extra_keywords or ())),
         "extra_patterns": _patterns_payload(extra_patterns),
     }
+    # 词库分组规则仅在非空时入摘要；无词库 / 规则全停用时不写该键，
+    # 摘要与 P1-B 基线完全一致。
+    store_payload = _store_rules_payload(store_rules)
+    if store_payload:
+        payload["store_rules"] = store_payload
     return HashService.hash_bytes(
         json.dumps(payload, ensure_ascii=False, sort_keys=False, separators=(",", ":")).encode("utf-8")
     )

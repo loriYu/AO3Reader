@@ -13,6 +13,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Optional
 
+from ..library import orm
 from ..library.ingest.encoding import EncodingError, decode_bytes
 from . import ad_diagnosis, adlexicon, constants, suggestion
 
@@ -104,31 +105,53 @@ class RuleDiagnosisService:
         """对纯文本样本跑规则匹配、广告诊断与候选建议，返回只读结果结构。
 
         额外广告词 / 正则在入口统一规范化为一份不可变快照，正文、书头、简介、
-        候选建议共用同一份，不重复消费生成器；摘要基于同一份快照计算。
+        候选建议共用同一份显式快照；持久化词库规则按 ``target`` 部位分组，仅对
+        对应部位生效。摘要基于本次各部位实际参与的规则分组计算。
         """
         body = str(text or "")
         words = list(extra_ad_keywords)
         patterns = list(extra_ad_patterns)
+
+        # 持久化词库按部位分组快照；未注入 store 时三组均为空快照。
+        target_ctxs: dict[str, adlexicon.DiagnosisContext]
         if self._rule_store is not None:
-            store_ctx = self._rule_store.diagnosis_context()
-            words = [*store_ctx.keywords, *words]
-            patterns = [*store_ctx.patterns, *patterns]
-        ctx = adlexicon.build_context(words, patterns)
+            target_ctxs = self._rule_store.diagnosis_target_contexts()
+        else:
+            empty = adlexicon.build_context()
+            target_ctxs = {
+                orm.AD_RULE_TARGET_BODY: empty,
+                orm.AD_RULE_TARGET_HEAD: empty,
+                orm.AD_RULE_TARGET_SUMMARY: empty,
+            }
+
+        def _merged(part: str) -> adlexicon.DiagnosisContext:
+            """合并显式全局 extra 与该部位适用的词库规则为一份不可变快照。"""
+            part_ctx = target_ctxs[part]
+            return adlexicon.build_context(
+                [*part_ctx.keywords, *words],
+                [*part_ctx.patterns, *patterns],
+            )
+
+        body_ctx = _merged(orm.AD_RULE_TARGET_BODY)
+        head_ctx = _merged(orm.AD_RULE_TARGET_HEAD)
+        summary_ctx = _merged(orm.AD_RULE_TARGET_SUMMARY)
+
         body_issues = ad_diagnosis.diagnose_body(
             body,
-            extra_ad_keywords=ctx.keywords,
-            extra_ad_patterns=ctx.patterns,
+            extra_ad_keywords=body_ctx.keywords,
+            extra_ad_patterns=body_ctx.patterns,
         )
         head_issues = ad_diagnosis.diagnose_head(
             body,
-            extra_ad_keywords=ctx.keywords,
-            extra_ad_patterns=ctx.patterns,
+            extra_ad_keywords=head_ctx.keywords,
+            extra_ad_patterns=head_ctx.patterns,
         )
 
+        summary_text = existing_summary or _first_summary(body)
         summary_diag = ad_diagnosis.diagnose_summary(
-            existing_summary or _first_summary(body),
-            extra_ad_keywords=ctx.keywords,
-            extra_ad_patterns=ctx.patterns,
+            summary_text,
+            extra_ad_keywords=summary_ctx.keywords,
+            extra_ad_patterns=summary_ctx.patterns,
         )
         suggestion_result = suggestion.suggest(
             source_name,
@@ -136,15 +159,21 @@ class RuleDiagnosisService:
             existing_summary=existing_summary,
             existing_tags=existing_tags,
             existing_platform=existing_platform,
-            extra_ad_keywords=ctx.keywords,
-            extra_ad_patterns=ctx.patterns,
+            extra_ad_keywords=summary_ctx.keywords,
+            extra_ad_patterns=summary_ctx.patterns,
         )
 
+        # 摘要按部位分组记录本次评估到的词库规则；被范围排除的规则不进对应分组。
+        store_rules = {
+            part: {"keywords": ctx.keywords, "patterns": ctx.patterns}
+            for part, ctx in target_ctxs.items()
+        }
         return {
             "rule_set_version": constants.RULE_SET_VERSION,
             "rule_digest": constants.compute_rule_digest(
-                extra_keywords=ctx.keywords,
-                extra_patterns=ctx.patterns,
+                extra_keywords=words,
+                extra_patterns=patterns,
+                store_rules=store_rules,
             ),
             "source_name": source_name,
             "read_error": "",

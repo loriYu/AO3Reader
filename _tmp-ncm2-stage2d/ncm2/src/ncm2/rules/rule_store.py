@@ -218,20 +218,54 @@ class AdRuleStore:
 
     # ---- 诊断上下文 ----
 
-    def diagnosis_context(self) -> adlexicon.DiagnosisContext:
-        """取当前全部启用规则，装配为一份不可变诊断快照。
+    #: 部位 → 该部位适用的规则目标集合（``all`` 规则对全部部位生效）。
+    _TARGET_SCOPE: dict[str, frozenset[str]] = {
+        orm.AD_RULE_TARGET_BODY: frozenset({orm.AD_RULE_TARGET_ALL, orm.AD_RULE_TARGET_BODY}),
+        orm.AD_RULE_TARGET_HEAD: frozenset({orm.AD_RULE_TARGET_ALL, orm.AD_RULE_TARGET_HEAD}),
+        orm.AD_RULE_TARGET_SUMMARY: frozenset({orm.AD_RULE_TARGET_ALL, orm.AD_RULE_TARGET_SUMMARY}),
+    }
 
-        关键词 / 短语归入 ``keywords``（子串、忽略大小写）；正则归入 ``patterns``
-        （``search``、忽略大小写）。停用规则不进入快照。本方法每次从库内现取，
-        不使用跨调用缓存；装配结果与 P1-B ``DiagnosisContext`` 完全兼容。
-        """
+    def _enabled_views(self) -> list[RuleView]:
+        """当前全部启用规则（按稳定排序）；停用规则不进入诊断快照。"""
+        return [view for view in self.list_rules() if view.enabled]
+
+    @staticmethod
+    def _build_context(views: list[RuleView]) -> adlexicon.DiagnosisContext:
+        """把一组启用规则装配为不可变快照：关键词归 ``keywords``，正则归 ``patterns``。"""
         keywords: list[str] = []
         patterns: list[str] = []
-        for view in self.list_rules():
-            if not view.enabled:
-                continue
+        for view in views:
             if view.rule_type == orm.AD_RULE_TYPE_REGEX:
                 patterns.append(view.pattern)
             else:
                 keywords.append(view.pattern)
         return adlexicon.build_context(keywords, patterns)
+
+    def diagnosis_context(self) -> adlexicon.DiagnosisContext:
+        """取当前全部启用规则，装配为一份不可变诊断快照（扁平、不分部位）。
+
+        关键词 / 短语归入 ``keywords``（子串、忽略大小写）；正则归入 ``patterns``
+        （``search``、忽略大小写）。停用规则不进入快照。本方法每次从库内现取，
+        不使用跨调用缓存；装配结果与 P1-B ``DiagnosisContext`` 完全兼容。
+
+        部位过滤请使用 :meth:`diagnosis_target_contexts`；扁平口径保留仅供兼容，
+        不参与按部位生效的诊断链路。
+        """
+        return self._build_context(self._enabled_views())
+
+    def diagnosis_target_contexts(self) -> dict[str, adlexicon.DiagnosisContext]:
+        """按诊断部位装配分组快照，范围字段真正参与诊断。
+
+        返回 ``{body, head, summary}`` 三组不可变快照：
+
+        - ``all`` 规则对三个部位都生效；
+        - ``body`` 规则只进 ``body``；``head`` 只进 ``head``；``summary`` 只进 ``summary``；
+        - 某部位分组不含被其范围排除的规则，诊断该部位时不会误用其他部位规则。
+
+        每组均为 :class:`adlexicon.DiagnosisContext`；本方法每次从库内现取，不缓存。
+        """
+        enabled = self._enabled_views()
+        return {
+            target: self._build_context([v for v in enabled if v.target in scope])
+            for target, scope in self._TARGET_SCOPE.items()
+        }

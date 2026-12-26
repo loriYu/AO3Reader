@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 
 from ..library.reader import LibraryReader
 from ..library.tasks_reader import TaskReader
+from ..rules.service import RuleDiagnosisService
 from ..security import Action, Category, GrantObject, Scope, Source
 from ..tasks.repository import TaskRepository
 from .dialogs import BatchEditDialog, EditBookDialog
@@ -77,6 +78,7 @@ class MainWindow(QMainWindow):
         state_store=None,
         paths=None,
         rule_store=None,
+        diagnosis_service: RuleDiagnosisService | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -94,6 +96,9 @@ class MainWindow(QMainWindow):
         self._archive_service = archive_service
         self._pending_service = pending_service
         self._rule_store = rule_store
+        # 诊断服务复用注入的同一词库仓储；未显式传入时由主窗口按 rule_store 构造，
+        # 保证诊断预览页与词库管理页读写同一个持久化词库实例。
+        self._diagnosis_service = diagnosis_service or RuleDiagnosisService(rule_store=self._rule_store)
         self._paths = paths
         # D-2 准入策略闸门：Provider 绑定可信注册表；未注入（隔离形态）时由服务层 /
         # 执行层兜底闸门，UI 层不伪造模式来源。
@@ -166,7 +171,7 @@ class MainWindow(QMainWindow):
             if archive_service is not None else None
         )
         self.rules_diagnosis_page = RulesDiagnosisPage(
-            presentation=self._pres,
+            self._diagnosis_service, presentation=self._pres,
         )
         self.rules_library_page = (
             RulesLibraryPage(rule_store, presentation=self._pres)

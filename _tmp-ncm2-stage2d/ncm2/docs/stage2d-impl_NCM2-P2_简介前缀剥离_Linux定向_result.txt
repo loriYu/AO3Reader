@@ -1,0 +1,7 @@
+156 passed in 9.88s
+
+- 定向套件：test_ncm2_p1b_ad_diagnosis.py、test_ncm2_p1b_engine.py、test_ncm2_p1b_rules_data.py、test_ncm2_p1b_service.py、test_ncm2_p1b_suggestion.py、test_ncm2_c1_rule_store.py、test_ncm2_c1_target_scope.py、test_ncm2_c1_app_integration.py。
+- 前缀子集：test_ncm2_p1b_ad_diagnosis.py 内前缀相关用例 37 passed（15 条逐条正向、逐条反向、连续重复前缀、剥离为空、纯文本未动、仅前缀无广告、前缀加广告、中间前缀不剥、空/短简介、误剥保护、并发隔离、NCM1 快照动态对照）。
+- 环境：vm Linux（Python 3.12.11，pytest 9.2.0，QT_QPA_PLATFORM=offscreen，SQLAlchemy 2.1.9）。
+- 0 failed；本批为对既有 P2 迁入能力的独立复核，未新增/改动生产源码与测试。
+- 规则对齐：NCM1 固定快照 adclean.py L70–111 与 NCM2 ad_diagnosis.py `_PREFIX_PATTERNS` 逐条比对，15/15 正则文本与 flags 一致；`strip_meta_prefix` 输出在真实样例（晋江文头串、起点本书名称/作者串）及空串/空白/None/无匹配样例上与 NCM1 一致。

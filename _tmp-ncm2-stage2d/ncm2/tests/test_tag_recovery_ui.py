@@ -15,6 +15,10 @@
 
 from __future__ import annotations
 
+import hashlib
+import zipfile
+from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -24,9 +28,9 @@ from ncm2.core.hash_service import HashService
 from ncm2.core.path_guard import PathGuard
 from ncm2.db.database import Database
 from ncm2.library import models, orm
-from ncm2.library.orm import BookRow, MetadataOpRecord
+from ncm2.library.orm import BookFileRow, BookRow, MetadataOpRecord
 from ncm2.library.tag_recovery_service import TagRecoveryService
-from ncm2.library.legacy_sources import ArchiveL5Proof, LegacySourceRecord
+from ncm2.library.legacy_sources import ArchiveL5Verifier, LegacySourceRecord
 from ncm2.library.tag_recovery_writer import TagRecoveryWriter
 from ncm2.library.tasks_reader import TaskReader
 from ncm2.library.writer import LibraryWriter
@@ -985,25 +989,29 @@ def test_r4r1_privacy_toggle_keeps_disabled_when_gate_missing(tmp_path: Path, qa
 # =====================================================================
 
 
-def _legacy_records() -> list[LegacySourceRecord]:
-    """构造覆盖 L5 当前版 / L4 待核实 / 指纹冲突 / 台账历史 / 未关联 的隔离记录。"""
-    sha = "a" * 64
+def _legacy_records(zip_path: Path, body_sha: str) -> list[LegacySourceRecord]:
+    """构造覆盖 L5 当前版 / L4 待核实 / 指纹冲突 / 台账历史 / 未关联 的隔离记录。
+
+    唯一可信 L5 记录由受控核验器从真实隔离 ZIP 流读正文生成密封凭据；其余记录
+    不带核验凭据。
+    """
+    seed_sha = "a" * 64
+    l5_name = "〈L5甲〉核验归档.txt"
+    l5 = LegacySourceRecord(
+        source_type=models.SRC_ARCHIVE_ENTRY, record_id="l5-1",
+        raw_name=l5_name, sha256=body_sha, level=models.LEVEL_L5,
+        is_current=True, title="当前版书名", author="文九", locator="l5.zip:f1",
+        book_ref="b1", archive_id=zip_path.name,
+    )
+    proof = ArchiveL5Verifier(zip_path).verify(l5)
+    assert proof is not None, "核验器应从真实隔离 ZIP 流读生成可信凭据"
+    l5 = replace(l5, l5_proof=proof)
     return [
-        # 可信 L5 正文流读核验凭据 + 指纹一致 → 当前版可预览。
-        LegacySourceRecord(
-            source_type=models.SRC_ARCHIVE_ENTRY, record_id="l5-1",
-            raw_name="〈L5甲〉核验归档.txt", sha256=sha, level=models.LEVEL_L5,
-            is_current=True, title="当前版书名", author="文九", locator="l5.zip:f1",
-            book_ref="b1",
-            l5_proof=ArchiveL5Proof(
-                archive_id="l5.zip", entry_ref="l5-1",
-                index_sha256=sha, body_sha256=sha, verified=True,
-            ),
-        ),
+        l5,
         # L4 仅索引条目存在，未达 L5 正文核验 → 待核实，不进预览。
         LegacySourceRecord(
             source_type=models.SRC_ARCHIVE_ENTRY, record_id="l4-1",
-            raw_name="〈L4乙〉待核实归档.txt", sha256=sha, level=models.LEVEL_L4,
+            raw_name="〈L4乙〉待核实归档.txt", sha256=seed_sha, level=models.LEVEL_L4,
             is_current=True, title="当前版书名", author="文九", locator="l4.zip:f1",
         ),
         # 双方 SHA 非空但不一致 → 指纹冲突，分别留证，不自动合并。
@@ -1015,7 +1023,7 @@ def _legacy_records() -> list[LegacySourceRecord]:
         # 历史台账记录：强制历史来源，同 SHA 也不挂当前版。
         LegacySourceRecord(
             source_type=models.SRC_ARCHIVE_LEDGER, record_id="led-1",
-            raw_name="〈台账丁〉历史台账.txt", sha256=sha, is_current=False,
+            raw_name="〈台账丁〉历史台账.txt", sha256=seed_sha, is_current=False,
             title="当前版书名", author="文九", locator="ledger.csv:行2",
         ),
         # 对全部书都未可靠关联 → 独立未关联证据分组，不归属任何单本。
@@ -1031,7 +1039,21 @@ def _legacy_records() -> list[LegacySourceRecord]:
 def legacy_env(tmp_path: Path):
     db = _make_db(tmp_path)
     _seed(db)
-    svc = TagRecoveryService(db, legacy_records=_legacy_records())
+    # 真实隔离 ZIP：l5-1 条目正文流读 SHA 由核验器实时回算，库内对齐同指纹文件。
+    l5_name = "〈L5甲〉核验归档.txt"
+    l5_body = "L5甲隔离核验正文".encode("utf-8")
+    l5_zip = tmp_path / "l5.zip"
+    with zipfile.ZipFile(l5_zip, "w") as zf:
+        zf.writestr(l5_name, l5_body)
+    l5_sha = hashlib.sha256(l5_body).hexdigest()
+    with db.session() as s:
+        s.add(BookFileRow(
+            file_id="f-l5", book_id="b1", source_path="/lib/f-l5.txt",
+            sha256=l5_sha, size=2048, original_name="l5-对齐文件.txt", chars=1200,
+            chapter_count=5, last_chapter="第五章",
+            created_at=datetime.now(), updated_at=datetime.now(),
+        ))
+    svc = TagRecoveryService(db, legacy_records=_legacy_records(l5_zip, l5_sha))
     pres = PresentationController(privacy=False)
     page = TagRecoveryPage(svc, presentation=pres)
     yield db, svc, page
@@ -1092,7 +1114,8 @@ def test_r8r1_candidate_rows_keep_locator_evidence(legacy_env, qapp):
     assert page.candidates_table.item(l5, 7).text() == "l5-1"
     assert page.candidates_table.item(l5, 8).text() == "指纹一致"
     assert page.candidates_table.item(l5, 9).text() == "L5"
-    assert page.candidates_table.item(l5, 10).text().startswith("aaaaaaaa")
+    fp_text = page.candidates_table.item(l5, 10).text()
+    assert fp_text.endswith("…") and len(fp_text) == 9
     assert page.candidates_table.item(l5, 11).text() == "l5.zip:f1"
 
     # 台账历史行版本归属为历史版。

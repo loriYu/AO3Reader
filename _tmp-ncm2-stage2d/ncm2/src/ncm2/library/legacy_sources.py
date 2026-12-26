@@ -16,6 +16,8 @@
 from __future__ import annotations
 
 import csv
+import hashlib
+import hmac
 import io
 import json
 import sqlite3
@@ -28,18 +30,59 @@ from . import models
 
 
 # ---------------------------------------------------------------------------
+# L5 核验凭据密封令牌
+# ---------------------------------------------------------------------------
+#
+# ``ArchiveL5Proof`` 是内存对象，调用方在 Python 里可以直接实例化并填入
+# ``verified=True``；因此**公开构造的凭据对象本身不构成可信核验结果**。
+# 可信凭据只能由受控归档核验器 :class:`ArchiveL5Verifier` 实际打开 ZIP 条目、
+# 流式读取正文、实时回算 SHA256 并与索引 SHA 比对通过后，由本模块私有令牌密封
+# 生成。服务层同时校验密封值与字段一致性；手工构造对象密封为空，必然不通过。
+# 本令牌只用于区分“核验器产物”与“手工声明对象”，不构成加密安全边界。
+
+_VERIFIER_SECRET = (
+    b"ncm2-a26-r8-r2-r1/archive-l5-verifier/ sealed-archive-entry-only"
+)
+
+
+def _seal_proof(archive_id: str, entry_ref: str, index_sha256: str,
+                body_sha256: str, verified: bool) -> str:
+    """计算核验凭据密封值（模块内私有；外部无法以未知 secret 复算）。"""
+    digest = hashlib.sha256()
+    digest.update(_VERIFIER_SECRET)
+    for piece in (archive_id, entry_ref, index_sha256, body_sha256,
+                  "true" if verified else "false"):
+        digest.update(b"\x1f")
+        digest.update(piece.encode("utf-8"))
+    return digest.hexdigest()
+
+
+def _proof_is_sealed(proof: "ArchiveL5Proof") -> bool:
+    """凭据是否由受控核验器密封生成（手工构造对象密封为空 → False）。"""
+    if not getattr(proof, "_sealed", ""):
+        return False
+    expected = _seal_proof(
+        proof.archive_id, proof.entry_ref, proof.index_sha256,
+        proof.body_sha256, proof.verified,
+    )
+    return hmac.compare_digest(expected, proof._sealed)
+
+
+# ---------------------------------------------------------------------------
 # 统一内存证据记录
 # ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class ArchiveL5Proof:
-    """归档条目 L5 正文流读核验凭据（R8-R2）。
+    """归档条目 L5 正文流读核验凭据（R8-R2-R1）。
 
-    ``level`` 只是普通可赋值的留证字段，**不能凭手工填入 ``L5`` 认定可信**；
-    只有携带本凭据且满足：核验结果有效、条目身份与记录对应、正文流读回算 SHA
-    与索引 SHA 一致，才构成可信 L5 凭据。R7 已流读核验的 674 条结果若尚未形成
-    稳定身份映射接入，对应记录不构造本凭据，保持 ``unverified``，不伪造可信 L5。
+    **公开构造不构成可信凭据**：调用方可直接实例化并填入 ``verified=True``，
+    因此服务层除字段一致性外还必须校验 :func:`_proof_is_sealed` 密封值。
+    可信凭据只能由 :class:`ArchiveL5Verifier` 实际打开 ZIP 条目、流式读取正文、
+    实时回算 SHA256 并与索引 SHA 比对通过后密封生成。R7 已流读核验的 674 条结果
+    若尚未形成稳定身份映射接入，对应记录不构造本凭据，保持 ``unverified``，
+    不伪造可信 L5。
 
     属性:
         archive_id: 归档包身份（ZIP 文件名 / 稳定包标识）。
@@ -47,6 +90,7 @@ class ArchiveL5Proof:
         index_sha256: 包内索引记录的 SHA256。
         body_sha256: 流读正文后回算的 SHA256。
         verified: 核验结果是否有效（正文 SHA == 索引 SHA 且身份对应）。
+        _sealed: 核验器密封值；公开构造默认空，不可由外部伪造。
     """
 
     archive_id: str
@@ -54,6 +98,7 @@ class ArchiveL5Proof:
     index_sha256: str
     body_sha256: str
     verified: bool
+    _sealed: str = ""
 
 
 @dataclass(frozen=True)
@@ -72,6 +117,7 @@ class LegacySourceRecord:
         title / author: 来源侧题名 / 作者，仅作辅助线索。
         locator: 来源定位（归档包名 / 文件名 / 行号等）。
         book_ref: 来源侧书籍标识（book_id 或辅助键），不用于跨库可靠归并。
+        archive_id: 归档包身份（包名 / 稳定包标识），凭据跨包移植时据此比对。
         l5_proof: L5 正文流读核验凭据；缺省 ``None`` 表示无可信 L5 凭据，
             归档记录不得仅凭 ``level=L5`` 进入当前版预览。
     """
@@ -89,6 +135,7 @@ class LegacySourceRecord:
     author: str = ""
     locator: str = ""
     book_ref: str = ""
+    archive_id: str = ""
     l5_proof: Optional[ArchiveL5Proof] = None
 
 
@@ -161,10 +208,84 @@ def read_archive_zip(zip_path: Path) -> tuple[list[LegacySourceRecord], list[str
                 author=author,
                 locator=locator,
                 book_ref=book_id,
+                archive_id=locator,
             ))
             # size 暂不进入记录结构；保留以备后续核验层级升级。
             _ = size
     return records, errors
+
+
+class ArchiveL5Verifier:
+    """受控归档条目 L5 流读核验器（只读、不写入任何归档或资料库）。
+
+    装配时对归档条目**实际打开指定 ZIP 条目、流式读取正文、实时回算 SHA256**，
+    与索引记录 SHA 比对通过后，才生成密封的 :class:`ArchiveL5Proof`。
+    这是可信 L5 凭据的唯一生成路径：手工构造的凭据对象没有核验器密封，
+    服务层不予采信。
+
+    以下情形一律返回 ``None``，不产生可信凭据：
+    - 归档包不可读 / 无法打开；
+    - 条目缺失、重复（无法唯一定位）或条目身份不明；
+    - 正文读取失败、条目损坏；
+    - 正文回算 SHA 与索引 SHA 不一致；
+    - 记录归档包身份与本包不一致（凭据跨包移植）；
+    - 索引 SHA / 条目名为空。
+    """
+
+    def __init__(self, zip_path: Path) -> None:
+        self._zip_path = Path(zip_path)
+        self._archive_id = Path(zip_path).name
+
+    def verify(self, record: LegacySourceRecord) -> Optional[ArchiveL5Proof]:
+        entry_name = record.raw_name
+        index_sha = record.sha256
+        if not entry_name or not index_sha:
+            return None
+        if not record.record_id and not record.book_ref:
+            return None
+        # 记录归档包身份必须与本包一致，拒绝把其他 ZIP 的核验凭据移植过来。
+        if record.archive_id and record.archive_id != self._archive_id:
+            return None
+
+        try:
+            zf = zipfile.ZipFile(self._zip_path)
+        except (zipfile.BadZipFile, OSError):
+            return None
+
+        try:
+            with zf:
+                names = zf.namelist()
+                matches = [n for n in names if n == entry_name]
+                # 缺失 / 重复 / 无法唯一定位条目，拒绝出凭据。
+                if len(matches) != 1:
+                    return None
+                name = matches[0]
+                digest = hashlib.sha256()
+                with zf.open(name) as src:
+                    while True:
+                        chunk = src.read(65536)
+                        if not chunk:
+                            break
+                        digest.update(chunk)
+                body_digest = digest.hexdigest()
+        except (OSError, zipfile.BadZipFile, KeyError):
+            return None
+
+        if body_digest != index_sha:
+            return None
+
+        entry_ref = record.record_id or record.book_ref
+        sealed = _seal_proof(
+            self._archive_id, entry_ref, index_sha, body_digest, True,
+        )
+        return ArchiveL5Proof(
+            archive_id=self._archive_id,
+            entry_ref=entry_ref,
+            index_sha256=index_sha,
+            body_sha256=body_digest,
+            verified=True,
+            _sealed=sealed,
+        )
 
 
 # ---------------------------------------------------------------------------

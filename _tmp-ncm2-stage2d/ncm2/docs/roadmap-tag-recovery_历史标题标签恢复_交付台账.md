@@ -1458,3 +1458,100 @@ Raw 前缀：`https://raw.githubusercontent.com/loriYu/AO3Reader/16a57cd7e273c9a
 R7 到此停止，等待 ChatGPT 独立复核归档分层、备份证据、关联口径与接入方案。本轮通过只代表历史来源核验与接入准备完成，**不代表 A26 全部完成、不代表历史标签已恢复、不代表正式回填已获授权**；复核通过前不接入归档 / 备份生产来源、不开发真实回填生产放行、不启动下一批，不启动广告 C2。
 
 
+## 24. A26-R8：归档与历史备份来源接入现有历史标签候选服务 · 交付记录
+
+### 24.1 基线与范围
+
+| 项 | 值 |
+| --- | --- |
+| R8 开工基线 | `9086f469a700b15fda346d372c470707fba39375`（R7 最终 HEAD），与 `origin/main` 一致 |
+| 触发 | R7 已核验归档 ZIP / 备份 / 改名记录，但尚未接入现有 `TagRecoveryService` 候选提取体系；本轮做只读来源接入、候选关联与预览 |
+| 范围 | ① 归档包内索引条目、历史台账 CSV、备份库 `original_name`、`user-titles` 旧→新映射、`name-gap/bracket-rename/name-align` 改名记录的只读读取器；② 接入现有服务做指纹优先关联与版本归属；③ 候选页面展示来源类别与证据明细；④ 隔离测试覆盖损坏归档 / 缺失 / 重复条目 / SHA 冲突 / 路径降级 / 多源一致与冲突 / 历史版隔离 / 只读无写入。**不回填、不连云端 / 缤纷 S3、不绕过 R3 Writer 与 R4 准入、不开放生产写入、不改 fail-closed 规则、不启动广告 C2** |
+
+### 24.2 本轮交付结论（只读接入与候选预览，未回填）
+
+**服务层落地**：新增 `library/legacy_sources.py` 内存只读读取器，解析结果统一转为内存 `LegacySourceRecord`；不新增 ORM 表 / 中间持久化库，不写入外部来源，不改资料库结构。归档 ZIP 流式按需读包内索引、不解压正文、不整包入内存；备份 SQLite 以 `mode=ro` 只读打开；CSV / JSON 只读解析；解析错误收集到 `errors`，重复条目显式检出不静默去重。
+
+**关联判定（复用 R1 / R5-R1 保守口径）**：`_match_legacy` 判定指纹一致 / 路径降级 / 指纹冲突 / 题名辅助 / 未关联；`_legacy_version` 冲突→`unverified`、旧版→`historical`、指纹 / 路径降级一致且当前版→`current`、其余→`unverified`。冲突、未关联、历史版、歧义候选留明细并标注依据，被既有 `preview_tags` 过滤排除，不进拟恢复简介；多来源冲突分别留证、单独展示，不自动择一。
+
+**证据字段**：`models.py` 追加 `SRC_*` 来源 / `MATCH_*` 依据 / `LEVEL_L1..L5` 层级常量；`TagCandidate` 追加 `source_record_id / source_sha256 / match_basis / source_level / source_locator` 五个可空默认字段。回填链路只消费 `preview_tags / original_summary / updated_at`，新增字段不破坏既有写回与撤销编排。
+
+**UI**：候选表由 9 列扩为 12 列，新增记录 ID / 关联依据 / 层级 / 指纹四列；补来源类型与关联依据展示映射；展示文本仍走现有 `_mask()` 脱敏，内存条目与库内原简介不回写。
+
+**接入程度**：本轮落地只读读取服务、服务层可选证据装配点（`legacy_records`）与 UI 证据明细展示；应用装配层（`app.py` / 主窗口）尚未调用读取器注入真实外部文件，`legacy_records` 默认为空，现有库内原始文件名候选链路行为不变。真实来源接线待 NCM2 具备可隔离访问的真实资料 / 归档副本后再接。
+
+**弱关联排除**：`imported.json` 无 `book_id`，不提供读取器、不作可靠书籍关联。
+
+### 24.3 修改文件清单
+
+#### 24.3.1 业务源码
+
+- `src/ncm2/library/models.py`：来源 / 依据 / 层级常量；`TagCandidate` 五个证据字段。
+- `src/ncm2/library/tag_recovery_service.py`：`__init__` 增可选 `legacy_records`；库内候选后追加外部来源候选；`_match_legacy / _legacy_version`。
+- `src/ncm2/library/legacy_sources.py`（新建）：`LegacySourceRecord` + `read_archive_zip / read_ledger_csv / read_backup_db / read_rename_json` + `collect_read_errors`；不依赖 Qt，可直接隔离单测。
+- `src/ncm2/ui/pages/tag_recovery_page.py`：来源 / 依据映射；候选表 12 列；明细填充。
+
+#### 24.3.2 隔离测试
+
+- `tests/test_a26_r8_legacy_sources.py`（新建，14 例）：损坏 ZIP 报错不强行读、缺索引报错、重复条目检出不静默去重、归档索引解析带层级、台账 CSV 解析、`user-titles` 旧→新映射、备份 SQLite 只读解析、指纹一致 current 进预览、SHA 冲突不被路径覆盖、一方缺 SHA 路径降级、多源冲突分别留证、历史版不挂当前、未关联 `unverified`、服务只读无写回。
+- `tests/test_tag_recovery_ui.py`：确认状态列索引随候选表 9→12 列由 8 调整为 11。
+
+#### 24.3.3 文档
+
+- `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md`：新增 §10.20（接入范围与来源类型、内存只读架构、关联规则、服务层与 UI 改动、接入程度与未接线边界、隔离测试覆盖、未验证事项与边界）。
+- `docs/NCM2.0_新旧功能映射表.md`：A26 条目补 R8 口径与未实现边界。
+- `docs/NCM2.0_第二阶段专题覆盖矩阵.md`：§07 第 7 条补 R8 口径与未实现边界。
+- 本台账（新增 §24）。
+
+### 24.4 提交链
+
+> R8-1 为源码 / 测试 / 报告 / 映射 / 矩阵业务笔；R8-2 为台账收口自指笔（无业务改动）。收口笔按最终 HEAD 回填父子 SHA。
+
+| 笔 | HEAD | 父提交 | 说明 |
+| --- | --- | --- | --- |
+| R8-1 | `341b293b68785d0f31ff64c366bbdeec47c6bf0f` | `9086f469a700b15fda346d372c470707fba39375` | feat(ncm2-a26-r8): 归档/历史备份来源只读接入候选服务 + 隔离测试 + 报告映射矩阵口径 |
+| R8-2 | 以最终 `git rev-parse HEAD` 实取为准 | `341b293b68785d0f31ff64c366bbdeec47c6bf0f` | docs(ncm2-a26-r8): 台账 §24 本轮记录 / 指纹回填（收口自指笔，无业务改动） |
+
+> R8-2 为 R8 最终收口笔（无业务改动）；台账自身 blob 随收口笔变化，按自指口径不列入指纹 / Raw 核验表。Raw 核验锚定业务笔 R8-1。
+
+### 24.5 测试结果
+
+**Linux（云主机 vm）**
+- A26 定向（service 21 + writer 37 + UI 45 + R7 隔离原型 6 + R8 隔离 14）：**123 passed**（11.96s）。
+- 全量回归：**1584 passed, 2 skipped, 0 failed**（161.95s，106 warnings）。
+- 2 skipped 为 Windows 专用用例；warning 为既有 zipfile 重复名 / SQLAlchemy 弃用告警，非断言失败。
+
+**Windows（KEFIRA 本地 PC）**
+- R8 隔离测试本轮未在 Windows 复跑；Linux 结果仅对 Linux 环境负责，不用 Linux 冒充 Windows 通过。历史 Windows 记录保留不改写。
+
+**未覆盖**：NCM2 本地空库，真实外部来源未注入，生产归档解析成功率 / 标签恢复率不可测；旧整包 db、staging 库、1,969 条旧归档条目沿用 R7 §10.19.10 挂账；隔离夹具结果不冒充生产恢复率；真实库 / 归档 / 云端写入放行未开通。
+
+### 24.6 Raw 逐字节核验
+
+> 按 R8-1 HEAD `341b293b68785d0f31ff64c366bbdeec47c6bf0f` 从 `raw.githubusercontent.com` 逐件下载核验 HTTP 200 / Content-Length / 下载字节 / 本地字节 / SHA-256 / blob，结果如下。台账自身 blob 自指豁免，不列入。
+
+| 文件 | blob SHA1 | 字节 | 下载核验 | 结论 |
+| --- | --- | --- | --- | --- |
+| `src/ncm2/library/models.py` | `4784201c3e950d5eeb678d8c7c3324c99c083147` | 19202 | HTTP 200；Content-Length 19202；下载 19202 / 本地 19202；SHA-256 `ede4cf92e953591473a7775ae901ba07114802eec71a2db55aa968f34a4eee51` 两端一致 | 通过 |
+| `src/ncm2/library/tag_recovery_service.py` | `5eba9c07fd861ac851e8b0a91c6f8f998007313e` | 19729 | HTTP 200；Content-Length 19729；下载 19729 / 本地 19729；SHA-256 `0b220838c6cb12ccb950ccd9d6b22203b87f8842d41b991bfd93b22ba6d5b672` 两端一致 | 通过 |
+| `src/ncm2/library/legacy_sources.py` | `8cf88c9dc3e1e0e5e863a1f641282287d5442101` | 12531 | HTTP 200；Content-Length 12531；下载 12531 / 本地 12531；SHA-256 `348c4b5aaa32f01d5553a21f83ab77c8dd591f58923a183152251ce1fc7aba46` 两端一致 | 通过 |
+| `src/ncm2/ui/pages/tag_recovery_page.py` | `e3165d6643c6582ae0bfcd49515ced23406061d2` | 35197 | HTTP 200；Content-Length 35197；下载 35197 / 本地 35197；SHA-256 `66e988a53b68bec1fc3295ce2beaf045a92744bde04483f291317e1f7d209e7a` 两端一致 | 通过 |
+| `tests/test_tag_recovery_ui.py` | `35805e56879c481a487ef4808cd7d48f100eb567` | 35855 | HTTP 200；Content-Length 35855；下载 35855 / 本地 35855；SHA-256 `eab8d11d8a70605df59211f62d53f4cb6462f86d9d76c3e1ee873e64ab762f65` 两端一致 | 通过 |
+| `tests/test_a26_r8_legacy_sources.py` | `7804d9dab45b787638c80832c1e445528161b736` | 13071 | HTTP 200；Content-Length 13071；下载 13071 / 本地 13071；SHA-256 `41084cae0a4949fde2ed2b552499569a66dc278c09a9a6ed5040f558cea9d373` 两端一致 | 通过 |
+| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | `a6b0d5c7d2d72ef737a768adc9fa4725c468742b` | 132815 | HTTP 200；Content-Length 132815；下载 132815 / 本地 132815；SHA-256 `b0ef4f65b8beb59466a691d137c55582e2f905f176623ba02ae717f68dda335e` 两端一致 | 通过 |
+| `docs/NCM2.0_新旧功能映射表.md` | `6c146d79c6b5ba165a1b6aceb3107c89f4dbdd06` | 61049 | HTTP 200；Content-Length 61049；下载 61049 / 本地 61049；SHA-256 `4cef737c9530e06640a328340853ac14467a6b6584596364abba770681615f59` 两端一致 | 通过 |
+| `docs/NCM2.0_第二阶段专题覆盖矩阵.md` | `a0e695fd83a12ff5a9d922d5e5c9be74ad60410c` | 45924 | HTTP 200；Content-Length 45924；下载 45924 / 本地 45924；SHA-256 `13daad1f144f48c59dfbb2fbfef8bdb45f3d19bba7a9a67560553422e5574544` 两端一致 | 通过 |
+
+Raw 前缀：`https://raw.githubusercontent.com/loriYu/AO3Reader/341b293b68785d0f31ff64c366bbdeec47c6bf0f/_tmp-ncm2-stage2d/ncm2/`（中文路径 URL 编码后下载）。9 件 blob 与本地 `git hash-object` 一致，字节逐字节相等。
+
+### 24.7 R8 边界与挂账
+
+- 未修改 NCM1 / NCM2 正式数据库；未执行标签 / 标题 / 简介回填或撤销；未做归档重打包、覆盖、删除或迁移；未进行云端上传 / 下载 / 迁移 / 对账，未接触缤纷 S3，未将真实资料上传外部服务；未影响 NCM1 正常使用；不可读 / 缺字段 / 关联失败均如实记录，未猜测补齐。
+- 未改动 R1–R7 已通过的候选提取、预览、写回、撤销、准入与指纹 / 路径 / 版本归属 fail-closed 规则；未放宽任何安全规则；未启动广告 C2。
+- 挂账待后续：读取器 → service 的应用装配接线（真实外部文件注入），待 NCM2 具备可隔离访问副本；NCM2 导入真实资料后再出 NCM1→NCM2 分桶；旧整包 db / staging 库 / 1,969 条旧归档条目按 R7 挂账继续核实；未来回填仍走 R3 Writer 快照绑定 / 二次校验 / 乐观并发 / 留痕撤销与 R4 准入闸门。
+
+### 24.8 R8 停止状态
+
+R8 到此停止，等待 ChatGPT 独立复核来源接入范围、关联口径、证据明细展示与安全边界。本轮通过只代表归档 / 历史备份来源的只读接入在服务层落地，**不代表 A26 全部完成、不代表历史标签已恢复、不代表正式回填已获授权**；复核通过前不接入真实外部来源、不开发真实回填生产放行、不启动下一批，不启动广告 C2。
+
+

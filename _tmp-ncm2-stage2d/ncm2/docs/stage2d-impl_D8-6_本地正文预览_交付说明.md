@@ -199,3 +199,11 @@ UI 接线（`MainWindow` → `DetailPage.load_detail(BookDetail)` → `_render_p
 
 - 未修改 PreviewService / Writer / ORM / DB / Cloud；未改变 D8-6 预览功能范围；未重开 D8-1～D8-5、P1-B、A26 R1–R8；未启动 A26 下一批 / 广告 C2 / D11；未连正式库 / 正式资料目录 / 云端；未改历史资料与业务文件。
 - 状态：待 ChatGPT 独立复核。
+
+### 8.6 交付链记录
+
+- 基线 HEAD：`6539e9a172bdfb04fe65ac2b53d823b75f79a088`（= origin/main，D8-6 最终 HEAD）。
+- 业务提交：`e9e54964bfcb93f7b1b9e8dda8ac4fafab5afedf`，父 = 基线 `6539e9a`。
+- 文档 / 结果提交：`c4ed19fbdc0d87f9116fc1c91ec1c479562e5511`，父 = 业务提交 `e9e5496`。
+- 父子关系：`6539e9a → e9e5496（业务）→ c4ed19f（文档/结果）`；最终 HEAD 以 `git rev-parse HEAD` 为准。
+- Raw 核验记录见本轮 `stage2d-impl_D8-6-R1_Raw指纹核验记录.md`；该记录自身 blob 指纹按口径不回填本说明。

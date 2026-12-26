@@ -323,6 +323,11 @@ class DetailPage(QWidget):
         if not book_id:
             self.preview_view.setPlainText("（未选择资料）")
             return
+        # 隐私模式：不取回、不渲染任何正文样例 / 路径 / 原始错误，统一隐藏提示；
+        # 切换隐私由 refresh_presentation 重载当前详情，先前已显示的正文随之清除。
+        if self._pres is not None and self._pres.privacy_enabled:
+            self.preview_view.setPlainText(self._pres.preview_hidden())
+            return
         result = self._preview_service.preview(book_id)
         if not result.ok:
             self.preview_view.setPlainText(self._pres_error_text(result.note))

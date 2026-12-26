@@ -22,6 +22,7 @@ from ncm2.db.database import Database  # noqa: E402
 from ncm2.library.models import BookDetail, BookSummary  # noqa: E402
 from ncm2.library.orm import BookRow, BookVersionRow  # noqa: E402
 from ncm2.library.preview_service import PreviewService  # noqa: E402
+from ncm2.ui.presentation import PresentationController, PRIVACY_PREVIEW  # noqa: E402
 from ncm2.ui.pages.detail_page import DetailPage  # noqa: E402
 
 
@@ -107,3 +108,94 @@ def test_preview_service_absent_shows_placeholder(tmp_path: Path, qapp: QApplica
     page.load_detail(_detail("u3"))
 
     assert "正文预览未接入" in page.preview_view.toPlainText()
+
+
+SAMPLE_TEXT = "第一章 开头标题\n正文样例行，供预览展示。\n最后一章 全书终\n"
+
+
+def _build_privacy_page(tmp_path: Path, book_id: str, *, privacy: bool,
+                        fixture_name: str = "ui-sample.txt",
+                        text: str = SAMPLE_TEXT):
+    db = Database(tmp_path / f"preview-{book_id}.db")
+    db.create_all()
+    paths = _paths(tmp_path)
+    fixture = paths.library / fixture_name
+    fixture.parent.mkdir(parents=True, exist_ok=True)
+    fixture.write_text(text, encoding="utf-8")
+    _seed(db, book_id, str(fixture))
+    pres = PresentationController(privacy=privacy)
+    svc = PreviewService(db, paths)
+    page = DetailPage(presentation=pres, preview_service=svc)
+    page.load_detail(_detail(book_id))
+    return page, pres, fixture
+
+
+def test_privacy_off_shows_sample(tmp_path: Path, qapp: QApplication) -> None:
+    page, _, fixture = _build_privacy_page(tmp_path, "p-off", privacy=False)
+    text = page.preview_view.toPlainText()
+    assert "开头标题" in text
+    assert "全书终" in text
+    assert fixture.name in text
+
+
+def test_privacy_on_hides_sample(tmp_path: Path, qapp: QApplication) -> None:
+    page, _, fixture = _build_privacy_page(tmp_path, "p-on", privacy=True)
+    text = page.preview_view.toPlainText()
+    assert text == PRIVACY_PREVIEW
+    assert "开头标题" not in text
+    assert "全书终" not in text
+    assert fixture.name not in text
+    assert str(fixture) not in text
+
+
+def test_toggle_off_to_on_clears_body(tmp_path: Path, qapp: QApplication) -> None:
+    page, pres, _ = _build_privacy_page(tmp_path, "p-toggle", privacy=False)
+    assert "开头标题" in page.preview_view.toPlainText()
+
+    pres.set_privacy_mode(True)
+    page.refresh_presentation()
+
+    text = page.preview_view.toPlainText()
+    assert text == PRIVACY_PREVIEW
+    assert "开头标题" not in text
+    assert "全书终" not in text
+
+
+def test_toggle_on_to_off_restores_body(tmp_path: Path, qapp: QApplication) -> None:
+    page, pres, _ = _build_privacy_page(tmp_path, "p-restore", privacy=True)
+    assert page.preview_view.toPlainText() == PRIVACY_PREVIEW
+
+    pres.set_privacy_mode(False)
+    page.refresh_presentation()
+
+    text = page.preview_view.toPlainText()
+    assert "开头标题" in text
+    assert "全书终" in text
+
+
+def test_privacy_on_no_leak_via_tooltip_or_text(tmp_path: Path, qapp: QApplication) -> None:
+    page, _, fixture = _build_privacy_page(tmp_path, "p-leak", privacy=True)
+    assert page.preview_view.toolTip() == ""
+    text = page.preview_view.toPlainText()
+    assert "开头标题" not in text
+    assert "全书终" not in text
+    assert fixture.name not in text
+    assert str(fixture) not in text
+
+
+def test_privacy_on_failure_hides_without_raw_error(tmp_path: Path, qapp: QApplication) -> None:
+    db = Database(tmp_path / "preview-privfail.db")
+    db.create_all()
+    paths = _paths(tmp_path)
+    missing = paths.library / "missing-body.txt"
+    _seed(db, "p-fail", str(missing))
+    pres = PresentationController(privacy=True)
+    svc = PreviewService(db, paths)
+    page = DetailPage(presentation=pres, preview_service=svc)
+    page.load_detail(_detail("p-fail"))
+
+    text = page.preview_view.toPlainText()
+    assert text == PRIVACY_PREVIEW
+    assert "missing-body.txt" not in text
+    assert "本地文件缺失" not in text
+    assert str(missing) not in text

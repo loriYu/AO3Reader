@@ -43,6 +43,7 @@ PRIVACY_ERROR = "操作未能完成，请稍后重试"
 PRIVACY_FILE_NAME = "文件名隐藏"
 PRIVACY_PATH = "路径隐藏"
 PRIVACY_FINGERPRINT = "指纹隐藏"
+PRIVACY_PREVIEW = "正文内容已隐藏"
 
 _GENERIC_EMPTY = "—"
 _FALLBACK_REASON = "未知原因"
@@ -215,6 +216,10 @@ class PresentationController:
         if not self._privacy:
             return _text(text)
         return PRIVACY_FINGERPRINT
+
+    def preview_hidden(self) -> str:
+        """正文样例隐藏提示；隐私模式下不展示开头 / 结尾 / 路径等任何正文相关内容。"""
+        return PRIVACY_PREVIEW
 
     def error_text(self, detail: Optional[str]) -> str:
         """错误 / 校验原因 / 异常串的呈现文案。

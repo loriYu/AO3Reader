@@ -27,8 +27,8 @@
 | TR-2b | `ae27250ec787d229073ef188bf747f6cd836bda9` | `ae70eb133f939b386582130cb8a7d6c6b7d1a88f` | docs(ncm2-a26-inv): 回填台账收口提交 SHA |
 | TR-3 | `01213056df42a07d1c8e409da0f60dea3a55ab7e` | `ae27250ec787d229073ef188bf747f6cd836bda9` | docs(ncm2-a26-inv): Windows 补测结果并入报告与台账（新增 Windows 实测记录文件） |
 | TR-3b | `fca9cdcbb37c01081516bb4c3574fcfed3ad799b` | `01213056df42a07d1c8e409da0f60dea3a55ab7e` | docs(ncm2-a26-inv): 台账收口（TR-3 提交链 / 指纹 / Raw 核验结论回填） |
-| TR-4 | _待收口回填_ | `fca9cdcbb37c01081516bb4c3574fcfed3ad799b` | docs(ncm2-a26-inv): 复核补证——NCM1/NCM2 源码证据段、隔离测试边界修正与补例、矩阵口径回填 |
-| TR-5 | _待收口回填_ | _TR-4_ | docs(ncm2-a26-inv): 台账收口（提交链 / 指纹 / Raw 核验结论回填） |
+| TR-4 | `c18931dc63d0f1d7f393da32081de33c50ebca6b` | `fca9cdcbb37c01081516bb4c3574fcfed3ad799b` | docs(ncm2-a26-inv): 复核补证——NCM1/NCM2 源码证据段、隔离测试边界修正与补例、矩阵口径回填 |
+| TR-5 | _本收口笔，SHA 见 git log_ | `c18931dc63d0f1d7f393da32081de33c50ebca6b` | docs(ncm2-a26-inv): 台账收口（提交链 / 指纹 / Raw 核验结论回填） |
 
 > 复核前历史链（TR-1 → TR-3b）与 `git log` 逐笔一致，无未列出的中间提交、无断裂。
 
@@ -128,17 +128,19 @@
 
 **TR-3 合计 2/2 PASS，0 FAIL**；无截断、无编码转义、无远端本地不一致。
 
-### 8.3 TR-4（复核补证，SHA 待收口回填）
+### 8.3 TR-4（`c18931dc63d0f1d7f393da32081de33c50ebca6b`）
 
-提交推送后按固定 SHA 从 `raw.githubusercontent.com` 逐件下载，比对 HTTP 200 / Content-Length / 下载字节 / 本地字节 / SHA-256；结果在 TR-5 收口回填。工作区指纹见 §4。
+按固定 SHA 从 `raw.githubusercontent.com` 逐件下载，比对 HTTP 200 / Content-Length / 下载字节 / 本地字节 / SHA-256 / blob：
 
 | 文件 | blob SHA1 | 字节 | 下载核验 | 结论 |
 | --- | --- | --- | --- | --- |
-| `tests/test_ncm2_tag_recovery_investigation.py` | `1aa476e1d8de53886631c74163984a5a0ef2a72b` | 13627 | _待 TR-5 回填_ | 待核验 |
-| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | `083ae95d5c646183b7c2c0066998992f41376aa4` | 35546 | _待 TR-5 回填_ | 待核验 |
-| `docs/NCM2.0_新旧功能映射表.md` | `507b449ce076594ef3ced0e50b62e53f5216deff` | 50057 | _待 TR-5 回填_ | 待核验 |
-| `docs/NCM2.0_第二阶段专题覆盖矩阵.md` | `90327745cbb43fcd73c8f82e645459b6b8ddd715` | 36469 | _待 TR-5 回填_ | 待核验 |
-| `docs/stage2d-impl_A26_历史标签恢复_windows_实测_result.txt` | `96475a288724227dec5f43c661f26026f5732cce` | 3112 | 沿用 TR-3 已核验结论 | PASS（未改） |
+| `tests/test_ncm2_tag_recovery_investigation.py` | `1aa476e1d8de53886631c74163984a5a0ef2a72b` | 13627 | HTTP 200 / CL 13627 / 下载 13627 / 本地 13627 / SHA-256 一致 | PASS |
+| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | `083ae95d5c646183b7c2c0066998992f41376aa4` | 35546 | HTTP 200 / CL 35546 / 下载 35546 / 本地 35546 / SHA-256 一致 | PASS |
+| `docs/NCM2.0_新旧功能映射表.md` | `507b449ce076594ef3ced0e50b62e53f5216deff` | 50057 | HTTP 200 / CL 50057 / 下载 50057 / 本地 50057 / SHA-256 一致 | PASS |
+| `docs/NCM2.0_第二阶段专题覆盖矩阵.md` | `90327745cbb43fcd73c8f82e645459b6b8ddd715` | 36469 | HTTP 200 / CL 36469 / 下载 36469 / 本地 36469 / SHA-256 一致 | PASS |
+| `docs/stage2d-impl_A26_历史标签恢复_windows_实测_result.txt` | `96475a288724227dec5f43c661f26026f5732cce` | 3112 | 沿用 TR-3 已核验结论（本轮未改） | PASS |
+
+**TR-4 合计 4/4 新增件 PASS，1 件沿用历史 PASS，0 FAIL**；无截断、无编码转义、无远端本地不一致。
 
 > 台账自身 blob 随收口笔变化，按自指口径不列入指纹表。
 

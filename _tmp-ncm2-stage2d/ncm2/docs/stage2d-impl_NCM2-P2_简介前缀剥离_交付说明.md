@@ -61,5 +61,7 @@
 - 基线 HEAD：`4dfc1c9394b80b4b6ab5b572312a9a3750c85f3c`（= origin/main）。
 - P2 源码/测试落地提交：`e5fda8e7c9c7fe8545c3a59105c783bb0470cd88`（父 `ea6d27aedf2276885c5123be80301b5d307a22e1`）。
 - P2 文档落地提交：`41f8755340f9620e8e0a9f2f4c6d4a3f197093d6` → `2d3beb8ff425043a0db5c87754f516a5601d10eb` → `b32d08f` → `e625252`。
-- 本轮台账/结果提交：见下方收口回填（父 = 基线 `4dfc1c9`）。
-- 父子关系与最终 HEAD 以 `git rev-parse HEAD` / `git rev-parse origin/main` 为准；Raw 核验见 `stage2d-impl_NCM2-P2_简介前缀剥离_Raw指纹核验记录.md`。
+- 本轮台账/结果提交：`11988906a4c44671517dfbc57bffca95f0cf3898`（父 = 基线 `4dfc1c9`）。
+- 本轮 Raw 核验记录提交：`3d636257e75fcacace5907cd37eb9fb49eec5035`（父 = 台账提交 `1198890`）。
+- 收口笔：本说明回填交付链 SHA，无业务改动；最终 HEAD 以 `git rev-parse HEAD` / `git rev-parse origin/main` 为准。
+- 父子关系：`4dfc1c9（基线）→ 1198890（台账/结果）→ 3d63625（Raw 记录）→ 收口笔（本说明回填）`；Raw 核验见 `stage2d-impl_NCM2-P2_简介前缀剥离_Raw指纹核验记录.md`。

@@ -127,9 +127,11 @@ UI 端到端（`MainWindow` 装配真实 `LibraryWriter` + 隔离 SQLite，offsc
 - 本批为隔离 SQLite + 隔离目录验证；真实库 / 归档 / 备份本轮不可达，真实资料上的编辑表现未实测。
 - 状态：待 ChatGPT 独立复核；下一候选须经明确授权后再开工。
 
-## 五、交付链记录（收口笔回填）
+## 五、交付链记录
 
 - 基线 HEAD：`a13814d7cfe1e52c03591a75c35b39294f658e22`（= origin/main）。
-- 业务提交：见 §七（收口笔回填）。
-- 文档 / 结果提交：见 §七（收口笔回填）。
-- 父子关系与最终 HEAD 以 `git rev-parse HEAD` 为准；Raw 核验记录见本轮 `stage2d-impl_D8-7_Raw指纹核验记录.md`，该记录自身 blob 指纹按口径不回填本说明。
+- 业务提交：`f5dfaf6d74a35cd2e4f51f3ad7d2927781be0cc1`（隔离库 E2E 测试，父 = 基线 `a13814d`）。
+- 文档 / 结果提交：`d4dcbeaece9b7393514adaaa37f3dfead4d4ca37`（映射表 / 矩阵 / 结果记录 / 本交付说明，父 = 业务提交 `f5dfaf6`）。
+- 收口笔：`见 git log`（Raw 指纹核验记录 + 本说明交付链回填，无业务改动；父 = `d4dcbea`）。
+- 父子关系：`a13814d → f5dfaf6（业务）→ d4dcbea（文档/结果）→ 收口笔`；最终 HEAD 以 `git rev-parse HEAD` 为准。
+- Raw 核验：8/8 通过，逐文件 HTTP / 字节数 / SHA-256 / Git blob 比对见 `stage2d-impl_D8-7_Raw指纹核验记录.md`；该记录自身 blob 指纹按口径不回填本说明。

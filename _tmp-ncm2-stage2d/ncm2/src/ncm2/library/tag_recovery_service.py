@@ -231,15 +231,18 @@ class TagRecoveryService:
                         evidence="original_name",
                     ))
 
-            # 首行展示标签去重保序；明细保留每条文件归属。
-            head_tags: list[str] = []
-            head_seen: set[str] = set()
+            # 可进入当前简介预览的标签：版本归属明确为 current 且非歧义；
+            # 去重保序。historical / unverified / 歧义项只留在候选明细，不进预览。
+            preview_tags: list[str] = []
+            preview_seen: set[str] = set()
             for c in candidates:
+                if c.version != models.TAG_VERSION_CURRENT or c.ambiguous:
+                    continue
                 key = c.tag.casefold()
-                if key not in head_seen:
-                    head_seen.add(key)
-                    head_tags.append(c.tag)
-            proposed = build_preview_summary(row.summary or "", head_tags)
+                if key not in preview_seen:
+                    preview_seen.add(key)
+                    preview_tags.append(c.tag)
+            proposed = build_preview_summary(row.summary or "", preview_tags)
             version_note = self._version_note(current, files, version_notes)
             return models.TagRecoveryPreview(
                 book_id=book_id,
@@ -249,6 +252,7 @@ class TagRecoveryService:
                 candidates=tuple(candidates),
                 proposed_summary=proposed,
                 version_note=version_note,
+                preview_tags=tuple(preview_tags),
                 status=models.TAG_PREVIEW_OK,
             )
 

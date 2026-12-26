@@ -437,20 +437,21 @@ file_id = self.ctx.library.add_file(
    - 无当前版本留痕、`relation=uncertain`、当前 / 历史留痕都匹配不上 → `unverified`，候选**不自动挂当前版**，交人工确认。
 4. **词表分桶**：词表取值复制自 NCM1 `eaa36658 modules/rules.py DEFAULT_LEXICON`（version / status / quality 三类，子串包含、忽略大小写）；命中记录对应 category，未命中 `unclassified`。**所有候选 `review=manual`**，民间写法（CP 向 / H1 / 缓读 / 高效文 / 重填文等）不自动定性。
 5. **歧义保守判定**：空括号丢弃；长度 > 24 标歧义；含句读 / 分隔标点（`。！？!?，,、；;：:…·`）标歧义；残留书名号标歧义。短字符串（如 H1）不因长度被排除。
-6. **预览拼装**：标签置简介首行（顿号分隔、去重保序），空一行后接原简介正文；**不做 `.strip()`**，首尾空白、内部换行、特殊字符逐字节保留；原简介为空时只留标签行。预览只生成字符串，不落库。
-7. **批次隔离**：逐本独立预览；单本异常记入该本 `status=error`，不拖垮整批；不存在的书记 `not_found`；不把整批伪装成功。
+6. **预览标签过滤（R1-R2 收口）**：`candidates` 明细保留全部候选（current / historical / unverified，含歧义项）及其来源文件、版本归属、歧义原因；**只有版本归属明确为 `current` 且非歧义的候选**才进入 `preview_tags`（去重保序），`proposed_summary` 仅由 `preview_tags` 拼装。historical / unverified / 歧义项一律不进入当前简介预览，避免 UI 把候选明细误当成确定恢复结果。
+7. **预览拼装**：标签置简介首行（顿号分隔、去重保序），空一行后接原简介正文；**不做 `.strip()`**，首尾空白、内部换行、特殊字符逐字节保留；可进预览标签为空时，拟恢复简介保持原简介不变。预览只生成字符串，不落库。
+8. **批次隔离**：逐本独立预览；单本异常记入该本 `status=error`，不拖垮整批；不存在的书记 `not_found`；不把整批伪装成功。
 
 ### 10.4 已实现 / 未实现 / 未验证（务必区分）
 
 | 类别 | 事项 |
 | --- | --- |
-| **本轮已实现（生产只读）** | 读真实 `BookFileRow.original_name` 的候选提取；关联真实 `book_id` / `file_id` 并保留来源文件名与版本归属；9 种括号正反例；《》内括号排除、独立〈〉保留；词表命中 / 未命中分桶；单本与批次只读预览；预览对象展示书名 / 作者 / 原简介 / 候选标签 / 来源文件 / 版本归属 / 歧义提示 / 拟恢复简介；批次逐本隔离 |
+| **本轮已实现（生产只读）** | 读真实 `BookFileRow.original_name` 的候选提取；关联真实 `book_id` / `file_id` 并保留来源文件名与版本归属；9 种括号正反例；《》内括号排除、独立〈〉保留；词表命中 / 未命中分桶；单本与批次只读预览；预览对象区分 `candidates`（全部明细）与 `preview_tags`（仅 current 且非歧义、可进入当前简介）；历史版 / 待核实 / 歧义候选留明细但不进拟恢复简介；批次逐本隔离 |
 | **本轮未实现（不在 R1 范围）** | 预览 UI 入口；人工确认 / 取消界面；受控回填（只写 summary 首行）；Writer 确认写回与撤销调用；归档旧名 / 历史备份来源接入；词表自动定性（民间写法仍一律人工确认）；重复回填识别与堆叠防护 |
 | **未验证（本环境不可达）** | 真实库 `original_name` 留存率与各类标签真实数量 / 命中率；归档 ZIP 条目名、历史备份可用性；多来源冲突实际比例；多版本错挂实际风险。以上均为【未验证假设】，隔离夹具结果不代表真实旧库恢复率 |
 
 ### 10.5 测试证据边界（R1）
 
-文件：`tests/test_tag_recovery_service.py`，临时 SQLite + 虚构夹具，**14 例**，直接装配真实 `Database` 调用生产服务 `TagRecoveryService`。
+文件：`tests/test_tag_recovery_service.py`，临时 SQLite + 虚构夹具，**16 例**，直接装配真实 `Database` 调用生产服务 `TagRecoveryService`。
 
 **证据边界【生产服务隔离测试】**：用例在隔离夹具上验证生产服务的提取、关联、版本归属、预览拼装与只读不变量；**不连接正式 NCM1/NCM2 资料库、正式资料目录或云端**，不代表真实资料的恢复率，也不代表回填 / 撤销链路已接通。
 
@@ -460,16 +461,26 @@ file_id = self.ctx.library.add_file(
 | 歧义与标点 | 超长、句末 / 分隔标点、普通逗号顿号均标歧义；空括号丢弃；嵌套括号剥壳去重；同文件重复标签去重 |
 | 词表分桶 | 词表命中分 status / quality；民间写法全落 `unclassified` 且人工确认 |
 | 缺名 / 不完整名 | 缺 `original_name`、空名、纯文本无括号、残缺括号不臆造、不崩 |
-| 多文件 / 多版本 | 当前版 / 历史版 / 待核实归属；旧版标签不自动挂当前版；无留痕、uncertain、指纹路径都不匹配均 `unverified` |
-| 多来源冲突 / 关联 | 两来源文件分别保留 `file_id` 与原文件名；候选 `book_id` 正确、不错配其他书；跨文件同标签不互相覆盖 |
+| 多文件 / 多版本归属 | 当前版 / 历史版 / 待核实归属；无留痕、uncertain、指纹路径都不匹配均 `unverified`；历史版与待核实候选留明细、不进当前预览 |
+| 预览标签过滤（R1-R2） | 仅 current 且非歧义进入 `preview_tags`；历史版 H1/重填文、待核实缓读 / 高效文 / CP向、当前版歧义项均不进 `proposed_summary`；当前版无候选、历史版有候选时简介保持原简介不变；当前 / 历史同标签不改变当前版归属 |
+| 多来源冲突 / 关联 | 两来源文件分别保留 `file_id` 与原文件名；候选 `book_id` 正确、不错配其他书；跨文件同标签去重、来源明细保留 |
 | 简介保留 | 原简介为空 / 首尾空格 / 连续换行 / 特殊字符逐字节保留；预览前后库内 `title/author/summary/tags` 不变 |
 | 批次容错 | 不存在的书 `not_found`；单本异常 `error`，其余条目照常；批次预览后无 `MetadataOpRecord` 新增 |
 
-**测试结果（Linux 云主机 vm）**：定向 **14 passed**；全量回归 **1475 passed, 2 skipped, 0 failed**（基线 1461 + R1 新增 14；2 skipped 为 Windows 专用用例；104 条 warning 为既有 zipfile 重复名夹具告警，非断言失败）。环境：Debian/Ubuntu x86_64 / Python 3.12.11 / pytest 9.2.0 / SQLAlchemy 2.1.10，`QT_QPA_PLATFORM=offscreen`、`PYTHONPATH=src`。
+**测试结果（Linux 云主机 vm）**：定向 **16 passed**；全量回归 **1477 passed, 2 skipped, 0 failed**（R1 基线 1475 + R1-R2 新增 2；2 skipped 为 Windows 专用用例；104 条 warning 为既有 zipfile 重复名夹具告警，非断言失败）。环境：Debian/Ubuntu x86_64 / Python 3.12.11 / pytest 9.2.0 / SQLAlchemy 2.1.10，`QT_QPA_PLATFORM=offscreen`、`PYTHONPATH=src`。
 
 **Windows**：R1 生产服务测试本轮**未在 Windows 复跑**；Linux 结果仅对 Linux 环境负责，不用 Linux 结果冒充 Windows 通过。历史 Windows 记录（`stage2d-impl_A26_历史标签恢复_windows_实测_result.txt`，调查批次）保留不改写。
 
-### 10.6 R1 边界声明
+### 10.6 R1-R2 复核修复：版本归属过滤
+
+独立复核发现 R1 首版 `preview_for_book()` 汇总首行标签时未过滤版本归属，导致 historical / unverified 候选也进入 `proposed_summary`。R1-R2 收口：
+
+- `TagRecoveryPreview` 新增 `preview_tags` 字段，与 `candidates`（全部明细）明确区分；`proposed_summary` 仅由 `preview_tags` 拼装。
+- 进入预览的条件收紧为：`version == current` **且** `ambiguous == False`；historical / unverified / 歧义项只留明细、带版本归属与歧义原因，不自动提升为确定标签。
+- 未放宽版本身份判断；重复候选继续保留来源明细，当前预览标签去重保序。
+- 回归用例覆盖：b1 仅当前版瓶邪进预览、历史版 H1/重填文不进；b2 缓读、b3 高效文、b5 CP向（unverified）不进；b4 当前 / 历史同标签不改归属；b6 当前版无候选、历史版有候选时简介不变；b7 当前版歧义项留明细不进预览。
+
+### 10.7 R1-R2 边界声明
 
 - 本轮未修改任何真实书籍标题、作者、简介、标签或文件名；未执行回填、批量更新或自动修复；未调用 Writer 确认写回 / 撤销；未连接正式库 / 正式资料目录 / 云端；未上传、下载、删除、覆盖或迁移任何对象；未改动既有授权、审计、fail-closed 与写入保护；未启动 A25 广告 C2。
 - R1 到此停止，等待 ChatGPT 独立复核；复核通过前不开发人工确认写回、受控回填或 UI，不启动广告 C2，不扩大范围。

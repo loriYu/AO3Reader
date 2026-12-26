@@ -165,6 +165,7 @@
 | 项 | 值 |
 | --- | --- |
 | R1 起点基线 | `d91b14f8e119fcbc21f4fe1345712a6fe2ef18b8`，与 `origin/main` 一致；开工前 `fetch origin`，0 ahead / 0 behind，工作区干净 |
+| R1-R2 起点基线 | `234b0bc976904bfa7516804480e0686298f2684d`（R1 收口），与 `origin/main` 一致；0 ahead / 0 behind，工作区干净 |
 | 远端核对 | 提交前再次 `fetch origin` 核对；未覆盖或回退他人提交 |
 | 工作区 | `__pycache__/`、`dev/`、`logs/`、`.pytest_cache` 为未跟踪本地产物，未入库 |
 
@@ -175,20 +176,22 @@
 | 序号 | 提交 SHA | 父提交 | 说明 |
 | --- | --- | --- | --- |
 | R1-1 | `41852f48ef8262f2da3ec4cc913e04098b22e8d2` | `d91b14f8e119fcbc21f4fe1345712a6fe2ef18b8` | feat(ncm2-a26-r1): 生产只读标签候选提取 / 书籍关联 / 只读预览服务 + 隔离测试 + 文档矩阵台账 |
-| R1-2 | _本收口笔，SHA 见 git log_ | `41852f48ef8262f2da3ec4cc913e04098b22e8d2` | docs(ncm2-a26-r1): 台账收口（提交链 / 指纹 / Raw 核验结论回填） |
+| R1-2 | `234b0bc976904bfa7516804480e0686298f2684d` | `41852f48ef8262f2da3ec4cc913e04098b22e8d2` | docs(ncm2-a26-r1): 台账收口（提交链 / 指纹 / Raw 核验结论回填） |
+| R1-R2-1 | _本轮源码修复笔，SHA 收口回填_ | `234b0bc976904bfa7516804480e0686298f2684d` | fix(ncm2-a26-r1): 预览标签仅收 current 且非歧义候选；补版本归属过滤回归用例 |
+| R1-R2-2 | _本轮收口笔，SHA 见 git log_ | R1-R2-1 | docs(ncm2-a26-r1): 台账收口（R1-R2 提交链 / 指纹 / Raw 核验回填） |
 
-> 调查批次历史链（TR-1…TR-5）保持不变；R1 在 `d91b14f` 之上接续，与 `git log` 逐笔核对，无未列出的中间提交、无断裂。
+> 调查批次历史链（TR-1…TR-5）保持不变；R1 在 `d91b14f` 之上接续，R1-R2 在 `234b0bc` 之上修复，与 `git log` 逐笔核对，无未列出的中间提交、无断裂。
 
 ### 10.3 修改文件清单
 
 #### 10.3.1 业务源码
 
-- `src/ncm2/library/tag_recovery_service.py`（新增）：生产只读服务。纯函数 `classify_lexicon` / `extract_candidates` / `build_preview_summary`；服务类 `TagRecoveryService` 的 `preview_batch` / `preview_for_book`，版本身份核对 `_current_version` / `_resolve_version` / `_matches`。
-- `src/ncm2/library/models.py`（追加）：A26-R1 只读数据结构 `TagCandidate` / `TagRecoveryPreview` / `TagRecoveryBatchResult` 及版本归属 / 分桶 / 复核 / 预览状态常量。
+- `src/ncm2/library/tag_recovery_service.py`（新增，R1-R2 修复）：生产只读服务。纯函数 `classify_lexicon` / `extract_candidates` / `build_preview_summary`；服务类 `TagRecoveryService` 的 `preview_batch` / `preview_for_book`，版本身份核对 `_current_version` / `_resolve_version` / `_matches`。R1-R2 收紧 `preview_tags` 过滤：仅 `version=current` 且非歧义候选进入当前简介预览。
+- `src/ncm2/library/models.py`（追加，R1-R2 补字段）：A26-R1 只读数据结构 `TagCandidate` / `TagRecoveryPreview`（新增 `preview_tags` 与 `candidates` 明细区分）/ `TagRecoveryBatchResult` 及版本归属 / 分桶 / 复核 / 预览状态常量。
 
 #### 10.3.2 生产服务隔离测试
 
-- `tests/test_tag_recovery_service.py`（新增）：装配真实 `Database` + 临时 SQLite 夹具，直接调用生产服务；14 例，覆盖 9 种括号正反例、《》内排除 / 〈〉保留、歧义标点、空 / 嵌套 / 重复括号、词表分桶、缺名不臆造、多文件多版本归属、多来源冲突与不错配、简介空白换行特殊字符逐字节保留、预览不改库内字段、批次容错与只读无写回记录。
+- `tests/test_tag_recovery_service.py`（新增，R1-R2 扩至 16 例）：装配真实 `Database` + 临时 SQLite 夹具，直接调用生产服务；覆盖 9 种括号正反例、《》内排除 / 〈〉保留、歧义标点、空 / 嵌套 / 重复括号、词表分桶、缺名不臆造、多文件多版本归属、多来源冲突与不错配、简介空白换行特殊字符逐字节保留、预览不改库内字段、批次容错与只读无写回记录。R1-R2 回归：历史版 / 待核实 / 歧义候选不进 `proposed_summary`；当前版无候选、历史版有候选时简介不变；当前 / 历史同标签不改归属。
 
 #### 10.3.3 文档
 
@@ -201,21 +204,21 @@
 
 | 文件 | blob SHA1 | 字节 | SHA-256 前 16 | 备注 |
 | --- | --- | --- | --- | --- |
-| `src/ncm2/library/tag_recovery_service.py` | `678915b491c8f4a2cc114b2af01a3c9106800f24` | 14531 | `ff413e9f41fce02f` | R1 新增生产服务 |
-| `src/ncm2/library/models.py` | `16ee0a369e199f12e2e57712c30582c809395a27` | 15501 | `637619e3e515e7bc` | 追加只读数据结构 |
-| `tests/test_tag_recovery_service.py` | `bfe5e9c40f5060ef1ad47b96d22e8e165e55ede5` | 14875 | `d79d79057bea2814` | 生产服务隔离测试 |
-| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | `94bb3f1106348e306c4ffd2b08d505a4e1576cac` | 43322 | `e89aef7b7e450e27` | §10 R1 段 |
-| `docs/NCM2.0_新旧功能映射表.md` | `526df96a3f85402f9db61bc3b193e55ba84e35f6` | 50490 | `d052b42508a55c40` | A26 状态更新 |
+| `src/ncm2/library/tag_recovery_service.py` | _收口回填_ | _收口回填_ | _收口回填_ | R1-R2 修复预览版本过滤 |
+| `src/ncm2/library/models.py` | _收口回填_ | _收口回填_ | _收口回填_ | 追加 `preview_tags` 字段 |
+| `tests/test_tag_recovery_service.py` | _收口回填_ | _收口回填_ | _收口回填_ | 生产服务隔离测试 16 例 |
+| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | _收口回填_ | _收口回填_ | _收口回填_ | §10 R1-R2 段 |
+| `docs/NCM2.0_新旧功能映射表.md` | `526df96a3f85402f9db61bc3b193e55ba84e35f6` | 50490 | `d052b42508a55c40` | A26 状态与过滤口径 |
 | `docs/NCM2.0_第二阶段专题覆盖矩阵.md` | `1a8e2de3f51c8746edfc611d9de439cc27baee40` | 36940 | `e0fdc60575d79243` | §07 第 7 条更新 |
 
-> 台账自身 blob 随收口笔变化，按自指口径不列入指纹表。上表 blob SHA1 / 字节 / SHA-256 为 R1-1（`41852f4`）工作区口径，Raw 核验见 §10.6；R1-2 收口笔仅改台账，其余五件 blob 不变。
+> 台账自身 blob 随收口笔变化，按自指口径不列入指纹表。上表带 `_收口回填_` 的文件 blob SHA1 / 字节 / SHA-256 为 R1-R2 工作区口径，提交后按最终 HEAD 重算并在 §10.6 回填；映射表 / 矩阵本轮未改业务内容、blob 沿用 R1 核验值。
 
 ### 10.5 测试结果
 
 **Linux（云主机 vm）**
 - 环境：Debian/Ubuntu Linux x86_64；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.10；`QT_QPA_PLATFORM=offscreen`；`PYTHONPATH=src`。
-- 定向命令：`PYTHONPATH=src QT_QPA_PLATFORM=offscreen pytest tests/test_tag_recovery_service.py -q` → **14 passed**。
-- 全量命令：`PYTHONPATH=src QT_QPA_PLATFORM=offscreen pytest tests/ -q` → **1475 passed, 2 skipped, 0 failed**（调查批次基线 1461 passed + R1 新增 14；2 skipped 为 Windows 专用用例；104 条 warning 为既有 zipfile 重复名夹具告警，非断言失败）。
+- 定向命令：`PYTHONPATH=src QT_QPA_PLATFORM=offscreen pytest tests/test_tag_recovery_service.py -q` → **16 passed**。
+- 全量命令：`PYTHONPATH=src QT_QPA_PLATFORM=offscreen pytest tests/ -q` → **1477 passed, 2 skipped, 0 failed**（R1 基线 1475 + R1-R2 新增 2；2 skipped 为 Windows 专用用例；104 条 warning 为既有 zipfile 重复名夹具告警，非断言失败）。
 
 **Windows（KEFIRA 本地 PC）**
 - R1 生产服务测试本轮**未在 Windows 复跑**；Linux 结果仅对 Linux 环境负责，不用 Linux 冒充 Windows 通过。
@@ -225,7 +228,9 @@
 
 ### 10.6 Raw 逐字节核验
 
-按 R1-1（`41852f48ef8262f2da3ec4cc913e04098b22e8d2`）从 `raw.githubusercontent.com` 逐件下载，比对 HTTP 200 / Content-Length / 下载字节 / 本地字节 / SHA-256 / blob：
+#### 10.6.1 R1-1（`41852f48ef8262f2da3ec4cc913e04098b22e8d2`，历史核验保留）
+
+按 R1-1 从 `raw.githubusercontent.com` 逐件下载，比对 HTTP 200 / Content-Length / 下载字节 / 本地字节 / SHA-256 / blob：
 
 | 文件 | blob SHA1 | 字节 | 下载核验 | 结论 |
 | --- | --- | --- | --- | --- |
@@ -238,12 +243,25 @@
 
 **R1-1 合计 6/6 PASS，0 FAIL**；无截断、无编码转义、无远端本地不一致。台账自身 blob 随收口笔变化，按自指口径不列入核验表。
 
-### 10.7 R1 边界与挂账
+#### 10.6.2 R1-R2（最终 HEAD 收口回填）
+
+R1-R2 改动 `tag_recovery_service.py` / `models.py` / `test_tag_recovery_service.py` / 调查报告，按最终 HEAD 重新下载核验；映射表 / 矩阵本轮未改业务内容，blob 沿用 R1-1 已核验值。结果在收口笔回填：
+
+| 文件 | blob SHA1 | 字节 | 下载核验 | 结论 |
+| --- | --- | --- | --- | --- |
+| `src/ncm2/library/tag_recovery_service.py` | _收口回填_ | _收口回填_ | HTTP 200 / CL=下载=本地 / SHA-256 一致 | 待回填 |
+| `src/ncm2/library/models.py` | _收口回填_ | _收口回填_ | HTTP 200 / CL=下载=本地 / SHA-256 一致 | 待回填 |
+| `tests/test_tag_recovery_service.py` | _收口回填_ | _收口回填_ | HTTP 200 / CL=下载=本地 / SHA-256 一致 | 待回填 |
+| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | _收口回填_ | _收口回填_ | HTTP 200 / CL=下载=本地 / SHA-256 一致 | 待回填 |
+| `docs/NCM2.0_新旧功能映射表.md` | `526df96a3f85402f9db61bc3b193e55ba84e35f6` | 50490 | 沿用 R1-1 已核验（本轮 blob 未变） | PASS |
+| `docs/NCM2.0_第二阶段专题覆盖矩阵.md` | `1a8e2de3f51c8746edfc611d9de439cc27baee40` | 36940 | 沿用 R1-1 已核验（本轮 blob 未变） | PASS |
+
+### 10.7 R1-R2 边界与挂账
 
 - 未实施：预览 UI、人工确认 / 取消界面、受控回填（只写 summary 首行）、Writer 确认写回与撤销调用、归档旧名 / 历史备份来源、重复回填识别与堆叠防护。
 - 未连接正式库 / 正式资料目录 / 云端；未修改任何书籍标题、作者、简介、标签或文件名；未执行批量更新或自动修复；未移动 / 重命名 / 删除 / 覆盖文件；未改动 NCM1 资料；未削弱既有授权、审计、fail-closed 与写入保护；未启动 A25 广告 C2。
 - 挂账待后续：正式库只读全量统计、归档条目名核对、历史备份可用性核实、民间标签含义与词表补充、多来源冲突比对、多版本错挂风险核对。
 
-### 10.8 R1 停止状态
+### 10.8 R1-R2 停止状态
 
-R1 到此停止，等待 ChatGPT 独立复核生产服务源码、关联 / 归属逻辑与隔离测试证据。复核通过前不开发人工确认写回、受控回填或预览 UI，不启动广告 C2，不扩大范围。
+R1-R2 到此停止，等待 ChatGPT 独立复核生产服务源码、版本归属过滤逻辑与隔离测试证据。复核通过前不开发人工确认写回、受控回填或预览 UI，不启动广告 C2，不扩大范围。

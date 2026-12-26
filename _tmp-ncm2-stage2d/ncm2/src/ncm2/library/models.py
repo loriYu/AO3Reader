@@ -486,8 +486,14 @@ class TagCandidate:
 class TagRecoveryPreview:
     """单本书的标签恢复只读预览：原简介、候选、来源文件、版本归属与拟恢复简介。
 
-    ``proposed_summary`` 仅为预览字符串：标签置首行，原简介正文逐字节保留；
-    本对象不落库，不修改 ``title / author / summary / tags``。
+    字段区分：
+    - ``candidates``：全部候选明细（current / historical / unverified，含歧义项），
+      保留来源文件与版本归属，仅作只读展示，不代表可进入当前简介。
+    - ``preview_tags``：**可进入当前简介预览**的标签，须同时满足
+      版本归属明确为 ``current`` 且非歧义；去重保序。historical / unverified /
+      歧义项一律不进入此列，避免 UI 把候选明细误当成确定恢复结果。
+    - ``proposed_summary``：由 ``preview_tags`` 拼装的拟恢复简介字符串；标签置首行，
+      原简介正文逐字节保留。本对象不落库，不修改 ``title / author / summary / tags``。
     """
 
     book_id: str
@@ -497,6 +503,7 @@ class TagRecoveryPreview:
     candidates: tuple[TagCandidate, ...]
     proposed_summary: str
     version_note: str
+    preview_tags: tuple[str, ...] = ()
     status: str = TAG_PREVIEW_OK
     error: str = ""
 

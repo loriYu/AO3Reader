@@ -165,12 +165,33 @@ def _seed(db: Database) -> None:
                   sha="f" * 64)
         _add_version(s, book_id="b4", version_id="v4", sha="e" * 64,
                      status=orm.VERSION_STATUS_CURRENT, relation=orm.REL_INITIAL)
+        _add_version(s, book_id="b4", version_id="v9", sha="f" * 64,
+                     status=orm.VERSION_STATUS_HISTORICAL, relation=orm.REL_CHANGED)
 
         # B5：有 current 留痕，但文件指纹/路径都不匹配，且无历史版本留痕 → unverified
         _add_book(s, book_id="b5", title="身份待核书名", author="佚名", summary="")
         _add_file(s, book_id="b5", file_id="f7", original_name="【CP向】身份待核书名.txt",
                   sha="h" * 64)
         _add_version(s, book_id="b5", version_id="v5", sha="g" * 64,
+                     status=orm.VERSION_STATUS_CURRENT, relation=orm.REL_INITIAL)
+
+        # B6：当前版文件无候选，历史版文件有候选 → 拟恢复简介保持原简介不变
+        _add_book(s, book_id="b6", title="历史版独有标签书名", author="佚名",
+                  summary="原有一段简介，保持不动。")
+        _add_file(s, book_id="b6", file_id="f8", original_name="历史版独有标签书名 - 佚名.txt",
+                  sha="j" * 64)
+        _add_file(s, book_id="b6", file_id="f9", original_name="【旧标签】历史版旧书名.txt",
+                  sha="k" * 64)
+        _add_version(s, book_id="b6", version_id="v6", sha="j" * 64,
+                     status=orm.VERSION_STATUS_CURRENT, relation=orm.REL_INITIAL)
+        _add_version(s, book_id="b6", version_id="v7", sha="k" * 64,
+                     status=orm.VERSION_STATUS_HISTORICAL, relation=orm.REL_CHANGED)
+
+        # B7：当前版文件含歧义标签（逗号）→ 留明细带原因，不进当前预览
+        _add_book(s, book_id="b7", title="歧义标签书名", author="佚名", summary="")
+        _add_file(s, book_id="b7", file_id="f10", original_name="【完结，番外全】歧义标签书名.txt",
+                  sha="l" * 64)
+        _add_version(s, book_id="b7", version_id="v8", sha="l" * 64,
                      status=orm.VERSION_STATUS_CURRENT, relation=orm.REL_INITIAL)
 
 
@@ -197,6 +218,12 @@ def test_service_links_candidates_to_real_book_and_file(tmp_path: Path):
     assert f2_tags == {"H1", "重填文"}
     assert all(c.version == models.TAG_VERSION_HISTORICAL for c in by_file["f2"])
 
+    # 只有当前版瓶邪进入当前预览；历史版 H1/重填文不进拟恢复简介
+    assert preview.preview_tags == ("瓶邪",)
+    assert "H1" not in preview.proposed_summary
+    assert "重填文" not in preview.proposed_summary
+    assert preview.proposed_summary.startswith("瓶邪")
+
     # 不错配到其他书
     b2 = svc.preview_for_book("b2")
     assert {c.book_id for c in b2.candidates} == {"b2"}
@@ -214,20 +241,30 @@ def test_old_version_tags_not_attached_to_current(tmp_path: Path):
     assert all(c.version == models.TAG_VERSION_CURRENT for c in by_file["f1"])
     assert all(c.version == models.TAG_VERSION_HISTORICAL for c in by_file["f2"])
 
-    # 无版本留痕 / uncertain → unverified
+    # 无版本留痕 / uncertain → unverified，候选留明细但不进当前预览
     b2 = svc.preview_for_book("b2")
     assert all(c.version == models.TAG_VERSION_UNVERIFIED for c in b2.candidates)
+    assert {c.tag for c in b2.candidates} == {"缓读"}
+    assert b2.preview_tags == ()
+    assert "缓读" not in b2.proposed_summary
+
     b3 = svc.preview_for_book("b3")
     assert all(c.version == models.TAG_VERSION_UNVERIFIED for c in b3.candidates)
+    assert {c.tag for c in b3.candidates} == {"高效文"}
+    assert b3.preview_tags == ()
+    assert "高效文" not in b3.proposed_summary
     assert "uncertain" in b3.version_note or "待核实" in b3.version_note
 
-    # 有 current 留痕但指纹/路径都不匹配、且无历史留痕 → unverified，不挂当前版
+    # 有 current 留痕但指纹/路径都不匹配、且无历史留痕 → unverified，不挂当前版、不进预览
     b5 = svc.preview_for_book("b5")
     assert all(c.version == models.TAG_VERSION_UNVERIFIED for c in b5.candidates)
+    assert {c.tag for c in b5.candidates} == {"CP向"}
+    assert b5.preview_tags == ()
+    assert "CP向" not in b5.proposed_summary
 
 
 def test_multi_source_conflict_kept_separate(tmp_path: Path):
-    """两个来源文件标签分别保留 file_id；同标签跨文件不互相覆盖。"""
+    """两个来源文件标签分别保留 file_id；同标签跨文件不改变当前版归属。"""
     db = _make_db(tmp_path)
     _seed(db)
     svc = TagRecoveryService(db)
@@ -236,7 +273,11 @@ def test_multi_source_conflict_kept_separate(tmp_path: Path):
     assert set(by_file) == {"f5", "f6"}
     assert by_file["f5"].original_name == "【黑花】多来源书名.txt"
     assert by_file["f6"].original_name == "〔黑花〕另一来源同名书.txt"
-    # 首行展示去重，但明细保留两条来源归属。
+    # f5 匹配当前版、f6 为历史版；历史来源不改当前版归属，黑花仍归 f5(current)
+    assert by_file["f5"].version == models.TAG_VERSION_CURRENT
+    assert by_file["f6"].version == models.TAG_VERSION_HISTORICAL
+    # 同标签去重后只进一条当前预览；明细保留两条来源归属。
+    assert preview.preview_tags == ("黑花",)
     assert preview.proposed_summary.startswith("黑花")
 
 
@@ -254,6 +295,7 @@ def test_preview_preserves_summary_bytes_and_does_not_mutate(tmp_path: Path):
 
     preview = svc.preview_for_book("b4")
     expected = "黑花\n\n" + orig_summary
+    assert preview.preview_tags == ("黑花",)
     assert preview.proposed_summary == expected
     assert preview.proposed_summary.split("\n\n", 1)[1] == orig_summary
 
@@ -265,13 +307,45 @@ def test_preview_preserves_summary_bytes_and_does_not_mutate(tmp_path: Path):
         assert after.tags == orig_tags
 
 
-def test_preview_empty_summary_only_tag_line(tmp_path: Path):
-    """原简介为空时预览只留标签行，不留多余空行。"""
+def test_unverified_candidate_kept_out_of_preview(tmp_path: Path):
+    """无版本留痕的候选留明细，不进当前预览；原简介为空则拟恢复简介保持空。"""
     db = _make_db(tmp_path)
     _seed(db)
     svc = TagRecoveryService(db)
     preview = svc.preview_for_book("b2")
-    assert preview.proposed_summary == "缓读"
+    assert {c.tag for c in preview.candidates} == {"缓读"}
+    assert preview.preview_tags == ()
+    assert preview.proposed_summary == ""
+
+
+def test_history_only_candidate_keeps_original_summary(tmp_path: Path):
+    """当前版无候选、历史版有候选时，拟恢复简介保持原简介不变。"""
+    db = _make_db(tmp_path)
+    _seed(db)
+    svc = TagRecoveryService(db)
+    preview = svc.preview_for_book("b6")
+    hist = [c for c in preview.candidates if c.version == models.TAG_VERSION_HISTORICAL]
+    assert {c.tag for c in hist} == {"旧标签"}
+    assert all(c.version == models.TAG_VERSION_HISTORICAL for c in preview.candidates)
+    assert preview.preview_tags == ()
+    # 原简介逐字节保留，不追加标签行
+    assert preview.proposed_summary == "原有一段简介，保持不动。"
+    assert preview.original_summary == "原有一段简介，保持不动。"
+
+
+def test_ambiguous_current_tag_kept_out_of_preview(tmp_path: Path):
+    """当前版歧义标签留明细并带歧义原因，不自动提升为确定标签、不进预览。"""
+    db = _make_db(tmp_path)
+    _seed(db)
+    svc = TagRecoveryService(db)
+    preview = svc.preview_for_book("b7")
+    assert len(preview.candidates) == 1
+    c = preview.candidates[0]
+    assert c.version == models.TAG_VERSION_CURRENT
+    assert c.ambiguous is True
+    assert c.ambiguity_reason
+    assert preview.preview_tags == ()
+    assert preview.proposed_summary == ""
 
 
 def test_batch_independent_entries_not_found_isolated(tmp_path: Path):

@@ -472,7 +472,7 @@ R2 追加 `tests/test_tag_recovery_ui.py`，临时 SQLite + 同一套隔离夹�
 | 批次容错 | 不存在的书 `not_found`；单本异常 `error`，其余条目照常；批次预览后无 `MetadataOpRecord` 新增 |
 | R2 只读预览 UI | 单本 / 批次浏览；当前版可预览与历史版 / 待核实 / 歧义分桶；明细 file_id / 原始文件名 / 版本归属 / 来源 / 确认状态正确；内存排除当前版候选后预览回到原简介、重新勾选恢复；历史版独有标签保持原简介；原简介首尾空格 / 连续换行 / 特殊字符逐字节保留；预览前后库内 `title/author/summary/tags` 与 `MetadataOpRecord` 不变；页面不持有 Writer / 撤销入口；主窗口注入服务才挂导航、未注入隐藏；单本异常兜底不崩 |
 
-**测试结果（Linux 云主机 vm，R4 收口口径）**：R1 服务层定向 **21 passed**；R3 回填 / 撤销编排定向 **37 passed**；R2/R2-R1/R2-R2/R4 UI 定向 **35 passed**（R2 基线 12 + R2-R1 新增 6 + R2-R2 新增 2 + R4 新增 15）；服务 + UI + 回填编排合计定向 **93 passed**（另历史调查批次 10 例自包含模拟，与生产链路分开）；全量回归首次 **1554 passed, 2 skipped, 0 failed**（2 skipped 为 Windows 专用用例；104 条 warning 为既有 zipfile 重复名夹具告警，非断言失败）。上一轮全量曾出现 1 个并发时序用例 `test_archive_service.py::test_concurrent_archive_same_target_at_most_one_wins` 失败、单独复跑通过；本轮全量首次该用例即通过，未出现并发时序失败，无需单项复跑。环境：Debian/Ubuntu x86_64 / Python 3.12.11 / pytest 9.2.0 / SQLAlchemy 2.1.10，`QT_QPA_PLATFORM=offscreen`、`PYTHONPATH=src`。
+**测试结果（Linux 云主机 vm，R4-R1 收口口径）**：R1 服务层定向 **21 passed**；R3 回填 / 撤销编排定向 **37 passed**；R2/R2-R1/R2-R2/R4/R4-R1 UI 定向 **45 passed**（R2 基线 12 + R2-R1 新增 6 + R2-R2 新增 2 + R4 新增 15 + R4-R1 新增 10）；服务 + UI + 回填编排合计定向 **103 passed**（另历史调查批次 10 例自包含模拟，与生产链路分开）；全量回归复跑 **1564 passed, 2 skipped, 0 failed**（2 skipped 为 Windows 专用用例；104 条 warning 为既有 zipfile 重复名夹具告警，非断言失败）。本轮全量首次出现 1 个调度器并发时序用例 `test_scheduler.py::test_concurrent_limit_one` 失败（3.0s 等待阈值内未进入 succeeded）；本轮 diff 未触碰 `src/ncm2/db`、`src/ncm2/tasks`、scheduler 任何代码，在基线 `711e156` 独立 worktree 单跑该用例 3 次均通过，清陈旧 `__pycache__` 后整组复跑 9 passed，判定为环境负载下的偶发时序抖动，非本轮业务改动引入；复跑全量 **0 failed**。环境：Debian/Ubuntu x86_64 / Python 3.12.11 / pytest 9.2.0 / SQLAlchemy 2.1.10，`QT_QPA_PLATFORM=offscreen`、`PYTHONPATH=src`。
 
 **Windows**：R1 生产服务、R2 预览 UI 与 R3 回填 / 撤销编排测试本轮**均未在 Windows 复跑**；Linux 结果仅对 Linux 环境负责，不用 Linux 结果冒充 Windows 通过。历史 Windows 记录（`stage2d-impl_A26_历史标签恢复_windows_实测_result.txt`，调查批次）保留不改写。
 
@@ -652,5 +652,19 @@ R3-R2 受控回填 / 撤销编排服务已通过复核，本轮把该服务接�
 **R4 边界声明**
 - 未改动已通过的标签提取、版本归属、指纹匹配规则与简介拼接逐字节保留逻辑；未绕过 `ProtectedOperationEntry` / `MetadataGateway` / `LibraryWriter`，未放宽授权或审计要求；未在 UI 层直连数据库写入；未连接正式资料库 / 正式资料目录 / 云端，未执行真实资料回填或撤销；未解除生产授权屏障；隔离 SQLite 结果不冒充生产写入获准；未接归档旧名 / 历史备份来源；未启动广告 C2。
 - 本轮没有任何真实资料写回。R4 到此停止，等待 ChatGPT 独立复核，不自行宣布 A26 全部完成、不开发真实回填生产放行、不启动下一批。
+
+### 10.16 R4-R1 复核修复：受控回填 / 撤销界面准入不可用状态 fail-closed
+
+R4 接入后独立复核发现：`tag_recovery_page.py` 的 `_apply_action_states()` 把 `ENTRY_UNAVAILABLE`（准入闸门未装配）与准入允许一并视为可操作（`state == ENTRY_UNAVAILABLE or is_entry_enabled(state)`），导致闸门未装配时回填 / 撤销按钮仍可进入操作流程。Writer 执行层虽仍会拒绝未授权操作，但 UI 不应把明知准入不可用的入口开放给用户。本轮只修这一准入状态判定，不扩展功能、不重做 R3 服务层。
+
+**修复落点（源码证实）**
+- `src/ncm2/ui/pages/tag_recovery_page.py`：新增 `_action_allowed()`，仅当 Writer 已装配且准入状态明确为 `enabled` 才放行；`unavailable`（闸门未装配）/ `disabled`（受控或决策不可取得）/ `hidden`（拒绝）一律不可操作。`_apply_action_states()` 按该判定启用 / 禁用按钮，`hidden` 按既有规则隐藏入口，其余不可用态可见但禁用，并给出对应只读提示；`entry_state` 调用包异常兜底为 `disabled`，上下文异常不按允许处理。三个处理函数（单本回填 / 批量回填 / 撤销）保留执行前检查：除 Writer 未装配判断外，再经 `_action_allowed()` 复核准入，不能只依赖按钮 enabled 状态；不可用时直接提示并返回，不调用写回入口。
+- 未改动 `ProtectedOperationEntry`、审计、许可、锁、模式栅栏、`MetadataGateway`、`LibraryWriter` 既有安全机制；未将 `unavailable` 转换为 `enabled`，未通过 `isolated_test` / `legacy` 或其他方式绕过准入；预览提取、版本归属、快照捕获、简介拼接、回填、撤销业务逻辑保持不变。
+
+**测试（隔离 SQLite + 真实 Page / Writer / Service / Entry，桩闸门仅提供准入结论）**：Writer 未装配三按钮禁用；Writer 已装配但闸门未装配（unavailable）三按钮禁用；准入决策不可取得（gate 返回 None）三按钮禁用；准入明确拒绝（DENIED → hidden）入口隐藏且禁用；受控不放行（RESTRICTED）可见但禁用；准入明确允许且 Writer 装配才启用；直接调用处理函数在 unavailable / denied 态均不写库、不留痕；隐私切换与页面刷新后按钮态保持正确。既有成功回填、撤销、授权失败、审计失败用例保留（授权 / 审计用例注入允许桩闸门放行 UI，再由 Writer 执行层拒绝）。
+
+**R4-R1 边界声明**
+- 未连接正式数据库 / 正式资料目录 / 云端，未执行真实资料回填或撤销，未解除生产授权屏障；隔离 SQLite 结果不冒充生产写入获准；未启动广告 C2。
+- 本轮没有任何真实资料写回。R4-R1 到此停止，等待 ChatGPT 独立复核，不自行宣布 A26 完成，不启动下一批。
 
 

@@ -44,9 +44,9 @@ from ...security import Action, Category, Scope
 from ...security.redact_ext import redact_extended
 from ..presentation import (
     ENTRY_DISABLED,
+    ENTRY_ENABLED,
     ENTRY_HIDDEN,
     ENTRY_UNAVAILABLE,
-    is_entry_enabled,
     is_entry_visible,
 )
 
@@ -456,25 +456,38 @@ class TagRecoveryPage(QWidget):
     def _action_state(self) -> str:
         if self._pres is None:
             return ENTRY_UNAVAILABLE
-        return self._pres.entry_state(
-            action=Action.METADATA_WRITE, category=Category.LOCAL, scope=Scope.SINGLE,
-        )
+        try:
+            return self._pres.entry_state(
+                action=Action.METADATA_WRITE, category=Category.LOCAL, scope=Scope.SINGLE,
+            )
+        except Exception:  # noqa: BLE001 - 上下文异常 fail-closed，不按允许处理
+            return ENTRY_DISABLED
+
+    def _action_allowed(self) -> bool:
+        """执行前准入判定：仅 Writer 已装配且准入明确允许（enabled）才放行。
+
+        unavailable（闸门未装配）/ disabled（受控或决策不可取得）/ hidden（拒绝）
+        一律不可操作；不把 unavailable 当作允许，也不通过 isolated_test / legacy 绕过。
+        """
+        return self._entry_writable() and self._action_state() == ENTRY_ENABLED
 
     def _apply_action_states(self) -> None:
-        """按 writer 装配情况与准入结论启用 / 禁用回填、撤销入口。"""
+        """按 Writer 装配情况与准入结论启用 / 禁用、可见性回填、撤销入口。"""
         writable = self._entry_writable()
         state = self._action_state()
-        enabled = writable and (state == ENTRY_UNAVAILABLE or is_entry_enabled(state))
+        enabled = writable and state == ENTRY_ENABLED
+        visible = is_entry_visible(state)
         for btn in (self.apply_single_btn, self.apply_batch_btn, self.undo_btn):
             btn.setEnabled(enabled)
+            btn.setVisible(visible)
         if not writable:
             self.notice.setText("只读预览：未装配受控写回服务，回填 / 撤销不可用。")
         elif state == ENTRY_HIDDEN:
             self.notice.setText("受控写回被准入策略拒绝，回填 / 撤销不可用。")
-        elif not is_entry_enabled(state) and state != ENTRY_UNAVAILABLE:
-            self.notice.setText("受控写回当前不可用（准入未通过）；仅提供只读预览。")
-        else:
+        elif state == ENTRY_ENABLED:
             self.notice.setText("受控写回已装配：确认后标签置于简介首行，原简介逐字节保留。")
+        else:
+            self.notice.setText("受控写回当前不可用（准入未通过或闸门未装配）；仅提供只读预览。")
 
     @staticmethod
     def _outcome_label(outcome: str) -> str:
@@ -542,6 +555,9 @@ class TagRecoveryPage(QWidget):
         if not self._entry_writable():
             QMessageBox.information(self, "不可用", "受控写回服务未装配，无法回填。")
             return
+        if not self._action_allowed():
+            QMessageBox.information(self, "不可用", "受控写回当前不可用（准入未通过或闸门未装配），无法回填。")
+            return
         entry = self.current_entry()
         if entry is None or entry.status != models.TAG_PREVIEW_OK:
             QMessageBox.information(self, "无可回填资料", "当前没有可预览的资料。")
@@ -581,6 +597,9 @@ class TagRecoveryPage(QWidget):
     def _on_apply_batch(self) -> None:
         if not self._entry_writable():
             QMessageBox.information(self, "不可用", "受控写回服务未装配，无法批量回填。")
+            return
+        if not self._action_allowed():
+            QMessageBox.information(self, "不可用", "受控写回当前不可用（准入未通过或闸门未装配），无法批量回填。")
             return
         choices, scope, lines = self._collect_batch_targets()
         if not choices:
@@ -659,6 +678,9 @@ class TagRecoveryPage(QWidget):
     def _on_undo_record(self) -> None:
         if not self._entry_writable():
             QMessageBox.information(self, "不可用", "受控写回服务未装配，无法撤销。")
+            return
+        if not self._action_allowed():
+            QMessageBox.information(self, "不可用", "受控写回当前不可用（准入未通过或闸门未装配），无法撤销。")
             return
         rec = self._selected_record()
         if rec is None:

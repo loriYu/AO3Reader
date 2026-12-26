@@ -29,7 +29,7 @@ from ncm2.library.tag_recovery_service import TagRecoveryService
 from ncm2.library.tag_recovery_writer import TagRecoveryWriter
 from ncm2.library.tasks_reader import TaskReader
 from ncm2.library.writer import LibraryWriter
-from ncm2.security import AuditService
+from ncm2.security import AuditService, DecisionStatus
 from ncm2.security.entry_point import ProtectedOperationEntry
 from ncm2.security.issuer import PermitIssuer
 from ncm2.security.sec_context import SecurityContext
@@ -499,10 +499,45 @@ def writer_env(tmp_path: Path):
     writer = LibraryWriter(db, entry)
     recovery = TagRecoveryService(db)
     rw = TagRecoveryWriter(db, recovery, entry=entry, writer=writer)
-    pres = PresentationController(privacy=False)
+    pres = PresentationController(gate=_StubGate.allowed(), privacy=False)
     page = TagRecoveryPage(recovery, presentation=pres, writer=rw)
     yield db, entry, recovery, rw, writer, page
     db.close()
+
+
+class _StubDecision:
+    """仅实现 evaluate_entry 访问的准入结论字段的轻量桩。"""
+
+    def __init__(self, status: DecisionStatus, allowed: bool, is_denied: bool = False):
+        self.status = status
+        self.allowed = allowed
+        self.is_denied = is_denied
+
+
+class _StubGate:
+    """按构造结论固定返回准入决策；decision=None 表示决策不可取得。"""
+
+    def __init__(self, decision):
+        self._decision = decision
+
+    def decide(self, **kwargs):
+        return self._decision
+
+    @classmethod
+    def allowed(cls) -> "_StubGate":
+        return cls(_StubDecision(DecisionStatus.ALLOWED, True))
+
+    @classmethod
+    def denied(cls) -> "_StubGate":
+        return cls(_StubDecision(DecisionStatus.DENIED, False, is_denied=True))
+
+    @classmethod
+    def restricted(cls) -> "_StubGate":
+        return cls(_StubDecision(DecisionStatus.RESTRICTED, False))
+
+    @classmethod
+    def unavailable(cls) -> "_StubGate":
+        return cls(None)
 
 
 def _summary(db: Database, book_id: str) -> str:
@@ -741,7 +776,7 @@ def test_r4_authorization_missing_does_not_bypass(tmp_path: Path, qapp, monkeypa
     writer = LibraryWriter(db, entry)
     recovery = TagRecoveryService(db)
     rw = TagRecoveryWriter(db, recovery, entry=entry, writer=writer)
-    page = TagRecoveryPage(recovery, presentation=PresentationController(privacy=False), writer=rw)
+    page = TagRecoveryPage(recovery, presentation=PresentationController(gate=_StubGate.allowed(), privacy=False), writer=rw)
 
     page.load_single("b1")
     _stub_confirm(monkeypatch, QMessageBox.StandardButton.Yes)
@@ -763,7 +798,7 @@ def test_r4_audit_failure_does_not_show_success(tmp_path: Path, qapp, monkeypatc
     writer = LibraryWriter(db, entry)
     recovery = TagRecoveryService(db)
     rw = TagRecoveryWriter(db, recovery, entry=entry, writer=writer)
-    page = TagRecoveryPage(recovery, presentation=PresentationController(privacy=False), writer=rw)
+    page = TagRecoveryPage(recovery, presentation=PresentationController(gate=_StubGate.allowed(), privacy=False), writer=rw)
 
     page.load_single("b1")
     _stub_confirm(monkeypatch, QMessageBox.StandardButton.Yes)
@@ -793,3 +828,153 @@ def test_r4_clear_and_switch_leave_no_residue(writer_env, qapp, monkeypatch):
     assert page.result_table.rowCount() == 0
     assert page.batch_results() == []
     assert page.recovery_records() == []
+
+
+# =====================================================================
+# A26-R4-R1：受控回填 / 撤销准入不可用状态 fail-closed
+# =====================================================================
+
+
+def _page_with_gate(tmp_path: Path, gate, *, writer: bool = True):
+    """装配真实 Service / Writer / Entry / Page；gate 可控准入结论。"""
+    db = _make_db(tmp_path)
+    _seed(db)
+    entry = _make_entry(tmp_path, db)
+    lib_writer = LibraryWriter(db, entry)
+    recovery = TagRecoveryService(db)
+    rw = TagRecoveryWriter(db, recovery, entry=entry, writer=lib_writer) if writer else None
+    pres = PresentationController(gate=gate, privacy=False)
+    page = TagRecoveryPage(recovery, presentation=pres, writer=rw)
+    return db, page
+
+
+def _action_buttons(page: TagRecoveryPage):
+    return (page.apply_single_btn, page.apply_batch_btn, page.undo_btn)
+
+
+# ---- R4-R1-1 Writer 未装配：三个按钮均禁用 ----
+
+def test_r4r1_writer_not_assembled_buttons_disabled(assembled, qapp):
+    _db, _svc, page = assembled
+    for btn in _action_buttons(page):
+        assert not btn.isEnabled()
+        assert not btn.isHidden()
+
+
+# ---- R4-R1-2 Writer 已装配但闸门未装配（unavailable）：三个按钮均禁用 ----
+
+def test_r4r1_gate_not_assembled_buttons_disabled(tmp_path: Path, qapp):
+    db, page = _page_with_gate(tmp_path, None)  # pres 无 gate → unavailable
+    page.load_single("b1")
+    for btn in _action_buttons(page):
+        assert not btn.isEnabled()
+    db.close()
+
+
+# ---- R4-R1-3 准入决策不可取得（gate 返回 None）：三个按钮均禁用 ----
+
+def test_r4r1_decision_unavailable_buttons_disabled(tmp_path: Path, qapp):
+    db, page = _page_with_gate(tmp_path, _StubGate.unavailable())
+    page.load_single("b1")
+    for btn in _action_buttons(page):
+        assert not btn.isEnabled()
+    db.close()
+
+
+# ---- R4-R1-4 准入明确拒绝（DENIED → hidden）：入口隐藏且禁用 ----
+
+def test_r4r1_denied_entry_hidden_and_disabled(tmp_path: Path, qapp):
+    db, page = _page_with_gate(tmp_path, _StubGate.denied())
+    page.load_single("b1")
+    for btn in _action_buttons(page):
+        assert not btn.isEnabled()
+        assert btn.isHidden()
+    db.close()
+
+
+# ---- R4-R1-4b 受控不放行（RESTRICTED）：可见但禁用 ----
+
+def test_r4r1_restricted_visible_but_disabled(tmp_path: Path, qapp):
+    db, page = _page_with_gate(tmp_path, _StubGate.restricted())
+    page.load_single("b1")
+    for btn in _action_buttons(page):
+        assert not btn.isEnabled()
+        assert not btn.isHidden()
+    db.close()
+
+
+# ---- R4-R1-5 准入明确允许且 Writer 已装配：按钮才启用 ----
+
+def test_r4r1_allowed_with_writer_buttons_enabled(tmp_path: Path, qapp):
+    db, page = _page_with_gate(tmp_path, _StubGate.allowed())
+    page.load_single("b1")
+    for btn in _action_buttons(page):
+        assert btn.isEnabled()
+        assert not btn.isHidden()
+    db.close()
+
+
+# ---- R4-R1-6 直接调用处理函数也不能绕过不可用准入 ----
+
+def test_r4r1_direct_call_does_not_bypass_unavailable(tmp_path: Path, qapp, monkeypatch):
+    db, page = _page_with_gate(tmp_path, None)  # unavailable 态
+    page.load_single("b1")
+    _stub_confirm(monkeypatch, QMessageBox.StandardButton.Yes)
+
+    page._on_apply_single()  # noqa: SLF001
+    page._on_apply_batch()  # noqa: SLF001
+    page._on_undo_record()  # noqa: SLF001
+
+    assert _summary(db, "b1") == "一段围绕快递展开的故事。"
+    assert page.batch_results() == []
+    assert _tag_recovery_record_count(db) == 0
+    db.close()
+
+
+def test_r4r1_direct_call_does_not_bypass_denied(tmp_path: Path, qapp, monkeypatch):
+    db, page = _page_with_gate(tmp_path, _StubGate.denied())
+    page.load_single("b1")
+    _stub_confirm(monkeypatch, QMessageBox.StandardButton.Yes)
+
+    page._on_apply_single()  # noqa: SLF001
+    page._on_apply_batch()  # noqa: SLF001
+
+    assert _summary(db, "b1") == "一段围绕快递展开的故事。"
+    assert page.batch_results() == []
+    assert _tag_recovery_record_count(db) == 0
+    db.close()
+
+
+# ---- R4-R1-7 隐私切换与页面刷新后按钮态仍然正确 ----
+
+def test_r4r1_privacy_toggle_keeps_button_state(tmp_path: Path, qapp):
+    db, page = _page_with_gate(tmp_path, _StubGate.allowed())
+    page.load_single("b1")
+
+    page._pres.set_privacy_mode(True)  # noqa: SLF001
+    page.refresh_presentation()
+    for btn in _action_buttons(page):
+        assert btn.isEnabled()
+
+    page._pres.set_privacy_mode(False)  # noqa: SLF001
+    page.refresh_presentation()
+    for btn in _action_buttons(page):
+        assert btn.isEnabled()
+    db.close()
+
+
+def test_r4r1_privacy_toggle_keeps_disabled_when_gate_missing(tmp_path: Path, qapp):
+    db, page = _page_with_gate(tmp_path, None)
+    page.load_single("b1")
+
+    page._pres.set_privacy_mode(True)  # noqa: SLF001
+    page.refresh_presentation()
+    for btn in _action_buttons(page):
+        assert not btn.isEnabled()
+
+    page._pres.set_privacy_mode(False)  # noqa: SLF001
+    page.refresh_presentation()
+    for btn in _action_buttons(page):
+        assert not btn.isEnabled()
+    db.close()
+

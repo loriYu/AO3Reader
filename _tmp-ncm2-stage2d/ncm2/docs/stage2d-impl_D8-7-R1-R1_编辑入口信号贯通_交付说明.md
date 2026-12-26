@@ -68,6 +68,7 @@ D8-7-R1 新增的贯通用例 `test_ui_import_meta_edit_loop.py` 已覆盖「真
 
 - 基线 HEAD：`1eacea1892019b2db77c796bb85fade30ec18bc6`（= origin/main）。
 - 业务提交：`f254ca1f22803ef8e3d6b5ba595d27c4115f84af`（改写信号驱动贯通测试；父 = 基线 `1eacea1`）。
-- 文档 / 结果提交：待回填（映射表 / 矩阵 / 结果记录 / 本交付说明）。
-- 收口笔 / Raw 核验记录：待回填。
-- 父子关系：`1eacea1 → f254ca1（业务）→ 文档/结果 → 收口笔 → Raw 记录`；最终 HEAD 以 `git rev-parse HEAD` / `git rev-parse origin/main` 为准；Raw 核验见 `stage2d-impl_D8-7-R1-R1_Raw指纹核验记录.md`。
+- 文档 / 结果提交：`bca3678326885d7bbd1731d72408d144de3f4d13`（映射表 / 矩阵 / 结果记录 / 交付说明首版；父 = 业务提交 `f254ca1`）。
+- Raw 核验记录：`e437a0448d4fd97288e763ddec6844e4e74a270f`（父 = 文档提交 `bca3678`）。
+- 收口笔：本提交（交付说明回填最终交付链 SHA；父 = Raw 记录 `e437a04`）。
+- 父子关系：`1eacea1 → f254ca1（业务）→ bca3678（文档/结果）→ e437a04（Raw 记录）→ 收口笔（交付说明回填）`；最终 HEAD 以 `git rev-parse HEAD` / `git rev-parse origin/main` 为准；Raw 核验见 `stage2d-impl_D8-7-R1-R1_Raw指纹核验记录.md`。

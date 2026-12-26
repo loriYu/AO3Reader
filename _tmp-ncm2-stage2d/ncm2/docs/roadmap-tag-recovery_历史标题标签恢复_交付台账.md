@@ -1178,7 +1178,10 @@ R5 到此停止，等待 ChatGPT 独立复核调查报告与源码证据。复�
 | 笔 | HEAD | 父提交 | 说明 |
 | --- | --- | --- | --- |
 | R5-R1-1 | `bc1481a2d9f47393bbd624bfcce0d6278db91e84` | `3608bfd7a6001c0e3c4cd949f96920c4b986b939` | docs(ncm2-a26-r5-r1): 收紧跨库 SHA 指纹冲突降级匹配表述（报告/映射/矩阵） |
-| R5-R1-2 | 以最终 `git rev-parse HEAD` 实取为准 | `bc1481a2d9f47393bbd624bfcce0d6278db91e84` | docs(ncm2-a26-r5-r1): 台账提交链 / 指纹 / Raw 核验回填 |
+| R5-R1-2 | `86c547775de35b450c4204ff2b358e9e06006f04` | `bc1481a2d9f47393bbd624bfcce0d6278db91e84` | docs(ncm2-a26-r5-r1): 台账提交链 / 指纹 / Raw 核验回填 |
+| R5-R1-3 | 以最终 `git rev-parse HEAD` 实取为准 | `86c547775de35b450c4204ff2b358e9e06006f04` | docs(ncm2-a26-r5-r1): 台账 R5-R1-2 HEAD 自指回填（最终收口笔） |
+
+> R5-R1-3 为最终定稿收口笔（无业务改动）；其后若仍有台账自指回填笔，最终 HEAD 以 `git rev-parse HEAD` 实取为准。台账自身 blob 随收口笔变化，按自指口径不列入指纹 / Raw 核验表。
 
 ### 20.6 Raw 逐字节核验
 

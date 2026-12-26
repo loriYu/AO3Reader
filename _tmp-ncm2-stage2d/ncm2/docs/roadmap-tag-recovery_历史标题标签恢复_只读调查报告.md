@@ -472,7 +472,7 @@ R2 追加 `tests/test_tag_recovery_ui.py`，临时 SQLite + 同一套隔离夹�
 | 批次容错 | 不存在的书 `not_found`；单本异常 `error`，其余条目照常；批次预览后无 `MetadataOpRecord` 新增 |
 | R2 只读预览 UI | 单本 / 批次浏览；当前版可预览与历史版 / 待核实 / 歧义分桶；明细 file_id / 原始文件名 / 版本归属 / 来源 / 确认状态正确；内存排除当前版候选后预览回到原简介、重新勾选恢复；历史版独有标签保持原简介；原简介首尾空格 / 连续换行 / 特殊字符逐字节保留；预览前后库内 `title/author/summary/tags` 与 `MetadataOpRecord` 不变；页面不持有 Writer / 撤销入口；主窗口注入服务才挂导航、未注入隐藏；单本异常兜底不崩 |
 
-**测试结果（Linux 云主机 vm）**：服务层定向 **21 passed**；R2 UI 定向 **12 passed**；全量回归 **1494 passed, 2 skipped, 0 failed**（R1-R3 基线 1482 + R2 新增 12；2 skipped 为 Windows 专用用例；104 条 warning 为既有 zipfile 重复名夹具告警，非断言失败）。环境：Debian/Ubuntu x86_64 / Python 3.12.11 / pytest 9.2.0 / SQLAlchemy 2.1.10，`QT_QPA_PLATFORM=offscreen`、`PYTHONPATH=src`。
+**测试结果（Linux 云主机 vm，R2-R1 收口口径）**：服务层定向 **21 passed**；R2/R2-R1 UI 定向 **18 passed**（R2 基线 12 + R2-R1 新增 6）；服务 + UI 合计定向 **39 passed**；全量回归 **1500 passed, 2 skipped, 0 failed**（R1-R3 基线 1482 + R2 新增 12 + R2-R1 新增 6；2 skipped 为 Windows 专用用例；104 条 warning 为既有 zipfile 重复名夹具告警，非断言失败）。环境：Debian/Ubuntu x86_64 / Python 3.12.11 / pytest 9.2.0 / SQLAlchemy 2.1.10，`QT_QPA_PLATFORM=offscreen`、`PYTHONPATH=src`。
 
 **Windows**：R1 生产服务测试本轮**未在 Windows 复跑**；Linux 结果仅对 Linux 环境负责，不用 Linux 结果冒充 Windows 通过。历史 Windows 记录（`stage2d-impl_A26_历史标签恢复_windows_实测_result.txt`，调查批次）保留不改写。
 
@@ -521,3 +521,26 @@ R1-R3 生产只读候选提取 / 关联 / 版本隔离 / 预览服务已通过�
 **R2 边界声明**
 - 未连接正式库 / 正式资料目录 / 云端；未修改任何真实书籍标题、作者、简介、标签或文件名；未执行回填 / 批量更新；未调用 Writer 写回或撤销；未改动既有授权、审计、fail-closed 与写入保护；未开发回填 / 确认写回 UI；未启动 A25 广告 C2。
 - R2 到此停止，等待 ChatGPT 独立复核；复核通过前不开发回填链路、不接归档旧名 / 备份来源，不扩大范围。
+
+### 10.10 R2-R1 复核修复：预览页隐私脱敏与勾选显示同步
+
+独立复核对 R2 预览页给出暂不通过，定位三处展示层缺陷；本轮只修这三处，不扩大功能范围。
+
+**复核发现与收口**
+- 原简介未脱敏：`_render_detail()` 直接把 `entry.original_summary` 平铺到原简介视图，未走现有 `_mask()`。收口后原简介展示文本经 `_mask()`；内存条目与库内原简介保持原样，脱敏不反写业务对象。
+- 拟恢复简介未脱敏：原先由 `build_preview_summary` 拼接后直出。收口后先在内存生成完整原始预览串，再对**最终展示字符串**应用 `_mask()`；隐私关闭时保持原拼接结果、原简介部分逐字节保留，隐私开启时原简介与标签均遵守脱敏规则。
+- 勾选后“拟恢复标签”文字不同步：`_toggle_candidate()` 原先只刷新拟恢复简介视图，漏刷标签列表。收口后抽出统一辅助 `_refresh_preview_views(entry)`：标签列表与拟恢复简介同源刷新，勾选 / 取消勾选两处同时增删；隐私开启时标签列表一并脱敏。
+- 脱敏复用项目现有 `redact_extended` 与 `PresentationController` 真实行为，未自造测试专用脱敏规则；`_entries`、候选对象与预览计算结果仍保留原始内容，脱敏文本不回写内存业务对象或数据库。
+- 既有约束保持不变：历史版 / 待核实 / 歧义候选仍不可勾选、不进入当前预览；未放宽版本身份判断。
+
+**回归用例（真实 `TagRecoveryService` + 真实 `TagRecoveryPage` + 隔离 SQLite，无测试内模拟服务）**
+- 隐私关闭：原简介原样展示，空格 / 换行 / 特殊字符不丢；拟恢复简介保持原始拼接结果。
+- 隐私开启：原简介、拟恢复简介中的原简介与标签均经脱敏，明文不进入视图；内存条目与 `active_tags_for` / `preview_summary_for` 仍为原始结果。
+- 隐私开启后切回关闭：展示恢复为原始完整内容。
+- 隐私开关切换前后：库内 `title / author / summary / tags` 与 `MetadataOpRecord` 计数不变。
+- 勾选 / 取消勾选后：拟恢复标签文字与拟恢复简介保持一致；取消后简介回到原简介，重新勾选后两处同时恢复。
+- 历史版 / 待核实 / 歧义候选仍不可勾选、不进预览（沿用 R2 既有断言）。
+
+**R2-R1 边界声明**
+- 未调用 Writer 写回或撤销；未新增数据库字段或持久化预览选择；勾选状态未保存到文件 / 数据库 / 任务记录；未改动 R1 已通过的候选提取、版本归属、指纹匹配规则；未接归档旧名或备份快照来源；未进行真实资料回填，未连接正式数据库 / 正式资料目录 / 云端；未开发预览 UI 之外的回填 / 确认写回 UI；未启动 A25 广告 C2；未顺手重构无关页面或安全模块。
+- R2-R1 到此停止，等待 ChatGPT 独立复核；不自行宣布 A26-R2 关闭，不启动下一批。

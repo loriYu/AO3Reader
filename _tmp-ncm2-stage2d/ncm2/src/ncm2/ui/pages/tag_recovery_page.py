@@ -287,7 +287,8 @@ class TagRecoveryPage(QWidget):
     def _render_detail(self, entry: models.TagRecoveryPreview) -> None:
         self.title_label.setText(f"书名：{self._mask(entry.title) or '—'}")
         self.author_label.setText(f"作者：{self._mask(entry.author) or '—'}")
-        self.original_summary_view.setPlainText(entry.original_summary or "")
+        # 原简介只对展示文本脱敏；内存条目与库内原简介保持原样，不回写。
+        self.original_summary_view.setPlainText(self._mask(entry.original_summary or ""))
 
         # 候选明细。
         self.candidates_table.blockSignals(True)
@@ -323,13 +324,7 @@ class TagRecoveryPage(QWidget):
                 self.candidates_table.setItem(row, col, item)
         self.candidates_table.blockSignals(False)
 
-        active = self._active_tags(entry)
-        self.proposed_tags_label.setText(
-            "拟恢复标签：" + ("、".join(active) if active else "（无可进入当前预览的标签）")
-        )
-        self.proposed_summary_view.setPlainText(
-            build_preview_summary(entry.original_summary, active)
-        )
+        self._refresh_preview_views(entry)
 
         note = entry.version_note or ""
         if entry.status == models.TAG_PREVIEW_ERROR:
@@ -341,6 +336,22 @@ class TagRecoveryPage(QWidget):
         else:
             self.status_label.setText("")
 
+    def _refresh_preview_views(self, entry: models.TagRecoveryPreview) -> None:
+        """统一刷新拟恢复标签列表与拟恢复简介。
+
+        先生成完整的内存预览原始串，再对**展示文本**应用现有脱敏；内存条目、
+        候选对象与预览计算结果仍保留原始内容，脱敏文本不反写业务对象或数据库。
+        """
+        active = self._active_tags(entry)
+        original_preview = build_preview_summary(entry.original_summary, active)
+        if active:
+            self.proposed_tags_label.setText(
+                "拟恢复标签：" + self._mask("、".join(active))
+            )
+        else:
+            self.proposed_tags_label.setText("拟恢复标签：（无可进入当前预览的标签）")
+        self.proposed_summary_view.setPlainText(self._mask(original_preview))
+
     # ------------------------------------------------------------------ 勾选 / 排除（仅内存）
 
     def _toggle_candidate(self, book_id: str, tag: str, checked: bool) -> None:
@@ -350,12 +361,10 @@ class TagRecoveryPage(QWidget):
             excluded.discard(key)
         else:
             excluded.add(key)
-        # 重算当前本内存预览，不写库。
+        # 重算当前本内存预览，同步刷新标签列表与拟恢复简介，不写库。
         entry = self._entries.get(book_id)
         if entry is not None:
-            self.proposed_summary_view.setPlainText(
-                build_preview_summary(entry.original_summary, self._active_tags(entry))
-            )
+            self._refresh_preview_views(entry)
 
     # ------------------------------------------------------------------ 清空 / 钩子
 

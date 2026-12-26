@@ -25,6 +25,7 @@ from ncm2.library.orm import BookRow, MetadataOpRecord
 from ncm2.library.tag_recovery_service import TagRecoveryService
 from ncm2.library.tasks_reader import TaskReader
 from ncm2.ui.main_window import MainWindow
+from ncm2.ui.presentation import PresentationController
 from ncm2.ui.pages.tag_recovery_page import TagRecoveryPage
 
 # 复用 R1 已验证的隔离夹具与种子数据（b1–b11），保证 UI 与服务层同一套身份口径。
@@ -288,3 +289,106 @@ def test_batch_single_error_does_not_crash(assembled, qapp, monkeypatch):
     monkeypatch.setattr(svc, "preview_for_book", boom)
     page.load_single("b1")  # 兜底不崩
     assert "异常" in page.status_label.text() or page.status_label.text()
+
+
+# ---------------------------------------------------------------- 隐私脱敏
+
+@pytest.fixture()
+def assembled_pres(tmp_path: Path):
+    db = _make_db(tmp_path)
+    _seed(db)
+    svc = TagRecoveryService(db)
+    pres = PresentationController(privacy=False)
+    page = TagRecoveryPage(svc, presentation=pres)
+    yield db, svc, pres, page
+
+
+def test_original_summary_plain_when_privacy_off(assembled_pres, qapp):
+    _, _, _, page = assembled_pres
+    page.load_single("b1")
+    entry = page.current_entry()
+    # 隐私关闭：原简介逐字节原样展示，内存条目不被改写。
+    assert page.original_summary_view.toPlainText() == entry.original_summary
+    assert entry.original_summary == "一段围绕快递展开的故事。"
+
+
+def test_original_summary_redacted_when_privacy_on(assembled_pres, qapp):
+    _, _, pres, page = assembled_pres
+    pres.set_privacy_mode(True)
+    page.load_single("b1")
+    entry = page.current_entry()
+    # 展示层经过现有脱敏；原简介明文不进入视图。
+    assert "快递" not in page.original_summary_view.toPlainText()
+    # 内存条目与库内原简介仍保留原始内容，脱敏不反写业务对象。
+    assert entry.original_summary == "一段围绕快递展开的故事。"
+
+
+def test_proposed_summary_and_tags_redacted_when_privacy_on(assembled_pres, qapp):
+    _, _, pres, page = assembled_pres
+    pres.set_privacy_mode(True)
+    page.load_single("b1")
+    entry = page.current_entry()
+    # 拟恢复简介与标签列表均经现有脱敏；标签与原简介明文不进入展示层。
+    assert "瓶邪" not in page.proposed_tags_label.text()
+    assert "瓶邪" not in page.proposed_summary_view.toPlainText()
+    assert "快递" not in page.proposed_summary_view.toPlainText()
+    # 内存业务对象仍是原始计算结果。
+    assert page.active_tags_for("b1") == ["瓶邪"]
+    assert page.preview_summary_for("b1").startswith("瓶邪")
+
+
+def test_toggling_privacy_back_restores_plain(assembled_pres, qapp):
+    _, _, pres, page = assembled_pres
+    page.load_single("b1")
+    entry = page.current_entry()
+
+    pres.set_privacy_mode(True)
+    page.refresh_presentation()
+    assert "快递" not in page.original_summary_view.toPlainText()
+
+    # 切回关闭：展示恢复为原始完整内容，空格 / 换行 / 特殊字符不丢失。
+    pres.set_privacy_mode(False)
+    page.refresh_presentation()
+    assert page.original_summary_view.toPlainText() == entry.original_summary
+    assert page.proposed_summary_view.toPlainText() == page.preview_summary_for("b1")
+    assert "瓶邪" in page.proposed_tags_label.text()
+
+
+def test_privacy_switch_does_not_mutate_db(assembled_pres, qapp):
+    db, _, pres, page = assembled_pres
+    before = _book_records(db)
+    before_ops = _op_record_count(db)
+
+    page.load_single("b1")
+    pres.set_privacy_mode(True)
+    page.refresh_presentation()
+    pres.set_privacy_mode(False)
+    page.refresh_presentation()
+
+    after = _book_records(db)
+    after_ops = _op_record_count(db)
+    assert before == after
+    assert before_ops == after_ops
+
+
+def test_toggle_syncs_tags_label_and_summary(assembled_pres, qapp):
+    _, _, _, page = assembled_pres
+    page.load_single("b1")
+    rows = _rows_by_tag(page)
+    box = _row_checkbox(page, rows["瓶邪"])
+
+    # 初始：标签列表与拟恢复简介同时含当前版标签。
+    assert "瓶邪" in page.proposed_tags_label.text()
+    assert "瓶邪" in page.proposed_summary_view.toPlainText()
+
+    # 取消勾选：两处同时移除该标签，拟恢复简介回到原简介。
+    box.setChecked(False)
+    assert "瓶邪" not in page.proposed_tags_label.text()
+    assert "瓶邪" not in page.proposed_summary_view.toPlainText()
+    assert page.proposed_summary_view.toPlainText() == page.current_entry().original_summary
+
+    # 重新勾选：两处同时恢复该标签。
+    box.setChecked(True)
+    assert "瓶邪" in page.proposed_tags_label.text()
+    assert "瓶邪" in page.proposed_summary_view.toPlainText()
+

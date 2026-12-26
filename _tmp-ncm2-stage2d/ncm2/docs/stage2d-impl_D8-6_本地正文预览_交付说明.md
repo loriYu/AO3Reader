@@ -152,6 +152,6 @@ UI 接线（`MainWindow` → `DetailPage.load_detail(BookDetail)` → `_render_p
 
 - 基线 HEAD：`8ddc968c235e9fe9c52fd7a6cab267e326df8bd8`（= origin/main）。
 - 业务提交：`67fa5cf2a80119c5d7d24d5b40d768a5f78dc8a3`，父提交 = 基线 `8ddc968`。
-- 收口提交：本收口笔（SHA 随自指回填笔记录）。
+- 收口提交：`0c292b0393eda40ef0176009142b4ae46863daec`（父 = 业务提交 `67fa5cf`）。
 - 父子关系：收口笔父 = 业务提交 `67fa5cf`；最终 HEAD 以 `git rev-parse HEAD` 为准。
 - Raw 核验：13/13 通过，逐文件 HTTP / 字节数 / SHA-256 / Git blob 比对见 `stage2d-impl_D8-6_Raw指纹核验记录.md`；该记录自身 blob 指纹按口径不回填本说明。

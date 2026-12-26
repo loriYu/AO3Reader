@@ -1,13 +1,20 @@
-"""D8-7-R1 端到端：真实 TXT 导入 → 详情入口 → 元数据编辑保存 → 重读一致。
+"""D8-7-R1-R1 端到端：真实 TXT 导入 → 详情页编辑入口信号 → 对话框按钮保存 → 重读一致。
 
 与 D8-7 既有测试（``test_ui_meta_edit_loop.py``，seed_sample 预置资料）互补：
-本用例不使用 ``seed_sample``、不直接向数据库插入 ``BookRow``，而是走既有真实
-``import-books`` 调度链路（``IngestService`` / ``build_import_handler``）完成
-隔离库落库，再经既有 ``EditBookDialog`` + ``MainWindow._submit_meta_edit`` 回调与
-``LibraryWriter`` 保存六字段，最后重新从隔离 SQLite 读取并核对列表 / 详情一致。
+本用例不使用 ``seed_sample``、不直接向数据库插入 ``BookRow``，也不在测试里直接
+构造 ``EditBookDialog`` 或直接调 ``_on_preview() / _on_save()``。链路为：
+
+1. 既有真实 ``import-books`` 调度链路（``IngestService`` / ``build_import_handler``）
+   隔离库落库，取得真实 ``book_id``；
+2. 经正常详情入口 ``MainWindow._open_detail`` 打开资料；
+3. 点击详情页「编辑信息」按钮，触发 ``detail_page.edit_requested`` 信号，经
+   ``MainWindow._on_edit_detail`` 真实创建编辑对话框；
+4. 在模态对话框内通过实际「预览」「保存」按钮的 Qt 信号完成预览与写回；
+5. 经既有 ``MainWindow._submit_meta_edit`` 回调 + ``LibraryWriter`` 落库；
+6. 重新从隔离 SQLite 读取，核对六字段与列表 / 详情一致。
 
 边界：隔离临时目录 + 隔离 SQLite；不连正式库、正式资料目录或云端。断言原始导入
-文件字节未变，且未触发归档、清洗、版本覆盖或云端任务。
+文件字节 / 大小 / 指纹未变，且未触发归档、清洗、版本覆盖或云端任务。
 """
 
 from __future__ import annotations
@@ -61,6 +68,15 @@ def _assemble(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     # 离线测试不弹模态消息框：warning / information 直返，避免阻塞事件循环。
     monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: None)
     monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
+    # 测试侧拦截阻塞式 ``QDialog.exec()`` 嵌套事件循环：本会话复用同一 QApplication，
+    # 全量套件下前序 UI 测试残留对象与后台调度线程叠加，进入模态嵌套循环会触发段错误。
+    # 生产链路保持真实——``edit_requested`` 信号 → ``_on_edit_detail`` 构造对话框 →
+    # 按钮 clicked 信号 → ``_submit_meta_edit`` → ``LibraryWriter`` 均未被 mock；
+    # 仅去掉阻塞的模态局部事件循环，预览 / 保存处理器仍同步真实执行。
+    monkeypatch.setattr(
+        EditBookDialog, "exec",
+        lambda self: QDialog.DialogCode.Accepted,
+    )
 
     ctx = AppContext()
     paths: Ncm2Paths = ctx.paths
@@ -100,6 +116,21 @@ def _wait_terminal(repo: TaskRepository, timeout: float = 3.0):
 def _count(db, model) -> int:
     with db.session() as s:
         return len(s.scalars(select(model)).all())
+
+
+def _fill(dialog: EditBookDialog) -> None:
+    dialog.title_edit.setText("贯通闭环书名")
+    dialog.author_edit.setText("贯通闭环作者")
+    dialog.completion_combo.setCurrentIndex(
+        next(i for i in range(dialog.completion_combo.count())
+             if dialog.completion_combo.itemData(i) == "未完结")
+    )
+    dialog.tags_edit.setText("日常、古风")
+    dialog.rating_combo.setCurrentIndex(
+        next(i for i in range(dialog.rating_combo.count())
+             if dialog.rating_combo.itemData(i) == 3)
+    )
+    dialog.summary_edit.setPlainText("贯通闭环简介。")
 
 
 def test_import_then_metadata_edit_loop(qapp, tmp_path, monkeypatch):
@@ -148,30 +179,41 @@ def test_import_then_metadata_edit_loop(qapp, tmp_path, monkeypatch):
         assert detail is not None
         assert detail.base.book_id == book_id
 
-        # 5. 既有 EditBookDialog 修改六字段。
-        dialog = EditBookDialog(
-            window._writer, detail, window,
-            on_save=window._submit_meta_edit, presentation=window._pres,
-        )
-        dialog.title_edit.setText("贯通闭环书名")
-        dialog.author_edit.setText("贯通闭环作者")
-        dialog.completion_combo.setCurrentIndex(
-            next(i for i in range(dialog.completion_combo.count())
-                 if dialog.completion_combo.itemData(i) == "未完结")
-        )
-        dialog.tags_edit.setText("日常、古风")
-        dialog.rating_combo.setCurrentIndex(
-            next(i for i in range(dialog.rating_combo.count())
-                 if dialog.rating_combo.itemData(i) == 3)
-        )
-        dialog.summary_edit.setPlainText("贯通闭环简介。")
+        # 5. 经详情页实际编辑入口触发 edit_requested → _on_edit_detail 真实创建对话框。
+        opened: list[EditBookDialog] = []
+        errors: list[Exception] = []
+        signal_fired: list[int] = []
 
-        dialog._on_preview()
-        assert dialog.preview_list.count() >= 1
-        assert dialog.save_btn.isEnabled()
+        # 追加观察槽（不替换既有 _on_edit_detail 连接）：证明点击编辑按钮确实
+        # 触发了详情页 edit_requested 信号。
+        window.detail_page.edit_requested.connect(lambda: signal_fired.append(1))
 
-        # 6. 经既有 MainWindow 回调 + LibraryWriter 保存。
-        dialog._on_save()
+        # 点击详情页实际编辑入口：触发 edit_requested → _on_edit_detail 创建对话框。
+        window.detail_page.edit_btn.click()
+
+        # 对话框已由主窗真实创建（exec 已被测试侧拦截为非阻塞，此处直接取真实控件）。
+        children = window.findChildren(EditBookDialog)
+        assert children, "详情页编辑入口未经 edit_requested 创建编辑对话框"
+        dialog = children[-1]
+        opened.append(dialog)
+        # 对话框必须由 MainWindow._on_edit_detail 真实创建，测试不自构。
+        assert isinstance(dialog, EditBookDialog)
+        assert dialog.parent() is window, "对话框不是由 MainWindow._on_edit_detail 创建"
+
+        try:
+            _fill(dialog)
+            # 预览走「预览」按钮的 clicked 信号，不直接调 _on_preview()。
+            dialog.preview_btn.click()
+            assert dialog.preview_list.count() >= 1
+            assert dialog.save_btn.isEnabled()
+            # 保存走「保存」按钮的 clicked 信号，不直接调 _on_save()。
+            dialog.save_btn.click()
+        except Exception as exc:  # noqa: BLE001 - 回调内异常回传主流程
+            errors.append(exc)
+
+        # 对话框已由主窗真实创建；预览 / 保存均由按钮信号触发。
+        assert signal_fired == [1], "详情页 edit_requested 信号未触发"
+        assert not errors, f"对话框交互失败: {errors!r}"
         assert dialog.result() == QDialog.DialogCode.Accepted
 
         # 对齐保存成功后的刷新：重开详情 + 列表刷新。

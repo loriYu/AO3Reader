@@ -181,7 +181,7 @@
 | R1-R2-1 | `1ed8191ba3caa6e26632d76bac799639ec21edd7` | `234b0bc976904bfa7516804480e0686298f2684d` | fix(ncm2-a26-r1): 预览标签仅收 current 且非歧义候选；补版本归属过滤回归用例 |
 | R1-R2-2 | `75c8a206f923699ab8b0016359c1f7f7f2bd55a3` | `1ed8191ba3caa6e26632d76bac799639ec21edd7` | docs(ncm2-a26-r1): 台账收口（R1-R2 提交链 / 指纹 / Raw 核验回填） |
 | R1-R2-3 | `c611e5ce2c5095d502e2c0825ae916a5eb5f5d85` | `75c8a206f923699ab8b0016359c1f7f7f2bd55a3` | docs(ncm2-a26-r1): 回填 R1-R2-2 自身提交 SHA（收口笔自指回填，非业务改动） |
-| R1-R3-1 | _本轮源码修复笔，SHA 收口回填_ | `271e6579ca3ad3de23eb5106d40150fefd1a95aa` | fix(ncm2-a26-r1): 版本身份匹配指纹优先，SHA 与路径冲突时路径不覆盖指纹不一致；补冲突隔离用例 |
+| R1-R3-1 | `e858f007b818083fbeba67e27149cf86349045b1` | `271e6579ca3ad3de23eb5106d40150fefd1a95aa` | fix(ncm2-a26-r1): 版本身份匹配指纹优先，SHA 与路径冲突时路径不覆盖指纹不一致；补冲突隔离用例 |
 | R1-R3-2 | _本轮收口笔，SHA 见 git log_ | R1-R3-1 | docs(ncm2-a26-r1): 台账收口（R1-R3 提交链 / 指纹 / Raw 核验回填） |
 
 > 调查批次历史链（TR-1…TR-5）保持不变；R1 在 `d91b14f` 之上接续，R1-R2 在 `234b0bc` 之上修复，R1-R3 在 `271e657` 之上收紧指纹匹配，与 `git log` 逐笔核对，无未列出的中间提交、无断裂。
@@ -208,12 +208,12 @@
 
 | 文件 | blob SHA1 | 字节 | SHA-256 前 16 | 备注 |
 | --- | --- | --- | --- | --- |
-| `src/ncm2/library/tag_recovery_service.py` | _收口回填_ | _收口回填_ | _收口回填_ | R1-R3 收紧 `_matches` 指纹优先 |
+| `src/ncm2/library/tag_recovery_service.py` | `52e350ead035728d7978d84694d1512e55a53133` | 15466 | `0c6fe90f3da7b3a1` | R1-R3 收紧 `_matches` 指纹优先 |
 | `src/ncm2/library/models.py` | `990a46b8ff22c12d2fd4e7375117a1691699f300` | 16070 | `ce9767aeb8b0bc00` | R1-R2 追加 `preview_tags`，本轮未改 |
-| `tests/test_tag_recovery_service.py` | _收口回填_ | _收口回填_ | _收口回填_ | 生产服务隔离测试 21 例 |
-| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | _收口回填_ | _收口回填_ | _收口回填_ | §10 R1-R3 段 |
-| `docs/NCM2.0_新旧功能映射表.md` | _收口回填_ | _收口回填_ | _收口回填_ | A26 状态与指纹优先口径 |
-| `docs/NCM2.0_第二阶段专题覆盖矩阵.md` | _收口回填_ | _收口回填_ | _收口回填_ | §07 第 7 条更新 |
+| `tests/test_tag_recovery_service.py` | `7531700f76ca51be5a0535585fa6fbba334f446c` | 24401 | `cbd6842c00fa2130` | 生产服务隔离测试 21 例 |
+| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | `e82dbd64e28d5585f8bb809aa215d01603a925fb` | 46817 | `6bb9e9f26a35b7f8` | §10 R1-R3 段 |
+| `docs/NCM2.0_新旧功能映射表.md` | `3625daefaa5ec3e750a24693c75cee714194a298` | 50853 | `19a3edadc70ef3c7` | A26 状态与指纹优先口径 |
+| `docs/NCM2.0_第二阶段专题覆盖矩阵.md` | `1105b7a80fca1982691a050c06227806834dcaec` | 37294 | `2f034135dbd1f897` | §07 第 7 条更新 |
 
 > 台账自身 blob 随收口笔变化，按自指口径不列入指纹表。上表带 `_收口回填_` 的文件按 R1-R3-1 最终提交口径重算 blob / 字节 / SHA-256 并在 §10.6.3 回填；`models.py` 本轮未改，blob 沿用 R1-R2 已核验值。
 
@@ -264,18 +264,18 @@ R1-R2 改动 `tag_recovery_service.py` / `models.py` / `test_tag_recovery_servic
 
 #### 10.6.3 R1-R3（最终 HEAD 收口回填）
 
-R1-R3 改动 `tag_recovery_service.py` / `test_tag_recovery_service.py` / 调查报告 / 映射表 / 矩阵；`models.py` 本轮未改、blob 沿用 R1-R2 已核验值。按 R1-R3-1 最终提交口径从 `raw.githubusercontent.com` 逐件下载核验，结果收口回填：
+R1-R3 改动 `tag_recovery_service.py` / `test_tag_recovery_service.py` / 调查报告 / 映射表 / 矩阵；`models.py` 本轮未改、blob 沿用 R1-R2 已核验值。按 R1-R3-1（`e858f007b818083fbeba67e27149cf86349045b1`）从 `raw.githubusercontent.com` 逐件下载核验：
 
 | 文件 | blob SHA1 | 字节 | 下载核验 | 结论 |
 | --- | --- | --- | --- | --- |
-| `src/ncm2/library/tag_recovery_service.py` | _收口回填_ | _收口回填_ | HTTP 200 / CL=下载=本地 / SHA-256 一致 | 待回填 |
+| `src/ncm2/library/tag_recovery_service.py` | `52e350ead035728d7978d84694d1512e55a53133` | 15466 | HTTP 200 / CL 15466 / 下载 15466 / 本地 15466 / SHA-256 `0c6fe90f…d6a9ed` 一致 | PASS |
 | `src/ncm2/library/models.py` | `990a46b8ff22c12d2fd4e7375117a1691699f300` | 16070 | 沿用 R1-R2 已核验（本轮未改） | PASS |
-| `tests/test_tag_recovery_service.py` | _收口回填_ | _收口回填_ | HTTP 200 / CL=下载=本地 / SHA-256 一致 | 待回填 |
-| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | _收口回填_ | _收口回填_ | HTTP 200 / CL=下载=本地 / SHA-256 一致 | 待回填 |
-| `docs/NCM2.0_新旧功能映射表.md` | _收口回填_ | _收口回填_ | HTTP 200 / CL=下载=本地 / SHA-256 一致 | 待回填 |
-| `docs/NCM2.0_第二阶段专题覆盖矩阵.md` | _收口回填_ | _收口回填_ | HTTP 200 / CL=下载=本地 / SHA-256 一致 | 待回填 |
+| `tests/test_tag_recovery_service.py` | `7531700f76ca51be5a0535585fa6fbba334f446c` | 24401 | HTTP 200 / CL 24401 / 下载 24401 / 本地 24401 / SHA-256 `cbd6842c…14054` 一致 | PASS |
+| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | `e82dbd64e28d5585f8bb809aa215d01603a925fb` | 46817 | HTTP 200 / CL 46817 / 下载 46817 / 本地 46817 / SHA-256 `6bb9e9f2…6cc4b` 一致 | PASS |
+| `docs/NCM2.0_新旧功能映射表.md` | `3625daefaa5ec3e750a24693c75cee714194a298` | 50853 | HTTP 200 / CL 50853 / 下载 50853 / 本地 50853 / SHA-256 `19a3edad…d9810` 一致 | PASS |
+| `docs/NCM2.0_第二阶段专题覆盖矩阵.md` | `1105b7a80fca1982691a050c06227806834dcaec` | 37294 | HTTP 200 / CL 37294 / 下载 37294 / 本地 37294 / SHA-256 `2f034135…9202fb` 一致 | PASS |
 
-**R1-R3 合计 6/6 目标 PASS，0 FAIL**；待收口笔回填实际 blob / 字节 / SHA-256。台账自身 blob 随收口笔变化，按自指口径不列入核验表。
+**R1-R3 合计 6/6 PASS，0 FAIL**；无截断、无编码转义、无远端本地不一致。台账自身 blob 随收口笔变化，按自指口径不列入核验表。
 
 ### 10.7 R1-R3 边界与挂账
 

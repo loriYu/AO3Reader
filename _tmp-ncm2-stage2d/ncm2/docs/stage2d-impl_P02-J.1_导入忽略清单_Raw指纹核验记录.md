@@ -6,7 +6,7 @@
 - NCM1 固定审计基线：`eaa3665830a91b8944e3c68ff9f96152f7ec4eb4`（v0.4.207）。
 - 源码 / 测试 / 台账提交：`8e23fed6fa7d97f0213132746dfa49320b5eeefd`（父 = 基线 `8b8e0373`）。
 - 本轮 Raw 核验记录提交：`d5064790fd733d8224a51d37c7d3433c49fda429`（父 = 台账提交 `8e23fed`）。
-- 收口笔：（回填交付链 SHA 与说明终版指纹，无业务改动）；最终 HEAD 以 `git rev-parse HEAD` / `git rev-parse origin/main` 为准。
+- 收口笔：`faa485b2478266e04e4a0cffa116e1471f43f9ef`（父 = Raw 记录 `d506479`，交付说明回填交付链 SHA，无业务改动）；最终 HEAD 以 `git rev-parse HEAD` / `git rev-parse origin/main` 为准。
 - 核验环境：vm Linux（Python 3.12.11，pytest 9.2.0，QT_QPA_PLATFORM=offscreen，SQLAlchemy 2.1.9）；网络直连 `raw.githubusercontent.com`。
 - 核验方法：
   1. 按固定提交 `8e23fed` 下载 Raw；
@@ -32,7 +32,7 @@
 | 3 | `src/ncm2/library/ingest/archive/zip_extractor.py` | 200 | 10766 | 10766 | 10766 | 逐字节一致 | PASS |
 | 4 | `tests/test_ingest_ignore_j1.py` | 200 | 10252 | 10252 | 10252 | 逐字节一致 | PASS |
 | 5 | `docs/NCM2.0_新旧功能映射表.md` | 200 | 67708 | 67708 | 67708 | 逐字节一致 | PASS |
-| 6 | `docs/…P02-J.1…交付说明.md` | 200 | 6614 | 6614 | 6614 | 逐字节一致（收口笔回填前版本） | PASS |
+| 6 | `docs/…P02-J.1…交付说明.md` | 200 | 6921 | 6921 | 6921 | 逐字节一致（收口笔终版，提交 `faa485b`） | PASS |
 | 7 | `docs/…P02-J.1…Linux定向_result.txt` | 200 | 1447 | 1447 | 1447 | 逐字节一致 | PASS |
 | 8 | `docs/…P02-J.1…full_regression.txt` | 200 | 671 | 671 | 671 | 逐字节一致 | PASS |
 | 9 | `docs/…P02-J.1…windows_未运行记录.txt` | 200 | 929 | 929 | 929 | 逐字节一致 | PASS |
@@ -46,7 +46,7 @@
 | `src/ncm2/library/ingest/archive/zip_extractor.py` | 10766 | `c5af1f378efb68725ba2e42a809f411e572f81f2459238b70e94e6dfd74fdba2` |
 | `tests/test_ingest_ignore_j1.py` | 10252 | `c07553ba5652604c9a064efabf9d1d6cfc31315bb3a7522e463233498d0266dd` |
 | `docs/NCM2.0_新旧功能映射表.md` | 67708 | `4d15b615ed73a2703325cd0aec942dd9282b11ecbd53eecd440b93f2e05bb264` |
-| `docs/…P02-J.1…交付说明.md`（回填前版本） | 6614 | `b99945dab5c41f3d27d7d5089f595735a715d85ee324ceb0aeb3c59b3a60eab8` |
+| `docs/…P02-J.1…交付说明.md`（收口笔终版 `faa485b`） | 6921 | `8af53b219ad4b7b08f2c6ea66024571097d644dfa7ba9ad8041b69a252c2f03b` |
 | `docs/…P02-J.1…Linux定向_result.txt` | 1447 | `056063fdbea5d448a62bca8816b78c35b192f4cc98675fe401135f942907dcb6` |
 | `docs/…P02-J.1…full_regression.txt` | 671 | `52ac1ddc0ae7be702acff01cfebfe3786d1af59e29f105db67b647ac5d54773a` |
 | `docs/…P02-J.1…windows_未运行记录.txt` | 929 | `3429234e89271a55c9af884f0f3b8898a98388840868bab4e2bf326e4fc82b6d` |

@@ -1241,8 +1241,8 @@ R5-R1 到此停止，等待 ChatGPT 独立复核表述口径与文档证据。�
 
 | 笔 | HEAD | 父提交 | 说明 |
 | --- | --- | --- | --- |
-| R6-1 | 待回填 | `50cf915d26086a94ed1270245a8798ceb3e36bcb` | docs(ncm2-a26-r6): 真实历史来源只读调查报告 + 映射表/矩阵口径 |
-| R6-2 | 待回填 | R6-1 | docs(ncm2-a26-r6): 台账提交链 / 指纹 / Raw 核验回填 |
+| R6-1 | `0352f378153ce3f4b196770ccd23374531494d54` | `50cf915d26086a94ed1270245a8798ceb3e36bcb` | docs(ncm2-a26-r6): 真实历史来源只读调查报告 + 映射表/矩阵口径 |
+| R6-2 | 待回填 | `0352f378153ce3f4b196770ccd23374531494d54` | docs(ncm2-a26-r6): 台账提交链 / 指纹 / Raw 核验回填 |
 | R6-3 | 以最终 `git rev-parse HEAD` 实取为准 | R6-2 | docs(ncm2-a26-r6): 台账 R6-2 HEAD 自指回填（最终收口笔） |
 
 > R6-3 为最终定稿收口笔（无业务改动）；其后若仍有台账自指回填笔，最终 HEAD 以 `git rev-parse HEAD` 实取为准。台账自身 blob 随收口笔变化，按自指口径不列入指纹 / Raw 核验表。
@@ -1265,11 +1265,11 @@ R5-R1 到此停止，等待 ChatGPT 独立复核表述口径与文档证据。�
 
 | 文件 | blob SHA1 | 字节 | 下载核验 | 结论 |
 | --- | --- | --- | --- | --- |
-| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | 待回填 | 待回填 | 待回填 | 待回填 |
-| `docs/NCM2.0_新旧功能映射表.md` | 待回填 | 待回填 | 待回填 | 待回填 |
-| `docs/NCM2.0_第二阶段专题覆盖矩阵.md` | 待回填 | 待回填 | 待回填 | 待回填 |
+| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | `7fee7ee2b7eff871fe8dd8d3641ff77ce94ab820` | 101871 | HTTP 200；Content-Length 101871；下载 101871 / 本地 101871；SHA-256 `07d66a98e6ef10eb5e47afc1e524cdca7b863ab1345b137bc231f6e4c18f52f1` 两端一致 | 通过 |
+| `docs/NCM2.0_新旧功能映射表.md` | `cd580633e892fde26800b7c935b015c24e9c2037` | 57758 | HTTP 200；Content-Length 57758；下载 57758 / 本地 57758；SHA-256 `0189461e438f46a0ca8056649aac82a439358170574c319490bbdc8e3a0688b6` 两端一致 | 通过 |
+| `docs/NCM2.0_第二阶段专题覆盖矩阵.md` | `dd223e7ef9798efcf7f34e3c3e2a3801be565694` | 43277 | HTTP 200；Content-Length 43277；下载 43277 / 本地 43277；SHA-256 `c04d405b74cd4c8a5874cc8eaed025eb4f52b05f7d289d20f6504d6e04711919` 两端一致 | 通过 |
 
-Raw 前缀：`https://raw.githubusercontent.com/loriYu/AO3Reader/<R6-1 HEAD>/_tmp-ncm2-stage2d/ncm2/`（中文路径 URL 编码后下载）。
+Raw 前缀：`https://raw.githubusercontent.com/loriYu/AO3Reader/0352f378153ce3f4b196770ccd23374531494d54/_tmp-ncm2-stage2d/ncm2/`（中文路径 URL 编码后下载）。3 件 blob 与本地 `git hash-object` 一致，字节逐字节相等。
 
 ### 21.7 R6 边界与挂账
 

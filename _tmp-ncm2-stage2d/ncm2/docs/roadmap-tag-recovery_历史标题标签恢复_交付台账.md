@@ -681,7 +681,7 @@ R3 到此停止，等待 ChatGPT 独立复核受控回填 / 撤销编排源码�
 
 | 笔 | HEAD | 父提交 | 说明 |
 | --- | --- | --- | --- |
-| R3-R1-1 | _业务笔，SHA 见 git log_ | `4f2d6f0e3e48346a579aec005390932ca4124cdf` | feat(ncm2-a26-r3-r1): 单本回填强制绑定已确认预览快照；补报告/映射表/矩阵 R3-R1 口径 |
+| R3-R1-1 | `94d57065b78f3a5510c525bd67e1da57a2f9fcff` | `4f2d6f0e3e48346a579aec005390932ca4124cdf` | feat(ncm2-a26-r3-r1): 单本回填强制绑定已确认预览快照；补报告/映射表/矩阵 R3-R1 口径 |
 | R3-R1-2 | _收口笔，SHA 见 git log_ | R3-R1-1 | docs(ncm2-a26-r3-r1): 台账提交链 / 指纹 / Raw 核验结论回填 |
 
 ### 15.3 修改文件清单
@@ -707,12 +707,12 @@ R3 到此停止，等待 ChatGPT 独立复核受控回填 / 撤销编排源码�
 
 | 文件 | blob SHA1 | 字节 | SHA-256 前 16 | 备注 |
 | --- | --- | --- | --- | --- |
-| `src/ncm2/library/tag_recovery_writer.py` | _收口笔回填_ | | | R3-R1 快照强制绑定编排 |
-| `src/ncm2/library/models.py` | _收口笔回填_ | | | 追加 `RecoverySnapshot` |
-| `tests/test_tag_recovery_writer.py` | _收口笔回填_ | | | R3-R1 隔离测试 28 例 |
-| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | _收口笔回填_ | | | §10.13 R3-R1 段 |
-| `docs/NCM2.0_新旧功能映射表.md` | _收口笔回填_ | | | A26 补 R3-R1 口径 |
-| `docs/NCM2.0_第二阶段专题覆盖矩阵.md` | _收口笔回填_ | | | §07 第 7 条 |
+| `src/ncm2/library/tag_recovery_writer.py` | `cd8998f6da5a8000422e906d23dfcf2a5250e4f3` | 18262 | `31ac4ed0441b0729` | R3-R1 快照强制绑定编排 |
+| `src/ncm2/library/models.py` | `49bbc62bc05b520917fb3c4b11c155b1ff43e3ba` | 17199 | `eaa2e21b9e4cbe65` | 追加 `RecoverySnapshot` |
+| `tests/test_tag_recovery_writer.py` | `577fae6bbefc3526e94b3ac444b3184a03300cf6` | 17673 | `727fa91a0337ed0c` | R3-R1 隔离测试 28 例 |
+| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | `5fd0c547007c6164c86c38703bde1c191df59c9e` | 64870 | `db99b5049bfdb7cf` | §10.13 R3-R1 段 |
+| `docs/NCM2.0_新旧功能映射表.md` | `e3171708014d87c8304ccf6dead2fd5033100c33` | 54057 | `02fb91f5223fcb12` | A26 补 R3-R1 口径 |
+| `docs/NCM2.0_第二阶段专题覆盖矩阵.md` | `1f251adc9ee58ebebc30635b353699255d440511` | 40160 | `b508fa849f90d0e6` | §07 第 7 条 |
 
 > 台账自身 blob 随收口笔变化，按自指口径不列入指纹表。R3 既有未改文件与服务层 `tag_recovery_service.py` / `test_tag_recovery_service.py` 沿用已核验指纹。
 
@@ -738,7 +738,14 @@ R3 到此停止，等待 ChatGPT 独立复核受控回填 / 撤销编排源码�
 
 | 文件 | blob SHA1 | 字节 | 下载核验 | 结论 |
 | --- | --- | --- | --- | --- |
-| _收口笔回填_ | | | | |
+| `src/ncm2/library/tag_recovery_writer.py` | `cd8998f6da5a8000422e906d23dfcf2a5250e4f3` | 18262 | HTTP 200 / CL 18262 / 下载 18262 / 本地 18262 / SHA-256 `31ac4ed0…cd120a73` 一致 | PASS |
+| `src/ncm2/library/models.py` | `49bbc62bc05b520917fb3c4b11c155b1ff43e3ba` | 17199 | HTTP 200 / CL 17199 / 下载 17199 / 本地 17199 / SHA-256 `eaa2e21b…8889fd12` 一致 | PASS |
+| `tests/test_tag_recovery_writer.py` | `577fae6bbefc3526e94b3ac444b3184a03300cf6` | 17673 | HTTP 200 / CL 17673 / 下载 17673 / 本地 17673 / SHA-256 `727fa91a…1a7bf7e9` 一致 | PASS |
+| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | `5fd0c547007c6164c86c38703bde1c191df59c9e` | 64870 | HTTP 200 / CL 64870 / 下载 64870 / 本地 64870 / SHA-256 `db99b504…5c26fadb` 一致 | PASS |
+| `docs/NCM2.0_新旧功能映射表.md` | `e3171708014d87c8304ccf6dead2fd5033100c33` | 54057 | HTTP 200 / CL 54057 / 下载 54057 / 本地 54057 / SHA-256 `02fb91f5…21dc3393` 一致 | PASS |
+| `docs/NCM2.0_第二阶段专题覆盖矩阵.md` | `1f251adc9ee58ebebc30635b353699255d440511` | 40160 | HTTP 200 / CL 40160 / 下载 40160 / 本地 40160 / SHA-256 `b508fa84…acca9f70` 一致 | PASS |
+
+**R3-R1 合计 6/6 PASS，0 FAIL**；无截断、无编码转义、无远端本地不一致。台账自身 blob 随收口笔变化，按自指口径不列入核验表。R3 既有未改文件与服务层 `tag_recovery_service.py` / `test_tag_recovery_service.py` 沿用已核验值。
 
 ### 15.7 R3-R1 边界与挂账
 

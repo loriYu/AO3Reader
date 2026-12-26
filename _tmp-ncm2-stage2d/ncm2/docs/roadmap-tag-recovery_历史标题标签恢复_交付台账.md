@@ -388,3 +388,92 @@ R1-R3 到此停止，等待 ChatGPT 独立复核生产服务源码、指纹优�
 ### 11.8 R2 停止状态
 
 R2 到此停止，等待 ChatGPT 独立复核只读预览 UI 源码、内存选择不落库边界与隔离测试证据。复核通过前不开发回填链路、不接归档旧名 / 备份来源，不扩大范围。
+
+## 12. A26-R2-R1 复核修复：预览页隐私脱敏与勾选显示同步 · 交付记录
+
+### 12.1 基线与同步状态
+
+| 项 | 值 |
+| --- | --- |
+| R2-R1 开工基线 | `0ffe51e372e903b8919e89db02733f0668f0d75f`（R2 收口），与 `origin/main` 一致；0 ahead / 0 behind，工作区干净 |
+| NCM1 固定参考 | `eaa3665830a91b8944e3c68ff9f96152f7ec4eb4` |
+| 范围 | 仅修复预览页三处展示层缺陷（原简介脱敏 / 拟恢复简介脱敏 / 勾选标签与简介同步）；不接回填、不写库、不连正式库 / 目录 / 云端 |
+
+### 12.2 提交链
+
+> 收口笔按最终 HEAD 回填父子 SHA 与链接；下表业务笔先占位，收口笔补齐。
+
+| 笔 | HEAD | 父提交 | 说明 |
+| --- | --- | --- | --- |
+| R2-R1-1 | `1e7d60ef6f5bfa269788fc9fa5f24fb3f3218324` | `0ffe51e372e903b8919e89db02733f0668f0d75f` | fix(ncm2-a26-r2-r1): 预览页原简介/拟恢复简介/标签列表统一脱敏，勾选后标签与简介同源同步；补脱敏与同步隔离测试 |
+| R2-R1-2 | _收口笔，SHA 见 git log_ | _R2-R1-1_ | docs(ncm2-a26-r2-r1): 台账收口（提交链 / 指纹 / Raw 核验结论回填） |
+| R2-R1-3 | _自指笔，SHA 见 git log_ | _R2-R1-2_ | docs(ncm2-a26-r2-r1): 回填 R2-R1-2 自身提交 SHA（收口笔自指回填，非业务改动） |
+
+### 12.3 修改文件清单
+
+#### 12.3.1 业务源码
+
+- `src/ncm2/ui/pages/tag_recovery_page.py`（修改）：抽出统一辅助 `_refresh_preview_views(entry)`；原简介、拟恢复简介、标签列表展示文本统一经现有 `_mask()`；先在内存生成完整原始预览串再对展示文本脱敏，脱敏不反写业务对象；`_toggle_candidate()` 改为调用统一刷新，标签列表与拟恢复简介同源同步；历史版 / 待核实 / 歧义不可勾选约束不变。
+
+#### 12.3.2 UI 隔离测试
+
+- `tests/test_tag_recovery_ui.py`（修改，12 → 18 例）：新增隐私关闭原简介原样、隐私开启原简介 / 拟恢复简介 / 标签脱敏、切回关闭恢复原文、隐私切换不改库内字段与不增 `MetadataOpRecord`、勾选 / 取消后标签与简介一致；复用真实 `redact_extended` 与 `PresentationController`，不自造测试专用脱敏规则。
+
+#### 12.3.3 文档
+
+- `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md`：追加 §10.10 R2-R1 复核修复段，更新 §10.5 测试数字（服务 21 / UI 18 / 合计 39 / 全量 1500）。
+- `docs/NCM2.0_新旧功能映射表.md`：A26 条目补 R2-R1 脱敏与同步口径。
+- `docs/NCM2.0_第二阶段专题覆盖矩阵.md`：§07 第 7 条同步 R2-R1 进展与 UI 测试数 18。
+- `docs/stage2d-impl_A26_历史标签恢复_windows_实测_result.txt`：调查批次历史 Windows 记录，本轮未改、不改写。
+
+> 本轮服务层 `tag_recovery_service.py` / `models.py` / `test_tag_recovery_service.py` 未改动；R2 既有 `ui/pages/__init__.py` / `ui/main_window.py` / `ui/app.py` 本轮未改，blob 沿用 R2 已核验值。
+
+### 12.4 文件指纹（提交前本地口径，收口笔按最终 HEAD 重算）
+
+| 文件 | blob SHA1 | 字节 | SHA-256 前 16 | 备注 |
+| --- | --- | --- | --- | --- |
+| `src/ncm2/ui/pages/tag_recovery_page.py` | `8fe5a3dc0637c3eee079efb8fbec15b0bb0c385f` | 16685 | `7948f5e851025739` | R2-R1 脱敏与同步修复 |
+| `tests/test_tag_recovery_ui.py` | `48fb0450b396dc2e96f2adc3bf567969fb6329aa` | 15222 | `136c56398dde79a3e` | R2-R1 UI 隔离测试 18 例 |
+| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | `971565316b60e392cf47aedb075ec8af2e41e227` | 54007 | `755f4384baa9be094f` | §10.10 R2-R1 段 |
+| `docs/NCM2.0_新旧功能映射表.md` | `a6169c7c9e941b872395970ed459ee2685a1bc67` | 51766 | `0347d7ec20b046ad` | A26 补 R2-R1 口径 |
+| `docs/NCM2.0_第二阶段专题覆盖矩阵.md` | `58fbcadd5549222d491ce79029f1507bf6f06d06` | 38259 | `0e8e408cda624498` | §07 第 7 条 |
+
+> 台账自身 blob 随收口笔变化，按自指口径不列入指纹表。R2 既有未改文件（`__init__.py` / `main_window.py` / `app.py`）与服务层三文件沿用 R2 / R1-R3 已核验指纹。
+
+### 12.5 测试结果
+
+**Linux（云主机 vm）**
+- 环境：Debian/Ubuntu Linux x86_64；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.10；`QT_QPA_PLATFORM=offscreen`；`PYTHONPATH=src`。
+- 服务层定向：`pytest tests/test_tag_recovery_service.py -q` → **21 passed**。
+- R2/R2-R1 UI 定向：`pytest tests/test_tag_recovery_ui.py -q` → **18 passed**。
+- 服务 + UI 合计定向：`pytest tests/test_tag_recovery_service.py tests/test_tag_recovery_ui.py -q` → **39 passed**。
+- 全量命令：`pytest tests/ -q` → **1500 passed, 2 skipped, 0 failed**（R1-R3 基线 1482 + R2 新增 12 + R2-R1 新增 6；2 skipped 为 Windows 专用用例；104 条 warning 为既有 zipfile 重复名夹具告警，非断言失败）。
+
+**Windows（KEFIRA 本地 PC）**
+- R2-R1 服务与 UI 测试本轮**未在 Windows 复跑**；Linux 结果仅对 Linux 环境负责，不用 Linux 冒充 Windows 通过。
+- 调查批次历史 Windows 记录保留不改写，明细见 `stage2d-impl_A26_历史标签恢复_windows_实测_result.txt`。
+
+**未覆盖**：Qt/UI 独立进程组、base 全量未在 Windows 复跑；真实库 / 归档 / 备份不可达，真实恢复率与各类标签数量未实测；未接回填链路、归档旧名 / 备份来源与人工确认落库界面。
+
+### 12.6 Raw 逐字节核验
+
+> 收口笔按 R2-R1-1 最终 HEAD 从 `raw.githubusercontent.com` 逐件下载核验 HTTP 200 / Content-Length / 下载字节 / 本地字节 / SHA-256 / blob，回填下表。台账自身 blob 自指豁免，不列入。
+
+| 文件 | blob SHA1 | 字节 | 下载核验 | 结论 |
+| --- | --- | --- | --- | --- |
+| `src/ncm2/ui/pages/tag_recovery_page.py` | `8fe5a3dc0637c3eee079efb8fbec15b0bb0c385f` | 16685 | HTTP 200 / CL 16685 / 下载 16685 / 本地 16685 / SHA-256 `7948f5e8…19dbbf54` 一致 | PASS |
+| `tests/test_tag_recovery_ui.py` | `48fb0450b396dc2e96f2adc3bf567969fb6329aa` | 15222 | HTTP 200 / CL 15222 / 下载 15222 / 本地 15222 / SHA-256 `136c5639…98426b` 一致 | PASS |
+| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | `971565316b60e392cf47aedb075ec8af2e41e227` | 54007 | HTTP 200 / CL 54007 / 下载 54007 / 本地 54007 / SHA-256 `755f4384…fbf5852` 一致 | PASS |
+| `docs/NCM2.0_新旧功能映射表.md` | `a6169c7c9e941b872395970ed459ee2685a1bc67` | 51766 | HTTP 200 / CL 51766 / 下载 51766 / 本地 51766 / SHA-256 `0347d7ec…e46a8fd5` 一致 | PASS |
+| `docs/NCM2.0_第二阶段专题覆盖矩阵.md` | `58fbcadd5549222d491ce79029f1507bf6f06d06` | 38259 | HTTP 200 / CL 38259 / 下载 38259 / 本地 38259 / SHA-256 `0e8e408c…3a97f7b36` 一致 | PASS |
+
+**R2-R1 合计 5/5 PASS，0 FAIL**；无截断、无编码转义、无远端本地不一致。台账自身 blob 随收口笔变化，按自指口径不列入核验表。服务层三文件与 R2 既有 `__init__.py` / `main_window.py` / `app.py` 本轮未改，blob 沿用 R2 / R1-R3 已核验值。
+
+### 12.7 R2-R1 边界与挂账
+
+- 未调用 Writer 写回或撤销；未新增数据库字段或持久化预览选择；勾选状态未保存到文件 / 数据库 / 任务记录；未改动 R1 已通过的候选提取、版本归属、指纹匹配规则；未接归档旧名或备份快照来源；未进行真实资料回填，未连接正式数据库 / 正式资料目录 / 云端；未开发回填 / 确认写回 UI；未启动 A25 广告 C2；未顺手重构无关页面或安全模块。
+- 挂账待后续：正式库只读全量统计、归档条目名核对、历史备份可用性核实、民间标签词表补充、多来源冲突比对、多版本错挂风险核对。
+
+### 12.8 R2-R1 停止状态
+
+R2-R1 到此停止，等待 ChatGPT 独立复核预览页脱敏与勾选同步源码、隔离测试证据与只读边界。复核通过前不宣布 A26-R2 关闭、不开发回填链路、不接归档旧名 / 备份来源，不启动下一批。

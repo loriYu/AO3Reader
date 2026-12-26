@@ -1,0 +1,335 @@
+"""A26-R1 历史标题标签恢复 · 生产只读候选提取与预览服务。
+
+边界（对齐任务书与 A26 只读调查结论）：
+
+- **只读**：只读取隔离库中的 ``BookRow / BookFileRow / BookVersionRow``，不调用 Writer
+  确认写回、不调用撤销写入、不做任何批量回填；不连接正式 NCM1/NCM2 资料库、正式
+  资料目录或云端。
+- 候选来源仅为 ``BookFileRow.original_name``（导入时留存的原始文件名）；不凭题材、
+  作者名或正文猜测标签。
+- 版本归属先核对文件与版本身份：匹配到当前版本留痕的文件归 ``current``，匹配到
+  历史版本的归 ``historical``，身份无法核对的标 ``unverified``，**不得把旧版标签
+  自动挂到当前版**。
+- 词表命中 / 未命中分桶：词表取值复制自 NCM1 固定参考 SHA ``eaa36658``
+  ``modules/rules.py`` 的 ``DEFAULT_LEXICON``；未命中词表的民间写法一律
+  ``unclassified`` 且 ``review=manual``，本服务不自动定性、不自动归类。
+- 预览只生成字符串（标签置简介首行，原简介正文逐字节保留），不落库。
+
+本模块不依赖 Qt；纯函数提取部分可直接单测，服务装配使用真实 ``Database`` 隔离库。
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Optional
+
+from sqlalchemy import select
+
+from . import models
+from .orm import (
+    BookFileRow,
+    BookRow,
+    BookVersionRow,
+    REL_UNCERTAIN,
+    VERSION_STATUS_CURRENT,
+    VERSION_STATUS_HISTORICAL,
+)
+
+# ---------------------------------------------------------------------------
+# 括号与歧义规则（对齐 NCM1 固定 SHA eaa36658 modules/identify.BRACKETS，9 种）
+# ---------------------------------------------------------------------------
+
+# 9 种成对括号：（）、()、【】、[]、［］、〈〉、『』、「」、〔〕。
+# 注意：〈〉在 NCM1 是标签括号，不是书名号；书名号兜底只认《》。
+_BRACKETS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"（([^（）]{0,120})）"),
+    re.compile(r"\(([^()]{0,120})\)"),
+    re.compile(r"【([^【】]{0,120})】"),
+    re.compile(r"\[([^\[\]]{0,120})\]"),
+    re.compile(r"［([^［］]{0,120})］"),
+    re.compile(r"〈([^〈〉]{0,120})〉"),
+    re.compile(r"『([^『』]{0,120})』"),
+    re.compile(r"「([^「」]{0,120})」"),
+    re.compile(r"〔([^〔〕]{0,120})〕"),
+)
+
+# 书名号整体：仅《》内的括号视为书名正文，不参与候选抽取。
+_BOOK_TITLE = re.compile(r"《[^《》]*》")
+
+# 歧义触发标点：句末 / 句读 / 分隔 / 省略号。标签通常是词，不含这类句读成分。
+_AMBIG_PUNCT = re.compile(r"[。！？!?，,、；;：:…·]")
+
+# 超长括号内容视为正文片段，保守送人工确认（阈值对齐调查口径 24 字）。
+_AMBIG_MAX_LEN = 24
+
+# 包裹括号字符：用于剥掉嵌套残留的一层外壳（如 【[瓶邪]】 外层残留方括号）。
+_WRAP_BRACKETS = " \t（()【[]［］〈〉『』「」〔〕"
+
+# 词表（复制自 NCM1 eaa36658 modules/rules.py DEFAULT_LEXICON；子串包含、忽略大小写）。
+# 仅作只读分桶依据；未命中落 unclassified。
+_LEXICON: dict[str, tuple[str, ...]] = {
+    models.TAG_CATEGORY_VERSION: (
+        "精校版", "精校", "修订版", "校对版", "典藏版", "珍藏版", "完整版", "全集",
+        "合集", "未删减", "完整精校", "精排", "精排版", "番外全", "V2", "V3", "V4",
+    ),
+    models.TAG_CATEGORY_STATUS: (
+        "完结", "已完结", "全本", "完本", "连载中", "连载", "未完结", "太监", "TJ",
+    ),
+    models.TAG_CATEGORY_QUALITY: (
+        "无广告", "去水印", "无弹窗", "纯净版", "无水印", "无乱码",
+    ),
+}
+
+
+def classify_lexicon(token: str) -> Optional[str]:
+    """子串包含匹配 NCM1 词表（忽略大小写）；命中返回 version/status/quality，否则 None。"""
+    if not token:
+        return None
+    lowered = token.lower()
+    for category, values in _LEXICON.items():
+        for value in values:
+            if value and value.lower() in lowered:
+                return category
+    return None
+
+
+def _strip_wrap(inner: str) -> str:
+    """剥掉嵌套残留的一层包裹括号与空白。"""
+    return inner.strip(_WRAP_BRACKETS).strip()
+
+
+def _is_ambiguous(inner: str) -> tuple[bool, str]:
+    """保守歧义判定：不能确定是标签的片段一律送人工确认。
+
+    判据：超长、含句读/分隔标点、残留书名号。短字符串（如 H1）不因长度被排除。
+    """
+    if len(inner) > _AMBIG_MAX_LEN:
+        return True, "内容超长，疑似书名正文片段"
+    if _AMBIG_PUNCT.search(inner):
+        return True, "含句读/分隔标点，疑似正文说明"
+    if "《" in inner or "》" in inner:
+        return True, "残留书名号，疑似书名正文"
+    return False, ""
+
+
+def extract_candidates(original_name: str) -> list[dict[str, str]]:
+    """从原始文件名抽取候选标签（纯函数，不含书籍关联）。
+
+    返回 ``[{tag, category, ambiguous, ambiguity_reason}]``；词表未命中为
+    ``unclassified``；歧义项保留但标记 ``ambiguous=True``，交人工确认。
+    同一次抽取内按标签名去重保序。
+    """
+    candidates: list[dict[str, str]] = []
+    seen: set[str] = set()
+    outside = _BOOK_TITLE.sub(" ", original_name or "")
+    for pattern in _BRACKETS:
+        for raw in pattern.findall(outside):
+            inner = _strip_wrap(raw)
+            if not inner:
+                continue
+            category = classify_lexicon(inner) or models.TAG_CATEGORY_UNCLASSIFIED
+            ambiguous, reason = _is_ambiguous(inner)
+            key = inner.casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            candidates.append({
+                "tag": inner,
+                "category": category,
+                "ambiguous": "true" if ambiguous else "false",
+                "ambiguity_reason": reason,
+            })
+    return candidates
+
+
+def build_preview_summary(existing_summary: str, tags: list[str]) -> str:
+    """拼装预览简介：标签置首行，原简介正文逐字节保留。
+
+    仅生成预览字符串，不落库。标签行与原简介之间空一行；原简介为空时不留空行；
+    不做 ``.strip()``，首尾空白与内部换行原样保留。
+    """
+    clean_tags = [t.strip() for t in (tags or []) if t and t.strip()]
+    body = existing_summary or ""
+    if not clean_tags:
+        return existing_summary or ""
+    head = "、".join(clean_tags)
+    return f"{head}\n\n{body}" if body else head
+
+
+class TagRecoveryService:
+    """历史标题标签恢复只读服务：候选提取、书籍关联、版本归属与预览。
+
+    参数:
+        db: 隔离数据库实例（``ncm2.db.database.Database``）。
+    """
+
+    def __init__(self, db: Any) -> None:
+        self._db = db
+
+    # ------------------------------------------------------------------
+    # 批次 / 单本只读预览
+    # ------------------------------------------------------------------
+
+    def preview_batch(self, book_ids: Optional[list[str]] = None) -> models.TagRecoveryBatchResult:
+        """逐本生成只读预览；单本异常记入该本条目，不影响其他条目。
+
+        ``book_ids`` 为 None 时遍历隔离库全部书籍；否则按给定顺序逐本预览。
+        """
+        with self._db.session() as s:
+            if book_ids is None:
+                rows = list(s.scalars(select(BookRow).order_by(BookRow.book_id)).all())
+                ids = [row.book_id for row in rows]
+            else:
+                # 去重保序，避免同一本在批次里重复出现。
+                seen: set[str] = set()
+                ids = [bid for bid in book_ids if not (bid in seen or seen.add(bid))]
+
+        entries: list[models.TagRecoveryPreview] = []
+        for bid in ids:
+            try:
+                entries.append(self.preview_for_book(bid))
+            except Exception as exc:  # noqa: BLE001 - 单本异常隔离，不拖垮整批
+                entries.append(models.TagRecoveryPreview(
+                    book_id=bid, title="", author="", original_summary="",
+                    candidates=(), proposed_summary="", version_note="",
+                    status=models.TAG_PREVIEW_ERROR, error=f"单本预览异常：{exc}",
+                ))
+        return models.TagRecoveryBatchResult(entries=tuple(entries))
+
+    def preview_for_book(self, book_id: str) -> models.TagRecoveryPreview:
+        """单本书只读预览：关联文件、核对版本归属、抽取候选并拼装拟恢复简介。"""
+        with self._db.session() as s:
+            row = s.get(BookRow, book_id)
+            if row is None:
+                return models.TagRecoveryPreview(
+                    book_id=book_id, title="", author="", original_summary="",
+                    candidates=(), proposed_summary="", version_note="",
+                    status=models.TAG_PREVIEW_NOT_FOUND, error="资料不存在",
+                )
+            files = list(s.scalars(
+                select(BookFileRow).where(BookFileRow.book_id == book_id)
+                .order_by(BookFileRow.file_id)
+            ).all())
+            current = self._current_version(s, book_id)
+            candidates: list[models.TagCandidate] = []
+            version_notes: list[str] = []
+            for f in files:
+                version, note = self._resolve_version(s, book_id, f, current)
+                if note:
+                    version_notes.append(note)
+                for item in extract_candidates(f.original_name or ""):
+                    candidates.append(models.TagCandidate(
+                        tag=item["tag"],
+                        book_id=book_id,
+                        file_id=f.file_id,
+                        original_name=f.original_name or "",
+                        version=version,
+                        category=item["category"],
+                        review=models.TAG_REVIEW_MANUAL,
+                        ambiguous=item["ambiguous"] == "true",
+                        ambiguity_reason=item["ambiguity_reason"],
+                        evidence="original_name",
+                    ))
+
+            # 首行展示标签去重保序；明细保留每条文件归属。
+            head_tags: list[str] = []
+            head_seen: set[str] = set()
+            for c in candidates:
+                key = c.tag.casefold()
+                if key not in head_seen:
+                    head_seen.add(key)
+                    head_tags.append(c.tag)
+            proposed = build_preview_summary(row.summary or "", head_tags)
+            version_note = self._version_note(current, files, version_notes)
+            return models.TagRecoveryPreview(
+                book_id=book_id,
+                title=row.title or "",
+                author=row.author or "",
+                original_summary=row.summary or "",
+                candidates=tuple(candidates),
+                proposed_summary=proposed,
+                version_note=version_note,
+                status=models.TAG_PREVIEW_OK,
+            )
+
+    # ------------------------------------------------------------------
+    # 版本身份核对
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _current_version(s: Any, book_id: str) -> Optional[BookVersionRow]:
+        """取当前有效版本留痕；按 created_at / version_id 降序首条（对齐 reader 口径）。"""
+        return s.scalars(
+            select(BookVersionRow)
+            .where(
+                BookVersionRow.book_id == book_id,
+                BookVersionRow.status == VERSION_STATUS_CURRENT,
+            )
+            .order_by(
+                BookVersionRow.created_at.desc(),
+                BookVersionRow.version_id.desc(),
+            )
+            .limit(1)
+        ).first()
+
+    @staticmethod
+    def _matches(version: BookVersionRow, f: BookFileRow) -> bool:
+        """文件与版本留痕按 SHA256（非空）或 source_path 匹配。"""
+        if version.sha256 and f.sha256 and version.sha256 == f.sha256:
+            return True
+        if version.source_path and f.source_path and version.source_path == f.source_path:
+            return True
+        return False
+
+    @staticmethod
+    def _resolve_version(
+        s: Any,
+        book_id: str,
+        f: BookFileRow,
+        current: Optional[BookVersionRow],
+    ) -> tuple[str, str]:
+        """判定文件归属当前版 / 历史版 / 待核实（保守口径）。
+
+        核对口径：
+        - 无当前版本留痕，或当前版本 relation 为 uncertain → ``unverified``；
+        - 与当前版本留痕匹配 → ``current``；
+        - 不匹配当前版时，再核对历史版本留痕：匹配上才 ``historical``；
+        - 当前 / 历史留痕都匹配不上 → ``unverified``，候选不自动挂当前版。
+        """
+        if current is None:
+            return models.TAG_VERSION_UNVERIFIED, "无当前版本留痕，候选归属待核实"
+        if current.relation == REL_UNCERTAIN:
+            return models.TAG_VERSION_UNVERIFIED, "当前版本关系为 uncertain，候选归属待核实"
+
+        if TagRecoveryService._matches(current, f):
+            return models.TAG_VERSION_CURRENT, ""
+
+        historical = list(s.scalars(
+            select(BookVersionRow).where(
+                BookVersionRow.book_id == book_id,
+                BookVersionRow.status == VERSION_STATUS_HISTORICAL,
+            )
+        ).all())
+        for h in historical:
+            if TagRecoveryService._matches(h, f):
+                return models.TAG_VERSION_HISTORICAL, "文件匹配到历史版本留痕，标签不自动挂当前版"
+        return models.TAG_VERSION_UNVERIFIED, "文件未匹配到当前/历史版本留痕，候选归属待核实"
+
+    @staticmethod
+    def _version_note(
+        current: Optional[BookVersionRow],
+        files: list[BookFileRow],
+        notes: list[str],
+    ) -> str:
+        if not files:
+            return "无文件留痕"
+        if current is None:
+            return "无当前版本留痕"
+        if current.relation == REL_UNCERTAIN:
+            return "当前版本关系 uncertain，待人工核对"
+        # 去重保序合并说明。
+        merged: list[str] = []
+        for n in notes:
+            if n and n not in merged:
+                merged.append(n)
+        return "；".join(merged)

@@ -404,3 +404,72 @@ file_id = self.ctx.library.add_file(
 - 不削弱既有授权、审计、fail-closed 与写入保护。
 
 **本批到此停止；等待 ChatGPT 独立复核本调查报告与源码证据。** 复核通过后，再决定标签提取、预览、人工确认与回填的后续批次；在此之前不启动回填开发。
+
+---
+
+## 10. A26-R1：生产只读候选提取、书籍关联与只读预览（本轮实施记录）
+
+> 本节承接 §6 实施方案第 1–4 步；R1 只落地**生产只读**服务与预览对象，**不执行任何回填**。历史调查结论（§1.4、§3、§7）保持不变，本节单独标注 R1 的已实现 / 未实现 / 未验证边界。
+
+### 10.1 基线与固定参考
+
+| 项 | 值 |
+| --- | --- |
+| NCM2 开工基线 HEAD | `d91b14f8e119fcbc21f4fe1345712a6fe2ef18b8`（= `origin/main`，0 ahead / 0 behind，工作区干净） |
+| NCM1 固定参考 SHA | `eaa3665830a91b8944e3c68ff9f96152f7ec4eb4`（括号定义、词表口径来源，固定不漂移） |
+| 性质 | 生产只读候选提取 + 书籍关联 + 只读预览；不写库、不调 Writer 确认写回 / 撤销、不连正式库 / 云端 |
+
+### 10.2 生产落点（源码证实）
+
+- `src/ncm2/library/tag_recovery_service.py`（新增）：
+  - 纯函数：`classify_lexicon(token)`（词表分桶）、`extract_candidates(original_name)`（括号抽取）、`build_preview_summary(existing_summary, tags)`（预览简介拼装）。
+  - 服务类 `TagRecoveryService(db)`：`preview_batch(book_ids=None)`（单本 / 批次只读预览）、`preview_for_book(book_id)`（单本预览）；内部 `_current_version` / `_resolve_version` / `_matches` 做版本身份核对。
+- `src/ncm2/library/models.py`（追加）：A26-R1 只读数据结构 `TagCandidate` / `TagRecoveryPreview` / `TagRecoveryBatchResult`，及版本归属、词表分桶、复核状态、预览状态常量。
+- `tests/test_tag_recovery_service.py`（新增）：装配真实 `Database` + 隔离 SQLite 夹具，直接调用上述生产服务（**非测试内模拟函数**）。
+
+### 10.3 提取与归属规则（保守口径）
+
+1. **括号覆盖 9 种**（对齐 NCM1 `identify.BRACKETS`）：（）、()、【】、[]、［］、〈〉、『』、「」、〔〕。**〈〉是标签括号，不是书名号**；书名号兜底只认《》，《》整体先移除，其内部括号不抽。
+2. **来源证据**：候选仅来自 `BookFileRow.original_name`（导入时留存的原始文件名）；不凭题材、作者名或正文猜测标签。
+3. **版本归属（先核对身份，再归属）**：
+   - 匹配到当前版本留痕（`status=current`，`relation≠uncertain`，按 SHA256 非空或 `source_path` 匹配）→ `current`；
+   - 不匹配当前版时，再核对历史版本留痕（`status=historical`），匹配上才 `historical`；
+   - 无当前版本留痕、`relation=uncertain`、当前 / 历史留痕都匹配不上 → `unverified`，候选**不自动挂当前版**，交人工确认。
+4. **词表分桶**：词表取值复制自 NCM1 `eaa36658 modules/rules.py DEFAULT_LEXICON`（version / status / quality 三类，子串包含、忽略大小写）；命中记录对应 category，未命中 `unclassified`。**所有候选 `review=manual`**，民间写法（CP 向 / H1 / 缓读 / 高效文 / 重填文等）不自动定性。
+5. **歧义保守判定**：空括号丢弃；长度 > 24 标歧义；含句读 / 分隔标点（`。！？!?，,、；;：:…·`）标歧义；残留书名号标歧义。短字符串（如 H1）不因长度被排除。
+6. **预览拼装**：标签置简介首行（顿号分隔、去重保序），空一行后接原简介正文；**不做 `.strip()`**，首尾空白、内部换行、特殊字符逐字节保留；原简介为空时只留标签行。预览只生成字符串，不落库。
+7. **批次隔离**：逐本独立预览；单本异常记入该本 `status=error`，不拖垮整批；不存在的书记 `not_found`；不把整批伪装成功。
+
+### 10.4 已实现 / 未实现 / 未验证（务必区分）
+
+| 类别 | 事项 |
+| --- | --- |
+| **本轮已实现（生产只读）** | 读真实 `BookFileRow.original_name` 的候选提取；关联真实 `book_id` / `file_id` 并保留来源文件名与版本归属；9 种括号正反例；《》内括号排除、独立〈〉保留；词表命中 / 未命中分桶；单本与批次只读预览；预览对象展示书名 / 作者 / 原简介 / 候选标签 / 来源文件 / 版本归属 / 歧义提示 / 拟恢复简介；批次逐本隔离 |
+| **本轮未实现（不在 R1 范围）** | 预览 UI 入口；人工确认 / 取消界面；受控回填（只写 summary 首行）；Writer 确认写回与撤销调用；归档旧名 / 历史备份来源接入；词表自动定性（民间写法仍一律人工确认）；重复回填识别与堆叠防护 |
+| **未验证（本环境不可达）** | 真实库 `original_name` 留存率与各类标签真实数量 / 命中率；归档 ZIP 条目名、历史备份可用性；多来源冲突实际比例；多版本错挂实际风险。以上均为【未验证假设】，隔离夹具结果不代表真实旧库恢复率 |
+
+### 10.5 测试证据边界（R1）
+
+文件：`tests/test_tag_recovery_service.py`，临时 SQLite + 虚构夹具，**14 例**，直接装配真实 `Database` 调用生产服务 `TagRecoveryService`。
+
+**证据边界【生产服务隔离测试】**：用例在隔离夹具上验证生产服务的提取、关联、版本归属、预览拼装与只读不变量；**不连接正式 NCM1/NCM2 资料库、正式资料目录或云端**，不代表真实资料的恢复率，也不代表回填 / 撤销链路已接通。
+
+| 覆盖方向 | 要点 |
+| --- | --- |
+| 9 种括号正反例 | 9 种成对括号各抽一标签；《》内括号排除、独立〈〉保留；《》内〈〉反例不抽 |
+| 歧义与标点 | 超长、句末 / 分隔标点、普通逗号顿号均标歧义；空括号丢弃；嵌套括号剥壳去重；同文件重复标签去重 |
+| 词表分桶 | 词表命中分 status / quality；民间写法全落 `unclassified` 且人工确认 |
+| 缺名 / 不完整名 | 缺 `original_name`、空名、纯文本无括号、残缺括号不臆造、不崩 |
+| 多文件 / 多版本 | 当前版 / 历史版 / 待核实归属；旧版标签不自动挂当前版；无留痕、uncertain、指纹路径都不匹配均 `unverified` |
+| 多来源冲突 / 关联 | 两来源文件分别保留 `file_id` 与原文件名；候选 `book_id` 正确、不错配其他书；跨文件同标签不互相覆盖 |
+| 简介保留 | 原简介为空 / 首尾空格 / 连续换行 / 特殊字符逐字节保留；预览前后库内 `title/author/summary/tags` 不变 |
+| 批次容错 | 不存在的书 `not_found`；单本异常 `error`，其余条目照常；批次预览后无 `MetadataOpRecord` 新增 |
+
+**测试结果（Linux 云主机 vm）**：定向 **14 passed**；全量回归 **1475 passed, 2 skipped, 0 failed**（基线 1461 + R1 新增 14；2 skipped 为 Windows 专用用例；104 条 warning 为既有 zipfile 重复名夹具告警，非断言失败）。环境：Debian/Ubuntu x86_64 / Python 3.12.11 / pytest 9.2.0 / SQLAlchemy 2.1.10，`QT_QPA_PLATFORM=offscreen`、`PYTHONPATH=src`。
+
+**Windows**：R1 生产服务测试本轮**未在 Windows 复跑**；Linux 结果仅对 Linux 环境负责，不用 Linux 结果冒充 Windows 通过。历史 Windows 记录（`stage2d-impl_A26_历史标签恢复_windows_实测_result.txt`，调查批次）保留不改写。
+
+### 10.6 R1 边界声明
+
+- 本轮未修改任何真实书籍标题、作者、简介、标签或文件名；未执行回填、批量更新或自动修复；未调用 Writer 确认写回 / 撤销；未连接正式库 / 正式资料目录 / 云端；未上传、下载、删除、覆盖或迁移任何对象；未改动既有授权、审计、fail-closed 与写入保护；未启动 A25 广告 C2。
+- R1 到此停止，等待 ChatGPT 独立复核；复核通过前不开发人工确认写回、受控回填或 UI，不启动广告 C2，不扩大范围。

@@ -433,3 +433,101 @@ class PendingItem:
     files: tuple[PendingFileEntry, ...]
     versions: tuple[PendingVersionEntry, ...]
     updated_at: datetime | None
+
+
+# ---- A26-R1 历史标题标签恢复：只读候选提取与预览 ----
+
+# 候选版本归属（保守口径）：
+# current    已核对到该书当前版本留痕；
+# historical 匹配到历史版本留痕；
+# unverified 版本身份无法核对（无 current 留痕 / relation=uncertain / 指纹路径都匹配不上），
+#            候选不自动挂到当前版，交人工确认。
+TAG_VERSION_CURRENT = "current"
+TAG_VERSION_HISTORICAL = "historical"
+TAG_VERSION_UNVERIFIED = "unverified"
+
+# 词表分类（对齐 NCM1 固定 SHA eaa36658 rules.DEFAULT_LEXICON）；未命中=unclassified。
+TAG_CATEGORY_VERSION = "version"
+TAG_CATEGORY_STATUS = "status"
+TAG_CATEGORY_QUALITY = "quality"
+TAG_CATEGORY_UNCLASSIFIED = "unclassified"
+
+# 复核状态：民间写法 / 未命中词表 / 歧义项一律人工确认，不自动定性。
+TAG_REVIEW_MANUAL = "manual"
+
+# 预览条目状态：ok / not_found / error（error 为单本异常，不拖垮整批）。
+TAG_PREVIEW_OK = "ok"
+TAG_PREVIEW_NOT_FOUND = "not_found"
+TAG_PREVIEW_ERROR = "error"
+
+
+@dataclass(frozen=True)
+class TagCandidate:
+    """一条从原始文件名抽出的标签候选（只读，不回填、不写库）。
+
+    保留来源证据与版本归属：``file_id`` / ``original_name`` / ``version``；
+    ``category`` 仅记录词表命中分桶结果，未命中为 ``unclassified``；
+    所有候选 ``review`` 均为 ``manual``，须人工确认后才可进入后续回填。
+    """
+
+    tag: str
+    book_id: str
+    file_id: str
+    original_name: str
+    version: str
+    category: str
+    review: str
+    ambiguous: bool
+    ambiguity_reason: str
+    evidence: str = "original_name"
+
+
+@dataclass(frozen=True)
+class TagRecoveryPreview:
+    """单本书的标签恢复只读预览：原简介、候选、来源文件、版本归属与拟恢复简介。
+
+    ``proposed_summary`` 仅为预览字符串：标签置首行，原简介正文逐字节保留；
+    本对象不落库，不修改 ``title / author / summary / tags``。
+    """
+
+    book_id: str
+    title: str
+    author: str
+    original_summary: str
+    candidates: tuple[TagCandidate, ...]
+    proposed_summary: str
+    version_note: str
+    status: str = TAG_PREVIEW_OK
+    error: str = ""
+
+
+@dataclass(frozen=True)
+class TagRecoveryBatchResult:
+    """批次只读预览结果：逐本独立展示，单本异常不伪装整批成功。"""
+
+    entries: tuple[TagRecoveryPreview, ...] = ()
+
+    @property
+    def total(self) -> int:
+        return len(self.entries)
+
+    @property
+    def ok_count(self) -> int:
+        return sum(1 for e in self.entries if e.status == TAG_PREVIEW_OK)
+
+    @property
+    def not_found_count(self) -> int:
+        return sum(1 for e in self.entries if e.status == TAG_PREVIEW_NOT_FOUND)
+
+    @property
+    def error_count(self) -> int:
+        return sum(1 for e in self.entries if e.status == TAG_PREVIEW_ERROR)
+
+    @property
+    def candidate_count(self) -> int:
+        return sum(len(e.candidates) for e in self.entries)
+
+    @property
+    def ambiguous_count(self) -> int:
+        return sum(1 for e in self.entries for c in e.candidates if c.ambiguous)
+

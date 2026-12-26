@@ -1,11 +1,19 @@
-# NCM2 A26 历史标题标签恢复 · 只读调查 —— 交付台账
+# NCM2 A26 历史标题标签恢复 · 交付台账
 
-> 任务编号：NCM2-TAG-RECOVERY-INV
+> 任务编号：NCM2-TAG-RECOVERY-INV（调查批次）/ NCM2-TAG-RECOVERY-R1（生产只读服务批次）
 > 仓库：https://github.com/loriYu/AO3Reader
 > NCM1 固定参考 SHA：`eaa3665830a91b8944e3c68ff9f96152f7ec4eb4`
-> NCM2 开工基线 HEAD：`3d5316b025523d462c7ca42029e856a6e3640e42`
-> 复核补证前 HEAD：`fca9cdcbb37c01081516bb4c3574fcfed3ad799b`（= `origin/main`，0 ahead / 0 behind）
-> 性质：**只读调查 / 可恢复性盘点**；不实现回填、不写正式库、不连正式资料目录、不操作云端。
+> NCM2 调查批次开工基线 HEAD：`3d5316b025523d462c7ca42029e856a6e3640e42`
+> 调查批次复核补证前 HEAD：`fca9cdcbb37c01081516bb4c3574fcfed3ad799b`
+> **R1 开工基线 HEAD：`d91b14f8e119fcbc21f4fe1345712a6fe2ef18b8`（= `origin/main`，0 ahead / 0 behind）**
+> 性质：调查批次为**只读调查 / 可恢复性盘点**；R1 为**生产只读候选提取 / 书籍关联 / 只读预览**，两批均不实现回填、不写正式库、不连正式资料目录、不操作云端。
+
+## 0. 批次总览
+
+| 批次 | 范围 | 状态 | 主报告 |
+| --- | --- | --- | --- |
+| 调查批次（TR-1…TR-5） | 只读调查、可恢复性盘点、隔离模拟测试 | 已交付，待独立复核 | 本台账 §1–§9 |
+| R1（本轮） | 生产只读候选提取、书籍关联、只读预览（服务层，无 UI、未回填） | 已交付，待独立复核 | 本台账 §10 |
 
 ## 1. 基线与同步状态
 
@@ -144,6 +152,87 @@
 
 > 台账自身 blob 随收口笔变化，按自指口径不列入指纹表。
 
-## 9. 停止状态
+## 9. 调查批次停止状态
 
 本批到此停止，等待 ChatGPT 独立复核调查报告与源码证据。复核通过前不启动标签提取回填开发，不启动广告 C2，不扩大范围。
+
+---
+
+## 10. A26-R1 生产只读候选提取 / 关联 / 预览 · 交付记录
+
+### 10.1 基线与同步状态
+
+| 项 | 值 |
+| --- | --- |
+| R1 起点基线 | `d91b14f8e119fcbc21f4fe1345712a6fe2ef18b8`，与 `origin/main` 一致；开工前 `fetch origin`，0 ahead / 0 behind，工作区干净 |
+| 远端核对 | 提交前再次 `fetch origin` 核对；未覆盖或回退他人提交 |
+| 工作区 | `__pycache__/`、`dev/`、`logs/`、`.pytest_cache` 为未跟踪本地产物，未入库 |
+
+### 10.2 提交链
+
+线性链、无合并提交；R1 提交父子关系在收口笔回填（SHA 见 `git log`）：
+
+| 序号 | 提交 SHA | 父提交 | 说明 |
+| --- | --- | --- | --- |
+| R1-1 | _本批业务源码 + 生产服务测试，SHA 收口回填_ | `d91b14f8e119fcbc21f4fe1345712a6fe2ef18b8` | feat(ncm2-a26-r1): 生产只读标签候选提取 / 书籍关联 / 只读预览服务 + 隔离测试 + 文档矩阵台账 |
+| R1-2 | _台账收口笔，SHA 见 git log_ | R1-1 | docs(ncm2-a26-r1): 台账收口（提交链 / 指纹 / Raw 核验结论回填） |
+
+> 调查批次历史链（TR-1…TR-5）保持不变；R1 在 `d91b14f` 之上接续，与 `git log` 逐笔核对，无未列出的中间提交、无断裂。
+
+### 10.3 修改文件清单
+
+#### 10.3.1 业务源码
+
+- `src/ncm2/library/tag_recovery_service.py`（新增）：生产只读服务。纯函数 `classify_lexicon` / `extract_candidates` / `build_preview_summary`；服务类 `TagRecoveryService` 的 `preview_batch` / `preview_for_book`，版本身份核对 `_current_version` / `_resolve_version` / `_matches`。
+- `src/ncm2/library/models.py`（追加）：A26-R1 只读数据结构 `TagCandidate` / `TagRecoveryPreview` / `TagRecoveryBatchResult` 及版本归属 / 分桶 / 复核 / 预览状态常量。
+
+#### 10.3.2 生产服务隔离测试
+
+- `tests/test_tag_recovery_service.py`（新增）：装配真实 `Database` + 临时 SQLite 夹具，直接调用生产服务；14 例，覆盖 9 种括号正反例、《》内排除 / 〈〉保留、歧义标点、空 / 嵌套 / 重复括号、词表分桶、缺名不臆造、多文件多版本归属、多来源冲突与不错配、简介空白换行特殊字符逐字节保留、预览不改库内字段、批次容错与只读无写回记录。
+
+#### 10.3.3 文档
+
+- `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md`：追加 §10 R1 实施记录（基线 / 落点 / 规则 / 已实现·未实现·未验证 / 测试证据边界 / 边界声明）。
+- `docs/NCM2.0_新旧功能映射表.md`：A26 条目状态由 S4 调查盘点更新为 S2（R1 服务层只读候选提取 / 关联 / 预览已落地并装配测试；无 UI、未回填）。
+- `docs/NCM2.0_第二阶段专题覆盖矩阵.md`：§07 第 7 条同步 R1 进展与未实现 / 未验证边界。
+- `docs/stage2d-impl_A26_历史标签恢复_windows_实测_result.txt`：调查批次历史 Windows 记录，本轮未改、不改写。
+
+### 10.4 文件指纹（提交前本地口径，收口笔按最终 HEAD 重算）
+
+| 文件 | blob SHA1 | 字节 | SHA-256 前 16 | 备注 |
+| --- | --- | --- | --- | --- |
+| `src/ncm2/library/tag_recovery_service.py` | _收口回填_ | _收口回填_ | _收口回填_ | R1 新增生产服务 |
+| `src/ncm2/library/models.py` | _收口回填_ | _收口回填_ | _收口回填_ | 追加只读数据结构 |
+| `tests/test_tag_recovery_service.py` | _收口回填_ | _收口回填_ | _收口回填_ | 生产服务隔离测试 |
+| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | _收口回填_ | _收口回填_ | _收口回填_ | §10 R1 段 |
+| `docs/NCM2.0_新旧功能映射表.md` | _收口回填_ | _收口回填_ | _收口回填_ | A26 状态更新 |
+| `docs/NCM2.0_第二阶段专题覆盖矩阵.md` | _收口回填_ | _收口回填_ | _收口回填_ | §07 第 7 条更新 |
+
+> 台账自身 blob 随收口笔变化，按自指口径不列入指纹表。最终 blob SHA1 / 字节 / SHA-256 以 `git hash-object` 与 Raw 核验为准。
+
+### 10.5 测试结果
+
+**Linux（云主机 vm）**
+- 环境：Debian/Ubuntu Linux x86_64；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.10；`QT_QPA_PLATFORM=offscreen`；`PYTHONPATH=src`。
+- 定向命令：`PYTHONPATH=src QT_QPA_PLATFORM=offscreen pytest tests/test_tag_recovery_service.py -q` → **14 passed**。
+- 全量命令：`PYTHONPATH=src QT_QPA_PLATFORM=offscreen pytest tests/ -q` → **1475 passed, 2 skipped, 0 failed**（调查批次基线 1461 passed + R1 新增 14；2 skipped 为 Windows 专用用例；104 条 warning 为既有 zipfile 重复名夹具告警，非断言失败）。
+
+**Windows（KEFIRA 本地 PC）**
+- R1 生产服务测试本轮**未在 Windows 复跑**；Linux 结果仅对 Linux 环境负责，不用 Linux 冒充 Windows 通过。
+- 调查批次历史 Windows 记录（209 passed / 2 failed 符号链接特权 WinError 1314 / 1 warning）保留不改写，明细见 `stage2d-impl_A26_历史标签恢复_windows_实测_result.txt`。
+
+**未覆盖**：Qt/UI 独立进程组、base 全量未在 Windows 复跑；真实库 / 归档 / 备份不可达，真实恢复率与各类标签数量未实测；R1 未接预览 UI、人工确认、回填与撤销调用。
+
+### 10.6 Raw 逐字节核验
+
+R1 提交推送后，按最终 HEAD 从 `raw.githubusercontent.com` 逐件下载，比对 HTTP 200 / Content-Length / 下载字节 / 本地字节 / SHA-256 / blob；结论在收口笔回填本节。
+
+### 10.7 R1 边界与挂账
+
+- 未实施：预览 UI、人工确认 / 取消界面、受控回填（只写 summary 首行）、Writer 确认写回与撤销调用、归档旧名 / 历史备份来源、重复回填识别与堆叠防护。
+- 未连接正式库 / 正式资料目录 / 云端；未修改任何书籍标题、作者、简介、标签或文件名；未执行批量更新或自动修复；未移动 / 重命名 / 删除 / 覆盖文件；未改动 NCM1 资料；未削弱既有授权、审计、fail-closed 与写入保护；未启动 A25 广告 C2。
+- 挂账待后续：正式库只读全量统计、归档条目名核对、历史备份可用性核实、民间标签含义与词表补充、多来源冲突比对、多版本错挂风险核对。
+
+### 10.8 R1 停止状态
+
+R1 到此停止，等待 ChatGPT 独立复核生产服务源码、关联 / 归属逻辑与隔离测试证据。复核通过前不开发人工确认写回、受控回填或预览 UI，不启动广告 C2，不扩大范围。

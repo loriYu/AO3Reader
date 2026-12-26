@@ -980,7 +980,7 @@ R4 到此停止，等待 ChatGPT 独立复核回填 / 撤销 UI 接入源码、�
 | R4-R1-1 | `cc650b2821453f30d903a83239da8f1a59078427` | `711e156bf0619fe117226ee734bc19f322b14c66` | fix(ncm2-a26-r4-r1): 回填/撤销准入 fail-closed，unavailable/disabled/hidden 一律禁用，处理函数保留执行前准入复核；补隔离测试与报告/映射/矩阵口径 |
 | R4-R1-2 | `f62cfe08bbafa04a71cdf407122671c840ccb2b8` | `cc650b2821453f30d903a83239da8f1a59078427` | docs(ncm2-a26-r4-r1): 台账提交链 / 指纹 / Raw 核验结论回填 |
 | R4-R1-3 | `485c79dde9b447520a17841239024aad18f899d9` | `f62cfe08bbafa04a71cdf407122671c840ccb2b8` | docs(ncm2-a26-r4-r1): 回填 R4-R1-2 自身提交 SHA（收口笔自指回填，非业务改动） |
-| R4-R1-4 | （收口笔回填） | R4-R1-3 | docs(ncm2-a26-r4-r1): 台账定稿收口，回填 R4-R1-3 自身 SHA |
+| R4-R1-4 | `281f953632c8953f9a6f312bf63b5b2943d800e5` | `485c79dde9b447520a17841239024aad18f899d9` | docs(ncm2-a26-r4-r1): 台账定稿收口，回填 R4-R1-3 自身 SHA |
 
 > R4-R1-4 为定稿收口笔（无业务改动）；最终 HEAD 以 `git rev-parse HEAD` 实取为准。台账自身 blob 随收口笔变化，按自指口径不列入指纹 / Raw 核验表。
 

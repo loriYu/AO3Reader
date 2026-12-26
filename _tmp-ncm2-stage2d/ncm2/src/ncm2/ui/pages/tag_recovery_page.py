@@ -372,6 +372,9 @@ class TagRecoveryPage(QWidget):
         self._entries = {}
         self._excluded = {}
         self._current_id = None
+        self.title_label.setText("")
+        self.author_label.setText("")
+        self.proposed_tags_label.setText("")
         self.book_id_edit.clear()
         self.book_list.clear()
         self.candidates_table.setRowCount(0)

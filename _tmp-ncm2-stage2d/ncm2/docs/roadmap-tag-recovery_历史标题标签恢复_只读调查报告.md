@@ -472,7 +472,7 @@ R2 追加 `tests/test_tag_recovery_ui.py`，临时 SQLite + 同一套隔离夹�
 | 批次容错 | 不存在的书 `not_found`；单本异常 `error`，其余条目照常；批次预览后无 `MetadataOpRecord` 新增 |
 | R2 只读预览 UI | 单本 / 批次浏览；当前版可预览与历史版 / 待核实 / 歧义分桶；明细 file_id / 原始文件名 / 版本归属 / 来源 / 确认状态正确；内存排除当前版候选后预览回到原简介、重新勾选恢复；历史版独有标签保持原简介；原简介首尾空格 / 连续换行 / 特殊字符逐字节保留；预览前后库内 `title/author/summary/tags` 与 `MetadataOpRecord` 不变；页面不持有 Writer / 撤销入口；主窗口注入服务才挂导航、未注入隐藏；单本异常兜底不崩 |
 
-**测试结果（Linux 云主机 vm，R2-R1 收口口径）**：服务层定向 **21 passed**；R2/R2-R1 UI 定向 **18 passed**（R2 基线 12 + R2-R1 新增 6）；服务 + UI 合计定向 **39 passed**；全量回归 **1500 passed, 2 skipped, 0 failed**（R1-R3 基线 1482 + R2 新增 12 + R2-R1 新增 6；2 skipped 为 Windows 专用用例；104 条 warning 为既有 zipfile 重复名夹具告警，非断言失败）。环境：Debian/Ubuntu x86_64 / Python 3.12.11 / pytest 9.2.0 / SQLAlchemy 2.1.10，`QT_QPA_PLATFORM=offscreen`、`PYTHONPATH=src`。
+**测试结果（Linux 云主机 vm，R2-R2 收口口径）**：服务层定向 **21 passed**；R2/R2-R1/R2-R2 UI 定向 **20 passed**（R2 基线 12 + R2-R1 新增 6 + R2-R2 新增 2）；服务 + UI 合计定向 **41 passed**；全量回归 **1502 passed, 2 skipped, 0 failed**（R1-R3 基线 1482 + R2 新增 12 + R2-R1 新增 6 + R2-R2 新增 2；2 skipped 为 Windows 专用用例；104 条 warning 为既有 zipfile 重复名夹具告警，非断言失败）。环境：Debian/Ubuntu x86_64 / Python 3.12.11 / pytest 9.2.0 / SQLAlchemy 2.1.10，`QT_QPA_PLATFORM=offscreen`、`PYTHONPATH=src`。
 
 **Windows**：R1 生产服务测试本轮**未在 Windows 复跑**；Linux 结果仅对 Linux 环境负责，不用 Linux 结果冒充 Windows 通过。历史 Windows 记录（`stage2d-impl_A26_历史标签恢复_windows_实测_result.txt`，调查批次）保留不改写。
 
@@ -544,3 +544,20 @@ R1-R3 生产只读候选提取 / 关联 / 版本隔离 / 预览服务已通过�
 **R2-R1 边界声明**
 - 未调用 Writer 写回或撤销；未新增数据库字段或持久化预览选择；勾选状态未保存到文件 / 数据库 / 任务记录；未改动 R1 已通过的候选提取、版本归属、指纹匹配规则；未接归档旧名或备份快照来源；未进行真实资料回填，未连接正式数据库 / 正式资料目录 / 云端；未开发预览 UI 之外的回填 / 确认写回 UI；未启动 A25 广告 C2；未顺手重构无关页面或安全模块。
 - R2-R1 到此停止，等待 ChatGPT 独立复核；不自行宣布 A26-R2 关闭，不启动下一批。
+
+### 10.11 R2-R2 复核修复：清空操作的信息残留
+
+独立复核对 R2 预览页给出暂不通过，定位“清空”按钮未清掉书名、作者、拟恢复标签三个展示控件；本轮只修这一处残留，不扩大范围。
+
+**复核发现与收口**
+- `_clear()` 原先只清了候选表、资料列表、原简介、拟恢复简介、统计与状态，未清 `title_label` / `author_label` / `proposed_tags_label`，导致清空后上一本资料的标题、作者、标签残留在界面。
+- 收口后“清空”同时清空上述三个控件，并继续清空原简介、拟恢复简介、候选表、资料列表、统计信息、状态信息，以及 `_entries` / `_excluded` / `_current_id` 等页面内存状态；清空后不残留上一本的标题、作者、标签或简介。
+- 清空不调用 Writer、不写数据库、不产生 `MetadataOpRecord`；隐私模式开启或关闭时清空结果一致。既有脱敏逻辑与勾选同步逻辑保持不变。
+
+**回归用例（真实 `TagRecoveryService` + 真实 `TagRecoveryPage` + 隔离 SQLite，无测试内模拟服务）**
+- 加载含书名 / 作者 / 简介 / 候选标签的 b1，确认各控件已有内容后，通过实际“清空”按钮点击触发（非直接调用内部 `_clear()`）；断言书名、作者、拟恢复标签、原简介、拟恢复简介、候选表、资料列表、统计、状态全部清空，`_entries` / `_excluded` 清空、`_current_id` 为 None。
+- 隐私关闭与隐私开启两种模式分别验证清空行为一致；清空前后库内 `title / author / summary / tags` 与 `MetadataOpRecord` 计数不变。
+
+**R2-R2 边界声明**
+- 未改动 R1 生产候选提取、版本归属、指纹匹配逻辑；未改动已通过的脱敏与勾选同步逻辑；未调用 Writer 写回或撤销；未做真实资料回填；未连接正式数据库 / 正式资料目录 / 云端；未启动 A25 广告 C2；未顺手重构无关页面。
+- R2-R2 到此停止，等待 ChatGPT 独立复核；不自行宣布 A26-R2 关闭，不启动下一批。

@@ -392,3 +392,71 @@ def test_toggle_syncs_tags_label_and_summary(assembled_pres, qapp):
     assert "瓶邪" in page.proposed_tags_label.text()
     assert "瓶邪" in page.proposed_summary_view.toPlainText()
 
+
+# ---------------------------------------------------------------- 清空残留
+
+def _assert_cleared(page: TagRecoveryPage) -> None:
+    """断言清空后所有展示控件与内存状态均无残留。"""
+    assert page.title_label.text() == ""
+    assert page.author_label.text() == ""
+    assert page.proposed_tags_label.text() == ""
+    assert page.original_summary_view.toPlainText() == ""
+    assert page.proposed_summary_view.toPlainText() == ""
+    assert page.candidates_table.rowCount() == 0
+    assert page.book_list.count() == 0
+    assert page.summary_label.text() == ""
+    assert page.status_label.text() == ""
+    assert page._entries == {}
+    assert page._excluded == {}
+    assert page._current_id is None
+
+
+def test_clear_button_resets_all_views(assembled, qapp):
+    db, _, page = assembled
+    page.load_single("b1")
+
+    # 加载后各展示控件确有内容。
+    assert page.title_label.text() != ""
+    assert page.author_label.text() != ""
+    assert "瓶邪" in page.proposed_tags_label.text()
+    assert page.original_summary_view.toPlainText() != ""
+    assert page.proposed_summary_view.toPlainText() != ""
+    assert page.candidates_table.rowCount() > 0
+
+    before = _book_records(db)
+    before_ops = _op_record_count(db)
+
+    # 通过真实“清空”按钮触发（非直接调用内部 _clear）。
+    page.clear_btn.click()
+
+    _assert_cleared(page)
+
+    after = _book_records(db)
+    after_ops = _op_record_count(db)
+    assert before == after
+    assert before_ops == after_ops
+
+
+def test_clear_button_resets_all_views_privacy_on(assembled_pres, qapp):
+    db, _, pres, page = assembled_pres
+    pres.set_privacy_mode(True)
+    page.load_single("b1")
+
+    assert page.title_label.text() != ""
+    assert page.author_label.text() != ""
+    assert page.original_summary_view.toPlainText() != ""
+    assert page.proposed_summary_view.toPlainText() != ""
+    assert page.candidates_table.rowCount() > 0
+
+    before = _book_records(db)
+    before_ops = _op_record_count(db)
+
+    page.clear_btn.click()
+
+    _assert_cleared(page)
+
+    after = _book_records(db)
+    after_ops = _op_record_count(db)
+    assert before == after
+    assert before_ops == after_ops
+

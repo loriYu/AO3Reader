@@ -758,3 +758,91 @@ R3 到此停止，等待 ChatGPT 独立复核受控回填 / 撤销编排源码�
 
 R3-R1 到此停止，等待 ChatGPT 独立复核快照强制绑定源码、隔离测试证据与安全边界。复核通过前不自行宣布 R3 通过、不开发真实回填生产放行、不接归档旧名 / 备份来源，不启动下一批。
 
+
+## 16. A26-R3-R2 复核修复：预览与 RecoverySnapshot 捕获时序一致 · 交付记录
+
+### 16.1 基线与同步状态
+
+| 项 | 值 |
+| --- | --- |
+| R3-R2 开工基线 | `9894b8b845b829bc968ec42ceef54fe3a389dd55`（R3-R1 收口），与 `origin/main` 一致；0 ahead / 0 behind，工作区干净 |
+| NCM1 固定参考 | `eaa3665830a91b8944e3c68ff9f96152f7ec4eb4` |
+| 范围 | 仅预览快照捕获时序整改 + 隔离 SQLite 测试；不接 UI、不改已通过的提取 / 版本归属 / 指纹匹配 / 拼接 / 逐字节保留规则；不写回真实库、不连正式目录 / 云端 |
+
+### 16.2 提交链
+
+> 收口笔按最终 HEAD 回填父子 SHA 与链接；下表业务笔先占位，收口笔补齐。
+
+| 笔 | HEAD | 父提交 | 说明 |
+| --- | --- | --- | --- |
+| R3-R2-1 | _业务笔，SHA 见 git log_ | `9894b8b845b829bc968ec42ceef54fe3a389dd55` | feat(ncm2-a26-r3-r2): 预览携带预览时更新时间，capture 不查库；补报告/映射表/矩阵 R3-R2 口径 |
+| R3-R2-2 | _收口笔，SHA 见 git log_ | R3-R2-1 | docs(ncm2-a26-r3-r2): 台账提交链 / 指纹 / Raw 核验结论回填 |
+
+### 16.3 修改文件清单
+
+#### 16.3.1 业务源码
+
+- `src/ncm2/library/tag_recovery_service.py`（修改）：`preview_for_book()` 在读取 `BookRow` 的同一数据库会话内取 `updated_at` 转 ISO 串，随 `original_summary` / `preview_tags` 进入预览结果；不在预览完成后单独查库补填；`NOT_FOUND` / `ERROR` 分支不带更新时间。
+- `src/ncm2/library/models.py`（修改）：`TagRecoveryPreview` 增加 `updated_at` 字段（ISO 串，缺省 `None`）。
+- `src/ncm2/library/tag_recovery_writer.py`（修改）：`capture(preview)` 只从预览对象构造 `RecoverySnapshot`，不再查库；预览状态非成功 / 资料 ID 无效 / 缺更新时间返回 `None`；全部字段来自同一份预览；回填二次校验与网关乐观并发检查保留。
+
+#### 16.3.2 隔离测试
+
+- `tests/test_tag_recovery_writer.py`（修改，37 例）：新增预览时间与库记录一致、库内时间变化后 capture 保留旧时间、旧快照回填拒绝、改其他字段推进时间仍拒绝、capture 不访问数据库（桩替换 `db.session`）、预览失败 / 缺更新时间不生成有效快照、完整 prepare→capture→apply 成功、批量各本时间来自各自预览不交叉；既有逐字节保留 / 历史版 / 歧义 / 撤销冲突 / 审计失败 / 授权失败用例全部保留。
+
+#### 16.3.3 文档
+
+- `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md`：追加 §10.14 R3-R2 段，更新测试数字（R3 编排 37 / 合计 78 / 全量 1539）。
+- `docs/NCM2.0_新旧功能映射表.md`：A26 条目补 R3-R2 时序口径与测试数。
+- `docs/NCM2.0_第二阶段专题覆盖矩阵.md`：§07 第 7 条同步 R3-R2 进展与隔离测试数 37。
+
+> 本轮 R2 既有 `ui/pages/__init__.py` / `ui/main_window.py` / `ui/app.py` / `tag_recovery_page.py` / `test_tag_recovery_ui.py` 与 `test_tag_recovery_service.py` 未改动，blob 沿用已核验值。
+
+### 16.4 文件指纹（提交前本地口径，收口笔按最终 HEAD 重算）
+
+| 文件 | blob SHA1 | 字节 | SHA-256 前 16 | 备注 |
+| --- | --- | --- | --- | --- |
+| `src/ncm2/library/tag_recovery_service.py` | _收口笔回填_ | | | 预览携带同会话 updated_at |
+| `src/ncm2/library/models.py` | _收口笔回填_ | | | `TagRecoveryPreview` 加 `updated_at` |
+| `src/ncm2/library/tag_recovery_writer.py` | _收口笔回填_ | | | `capture` 不查库 |
+| `tests/test_tag_recovery_writer.py` | _收口笔回填_ | | | R3-R2 隔离测试 37 例 |
+| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | _收口笔回填_ | | | §10.14 R3-R2 段 |
+| `docs/NCM2.0_新旧功能映射表.md` | _收口笔回填_ | | | A26 补 R3-R2 口径 |
+| `docs/NCM2.0_第二阶段专题覆盖矩阵.md` | _收口笔回填_ | | | §07 第 7 条 |
+
+> 台账自身 blob 随收口笔变化，按自指口径不列入指纹表。R3-R1 既有未改文件与 `test_tag_recovery_service.py` 沿用已核验指纹。
+
+### 16.5 测试结果
+
+**Linux（云主机 vm）**
+- 环境：Debian/Ubuntu Linux x86_64；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.10；`QT_QPA_PLATFORM=offscreen`；`PYTHONPATH=src`。
+- R1 服务层定向：`pytest tests/test_tag_recovery_service.py -q` → **21 passed**。
+- R3-R2 回填 / 撤销编排定向：`pytest tests/test_tag_recovery_writer.py -q` → **37 passed**。
+- R2/R2-R1/R2-R2 UI 定向：`pytest tests/test_tag_recovery_ui.py -q` → **20 passed**。
+- 服务 + 编排 + UI 合计定向：**78 passed**。
+- 全量命令：`pytest tests/ -q` 首次 → **1539 passed, 2 skipped, 0 failed**；上一轮曾失败的 `test_archive_service.py::test_concurrent_archive_same_target_at_most_one_wins` 本轮首次即通过，单项复跑 **1 passed**；2 skipped 为 Windows 专用用例；104 条 warning 为既有 zipfile 重复名夹具告警，非断言失败。
+
+**Windows（KEFIRA 本地 PC）**
+- R3-R2 回填 / 撤销编排测试本轮**未在 Windows 复跑**；Linux 结果仅对 Linux 环境负责，不用 Linux 冒充 Windows 通过。
+- 调查批次历史 Windows 记录保留不改写，明细见 `stage2d-impl_A26_历史标签恢复_windows_实测_result.txt`。
+
+**未覆盖**：Qt/UI 独立进程组、base 全量未在 Windows 复跑；真实库 / 归档 / 备份不可达，真实恢复率与各类标签数量未实测；未接归档旧名 / 备份来源、未接回填 / 撤销 UI 按钮与落库界面；生产环境写入放行未开通。
+
+### 16.6 Raw 逐字节核验
+
+> 收口笔按 R3-R2-1 最终 HEAD 从 `raw.githubusercontent.com` 逐件下载核验 HTTP 200 / Content-Length / 下载字节 / 本地字节 / SHA-256 / blob，回填下表。台账自身 blob 自指豁免，不列入。
+
+| 文件 | blob SHA1 | 字节 | 下载核验 | 结论 |
+| --- | --- | --- | --- | --- |
+| _收口笔回填_ | | | | |
+
+### 16.7 R3-R2 边界与挂账
+
+- 未改动已通过的标签提取、版本归属、指纹匹配规则与简介拼接 / 逐字节保留逻辑；未绕过 `ProtectedOperationEntry` / `MetadataGateway` / `LibraryWriter`，未放宽授权或审计；未接 UI、未加回填按钮；未连接正式资料库 / 正式资料目录 / 云端，未执行真实资料回填或撤销；未启动广告 C2。
+- 本轮没有任何真实资料写回；隔离 SQLite 结果不宣称生产写入已获准。
+- 挂账待后续：R2 预览页回填 / 撤销按钮接线与落库界面、生产环境写入放行授权、正式库只读全量统计、归档条目名核对、历史备份可用性核实、民间标签词表补充、多来源冲突比对、多版本错挂风险核对。
+
+### 16.8 R3-R2 停止状态
+
+R3-R2 到此停止，等待 ChatGPT 独立复核快照捕获时序源码、隔离测试证据与安全边界。复核通过前不自行宣布 R3 通过、不开发真实回填生产放行、不接归档旧名 / 备份来源，不启动下一批。
+

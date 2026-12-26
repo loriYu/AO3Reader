@@ -472,7 +472,7 @@ R2 追加 `tests/test_tag_recovery_ui.py`，临时 SQLite + 同一套隔离夹�
 | 批次容错 | 不存在的书 `not_found`；单本异常 `error`，其余条目照常；批次预览后无 `MetadataOpRecord` 新增 |
 | R2 只读预览 UI | 单本 / 批次浏览；当前版可预览与历史版 / 待核实 / 歧义分桶；明细 file_id / 原始文件名 / 版本归属 / 来源 / 确认状态正确；内存排除当前版候选后预览回到原简介、重新勾选恢复；历史版独有标签保持原简介；原简介首尾空格 / 连续换行 / 特殊字符逐字节保留；预览前后库内 `title/author/summary/tags` 与 `MetadataOpRecord` 不变；页面不持有 Writer / 撤销入口；主窗口注入服务才挂导航、未注入隐藏；单本异常兜底不崩 |
 
-**测试结果（Linux 云主机 vm，R3-R1 收口口径）**：R1 服务层定向 **21 passed**；R3 回填 / 撤销编排定向 **28 passed**（R3 基线 20 + R3-R1 新增 8）；R2/R2-R1/R2-R2 UI 定向 **20 passed**（R2 基线 12 + R2-R1 新增 6 + R2-R2 新增 2）；服务 + UI + 回填编排合计定向 **69 passed**；全量回归 **1529 passed, 2 skipped, 1 failed**（该唯一失败为 `test_archive_service.py::test_concurrent_archive_same_target_at_most_one_wins` 并发时序用例，单独复跑通过，与本轮 writer 改动无关；2 skipped 为 Windows 专用用例；104 条 warning 为既有 zipfile 重复名夹具告警，非断言失败）。环境：Debian/Ubuntu x86_64 / Python 3.12.11 / pytest 9.2.0 / SQLAlchemy 2.1.10，`QT_QPA_PLATFORM=offscreen`、`PYTHONPATH=src`。
+**测试结果（Linux 云主机 vm，R3-R2 收口口径）**：R1 服务层定向 **21 passed**；R3 回填 / 撤销编排定向 **37 passed**（R3-R1 基线 28 + R3-R2 新增 9）；R2/R2-R1/R2-R2 UI 定向 **20 passed**（R2 基线 12 + R2-R1 新增 6 + R2-R2 新增 2）；服务 + UI + 回填编排合计定向 **78 passed**；全量回归首次 **1539 passed, 2 skipped, 0 failed**（2 skipped 为 Windows 专用用例；104 条 warning 为既有 zipfile 重复名夹具告警，非断言失败）。上一轮全量曾出现 1 个并发时序用例 `test_archive_service.py::test_concurrent_archive_same_target_at_most_one_wins` 失败、单独复跑通过；本轮全量首次该用例即通过，单项复跑 **1 passed**，未抹掉首次记录。环境：Debian/Ubuntu x86_64 / Python 3.12.11 / pytest 9.2.0 / SQLAlchemy 2.1.10，`QT_QPA_PLATFORM=offscreen`、`PYTHONPATH=src`。
 
 **Windows**：R1 生产服务、R2 预览 UI 与 R3 回填 / 撤销编排测试本轮**均未在 Windows 复跑**；Linux 结果仅对 Linux 环境负责，不用 Linux 结果冒充 Windows 通过。历史 Windows 记录（`stage2d-impl_A26_历史标签恢复_windows_实测_result.txt`，调查批次）保留不改写。
 
@@ -615,5 +615,23 @@ R3 服务层编排已接通，但独立复核发现 `apply_recovery()` 的 `expe
 **R3-R1 边界声明**
 - 未改动已通过的简介拼接与逐字节保留逻辑、历史版 / 待核实 / 歧义候选拒绝规则；未绕过 `ProtectedOperationEntry` / `MetadataGateway`，未放宽授权或审计要求；未接 UI、未在 R2 页面加回填按钮；未连接正式资料库 / 正式资料目录 / 云端，未执行真实资料回填或撤销；未启动广告 C2。
 - 本轮没有任何真实资料写回；隔离 SQLite 结果不宣称生产写入已获准。R3-R1 到此停止，等待 ChatGPT 独立复核，不自行宣布 R3 通过，不启动下一批。
+
+
+### 10.14 R3-R2 复核修复：预览与 RecoverySnapshot 捕获时序一致
+
+R3-R1 已强制回填绑定预览快照，但独立复核发现 `capture(preview)` 取更新时间的时机不正确：`TagRecoveryPreview` 本身不带 `updated_at`，`capture` 又单独查库取时间，预览与快照不是同一时刻的数据——预览后资料被改、`updated_at` 已变时，`capture(old_preview)` 会把旧预览的简介 / 标签与新时间拼成快照，可能误判用户确认过修改后的资料。本轮只修这一时序问题，不扩大范围、不接 UI。
+
+**修复落点（源码证实）**
+- `src/ncm2/library/models.py`：`TagRecoveryPreview` 增加 `updated_at` 字段（ISO 串，缺省 `None`），与 `original_summary` / `preview_tags` 同属一份只读预览。
+- `src/ncm2/library/tag_recovery_service.py`：`preview_for_book()` 在读取 `BookRow` 的**同一数据库会话**内取 `row.updated_at` 转 ISO 串，随 `original_summary` / `preview_tags` 一并进入预览结果；不在预览完成后再单独查库补填，也不用当前时间或调用时库时间冒充预览时间。`NOT_FOUND` / `ERROR` 分支不带更新时间。
+- `src/ncm2/library/tag_recovery_writer.py`：`capture(preview)` 只从传入预览对象构造 `RecoverySnapshot`，`updated_at` 来自预览自身携带的预览时更新时间，不再重新查库；预览状态非成功、资料 ID 无效或缺少更新时间时返回 `None`，不生成可用于回填的有效快照；`book_id` / `original_summary` / `allowed_tags` / `updated_at` 全部来自同一份预览对象，不允许部分字段来自预览、部分来自当前库。
+
+**回填二次校验保留**：`apply_recovery()` 继续核对当前简介与快照原简介一致、当前 `updated_at` 与快照一致、候选仍属 `current` 且非歧义、所选标签同时落在实时与快照允许集合；`MetadataGateway` 事务内 `expected_updated_at` 乐观并发检查仍然有效，未为适配新模型放宽任何拒绝条件。批量 `apply_batch()` 每本使用各自预览生成的快照，不在批量预览结束后统一读库时间补齐。
+
+**测试（隔离 SQLite + 虚构夹具，真实 Service / Writer / LibraryWriter / Entry / MetadataGateway）**：正常预览 `updated_at` 与库记录一致；预览后库内时间变化、`capture(old_preview)` 保留旧时间；旧快照交回填被拒；只改其他字段并推进时间（简介未变）旧预览回填仍被拒；`capture` 不访问数据库（桩替换 `db.session` 即抛错）；预览失败 / 缺更新时间不生成有效快照；完整 prepare→capture→apply 流程成功；批量各本时间来自各自预览不交叉；既有简介逐字节保留、历史版 / 歧义 / 撤销冲突 / 审计失败 / 授权失败用例全部保留。
+
+**R3-R2 边界声明**
+- 未改动已通过的标签提取、版本归属、指纹匹配规则，未改动简介拼接与逐字节保留逻辑；未绕过 `ProtectedOperationEntry` / `MetadataGateway` / `LibraryWriter`，未放宽授权或审计；未接 UI、未加回填按钮；未连接正式资料库 / 正式资料目录 / 云端，未执行真实资料回填或撤销；未启动广告 C2。
+- 本轮没有任何真实资料写回；隔离 SQLite 结果不宣称生产写入已获准。R3-R2 到此停止，等待 ChatGPT 独立复核，不自行宣布 R3 通过，不启动下一批。
 
 

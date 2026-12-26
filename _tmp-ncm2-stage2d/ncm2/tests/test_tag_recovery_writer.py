@@ -23,7 +23,7 @@ from sqlalchemy import select
 from ncm2.core.hash_service import HashService
 from ncm2.core.path_guard import PathGuard
 from ncm2.db.database import Database
-from ncm2.library.models import OP_TAG_RECOVERY, RecoverySnapshot
+from ncm2.library.models import OP_TAG_RECOVERY, RecoverySnapshot, TagRecoveryPreview
 from ncm2.library.orm import BookRow, BookVersionRow, MetadataOpRecord
 from ncm2.library.tag_recovery_service import TagRecoveryService
 from ncm2.library.tag_recovery_writer import TagRecoveryWriter
@@ -474,3 +474,121 @@ def test_batch_missing_snapshot_summary_isolated_per_book(env):
     assert _summary(db, "b4").startswith("黑花")
     # b3 拒绝路径不留操作记录。
     assert len(_records(db, "b3")) == 0
+
+
+# =====================================================================
+# A26-R3-R2：预览与 RecoverySnapshot 捕获时序一致
+# =====================================================================
+
+def test_preview_carries_same_session_updated_at(env):
+    """正常预览取得的 updated_at 与预览时数据库记录一致（同一会话读取）。"""
+    db, _e, _r, rw, _w = env
+    p = rw.prepare("b1")
+    row = _row(db, "b1")
+    assert p.updated_at == row.updated_at.isoformat()
+
+
+def test_capture_preserves_old_preview_time_after_db_change(env):
+    """预览后库内 updated_at 变化，capture 仍保留旧预览时间，不补新时间。"""
+    db, _e, _r, rw, _w = env
+    preview = rw.prepare("b1")
+    old_time = preview.updated_at
+    with db.session() as s:
+        s.get(BookRow, "b1").updated_at = datetime(2099, 1, 1, 12, 0, 0)
+    snap = rw.capture(preview)
+    assert snap is not None
+    assert snap.updated_at == old_time
+    assert snap.updated_at != _row(db, "b1").updated_at.isoformat()
+
+
+def test_old_snapshot_after_time_change_rejected(env):
+    """旧快照交回填：updated_at 已变，必须拒绝，不得写入或留痕。"""
+    db, _e, _r, rw, _w = env
+    preview = rw.prepare("b1")
+    snap = rw.capture(preview)
+    with db.session() as s:
+        s.get(BookRow, "b1").updated_at = datetime(2099, 1, 1, 12, 0, 0)
+    res = rw.apply_recovery("b1", ["瓶邪"], snapshot=snap)
+    assert not res.ok
+    assert "并发" in res.reason or "重新预览" in res.reason
+    assert _summary(db, "b1") == "一段围绕快递展开的故事。"
+    assert _record_count(db) == 0
+
+
+def test_old_snapshot_rejected_when_other_field_changed(env):
+    """只改其他字段并推进 updated_at（简介未变），旧预览回填仍须拒绝。"""
+    db, _e, _r, rw, _w = env
+    preview = rw.prepare("b1")
+    snap = rw.capture(preview)
+    with db.session() as s:
+        row = s.get(BookRow, "b1")
+        row.completion = "完结"
+        row.updated_at = datetime(2099, 1, 1, 12, 0, 0)
+    res = rw.apply_recovery("b1", ["瓶邪"], snapshot=snap)
+    assert not res.ok
+    assert _summary(db, "b1") == "一段围绕快递展开的故事。"
+    assert _record_count(db) == 0
+
+
+def test_capture_does_not_query_db(monkeypatch, env):
+    """capture 不访问数据库重读更新时间；快照字段全部来自预览对象。"""
+    db, _e, _r, rw, _w = env
+    preview = rw.prepare("b1")
+
+    def _raise(*args, **kwargs):
+        raise AssertionError("capture 不得再访问数据库补填更新时间")
+
+    monkeypatch.setattr(db, "session", _raise)
+    snap = rw.capture(preview)
+    assert snap is not None
+    assert snap.updated_at == preview.updated_at
+    assert snap.original_summary == preview.original_summary
+    assert tuple(snap.allowed_tags) == tuple(preview.preview_tags)
+
+
+def test_capture_rejects_failed_preview(env):
+    """预览失败（资料不存在）时不生成可用于回填的有效快照。"""
+    db, _e, _r, rw, _w = env
+    missing = rw.prepare("zzz-nope")
+    assert rw.capture(missing) is None
+
+
+def test_capture_rejects_preview_without_updated_at(env):
+    """预览缺少更新时间时不生成有效快照。"""
+    db, _e, _r, rw, _w = env
+    p = rw.prepare("b1")
+    bare = TagRecoveryPreview(
+        book_id=p.book_id, title=p.title, author=p.author,
+        original_summary=p.original_summary, candidates=(),
+        proposed_summary=p.proposed_summary, version_note=p.version_note,
+        preview_tags=p.preview_tags, updated_at=None, status=p.status,
+    )
+    assert rw.capture(bare) is None
+
+
+def test_full_preview_capture_apply_flow_succeeds(env):
+    """正常 prepare → capture → apply_recovery 完整流程仍可成功回填。"""
+    db, _e, _r, rw, _w = env
+    preview = rw.prepare("b1")
+    snap = rw.capture(preview)
+    res = rw.apply_recovery("b1", ["瓶邪"], snapshot=snap)
+    assert res.ok, res.reason
+    assert _summary(db, "b1").startswith("瓶邪\n\n")
+
+
+def test_batch_snapshot_times_per_book(env):
+    """批量每本快照时间来自各自预览，不交叉、不统一补取。"""
+    db, _e, _r, rw, _w = env
+    p1 = rw.prepare("b1")
+    s1 = rw.capture(p1)
+    p4 = rw.prepare("b4")
+    s4 = rw.capture(p4)
+    assert s1.updated_at == _row(db, "b1").updated_at.isoformat()
+    assert s4.updated_at == _row(db, "b4").updated_at.isoformat()
+    assert s1.book_id == "b1" and s4.book_id == "b4"
+    results = rw.apply_batch(
+        {"b1": ["瓶邪"], "b4": ["黑花"]}, scope={"b1": s1, "b4": s4},
+    )
+    by = {r["book_id"]: r for r in results}
+    assert by["b1"]["ok"] is True
+    assert by["b4"]["ok"] is True

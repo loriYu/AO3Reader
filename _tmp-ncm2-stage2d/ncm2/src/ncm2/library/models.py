@@ -506,6 +506,7 @@ class TagRecoveryPreview:
     proposed_summary: str
     version_note: str
     preview_tags: tuple[str, ...] = ()
+    updated_at: str | None = None
     status: str = TAG_PREVIEW_OK
     error: str = ""
 

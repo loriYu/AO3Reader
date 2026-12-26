@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from typing import Any, Optional
 
 from sqlalchemy import select
@@ -79,6 +80,11 @@ _LEXICON: dict[str, tuple[str, ...]] = {
         "无广告", "去水印", "无弹窗", "纯净版", "无水印", "无乱码",
     ),
 }
+
+
+def _iso(value: Optional[datetime]) -> Optional[str]:
+    """数据库 ``datetime`` 转 ISO 串；``None`` 原样返回。"""
+    return value.isoformat() if value is not None else None
 
 
 def classify_lexicon(token: str) -> Optional[str]:
@@ -244,6 +250,8 @@ class TagRecoveryService:
                     preview_tags.append(c.tag)
             proposed = build_preview_summary(row.summary or "", preview_tags)
             version_note = self._version_note(current, files, version_notes)
+            # updated_at 在读取 BookRow 的同一会话内取得，与 original_summary /
+            # preview_tags 构成同一份预览结果；不在预览结束后再单独查库补填。
             return models.TagRecoveryPreview(
                 book_id=book_id,
                 title=row.title or "",
@@ -253,6 +261,7 @@ class TagRecoveryService:
                 proposed_summary=proposed,
                 version_note=version_note,
                 preview_tags=tuple(preview_tags),
+                updated_at=_iso(row.updated_at),
                 status=models.TAG_PREVIEW_OK,
             )
 

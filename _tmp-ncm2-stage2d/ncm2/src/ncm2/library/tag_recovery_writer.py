@@ -44,6 +44,7 @@ from .models import (
     OP_TAG_RECOVERY,
     TAG_PREVIEW_ERROR,
     TAG_PREVIEW_NOT_FOUND,
+    TAG_PREVIEW_OK,
     RecoverySnapshot,
 )
 from .orm import BookRow
@@ -96,20 +97,28 @@ class TagRecoveryWriter:
         """返回当前只读预览（原简介、允许候选、版本归属），不做任何写入。"""
         return self._recovery.preview_for_book(book_id)
 
-    def capture(self, preview: Any) -> RecoverySnapshot:
+    def capture(self, preview: Any) -> RecoverySnapshot | None:
         """从只读预览构造稳定快照：原简介、更新时间、当时允许候选集合。
+
+        快照的全部字段（``book_id`` / ``original_summary`` / ``updated_at`` /
+        ``allowed_tags``）都来自**同一份**预览对象，本方法不再查询数据库补填
+        更新时间，也不用当前时间或调用时的库时间冒充预览时间。预览状态非成功、
+        资料 ID 无效或预览缺少更新时间时，返回 ``None``，不生成可用于回填的有效快照。
 
         回填前调用方应先 :meth:`prepare` 取得预览，再用本方法生成快照，随
         :meth:`apply_recovery` 一并传入；快照内容来自本次确认时的只读结果，
         回填比对不以重读后的当前库内容覆盖。
         """
-        with self._db.session() as s:
-            row = s.get(BookRow, preview.book_id)
-            updated_at = _iso(row.updated_at) if row is not None else None
+        if preview is None or preview.status != TAG_PREVIEW_OK:
+            return None
+        if not preview.book_id:
+            return None
+        if not preview.updated_at:
+            return None
         return RecoverySnapshot(
             book_id=preview.book_id,
             original_summary=preview.original_summary,
-            updated_at=updated_at,
+            updated_at=preview.updated_at,
             allowed_tags=tuple(preview.preview_tags),
         )
 

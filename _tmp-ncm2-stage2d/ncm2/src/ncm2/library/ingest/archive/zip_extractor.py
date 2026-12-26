@@ -20,6 +20,7 @@ from pathlib import Path
 
 from . import safety
 from .limits import DEFAULT_LIMITS, ExtractLimits, NESTED_ARCHIVE_SUFFIXES
+from ..ignore import is_ignored_member
 
 # 分块读取 / 写入缓冲区（64 KiB），限制单次内存峰值。
 CHUNK_SIZE = 64 * 1024
@@ -66,6 +67,8 @@ class ExtractedArchive:
     skipped: tuple[tuple[str, str], ...] = field(default_factory=tuple)
     # 条目级损坏失败：(条目名, 原因)，区别于安全拒绝。
     failed: tuple[tuple[str, str], ...] = field(default_factory=tuple)
+    # 忽略的系统垃圾条目：(条目名, 原因)，不进入产物 / 拒绝 / 失败任一分类。
+    ignored: tuple[tuple[str, str], ...] = field(default_factory=tuple)
     # 实际处理的文件条目数（不含目录）。
     entries: int = 0
     # 实际解压后累计字节数（逐块累计，非元数据声明值）。
@@ -142,6 +145,7 @@ def extract_zip(
     extracted: list[tuple[Path, str]] = []
     skipped: list[tuple[str, str]] = []
     failed: list[tuple[str, str]] = []
+    ignored: list[tuple[str, str]] = []
     seen_targets: set[str] = set()
     entries = 0
     uncompressed = 0
@@ -182,6 +186,12 @@ def extract_zip(
                 skipped.append((name, reason or "条目名不安全"))
                 continue
             rel, _ = safety.validate_member_name(name)
+
+            # 忽略系统垃圾条目：在路径穿越 / 软链 / 加密等安全校验之后判定，
+            # 恶意名称仍由上方安全拒绝逻辑拦截，不因命中忽略规则被放行。
+            if rel and is_ignored_member(rel):
+                ignored.append((name, "忽略条目：系统垃圾目录 / 文件名"))
+                continue
 
             # 归档内目标路径唯一性：折叠大小写 + 规范化后冲突拒绝，不静默覆盖。
             dedup_key = rel.lower()
@@ -237,6 +247,7 @@ def extract_zip(
         extracted=tuple(extracted),
         skipped=tuple(skipped),
         failed=tuple(failed),
+        ignored=tuple(ignored),
         entries=entries,
         uncompressed_total=uncompressed,
         compressed_total=compressed,

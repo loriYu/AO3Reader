@@ -1,0 +1,6 @@
+1653 passed, 2 skipped, 107 warnings in 281.86s (0:04:41)
+
+- 0 failed；2 skipped 为既有 Windows 专用用例（Linux 按设计跳过）；107 warnings 为既有告警（SQLAlchemy deprecation / zipfile duplicate name 等），非本批新增。
+- 全量在 Linux（Python 3.12.11，pytest 9.2.0，QT_QPA_PLATFORM=offscreen，SQLAlchemy 2.1.9）执行。
+- 开工基线 8b8e0373fde6c1fcf05fcddd03d144d91f26b4da 全量 1642 passed / 2 skipped；本批新增隔离测试 11 例（test_ingest_ignore_j1.py），合计 1653 passed / 2 skipped，用例数增量与新增测试一致。
+- 运行前已清理 __pycache__，避免陈旧缓存造成并发时序偶发误判。

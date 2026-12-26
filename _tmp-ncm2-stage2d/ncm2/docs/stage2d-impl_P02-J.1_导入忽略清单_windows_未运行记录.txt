@@ -1,0 +1,8 @@
+# P02-J.1 导入忽略目录/文件名清单 · Windows 未运行记录
+
+> 本轮隔离测试均在 Linux（Python 3.12.11，pytest 9.2.0，QT_QPA_PLATFORM=offscreen，SQLAlchemy 2.1.9）执行。
+> 本轮未在 Windows / NTFS 环境运行任何用例；以下 Linux 结果不替代 Windows 验证。
+
+- Linux 定向：`stage2d-impl_P02-J.1_导入忽略清单_Linux定向_result.txt`（129 passed，本批新增 11 例）。
+- Linux 全量：`stage2d-impl_P02-J.1_导入忽略清单_full_regression.txt`（1653 passed, 2 skipped, 0 failed）。
+- Windows / NTFS：**未运行**。本能力涉及文件系统路径组件枚举与 ZIP 条目名解析，虽谓词逻辑为纯字符串/路径判定、不依赖平台特有 API，但 Windows 路径分隔符、NTFS 大小写语义与同名保留名（如 `desktop.ini`）的实际表现仍待后续接入 Windows 环境后单独实测；不得以 Linux 结果冒充 Windows 验证。

@@ -47,6 +47,7 @@ from .clean import clean_body, clean_summary
 from .completion import analyze_chapters, detect_completion
 from .encoding import EncodingError, decode_bytes
 from .metadata import extract_meta
+from .ignore import is_ignored_path
 from . import versioning
 from .models import (
     STATE_CANDIDATE,
@@ -152,14 +153,32 @@ class IngestService:
                 continue
             if resolved.is_dir():
                 # 递归枚举的每个子项都重新过守卫 / 来源根；软链条目在此被拒绝，
-                # 不凭 is_file() 跟随读取。
-                for child in sorted(resolved.rglob("*")):
-                    child_res, child_reason = self._safe_resolve(child)
-                    if child_res is None:
-                        unsupported.append((child, child_reason))
+                # 不凭 is_file() 跟随读取。忽略目录整棵子树剪枝，不继续向下扫描。
+                pending: list[Path] = [resolved]
+                found_files: list[Path] = []
+                while pending:
+                    current = pending.pop()
+                    try:
+                        children = sorted(current.iterdir(), key=lambda p: p.name)
+                    except OSError as exc:
+                        unsupported.append((current, f"目录枚举失败: {exc}"))
                         continue
-                    if child_res.is_dir():
-                        continue
+                    dirs: list[Path] = []
+                    for child in children:
+                        child_res, child_reason = self._safe_resolve(child)
+                        if child_res is None:
+                            unsupported.append((child, child_reason))
+                            continue
+                        if is_ignored_path(child_res):
+                            continue
+                        if child_res.is_dir():
+                            dirs.append(child_res)
+                        else:
+                            found_files.append(child_res)
+                    # 逆序入栈，保持按目录名 / 文件名升序的遍历顺序。
+                    pending.extend(reversed(dirs))
+                # 与既有 rglob 全路径排序口径一致：文件按路径字符串升序后再分类。
+                for child_res in sorted(found_files, key=lambda p: str(p)):
                     self._classify(child_res, collected, archives, unsupported)
             elif resolved.is_file():
                 self._classify(resolved, collected, archives, unsupported)

@@ -997,13 +997,14 @@ def _legacy_records(zip_path: Path, body_sha: str) -> list[LegacySourceRecord]:
     """
     seed_sha = "a" * 64
     l5_name = "〈L5甲〉核验归档.txt"
+    verifier = ArchiveL5Verifier(zip_path)
     l5 = LegacySourceRecord(
         source_type=models.SRC_ARCHIVE_ENTRY, record_id="l5-1",
         raw_name=l5_name, sha256=body_sha, level=models.LEVEL_L5,
         is_current=True, title="当前版书名", author="文九", locator="l5.zip:f1",
-        book_ref="b1", archive_id=zip_path.name,
+        book_ref="b1", archive_id=verifier.archive_id,
     )
-    proof = ArchiveL5Verifier(zip_path).verify(l5)
+    proof = verifier.verify(l5)
     assert proof is not None, "核验器应从真实隔离 ZIP 流读生成可信凭据"
     l5 = replace(l5, l5_proof=proof)
     return [

@@ -27,7 +27,7 @@ from typing import Any, Optional
 from sqlalchemy import select
 
 from . import models
-from .legacy_sources import LegacySourceRecord, _proof_is_sealed
+from .legacy_sources import LegacySourceRecord
 from .orm import (
     BookFileRow,
     BookRow,
@@ -410,13 +410,14 @@ class TagRecoveryService:
 
     @staticmethod
     def _l5_proof_trusted(record: LegacySourceRecord) -> bool:
-        """归档 L5 凭据是否可信（R8-R2-R1）。
+        """归档 L5 凭据是否可信（R8-R2-R1-R1）。
 
-        可信凭据只能由受控归档核验器 :class:`ArchiveL5Verifier` 实际流读正文、
-        实时回算 SHA 并密封生成；手工构造的对象没有核验器密封，直接判不可信。
-        通过密封校验后，还须同时满足：
+        可信凭据只能由受控归档核验器 :class:`ArchiveL5Verifier` 在同一受控调用链中
+        实际流读正文、实时回算 SHA 后在模块内部签发；外部手工构造的对象签发标记为
+        假，直接判不可信。本边界为进程内调用边界，不防御已拥有本机代码执行权限的
+        恶意进程。通过签发校验后，还须同时满足：
         - 核验结果有效（``verified=True``）；
-        - 归档包身份可核验且凭据包身份与记录包身份一致（拒绝跨包移植）；
+        - 归档包内容身份可核验且凭据包身份与记录包身份一致（拒绝跨包移植）；
         - 凭据条目身份对应记录（``record_id`` / ``book_ref``）；
         - 正文流读回算 SHA 与索引 SHA 一致且非空；
         - 记录指纹与索引 SHA 一致。
@@ -425,10 +426,10 @@ class TagRecoveryService:
         proof = record.l5_proof
         if proof is None or not proof.verified:
             return False
-        # 密封是区分“核验器产物”与“手工声明对象”的首要闸门。
-        if not _proof_is_sealed(proof):
+        # 核验器同一调用链签发标记：外部手工构造对象该标记恒为假，首要闸门。
+        if not getattr(proof, "_issued", False):
             return False
-        # 归档包身份必须可核验且一致；不允许把一个 ZIP 的凭据移植到另一个 ZIP。
+        # 归档包内容身份必须可核验且一致；不允许把一个 ZIP 的凭据移植到另一个 ZIP。
         if not record.archive_id or not proof.archive_id:
             return False
         if proof.archive_id != record.archive_id:

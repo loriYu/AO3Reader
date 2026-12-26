@@ -24,6 +24,7 @@ import pytest
 
 from ncm2.db.database import Database
 from ncm2.library import models, orm
+from ncm2.library import legacy_sources
 from ncm2.library.legacy_sources import (
     ArchiveL5Proof,
     ArchiveL5Verifier,
@@ -297,14 +298,15 @@ def test_manual_proof_verified_true_alone_is_not_trusted(tmp_path: Path):
 
 def test_verified_zip_stream_hash_proof_enters_preview(tmp_path: Path):
     # 正向路径：真实隔离 ZIP → 受控核验器实际打开条目、流式读正文、实时回算 SHA，
-    # 与索引 SHA 比对通过生成密封凭据；凭据与当前库文件指纹一致 → 进当前版预览。
+    # 与索引 SHA 比对通过后在模块内部签发凭据；凭据与当前库文件指纹一致 → 进预览。
     body = "〈L5有效〉核验正文".encode("utf-8")
     zp, body_sha = _make_zip(tmp_path, name="good.zip", entry="〈L5有效〉核验.txt", body=body)
+    verifier = ArchiveL5Verifier(zp)
     rec = _archive_record(
         record_id="arch-1", raw_name="〈L5有效〉核验.txt", sha256=body_sha,
-        level=models.LEVEL_L5, archive_id="good.zip", locator="good.zip:f1",
+        level=models.LEVEL_L5, archive_id=verifier.archive_id, locator="good.zip:f1",
     )
-    proof = ArchiveL5Verifier(zp).verify(rec)
+    proof = verifier.verify(rec)
     assert proof is not None  # 核验器真实流读成功
     rec = replace(rec, l5_proof=proof)
     svc = _own_db_service(tmp_path, [rec], file_sha=body_sha, file_name=rec.raw_name)
@@ -324,7 +326,7 @@ def test_tampered_body_not_verified(tmp_path: Path):
     zp, body_sha = _make_zip(tmp_path, name="tampered.zip", entry="x.txt", body=body)
     rec = _archive_record(
         raw_name="x.txt", sha256=body_sha, level=models.LEVEL_L5,
-        archive_id="tampered.zip", locator="tampered.zip:f1",
+        archive_id="", locator="tampered.zip:f1",
     )
     # 篡改 ZIP：把条目正文改成别的内容（重新打包为另一内容）。
     with zipfile.ZipFile(zp, "w") as zf:
@@ -339,7 +341,7 @@ def test_index_body_sha_mismatch_rejected(tmp_path: Path):
     zp, body_sha = _make_zip(tmp_path, name="mismatch.zip", entry=entry_name, body=body)
     rec = _archive_record(
         raw_name=entry_name, sha256="0" * 64,  # 索引 SHA 故意写错
-        level=models.LEVEL_L5, archive_id="mismatch.zip", locator="mismatch.zip:f1",
+        level=models.LEVEL_L5, archive_id="", locator="mismatch.zip:f1",
     )
     assert ArchiveL5Verifier(zp).verify(rec) is None
     svc = _service_with(tmp_path, [rec])
@@ -373,21 +375,38 @@ def test_verifier_missing_entry_rejected(tmp_path: Path):
     assert ArchiveL5Verifier(zp).verify(rec) is None
 
 
-def test_proof_from_other_archive_rejected(tmp_path: Path):
-    # 跨包移植：同一指纹 / 条目，把包 A 的核验凭据挂到包 B 的记录上 → 包身份不一致，拒绝。
-    entry_name = "〈跨包〉条目.txt"
-    body = "跨包移植正文".encode("utf-8")
-    zp_a, body_sha = _make_zip(tmp_path, name="a.zip", entry=entry_name, body=body)
+def test_same_name_different_content_proof_rejected(tmp_path: Path):
+    # 同名不同内容归档：包内容身份（整包流式 SHA）不同。即使条目名 / 条目 ID 相同，
+    # 把 A 包核验凭据挂到 B 包记录上，包身份不一致，拒绝跨包移植。
+    entry_name = "〈同名不同内容〉条目.txt"
+    body_a = "甲包正文内容".encode("utf-8")
+    body_b = "乙包完全不同的正文".encode("utf-8")
+    dir_a = tmp_path / "a"
+    dir_b = tmp_path / "b"
+    dir_a.mkdir()
+    dir_b.mkdir()
+    zp_a = dir_a / "same-name.zip"
+    zp_b = dir_b / "same-name.zip"
+    with zipfile.ZipFile(zp_a, "w") as zf:
+        zf.writestr(entry_name, body_a)
+    with zipfile.ZipFile(zp_b, "w") as zf:
+        zf.writestr(entry_name, body_b)
+    sha_a = hashlib.sha256(body_a).hexdigest()
+
+    v_a = ArchiveL5Verifier(zp_a)
     rec_a = _archive_record(
-        record_id="arch-1", raw_name=entry_name, sha256=body_sha,
-        level=models.LEVEL_L5, archive_id="a.zip",
+        record_id="arch-1", raw_name=entry_name, sha256=sha_a,
+        level=models.LEVEL_L5, archive_id=v_a.archive_id,
     )
-    proof = ArchiveL5Verifier(zp_a).verify(rec_a)
+    proof = v_a.verify(rec_a)
     assert proof is not None
+
+    # B 包内容身份（与 A 不同）；记录挂 A 包的旧凭据 → 包身份不匹配，拒绝。
+    v_b = ArchiveL5Verifier(zp_b)
     rec_b = _archive_record(
-        record_id="arch-1", raw_name=entry_name, sha256=body_sha,
-        level=models.LEVEL_L5, archive_id="b.zip", locator="b.zip:f1",
-        l5_proof=proof,
+        record_id="arch-1", raw_name=entry_name, sha256=sha_a,
+        level=models.LEVEL_L5, archive_id=v_b.archive_id,
+        locator="b/same-name.zip:f1", l5_proof=proof,
     )
     svc = _service_with(tmp_path, [rec_b])
     entry = svc.preview_for_book("b1")
@@ -400,15 +419,16 @@ def test_proof_entry_identity_mismatch_rejected(tmp_path: Path):
     entry_name = "〈身份〉条目.txt"
     body = "身份不符正文".encode("utf-8")
     zp, body_sha = _make_zip(tmp_path, name="ident.zip", entry=entry_name, body=body)
+    verifier = ArchiveL5Verifier(zp)
     rec = _archive_record(
         record_id="arch-1", raw_name=entry_name, sha256=body_sha,
-        level=models.LEVEL_L5, archive_id="ident.zip",
+        level=models.LEVEL_L5, archive_id=verifier.archive_id,
     )
-    proof = ArchiveL5Verifier(zp).verify(rec)
+    proof = verifier.verify(rec)
     assert proof is not None
     rec_other = _archive_record(
         record_id="other-id", raw_name=entry_name, sha256=body_sha,
-        level=models.LEVEL_L5, archive_id="ident.zip", l5_proof=proof,
+        level=models.LEVEL_L5, archive_id=verifier.archive_id, l5_proof=proof,
     )
     svc = _service_with(tmp_path, [rec_other])
     entry = svc.preview_for_book("b1")
@@ -432,6 +452,54 @@ def test_manual_proof_verified_flag_false_rejected(tmp_path: Path):
     assert c is not None
     assert c.version == models.TAG_VERSION_UNVERIFIED
     assert "核验失败" not in entry.preview_tags
+
+
+def test_old_seal_attack_path_removed():
+    # 旧方案的硬编码密钥 / 公开密封函数已废除：模块不再暴露可被读取复用的密封路径。
+    assert not hasattr(legacy_sources, "_VERIFIER_SECRET")
+    assert not hasattr(legacy_sources, "_seal_proof")
+    assert not hasattr(legacy_sources, "_proof_is_sealed")
+
+
+def test_replaced_archive_invalidates_old_proof(tmp_path: Path):
+    # 核验成功后归档文件被替换：包内容身份改变，旧凭据包身份不再匹配 → 不可信。
+    entry_name = "〈替换后〉归档.txt"
+    body = "核验时的原始正文".encode("utf-8")
+    zp, body_sha = _make_zip(tmp_path, name="replaced.zip", entry=entry_name, body=body)
+    verifier = ArchiveL5Verifier(zp)
+    rec = _archive_record(
+        record_id="arch-1", raw_name=entry_name, sha256=body_sha,
+        level=models.LEVEL_L5, archive_id=verifier.archive_id,
+    )
+    proof = verifier.verify(rec)
+    assert proof is not None
+
+    # 替换归档内容（重打包为另一套正文），包内容身份随之改变。
+    with zipfile.ZipFile(zp, "w") as zf:
+        zf.writestr(entry_name, "替换后的另一套正文".encode("utf-8"))
+    new_verifier = ArchiveL5Verifier(zp)
+    # 重新读取得到的新包身份 ≠ 旧凭据绑定的包身份 → 服务层不可信。
+    rec_new = _archive_record(
+        record_id="arch-1", raw_name=entry_name, sha256=body_sha,
+        level=models.LEVEL_L5, archive_id=new_verifier.archive_id,
+        l5_proof=proof,
+    )
+    svc = _service_with(tmp_path, [rec_new])
+    entry = svc.preview_for_book("b1")
+    c = next(c for c in entry.candidates if c.source_record_id == "arch-1")
+    assert c.version != models.TAG_VERSION_CURRENT
+
+
+def test_unreadable_archive_has_no_identity(tmp_path: Path):
+    # 归档文件不存在 / 打不开 → 包内容身份为空，fail-closed，不产生可信凭据。
+    bad = tmp_path / "missing.zip"
+    verifier = ArchiveL5Verifier(bad)
+    assert verifier.archive_id == ""
+    rec = _archive_record(
+        raw_name="x.txt", sha256="a" * 64, level=models.LEVEL_L5,
+        archive_id="",
+    )
+    assert verifier.verify(rec) is None
 
 
 def test_L4_sha_conflict_kept_as_conflict(tmp_path: Path):

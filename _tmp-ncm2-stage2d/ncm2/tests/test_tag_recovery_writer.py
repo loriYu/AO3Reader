@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -22,7 +23,7 @@ from sqlalchemy import select
 from ncm2.core.hash_service import HashService
 from ncm2.core.path_guard import PathGuard
 from ncm2.db.database import Database
-from ncm2.library.models import OP_TAG_RECOVERY
+from ncm2.library.models import OP_TAG_RECOVERY, RecoverySnapshot
 from ncm2.library.orm import BookRow, BookVersionRow, MetadataOpRecord
 from ncm2.library.tag_recovery_service import TagRecoveryService
 from ncm2.library.tag_recovery_writer import TagRecoveryWriter
@@ -81,12 +82,17 @@ def _records(db: Database, book_id: str) -> list[MetadataOpRecord]:
         ).all())
 
 
+def _snap(rw: TagRecoveryWriter, book_id: str) -> RecoverySnapshot:
+    """先 prepare 取得预览，再 capture 同一份已确认预览快照。"""
+    return rw.capture(rw.prepare(book_id))
+
+
 # ---- 1. 单本正常回填 ----
 
 def test_apply_single_recovery_writes_tag_to_summary(env):
     db, _entry, _recovery, rw, _writer = env
     before = _summary(db, "b1")
-    res = rw.apply_recovery("b1", ["瓶邪"])
+    res = rw.apply_recovery("b1", ["瓶邪"], snapshot=_snap(rw, "b1"))
 
     assert res.ok, res.reason
     assert res.payload and res.payload.get("changed") is True
@@ -104,7 +110,7 @@ def test_apply_single_recovery_writes_tag_to_summary(env):
 def test_identity_fields_preserved_after_recovery(env):
     db, _e, _r, rw, _w = env
     row_before = _row(db, "b4")
-    res = rw.apply_recovery("b4", ["黑花"])
+    res = rw.apply_recovery("b4", ["黑花"], snapshot=_snap(rw, "b4"))
     assert res.ok, res.reason
     row_after = _row(db, "b4")
     assert row_after.title == row_before.title
@@ -118,9 +124,7 @@ def test_identity_fields_preserved_after_recovery(env):
 
 def test_apply_batch_writes_each_book_independently(env):
     db, _e, _r, rw, _w = env
-    scope = {}
-    for bid in ("b1", "b4"):
-        scope[bid] = _row(db, bid).updated_at.isoformat()
+    scope = {bid: _snap(rw, bid) for bid in ("b1", "b4")}
     results = rw.apply_batch(
         {"b1": ["瓶邪"], "b4": ["黑花"]}, scope=scope,
     )
@@ -136,7 +140,7 @@ def test_apply_batch_writes_each_book_independently(env):
 def test_empty_selection_is_empty_change_no_write(env):
     db, _e, _r, rw, _w = env
     before = _summary(db, "b1")
-    res = rw.apply_recovery("b1", [])  # 用户排除全部候选
+    res = rw.apply_recovery("b1", [], snapshot=_snap(rw, "b1"))  # 用户排除全部候选
     assert res.ok
     assert res.payload.get("changed") is False
     assert _summary(db, "b1") == before
@@ -148,7 +152,7 @@ def test_empty_selection_is_empty_change_no_write(env):
 def test_historical_tag_rejected(env):
     db, _e, _r, rw, _w = env
     before = _summary(db, "b1")
-    res = rw.apply_recovery("b1", ["H1"])  # 历史版标签，不在允许集合
+    res = rw.apply_recovery("b1", ["H1"], snapshot=_snap(rw, "b1"))  # 历史版标签，不在允许集合
     assert not res.ok
     assert "不允许回填" in res.reason
     assert _summary(db, "b1") == before
@@ -156,21 +160,21 @@ def test_historical_tag_rejected(env):
 
 def test_unverified_book_candidate_rejected(env):
     db, _e, _r, rw, _w = env
-    res = rw.apply_recovery("b2", ["缓读"])  # 无版本留痕 → unverified
+    res = rw.apply_recovery("b2", ["缓读"], snapshot=_snap(rw, "b2"))  # 无版本留痕 → unverified
     assert not res.ok
     assert _summary(db, "b2") == ""
 
 
 def test_uncertain_book_candidate_rejected(env):
     db, _e, _r, rw, _w = env
-    res = rw.apply_recovery("b3", ["高效文"])  # relation uncertain → 待核实
+    res = rw.apply_recovery("b3", ["高效文"], snapshot=_snap(rw, "b3"))  # relation uncertain → 待核实
     assert not res.ok
     assert _summary(db, "b3") == ""
 
 
 def test_ambiguous_candidate_rejected(env):
     db, _e, _r, rw, _w = env
-    res = rw.apply_recovery("b7", ["完结，番外全"])  # 歧义项
+    res = rw.apply_recovery("b7", ["完结，番外全"], snapshot=_snap(rw, "b7"))  # 歧义项
     assert not res.ok
     assert _summary(db, "b7") == ""
 
@@ -180,7 +184,7 @@ def test_ambiguous_candidate_rejected(env):
 def test_summary_whitespace_and_newlines_preserved(env):
     db, _e, _r, rw, _w = env
     original = _summary(db, "b4")
-    res = rw.apply_recovery("b4", ["黑花"])
+    res = rw.apply_recovery("b4", ["黑花"], snapshot=_snap(rw, "b4"))
     assert res.ok, res.reason
     new = _summary(db, "b4")
     head, _, body = new.partition("\n\n")
@@ -190,7 +194,7 @@ def test_summary_whitespace_and_newlines_preserved(env):
 
 def test_empty_summary_preserved_with_head_tag_only(env):
     db, _e, _r, rw, _w = env
-    res = rw.apply_recovery("b10", ["路径标"])  # 空简介 + 一方缺指纹降级匹配
+    res = rw.apply_recovery("b10", ["路径标"], snapshot=_snap(rw, "b10"))  # 空简介 + 一方缺指纹降级匹配
     assert res.ok, res.reason
     assert _summary(db, "b10") == "路径标"
 
@@ -199,9 +203,10 @@ def test_empty_summary_preserved_with_head_tag_only(env):
 
 def test_second_apply_does_not_duplicate_tags(env):
     db, _e, _r, rw, _w = env
-    first = rw.apply_recovery("b1", ["瓶邪"])
+    snap = _snap(rw, "b1")
+    first = rw.apply_recovery("b1", ["瓶邪"], snapshot=snap)
     assert first.ok, first.reason
-    second = rw.apply_recovery("b1", ["瓶邪"])
+    second = rw.apply_recovery("b1", ["瓶邪"], snapshot=snap)
     assert second.ok
     assert second.payload.get("changed") is False
     assert _summary(db, "b1") == "瓶邪\n\n一段围绕快递展开的故事。"
@@ -213,12 +218,11 @@ def test_second_apply_does_not_duplicate_tags(env):
 
 def test_conflicting_summary_change_rejected(env):
     db, _e, _r, rw, _w = env
-    preview = rw.prepare("b1")
-    old_summary = preview.original_summary
+    snap = _snap(rw, "b1")
     # 预览后、回填前，简介被其他操作改掉。
     with db.session() as s:
         s.get(BookRow, "b1").summary = "被后续改掉的简介。"
-    res = rw.apply_recovery("b1", ["瓶邪"], expected_summary=old_summary)
+    res = rw.apply_recovery("b1", ["瓶邪"], snapshot=snap)
     assert not res.ok
     assert "不一致" in res.reason
     assert _summary(db, "b1") == "被后续改掉的简介。"
@@ -228,12 +232,12 @@ def test_conflicting_summary_change_rejected(env):
 
 def test_version_attribution_change_rejected(env):
     db, _e, _r, rw, _w = env
-    rw.prepare("b1")
+    snap = _snap(rw, "b1")
     # 把当前版留痕指纹改成与文件不符，使文件归属由 current 变为 unverified。
     with db.session() as s:
         ver = s.get(BookVersionRow, "v1")
         ver.sha256 = "z" * 64
-    res = rw.apply_recovery("b1", ["瓶邪"])
+    res = rw.apply_recovery("b1", ["瓶邪"], snapshot=snap)
     assert not res.ok
     assert _summary(db, "b1") == "一段围绕快递展开的故事。"
 
@@ -242,7 +246,7 @@ def test_version_attribution_change_rejected(env):
 
 def test_batch_failure_isolated_per_book(env):
     db, _e, _r, rw, _w = env
-    scope = {bid: _row(db, bid).updated_at.isoformat() for bid in ("b1", "b3", "b4")}
+    scope = {bid: _snap(rw, bid) for bid in ("b1", "b3", "b4")}
     results = rw.apply_batch(
         {"b1": ["瓶邪"], "b3": ["高效文"], "b4": ["黑花"]}, scope=scope,
     )
@@ -260,7 +264,7 @@ def test_batch_failure_isolated_per_book(env):
 def test_undo_restores_original_summary(env):
     db, _e, _r, rw, _w = env
     original = _summary(db, "b1")
-    res = rw.apply_recovery("b1", ["瓶邪"])
+    res = rw.apply_recovery("b1", ["瓶邪"], snapshot=_snap(rw, "b1"))
     assert res.ok, res.reason
     op_id = _records(db, "b1")[0].op_id
 
@@ -273,7 +277,7 @@ def test_undo_restores_original_summary(env):
 
 def test_undo_blocked_after_later_change(env):
     db, _e, _r, rw, w = env
-    first = rw.apply_recovery("b1", ["瓶邪"])
+    first = rw.apply_recovery("b1", ["瓶邪"], snapshot=_snap(rw, "b1"))
     assert first.ok
     op_id = _records(db, "b1")[0].op_id
 
@@ -295,7 +299,7 @@ def test_audit_unavailable_denies_write(tmp_path: Path):
     recovery = TagRecoveryService(db)
     rw = TagRecoveryWriter(db, recovery, entry=entry, writer=writer)
 
-    res = rw.apply_recovery("b1", ["瓶邪"])
+    res = rw.apply_recovery("b1", ["瓶邪"], snapshot=_snap(rw, "b1"))
     assert not res.ok
     assert "审计" in res.reason
     assert _summary(db, "b1") == "一段围绕快递展开的故事。"
@@ -314,7 +318,7 @@ def test_authorization_barrier_denies_write(tmp_path: Path):
     recovery = TagRecoveryService(db)
     rw = TagRecoveryWriter(db, recovery, entry=entry, writer=writer)
 
-    res = rw.apply_recovery("b1", ["瓶邪"])
+    res = rw.apply_recovery("b1", ["瓶邪"], snapshot=_snap(rw, "b1"))
     assert not res.ok
     assert "授权" in res.reason
     assert _summary(db, "b1") == "一段围绕快递展开的故事。"
@@ -327,7 +331,7 @@ def test_authorization_barrier_denies_write(tmp_path: Path):
 def test_record_snapshots_and_undo_record_consistent(env):
     db, _e, _r, rw, _w = env
     original = _summary(db, "b1")
-    res = rw.apply_recovery("b1", ["瓶邪"])
+    res = rw.apply_recovery("b1", ["瓶邪"], snapshot=_snap(rw, "b1"))
     assert res.ok, res.reason
 
     rec = _records(db, "b1")[0]
@@ -364,3 +368,109 @@ def test_readonly_preview_allows_only_current_non_ambiguous(env):
     assert list(p7.preview_tags) == []
     p6 = recovery.preview_for_book("b6")
     assert list(p6.preview_tags) == []
+
+
+# =====================================================================
+# A26-R3-R1：单本回填强制绑定已确认预览快照（fail-closed）
+# =====================================================================
+
+def _raw_snap(book_id: str, summary: str | None, updated_at: str | None,
+              tags=()) -> RecoverySnapshot:
+    return RecoverySnapshot(book_id, summary, updated_at, tuple(tags))
+
+
+def _b1_iso(db: Database) -> str:
+    return _row(db, "b1").updated_at.isoformat()
+
+
+def test_missing_snapshot_object_denied(env):
+    db, _e, _r, rw, _w = env
+    res = rw.apply_recovery("b1", ["瓶邪"], snapshot=None)
+    assert not res.ok
+    assert "快照" in res.reason
+    assert _summary(db, "b1") == "一段围绕快递展开的故事。"
+    assert _record_count(db) == 0
+
+
+def test_missing_expected_summary_snapshot_denied(env):
+    db, _e, _r, rw, _w = env
+    snap = _raw_snap("b1", None, _b1_iso(db), ("瓶邪",))
+    res = rw.apply_recovery("b1", ["瓶邪"], snapshot=snap)
+    assert not res.ok
+    assert "原简介" in res.reason
+    assert _summary(db, "b1") == "一段围绕快递展开的故事。"
+    assert _record_count(db) == 0
+
+
+def test_missing_expected_updated_at_snapshot_denied(env):
+    db, _e, _r, rw, _w = env
+    snap = _raw_snap("b1", "一段围绕快递展开的故事。", "", ("瓶邪",))
+    res = rw.apply_recovery("b1", ["瓶邪"], snapshot=snap)
+    assert not res.ok
+    assert "更新时间" in res.reason
+    assert _summary(db, "b1") == "一段围绕快递展开的故事。"
+    assert _record_count(db) == 0
+
+
+def test_both_snapshot_fields_missing_denied(env):
+    db, _e, _r, rw, _w = env
+    snap = _raw_snap("b1", None, "", ())
+    res = rw.apply_recovery("b1", ["瓶邪"], snapshot=snap)
+    assert not res.ok
+    assert _summary(db, "b1") == "一段围绕快递展开的故事。"
+    assert _record_count(db) == 0
+
+
+def test_invalid_snapshot_timestamp_format_denied(env):
+    db, _e, _r, rw, _w = env
+    snap = _raw_snap("b1", "一段围绕快递展开的故事。", "not-a-date", ("瓶邪",))
+    res = rw.apply_recovery("b1", ["瓶邪"], snapshot=snap)
+    assert not res.ok
+    assert "格式无效" in res.reason
+    assert _summary(db, "b1") == "一段围绕快递展开的故事。"
+    assert _record_count(db) == 0
+
+
+def test_snapshot_book_id_mismatch_denied(env):
+    db, _e, _r, rw, _w = env
+    snap = _raw_snap("b4", _summary(db, "b4"), _row(db, "b4").updated_at.isoformat(), ("黑花",))
+    res = rw.apply_recovery("b1", ["瓶邪"], snapshot=snap)
+    assert not res.ok
+    assert "不一致" in res.reason
+    assert _summary(db, "b1") == "一段围绕快递展开的故事。"
+    assert _record_count(db) == 0
+
+
+def test_conflicting_updated_at_change_rejected(env):
+    db, _e, _r, rw, _w = env
+    snap = _snap(rw, "b1")
+    # 预览后、回填前，记录被其他操作更新（updated_at 前进）。
+    with db.session() as s:
+        s.get(BookRow, "b1").updated_at = datetime(2099, 1, 1, 12, 0, 0)
+    res = rw.apply_recovery("b1", ["瓶邪"], snapshot=snap)
+    assert not res.ok
+    assert "并发" in res.reason or "重新预览" in res.reason
+    assert _summary(db, "b1") == "一段围绕快递展开的故事。"
+    assert _record_count(db) == 0
+
+
+def test_batch_missing_snapshot_summary_isolated_per_book(env):
+    db, _e, _r, rw, _w = env
+    # b3 缺少原简介快照；b1、b4 携带完整已确认快照。
+    scope = {
+        "b1": _snap(rw, "b1"),
+        "b3": _raw_snap("b3", None, _row(db, "b3").updated_at.isoformat(), ()),
+        "b4": _snap(rw, "b4"),
+    }
+    results = rw.apply_batch(
+        {"b1": ["瓶邪"], "b3": ["高效文"], "b4": ["黑花"]}, scope=scope,
+    )
+    by = {r["book_id"]: r for r in results}
+    assert by["b1"]["ok"] is True
+    assert by["b3"]["ok"] is False  # 缺快照被拒，不拖垮其余两本
+    assert by["b4"]["ok"] is True
+    assert _summary(db, "b1").startswith("瓶邪")
+    assert _summary(db, "b3") == ""
+    assert _summary(db, "b4").startswith("黑花")
+    # b3 拒绝路径不留操作记录。
+    assert len(_records(db, "b3")) == 0

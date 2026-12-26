@@ -664,3 +664,89 @@ R2-R2 到此停止，等待 ChatGPT 独立复核清空残留修复源码、隔�
 
 R3 到此停止，等待 ChatGPT 独立复核受控回填 / 撤销编排源码、隔离测试证据与安全边界。复核通过前不自行宣布 A26 全部完成、不开发真实回填生产放行、不接归档旧名 / 备份来源，不启动下一批。
 
+
+## 15. A26-R3-R1 复核修复：单本回填强制绑定已确认预览快照 · 交付记录
+
+### 15.1 基线与同步状态
+
+| 项 | 值 |
+| --- | --- |
+| R3-R1 开工基线 | `4f2d6f0e3e48346a579aec005390932ca4124cdf`（R3 收口），与 `origin/main` 一致；0 ahead / 0 behind，工作区干净 |
+| NCM1 固定参考 | `eaa3665830a91b8944e3c68ff9f96152f7ec4eb4` |
+| 范围 | 仅服务层快照强制绑定 fail-closed 整改 + 隔离 SQLite 测试；不接 UI、不改已通过的简介拼接 / 逐字节保留 / 四类候选拒绝规则；不写回真实库、不连正式目录 / 云端 |
+
+### 15.2 提交链
+
+> 收口笔按最终 HEAD 回填父子 SHA 与链接；下表业务笔先占位，收口笔补齐。
+
+| 笔 | HEAD | 父提交 | 说明 |
+| --- | --- | --- | --- |
+| R3-R1-1 | _业务笔，SHA 见 git log_ | `4f2d6f0e3e48346a579aec005390932ca4124cdf` | feat(ncm2-a26-r3-r1): 单本回填强制绑定已确认预览快照；补报告/映射表/矩阵 R3-R1 口径 |
+| R3-R1-2 | _收口笔，SHA 见 git log_ | R3-R1-1 | docs(ncm2-a26-r3-r1): 台账提交链 / 指纹 / Raw 核验结论回填 |
+
+### 15.3 修改文件清单
+
+#### 15.3.1 业务源码
+
+- `src/ncm2/library/tag_recovery_writer.py`（修改）：`apply_recovery(..., snapshot=...)` 强制绑定已确认预览快照；新增 `capture(preview)` 由本次预览构造快照；快照要素 fail-closed 校验（缺失 / 缺原简介 / 缺更新时间 / 时间格式无效 / book_id 不一致），不回退当前库内容冒充快照；简介与 `updated_at` 逐项比对快照，标签同时落在实时与快照允许集合；批量 `scope` 每本条目为快照对象，绑定原简介 / 时间 / book_id / 允许候选集合；去重短路先于快照冲突比对；事务内乐观并发检查保留不弱化。
+- `src/ncm2/library/models.py`（修改）：追加冻结数据类 `RecoverySnapshot(book_id, original_summary, updated_at, allowed_tags)`；其余结构未改。
+
+#### 15.3.2 隔离测试
+
+- `tests/test_tag_recovery_writer.py`（修改，28 例）：既有单本 / 批量 / 撤销 / 去重 / 身份字段 / 空简介 / 首尾空格换行等用例同步改为先 `prepare` 取快照、`capture` 生成快照再携带同一份快照执行；新增快照缺失、缺原简介、缺更新时间、两者都缺、时间格式无效、book_id 不一致、预览后简介被改、预览后 `updated_at` 变化、预览后版本归属变化、批量缺某本简介快照独立拒绝、拒绝路径不写库不伪造 `MetadataOpRecord` 等场景。
+
+#### 15.3.3 文档
+
+- `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md`：追加 §10.13 R3-R1 段，更新测试数字（R3 编排 28 / 合计 69 / 全量 1529）。
+- `docs/NCM2.0_新旧功能映射表.md`：A26 条目补 R3-R1 快照强制绑定口径与测试数。
+- `docs/NCM2.0_第二阶段专题覆盖矩阵.md`：§07 第 7 条同步 R3-R1 进展与隔离测试数 28。
+
+> 本轮 `tag_recovery_service.py` / `test_tag_recovery_service.py` 与 R2 既有 `ui/pages/__init__.py` / `ui/main_window.py` / `ui/app.py` / `tag_recovery_page.py` / `test_tag_recovery_ui.py` 未改动，blob 沿用已核验值。
+
+### 15.4 文件指纹（提交前本地口径，收口笔按最终 HEAD 重算）
+
+| 文件 | blob SHA1 | 字节 | SHA-256 前 16 | 备注 |
+| --- | --- | --- | --- | --- |
+| `src/ncm2/library/tag_recovery_writer.py` | _收口笔回填_ | | | R3-R1 快照强制绑定编排 |
+| `src/ncm2/library/models.py` | _收口笔回填_ | | | 追加 `RecoverySnapshot` |
+| `tests/test_tag_recovery_writer.py` | _收口笔回填_ | | | R3-R1 隔离测试 28 例 |
+| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | _收口笔回填_ | | | §10.13 R3-R1 段 |
+| `docs/NCM2.0_新旧功能映射表.md` | _收口笔回填_ | | | A26 补 R3-R1 口径 |
+| `docs/NCM2.0_第二阶段专题覆盖矩阵.md` | _收口笔回填_ | | | §07 第 7 条 |
+
+> 台账自身 blob 随收口笔变化，按自指口径不列入指纹表。R3 既有未改文件与服务层 `tag_recovery_service.py` / `test_tag_recovery_service.py` 沿用已核验指纹。
+
+### 15.5 测试结果
+
+**Linux（云主机 vm）**
+- 环境：Debian/Ubuntu Linux x86_64；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.10；`QT_QPA_PLATFORM=offscreen`；`PYTHONPATH=src`。
+- R1 服务层定向：`pytest tests/test_tag_recovery_service.py -q` → **21 passed**。
+- R3-R1 回填 / 撤销编排定向：`pytest tests/test_tag_recovery_writer.py -q` → **28 passed**。
+- R2/R2-R1/R2-R2 UI 定向：`pytest tests/test_tag_recovery_ui.py -q` → **20 passed**。
+- 服务 + 编排 + UI 合计定向：**69 passed**。
+- 全量命令：`pytest tests/ -q` → **1529 passed, 2 skipped, 1 failed**；唯一失败为 `test_archive_service.py::test_concurrent_archive_same_target_at_most_one_wins` 并发时序用例，单独复跑通过，与本轮 writer 改动无关；2 skipped 为 Windows 专用用例；104 条 warning 为既有 zipfile 重复名夹具告警，非断言失败。
+
+**Windows（KEFIRA 本地 PC）**
+- R3-R1 回填 / 撤销编排测试本轮**未在 Windows 复跑**；Linux 结果仅对 Linux 环境负责，不用 Linux 冒充 Windows 通过。
+- 调查批次历史 Windows 记录保留不改写，明细见 `stage2d-impl_A26_历史标签恢复_windows_实测_result.txt`。
+
+**未覆盖**：Qt/UI 独立进程组、base 全量未在 Windows 复跑；真实库 / 归档 / 备份不可达，真实恢复率与各类标签数量未实测；未接归档旧名 / 备份来源、未接回填 / 撤销 UI 按钮与落库界面；生产环境写入放行未开通。
+
+### 15.6 Raw 逐字节核验
+
+> 收口笔按 R3-R1-1 最终 HEAD 从 `raw.githubusercontent.com` 逐件下载核验 HTTP 200 / Content-Length / 下载字节 / 本地字节 / SHA-256 / blob，回填下表。台账自身 blob 自指豁免，不列入。
+
+| 文件 | blob SHA1 | 字节 | 下载核验 | 结论 |
+| --- | --- | --- | --- | --- |
+| _收口笔回填_ | | | | |
+
+### 15.7 R3-R1 边界与挂账
+
+- 未改动已通过的简介拼接与逐字节保留逻辑、历史版 / 待核实 / 歧义候选拒绝规则；未绕过 `ProtectedOperationEntry` / `MetadataGateway`，未放宽授权或审计要求；未接 UI、未在 R2 页面加回填按钮；未连接正式资料库 / 正式资料目录 / 云端，未执行真实资料回填或撤销；未启动广告 C2。
+- 本轮没有任何真实资料写回；隔离 SQLite 结果不宣称生产写入已获准。
+- 挂账待后续：R2 预览页回填 / 撤销按钮接线与落库界面、生产环境写入放行授权、正式库只读全量统计、归档条目名核对、历史备份可用性核实、民间标签词表补充、多来源冲突比对、多版本错挂风险核对。
+
+### 15.8 R3-R1 停止状态
+
+R3-R1 到此停止，等待 ChatGPT 独立复核快照强制绑定源码、隔离测试证据与安全边界。复核通过前不自行宣布 R3 通过、不开发真实回填生产放行、不接归档旧名 / 备份来源，不启动下一批。
+

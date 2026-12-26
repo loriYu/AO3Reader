@@ -19,6 +19,11 @@
 回填变更只由本层用纯函数拼装后，以 ``changes={"summary": ...}`` 交入口分发，
 编排层不持有数据库会话做写操作。
 
+R3-R1 快照强制绑定：单本回填必须携带用户实际确认过的那次预览快照
+（:class:`RecoverySnapshot`，含预览时原简介、更新时间与当时允许候选集合）。
+缺任一快照、快照为空或格式无效即 fail-closed 拒绝；编排层不得用当前库内容反推
+冒充预览快照，也不得重新预览后把新的当前状态当作此前确认过的预览。
+
 安全边界：本服务仅在隔离 SQLite / 虚构资料上验证完整回填、冲突拒绝、失败隔离与
 撤销流程；生产环境是否开放写入须另行授权。本模块不连接正式库 / 正式资料目录 /
 云端，不执行真实资料回填或真实撤销。
@@ -39,6 +44,7 @@ from .models import (
     OP_TAG_RECOVERY,
     TAG_PREVIEW_ERROR,
     TAG_PREVIEW_NOT_FOUND,
+    RecoverySnapshot,
 )
 from .orm import BookRow
 from .tag_recovery_service import TagRecoveryService, build_preview_summary
@@ -90,6 +96,23 @@ class TagRecoveryWriter:
         """返回当前只读预览（原简介、允许候选、版本归属），不做任何写入。"""
         return self._recovery.preview_for_book(book_id)
 
+    def capture(self, preview: Any) -> RecoverySnapshot:
+        """从只读预览构造稳定快照：原简介、更新时间、当时允许候选集合。
+
+        回填前调用方应先 :meth:`prepare` 取得预览，再用本方法生成快照，随
+        :meth:`apply_recovery` 一并传入；快照内容来自本次确认时的只读结果，
+        回填比对不以重读后的当前库内容覆盖。
+        """
+        with self._db.session() as s:
+            row = s.get(BookRow, preview.book_id)
+            updated_at = _iso(row.updated_at) if row is not None else None
+        return RecoverySnapshot(
+            book_id=preview.book_id,
+            original_summary=preview.original_summary,
+            updated_at=updated_at,
+            allowed_tags=tuple(preview.preview_tags),
+        )
+
     # ---- 单本受控回填 ----
 
     def apply_recovery(
@@ -97,22 +120,26 @@ class TagRecoveryWriter:
         book_id: str,
         selected_tags: Sequence[str],
         *,
+        snapshot: RecoverySnapshot | None = None,
         task_id: str | None = None,
-        expected_summary: str | None = None,
-        expected_updated_at: str | None = None,
         binding: AuthorizationBinding | None = None,
         batch_ctx: Any = None,
     ) -> ExecutionResult:
         """把人工确认的标签受控写入简介首行。
 
+        回填必须携带已确认预览快照 ``snapshot``（R3-R1 fail-closed）：
+        缺快照、快照缺原简介 / 更新时间、快照为空或格式无效，一律拒绝回填，
+        不得回退用当前数据库内容作为预览快照。
+
         写入前二次核对（任一不满足即拒绝该本，不自动覆盖）：
 
         - ``book_id`` 关联仍有效、可重新生成只读预览；
+        - 当前简介与快照记录的预览时原简介完全一致；
+        - 当前 ``updated_at`` 与快照记录的预览时更新时间一致；
         - 当前文件版本归属仍符合预览结果（允许标签来自 ``preview_tags``，即
           ``current`` 且非歧义）；
-        - 原简介仍与预览时一致（``expected_summary`` 快照比对）；
         - 确认标签仍属允许回填候选，历史版 / 待核实 / 歧义候选一律拒绝；
-        - 乐观并发快照 ``expected_updated_at`` 不符即拒绝（预览后被其他操作修改）。
+        - 事务内乐观并发快照核验保留（网关层，``snapshot.updated_at`` 透传）。
 
         空变更（无允许标签 / 标签已存在 / 与现状一致）不写库、不留操作记录。
         """
@@ -120,6 +147,11 @@ class TagRecoveryWriter:
         entry = self._entry
         if entry is None:
             return ExecutionResult.denied(operation, book_id, "安全执行入口未装配")
+
+        # 0. 快照强制绑定：缺快照 / 快照要素不全或无效，fail-closed 拒绝。
+        snap_check = self._check_snapshot(snapshot, book_id)
+        if snap_check is not None:
+            return snap_check
 
         # 1. 重新只读核对：版本归属、允许候选、原简介来源。
         preview = self._recovery.preview_for_book(book_id)
@@ -135,30 +167,18 @@ class TagRecoveryWriter:
             current_summary = row.summary or ""
             current_snapshot = _iso(row.updated_at)
 
-        # 2. 原简介快照冲突：预览后简介被其他操作改动。
-        if expected_summary is not None and expected_summary != current_summary:
-            return ExecutionResult.denied(
-                operation, book_id,
-                "原简介与预览时不一致，拒绝覆盖；请重新预览后再确认",
-            )
-
-        # 3. 乐观并发快照冲突。
-        if expected_updated_at is not None and current_snapshot != expected_updated_at:
-            return ExecutionResult.denied(
-                operation, book_id,
-                "记录已被其他操作修改，乐观并发核验未通过，请重新预览",
-            )
-
-        # 4. 允许标签 = 预览允许集合（current 且非歧义），保序去重。
+        # 4. 允许标签：实时重读集合（current 且非歧义）与用户确认快照集合交叉。
         allowed = list(preview.preview_tags)
         allowed_set = set(allowed)
+        snapshot_allowed = set(snapshot.allowed_tags)
 
         selected = [t.strip() for t in (selected_tags or []) if t and t.strip()]
-        rejected = [t for t in selected if t not in allowed_set]
+        rejected = [t for t in selected if t not in allowed_set or t not in snapshot_allowed]
         if rejected:
             return ExecutionResult.denied(
                 operation, book_id,
-                "候选不允许回填（历史版 / 待核实 / 歧义或非当前版）：" + "、".join(rejected),
+                "候选不允许回填（历史版 / 待核实 / 歧义或非当前版，或不在已确认预览集合内）："
+                + "、".join(rejected),
             )
 
         chosen = [t for t in allowed if t in set(selected)]
@@ -171,11 +191,27 @@ class TagRecoveryWriter:
             )
 
         # 6. 重复执行去重：所选标签已在简介首行，不重复堆叠标签行。
+        #    该短路不产生任何变更，先于快照冲突比对，避免幂等重提被误判为冲突；
+        #    非法标签已在上一步被拒，不会借此放行。
         if set(chosen) <= set(_head_tags(current_summary)):
             return ExecutionResult.success(
                 operation, book_id,
                 payload={"book_id": book_id, "changed": False, "fields": ["summary"],
                           "reason": "标签已存在，无需重复添加", "tags": chosen},
+            )
+
+        # 7. 原简介快照冲突：当前简介与预览时原简介不一致（预览后被改动）。
+        if current_summary != snapshot.original_summary:
+            return ExecutionResult.denied(
+                operation, book_id,
+                "原简介与预览时不一致，拒绝覆盖；请重新预览后再确认",
+            )
+
+        # 8. 更新时间快照冲突：当前 updated_at 与预览时快照不一致。
+        if current_snapshot != snapshot.updated_at:
+            return ExecutionResult.denied(
+                operation, book_id,
+                "记录已被其他操作修改，乐观并发核验未通过，请重新预览",
             )
 
         # 7. 拼装新简介：标签置首行，原简介逐字节保留（不 strip）。
@@ -196,7 +232,7 @@ class TagRecoveryWriter:
             "action": "update",
             "book_id": book_id,
             "changes": {"summary": new_summary},
-            "expected_updated_at": expected_updated_at or current_snapshot,
+            "expected_updated_at": snapshot.updated_at,
             "op_id": uuid.uuid4().hex,
             "op_type": OP_TAG_RECOVERY,
             "task_id": task_id,
@@ -219,15 +255,17 @@ class TagRecoveryWriter:
         self,
         choices: dict[str, Sequence[str]],
         *,
-        scope: dict[str, str] | None = None,
+        scope: dict[str, RecoverySnapshot] | None = None,
         task_id: str | None = None,
         binding: AuthorizationBinding | None = None,
     ) -> list[dict[str, Any]]:
         """逐本回填；每本独立记录成功 / 跳过 / 冲突 / 拒绝 / 失败，单本失败不伪装整批成功。
 
-        ``scope`` 为已确认预览的条目白名单，键为 book_id、值为该本预览时的乐观并发
-        快照；缺失或为空时整批拒绝（与通用批次闸门口径一致）。批量失败不自动重试，
-        避免重复写入。
+        ``scope`` 为已确认预览的条目白名单，键为 book_id、值为该本的
+        :class:`RecoverySnapshot`（绑定预览时原简介、更新时间与当时允许候选集合）；
+        缺失或为空时整批拒绝（与通用批次闸门口径一致）。批量失败不自动重试，
+        避免重复写入。不能只验证 book_id 在 scope 中：实际写入内容须与用户确认的
+        预览快照一致，要素不全的条目在单本核对环节被拒绝。
         """
         results: list[dict[str, Any]] = []
         book_ids = list(choices.keys())
@@ -262,7 +300,7 @@ class TagRecoveryWriter:
                 continue
 
             snapshot = scope.get(book_id)
-            if not snapshot:
+            if snapshot is None:
                 results.append(self._batch_result(
                     book_id, False, "denied",
                     "对象不在已确认预览的有效范围内，拒绝写入",
@@ -271,7 +309,7 @@ class TagRecoveryWriter:
 
             res = self.apply_recovery(
                 book_id, choices[book_id],
-                task_id=task_id, expected_updated_at=snapshot,
+                snapshot=snapshot, task_id=task_id,
                 binding=binding, batch_ctx=batch_ctx,
             )
             results.append({
@@ -300,6 +338,39 @@ class TagRecoveryWriter:
         return self._writer.list_records(book_id)
 
     # ---- 内部辅助 ----
+
+    @staticmethod
+    def _check_snapshot(
+        snapshot: RecoverySnapshot | None, book_id: str,
+    ) -> ExecutionResult | None:
+        """校验快照要素齐全且格式有效；通过返回 ``None``，否则返回拒绝结果。"""
+        operation = OperationKind.METADATA_WRITE.value
+        if snapshot is None:
+            return ExecutionResult.denied(
+                operation, book_id,
+                "缺少已确认预览快照：回填必须绑定用户实际确认过的那次预览",
+            )
+        if snapshot.book_id != book_id:
+            return ExecutionResult.denied(
+                operation, book_id, "快照所属资料与目标 book_id 不一致",
+            )
+        if snapshot.original_summary is None:
+            return ExecutionResult.denied(
+                operation, book_id,
+                "快照缺少预览时原简介；请重新预览后再确认",
+            )
+        if not snapshot.updated_at:
+            return ExecutionResult.denied(
+                operation, book_id,
+                "快照缺少预览时更新时间；请重新预览后再确认",
+            )
+        try:
+            datetime.fromisoformat(snapshot.updated_at)
+        except (TypeError, ValueError):
+            return ExecutionResult.denied(
+                operation, book_id, "快照更新时间格式无效；请重新预览后再确认",
+            )
+        return None
 
     def _legacy_allowed(self) -> bool:
         return bool(getattr(self._entry, "legacy_chain_allowed", False))

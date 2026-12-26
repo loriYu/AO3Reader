@@ -540,3 +540,26 @@ class TagRecoveryBatchResult:
     def ambiguous_count(self) -> int:
         return sum(1 for e in self.entries for c in e.candidates if c.ambiguous)
 
+
+@dataclass(frozen=True)
+class RecoverySnapshot:
+    """一次已确认预览的稳定快照（R3-R1），供回填前强制比对。
+
+    回填必须绑定用户实际确认过的那次预览：调用方先由只读服务取得预览，
+    再用本快照对象把「预览时原简介、预览时更新时间、当时允许回填的候选标签
+    集合」一并交给回填编排层。编排层不得用当前库内容反推冒充预览快照，
+    也不得重新预览后把新的当前状态当作此前确认过的预览。
+
+    字段：
+    - ``book_id``：资料标识；
+    - ``original_summary``：预览时原简介（逐字节，空串为合法空简介，``None`` 表示缺失）；
+    - ``updated_at``：预览时 ``books.updated_at`` 的 ISO 串；
+    - ``allowed_tags``：预览时允许回填的候选标签（current 且非歧义），保序去重。
+    """
+
+    book_id: str
+    original_summary: str | None
+    updated_at: str | None
+    allowed_tags: tuple[str, ...] = ()
+
+

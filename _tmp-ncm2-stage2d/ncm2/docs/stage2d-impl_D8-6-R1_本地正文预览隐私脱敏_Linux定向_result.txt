@@ -1,0 +1,12 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.11, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/user/Doubao/chats/38457041479142402/AO3Mirror-repo/_tmp-ncm2-stage2d/ncm2
+plugins: anyio-4.16.0, libtmux-0.70.0, platformdirs-4.16.0
+collected 46 items
+
+tests/test_detail_preview_ui.py .........                                [ 19%]
+tests/test_preview_service.py .........                                  [ 39%]
+tests/test_d6_d_ui_presentation.py .............                         [ 67%]
+tests/test_d6_d_privacy_leak_closure.py ...............                  [100%]
+
+============================= 46 passed in 10.40s ==============================

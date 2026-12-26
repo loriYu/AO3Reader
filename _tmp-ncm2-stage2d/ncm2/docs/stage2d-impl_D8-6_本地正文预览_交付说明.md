@@ -155,3 +155,47 @@ UI 接线（`MainWindow` → `DetailPage.load_detail(BookDetail)` → `_render_p
 - 收口提交：`0c292b0393eda40ef0176009142b4ae46863daec`（收口笔，父 = 业务提交 `67fa5cf`）；其后为文档自指回填 / 定稿笔（均无业务改动，SHA 见 `git log`）。
 - 父子关系：`8ddc968 → 67fa5cf（业务）→ 0c292b0（收口）→ 文档定稿笔`；最终 HEAD 以 `git rev-parse HEAD` 为准。
 - Raw 核验：13/13 通过，逐文件 HTTP / 字节数 / SHA-256 / Git blob 比对见 `stage2d-impl_D8-6_Raw指纹核验记录.md`；该记录自身 blob 指纹按口径不回填本说明。
+
+## 八、D8-6-R1 复核整改：详情页正文预览隐私脱敏
+
+> 基线：`6539e9a172bdfb04fe65ac2b53d823b75f79a088`（D8-6 最终 HEAD = origin/main）。
+> 缺陷（ChatGPT 独立复核指出）：`DetailPage._render_preview()` 在隐私模式下仍把原始 `head` / `tail` 正文样例、路径与 `note` 直接渲染进预览区块，绕过 `PresentationController` 隐私规则；失败场景亦可能回显含路径 / 异常的原始错误。
+
+### 8.1 整改内容
+
+- 隐私分支：当 `self._pres is not None and self._pres.privacy_enabled` 时，预览区块直接显示 `PresentationController.preview_hidden()`（`PRIVACY_PREVIEW = "正文内容已隐藏"`），**不再调用 `PreviewService.preview` 取回正文样例**，首尾样例、路径、`note` 均不进入页面。
+- 失败脱敏：隐私模式下不在取回正文前分支返回隐藏提示，避免把 `本地文件缺失` / 路径 / 原始异常文案透出；预览失败的隐私展示沿用既有 `_pres_error_text` 通用兜底。
+- 切换即时刷新：复用既有 `DetailPage.refresh_presentation()` → `load_detail` → `_render_preview` 链路；每次渲染实时读取 `privacy_enabled`，关→开清除先前已展示正文，开→关重新展示当前资料样例。主窗 `set_privacy_mode` 遍历各页刷新的既有链路未改。
+- 无旁路泄露：预览区块未设 tooltip；正文样例不写入状态栏、日志或其他 UI 旁路。`PreviewService` 只读实现、Writer、ORM、DB、Cloud 均未改动。
+
+### 8.2 变更文件
+
+| 文件 | 逐项 diff 说明 |
+|---|---|
+| `src/ncm2/ui/presentation.py` | 新增占位常量 `PRIVACY_PREVIEW = "正文内容已隐藏"` 与转发方法 `preview_hidden()`；既有脱敏接口未改。 |
+| `src/ncm2/ui/pages/detail_page.py` | `_render_preview` 增加隐私分支：隐私开启隐藏提示并跳过取回正文；隐私关闭恢复既有首尾样例渲染。 |
+| `tests/test_detail_preview_ui.py` | 新增 6 例真实 UI 隐私反向用例（见 §8.3）。 |
+
+### 8.3 新增测试名称与调用路径
+
+走真实 `DetailPage` + `PresentationController.set_privacy_mode` + `refresh_presentation()` 刷新链路（offscreen，隔离库 + 隔离目录），非只测字符串辅助函数：
+
+| 用例 | 覆盖点 |
+|---|---|
+| `test_detail_preview_ui.py::test_privacy_off_shows_sample` | 隐私关闭：开头 / 结尾样例与文件名正常展示。 |
+| `test_detail_preview_ui.py::test_privacy_on_hides_sample` | 隐私开启：首尾样例、文件名、路径均不出现，仅显示隐藏提示。 |
+| `test_detail_preview_ui.py::test_toggle_off_to_on_clears_body` | 关→开：切换后即时清除先前已展示正文，仅留隐藏提示。 |
+| `test_detail_preview_ui.py::test_toggle_on_to_off_restores_body` | 开→关：切换后重新展示当前资料首尾样例。 |
+| `test_detail_preview_ui.py::test_privacy_on_no_leak_via_tooltip_or_text` | 隐私开启：`toolTip()` 为空，文本 / 路径 / 样例均不泄露。 |
+| `test_detail_preview_ui.py::test_privacy_on_failure_hides_without_raw_error` | 文件缺失 + 隐私开启：仅显示隐藏提示，不回显文件名 / 路径 / “本地文件缺失”原始错误。 |
+
+### 8.4 真实测试结果
+
+- **Linux 定向**：46 passed（预览 UI 9 + 预览服务 9 + 既有隐私 / 呈现回归 28）。结果见 `stage2d-impl_D8-6-R1_本地正文预览隐私脱敏_Linux定向_result.txt`。
+- **Linux 全量**：1624 passed, 2 skipped, 0 failed（2 skipped 为既有 Windows 专用用例；107 warnings 为既有告警）。结果见 `stage2d-impl_D8-6-R1_本地正文预览隐私脱敏_full_regression.txt`。
+- **Windows / NTFS**：**未运行**，如实记录于 `stage2d-impl_D8-6-R1_本地正文预览隐私脱敏_windows_未运行记录.txt`；Linux 结果不替代 Windows 验证。
+
+### 8.5 边界
+
+- 未修改 PreviewService / Writer / ORM / DB / Cloud；未改变 D8-6 预览功能范围；未重开 D8-1～D8-5、P1-B、A26 R1–R8；未启动 A26 下一批 / 广告 C2 / D11；未连正式库 / 正式资料目录 / 云端；未改历史资料与业务文件。
+- 状态：待 ChatGPT 独立复核。

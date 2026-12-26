@@ -42,7 +42,7 @@
 |---|---|---|---|---|---|
 | D1 | VaultDialog `dialogs.py:52` | 派生密钥加密凭据/解锁会话 | `security/vault.py` + `core/crypto.py`；无解锁对话框 | **S2（服务）/ S4（会话解锁 UI）** | 加解密/锁定状态服务层已备；解锁会话交互未接 |
 | D2 | DeviceRelocateDialog `dialogs.py:177` | 新文件批次归位；已入库逐本选择 | 无 | **S4** | 批次/逐本归位选择模式未迁 |
-| D3 | BookDetailDialog `dialogs.py:315` | 正文/番外/版本/候选/副本位置只读汇总 | 详情页 `ui/pages/detail_page.py`；`LibraryReader.get_detail` / `HistoryReader`；D8-6 增 `library/preview_service.py` 本地当前版本 TXT 首尾样例只读预览 | **S1（只读详情 + 本地 TXT 首尾样例预览）** | 证据 `test_library_reader.py`、`test_preview_service.py`、`test_detail_preview_ui.py`。遗留：跨副本位置汇总、番外/正文分组页签、归档包内条目预览按现有数据能力收敛 |
+| D3 | BookDetailDialog `dialogs.py:315` | 正文/番外/版本/候选/副本位置只读汇总 | 详情页 `ui/pages/detail_page.py`；`LibraryReader.get_detail` / `HistoryReader`；D8-6 增 `library/preview_service.py` 本地当前版本 TXT 首尾样例只读预览；D8-6-R1 隐私模式预览隐藏脱敏 | **S1（只读详情 + 本地 TXT 首尾样例预览，隐私模式隐藏）** | 证据 `test_library_reader.py`、`test_preview_service.py`、`test_detail_preview_ui.py`。遗留：跨副本位置汇总、番外/正文分组页签、归档包内条目预览按现有数据能力收敛 |
 | D4 | ConfirmBookDialog `dialogs.py:381` | 原名/提取字段/候选对照 + 原文预览（`modules/preview.py`：本地路径或归档 ZIP 读开头、多编码识别）+ 拆本/规则入库 | 待整理页内嵌确认/决议；D8-6 落地本地 TXT 开头/结尾样例自动编码识别预览（`preview_service.py`，详情页接入）；无归档 ZIP 条目预览、拆本/规则入库对话框 | **S2（对照/决议 + 本地 TXT 预览）/ S4（归档 ZIP 条目预览·拆本·规则入库）** | 候选对照与决议服务层已落地；本地 TXT 首尾样例预览已落地（证据 `test_preview_service.py`、`test_detail_preview_ui.py`）；归档包内条目正文预览、手动编码切换、拆本、规则入库未做 |
 | D5 | ArchivePasswordDialog `dialogs.py:948` | 手动输入密码续跑解压/任务 | 无等待密码续跑链路；`credential_entries` 为条目库 | **S4** | 加密包按密码库尝试、错误提示、记住选项未迁 |
 | D6 | PasswordEntryDialog `dialogs.py:970` | 密码/备注/来源录入 | Vault 条目服务；无录入表单 | **S2（服务）/ S4（表单）** | 字段校验规则未接 |

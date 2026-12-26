@@ -778,6 +778,7 @@ R3-R1 到此停止，等待 ChatGPT 独立复核快照强制绑定源码、隔�
 | R3-R2-1 | `d784839b40a9463fe8b274365467fc832e8aab56` | `9894b8b845b829bc968ec42ceef54fe3a389dd55` | feat(ncm2-a26-r3-r2): 预览携带预览时更新时间，capture 不查库；补报告/映射表/矩阵 R3-R2 口径 |
 | R3-R2-2 | `d78d3f05a96e669927ee30d1d977d6000d9c1bf7` | `d784839b40a9463fe8b274365467fc832e8aab56` | docs(ncm2-a26-r3-r2): 台账提交链 / 指纹 / Raw 核验结论回填 |
 | R3-R2-3 | `90e6c6413976db9208a0f66d8de306bfa48f8313` | `d78d3f05a96e669927ee30d1d977d6000d9c1bf7` | docs(ncm2-a26-r3-r2): 回填 R3-R2-2 自身提交 SHA（收口笔自指回填，非业务改动） |
+| R3-R2-4 | `65f07acd0d8e343d9cea0f68b1a4543debc955e0` | `90e6c6413976db9208a0f66d8de306bfa48f8313` | docs(ncm2-a26-r3-r2): 台账提交链补列收口自指回填笔（R3-R2-3 自身 SHA） |
 
 ### 16.3 修改文件清单
 
@@ -821,7 +822,11 @@ R3-R1 到此停止，等待 ChatGPT 独立复核快照强制绑定源码、隔�
 - R3-R2 回填 / 撤销编排定向：`pytest tests/test_tag_recovery_writer.py -q` → **37 passed**。
 - R2/R2-R1/R2-R2 UI 定向：`pytest tests/test_tag_recovery_ui.py -q` → **20 passed**。
 - 服务 + 编排 + UI 合计定向：**78 passed**。
-- 全量命令：`pytest tests/ -q` 首次 → **1539 passed, 2 skipped, 0 failed**；上一轮曾失败的 `test_archive_service.py::test_concurrent_archive_same_target_at_most_one_wins` 本轮首次即通过，单项复跑 **1 passed**；2 skipped 为 Windows 专用用例；104 条 warning 为既有 zipfile 重复名夹具告警，非断言失败。
+- 全量命令：`pytest tests/ -q`
+  - **首次（残留陈旧 `__pycache__`）**：**1 failed, 1538 passed, 2 skipped**；唯一失败 `tests/test_scheduler.py::test_concurrent_limit_one`（b 任务 3.0s 内未进入 succeeded，断言点在 `_wait_status` 超时，非并发峰值超限）。单项复跑仍失败。
+  - **定位排查**：本轮 `9894b8b..HEAD` diff 未触碰 `src/ncm2/db`、`src/ncm2/tasks` 及 scheduler 任何代码；在基线 `9894b8b` 独立 worktree 单跑该用例 **1 passed**；删除当前仓全部陈旧 `__pycache__` 后，`tests/test_scheduler.py` 整组 **9 passed**；判定为陈旧字节码缓存导致的偶发问题，非本轮业务改动引入。
+  - **清缓存后全量复跑**：**1539 passed, 2 skipped, 0 failed**（340.12s）。
+  - 上一轮曾失败的 `test_archive_service.py::test_concurrent_archive_same_target_at_most_one_wins` 本轮首次即通过，单项复跑 **1 passed**；2 skipped 为 Windows 专用用例；104 条 warning 为既有 zipfile 重复名夹具告警，非断言失败。
 
 **Windows（KEFIRA 本地 PC）**
 - R3-R2 回填 / 撤销编排测试本轮**未在 Windows 复跑**；Linux 结果仅对 Linux 环境负责，不用 Linux 冒充 Windows 通过。

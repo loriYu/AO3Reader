@@ -109,6 +109,22 @@ def _make_zip(tmp_path: Path, *, name: str, entry: str,
     return zp, hashlib.sha256(body).hexdigest()
 
 
+def _verified_record(zp: Path, body_sha: str, *, raw_name: str, **kw) -> LegacySourceRecord:
+    """跑真实核验器签发凭据，返回带可靠归档路径 / 包身份 / l5_proof 的归档记录。
+
+    经核验器同一句柄核验成功；record.path 填真实 ZIP 路径，供服务层最终闸门
+    复核当前磁盘身份。
+    """
+    base = _archive_record(
+        record_id="arch-1", raw_name=raw_name, sha256=body_sha,
+        level=models.LEVEL_L5, path=str(zp), archive_id="",
+    )
+    verifier = ArchiveL5Verifier(zp)
+    proof = verifier.verify(base)
+    assert proof is not None, "核验器应在同一句柄内核验成功并签发凭据"
+    return replace(base, archive_id=proof.archive_id, l5_proof=proof, **kw)
+
+
 # ---------------------------------------------------------------------------
 # 读取器：归档 ZIP
 # ---------------------------------------------------------------------------
@@ -297,18 +313,12 @@ def test_manual_proof_verified_true_alone_is_not_trusted(tmp_path: Path):
 
 
 def test_verified_zip_stream_hash_proof_enters_preview(tmp_path: Path):
-    # 正向路径：真实隔离 ZIP → 受控核验器实际打开条目、流式读正文、实时回算 SHA，
-    # 与索引 SHA 比对通过后在模块内部签发凭据；凭据与当前库文件指纹一致 → 进预览。
+    # 正向路径：真实隔离 ZIP → 核验器同一句柄流读核验签发；服务层最终闸门凭可靠
+    # 路径重算归档当前磁盘 SHA，与凭据包身份一致 → 进当前版预览。
+    entry_name = "〈L5有效〉核验.txt"
     body = "〈L5有效〉核验正文".encode("utf-8")
-    zp, body_sha = _make_zip(tmp_path, name="good.zip", entry="〈L5有效〉核验.txt", body=body)
-    verifier = ArchiveL5Verifier(zp)
-    rec = _archive_record(
-        record_id="arch-1", raw_name="〈L5有效〉核验.txt", sha256=body_sha,
-        level=models.LEVEL_L5, archive_id=verifier.archive_id, locator="good.zip:f1",
-    )
-    proof = verifier.verify(rec)
-    assert proof is not None  # 核验器真实流读成功
-    rec = replace(rec, l5_proof=proof)
+    zp, body_sha = _make_zip(tmp_path, name="good.zip", entry=entry_name, body=body)
+    rec = _verified_record(zp, body_sha, raw_name=entry_name)
     svc = _own_db_service(tmp_path, [rec], file_sha=body_sha, file_name=rec.raw_name)
     entry = svc.preview_for_book("b1")
     c = _archive_cand(entry, "L5有效")
@@ -401,11 +411,12 @@ def test_same_name_different_content_proof_rejected(tmp_path: Path):
     proof = v_a.verify(rec_a)
     assert proof is not None
 
-    # B 包内容身份（与 A 不同）；记录挂 A 包的旧凭据 → 包身份不匹配，拒绝。
+    # B 包内容身份（与 A 不同）；记录挂 A 包的旧凭据、填 B 包真实路径 → 服务层重算
+    # B 包磁盘身份与凭据 A 包身份不匹配，拒绝跨包移植。
     v_b = ArchiveL5Verifier(zp_b)
     rec_b = _archive_record(
         record_id="arch-1", raw_name=entry_name, sha256=sha_a,
-        level=models.LEVEL_L5, archive_id=v_b.archive_id,
+        level=models.LEVEL_L5, archive_id=v_b.archive_id, path=str(zp_b),
         locator="b/same-name.zip:f1", l5_proof=proof,
     )
     svc = _service_with(tmp_path, [rec_b])
@@ -461,32 +472,65 @@ def test_old_seal_attack_path_removed():
     assert not hasattr(legacy_sources, "_proof_is_sealed")
 
 
-def test_replaced_archive_invalidates_old_proof(tmp_path: Path):
-    # 核验成功后归档文件被替换：包内容身份改变，旧凭据包身份不再匹配 → 不可信。
+def _svc_candidate(tmp_path: Path, rec: LegacySourceRecord) -> object:
+    """装配真实服务并返回该记录在单本预览中的候选（经服务层最终准入判定）。"""
+    svc = _service_with(tmp_path, [rec])
+    entry = svc.preview_for_book("b1")
+    return next(c for c in entry.candidates if c.source_record_id == rec.record_id)
+
+
+def test_replaced_archive_disk_sha_rejected(tmp_path: Path):
+    # 核验后替换 ZIP 内容：服务层最终闸门重算归档当前磁盘 SHA，与旧凭据包身份不符，
+    # 不得进入当前版预览（经 preview_for_book → _legacy_version → _l5_proof_trusted）。
     entry_name = "〈替换后〉归档.txt"
     body = "核验时的原始正文".encode("utf-8")
     zp, body_sha = _make_zip(tmp_path, name="replaced.zip", entry=entry_name, body=body)
-    verifier = ArchiveL5Verifier(zp)
-    rec = _archive_record(
-        record_id="arch-1", raw_name=entry_name, sha256=body_sha,
-        level=models.LEVEL_L5, archive_id=verifier.archive_id,
-    )
-    proof = verifier.verify(rec)
-    assert proof is not None
+    rec = _verified_record(zp, body_sha, raw_name=entry_name)
 
-    # 替换归档内容（重打包为另一套正文），包内容身份随之改变。
+    # 核验后替换归档内容（重打包为另一套正文），包内容身份随之改变。
     with zipfile.ZipFile(zp, "w") as zf:
         zf.writestr(entry_name, "替换后的另一套正文".encode("utf-8"))
-    new_verifier = ArchiveL5Verifier(zp)
-    # 重新读取得到的新包身份 ≠ 旧凭据绑定的包身份 → 服务层不可信。
-    rec_new = _archive_record(
-        record_id="arch-1", raw_name=entry_name, sha256=body_sha,
-        level=models.LEVEL_L5, archive_id=new_verifier.archive_id,
-        l5_proof=proof,
-    )
-    svc = _service_with(tmp_path, [rec_new])
-    entry = svc.preview_for_book("b1")
-    c = next(c for c in entry.candidates if c.source_record_id == "arch-1")
+
+    c = _svc_candidate(tmp_path, rec)
+    assert c.version != models.TAG_VERSION_CURRENT
+
+
+def test_deleted_archive_rejected(tmp_path: Path):
+    # 核验后删除归档文件：服务层重算磁盘身份失败 → fail-closed，拒绝。
+    entry_name = "〈已删除〉归档.txt"
+    body = "核验后删除的正文".encode("utf-8")
+    zp, body_sha = _make_zip(tmp_path, name="deleted.zip", entry=entry_name, body=body)
+    rec = _verified_record(zp, body_sha, raw_name=entry_name)
+
+    zp.unlink()  # 核验后删除归档
+
+    c = _svc_candidate(tmp_path, rec)
+    assert c.version != models.TAG_VERSION_CURRENT
+
+
+def test_unreadable_archive_rejected(tmp_path: Path):
+    # 核验后归档变为不可读（坏字节）：服务层重算磁盘身份失败 → fail-closed，拒绝。
+    entry_name = "〈不可读〉归档.txt"
+    body = "核验后损坏的正文".encode("utf-8")
+    zp, body_sha = _make_zip(tmp_path, name="broken.zip", entry=entry_name, body=body)
+    rec = _verified_record(zp, body_sha, raw_name=entry_name)
+
+    zp.write_bytes(b"not a readable archive at all")  # 变为不可读
+
+    c = _svc_candidate(tmp_path, rec)
+    assert c.version != models.TAG_VERSION_CURRENT
+
+
+def test_missing_archive_path_not_trusted(tmp_path: Path):
+    # record 只有文件名 / locator、无可靠归档路径：服务层无法复核当前磁盘身份，
+    # 不得把内存缓存的旧 SHA 当作当前文件身份，fail-closed 拒绝。
+    entry_name = "〈路径缺失〉归档.txt"
+    body = "路径缺失正文".encode("utf-8")
+    zp, body_sha = _make_zip(tmp_path, name="nopath.zip", entry=entry_name, body=body)
+    rec = _verified_record(zp, body_sha, raw_name=entry_name)
+    rec = replace(rec, path="")  # 抹掉可靠路径，仅留 locator 文件名
+
+    c = _svc_candidate(tmp_path, rec)
     assert c.version != models.TAG_VERSION_CURRENT
 
 

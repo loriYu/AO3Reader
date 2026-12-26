@@ -1002,11 +1002,11 @@ def _legacy_records(zip_path: Path, body_sha: str) -> list[LegacySourceRecord]:
         source_type=models.SRC_ARCHIVE_ENTRY, record_id="l5-1",
         raw_name=l5_name, sha256=body_sha, level=models.LEVEL_L5,
         is_current=True, title="当前版书名", author="文九", locator="l5.zip:f1",
-        book_ref="b1", archive_id=verifier.archive_id,
+        book_ref="b1", path=str(zip_path), archive_id="",
     )
     proof = verifier.verify(l5)
     assert proof is not None, "核验器应从真实隔离 ZIP 流读生成可信凭据"
-    l5 = replace(l5, l5_proof=proof)
+    l5 = replace(l5, archive_id=proof.archive_id, l5_proof=proof)
     return [
         l5,
         # L4 仅索引条目存在，未达 L5 正文核验 → 待核实，不进预览。

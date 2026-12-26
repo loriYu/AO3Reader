@@ -1383,6 +1383,69 @@ R4 接入后独立复核发现：`tag_recovery_page.py` 的 `_apply_action_state
 - 本轮通过只代表 R8-R2-R1-R1 两项复核缺口完成整改，**不代表 A26 全部完成、不代表历史标签已恢复、不代表正式回填已获授权**；R8-R2-R1-R1 到此停止，等待 ChatGPT 再次独立复核。
 
 
+### 10.25 R8-R2-R1-R1-R1：核验后归档文件替换失效修复（复核整改，只读，未回填）
+
+R8-R2-R1-R1 独立复核确认：旧硬编码密封路径已删除、进程内签发边界已如实收缩、整包内容 SHA256 已接入。本轮复核指出两个剩余缺口：
+
+1. **核验器存在"先算身份、后打开读取"的替换窗口**：旧实现在构造时先 `open(path)` 算整包 SHA，`verify()` 再以 `ZipFile(path)` 第二次打开；两次独立打开之间文件可能被替换，导致用文件 A 的身份 SHA 为文件 B 签发凭据。
+2. **服务层未复核归档当前磁盘身份**：`_l5_proof_trusted()` 仅比较 `proof.archive_id` 与 `record.archive_id` 两个内存缓存旧字符串，归档文件在核验后被替换时旧凭据仍可能被接受。
+
+本轮只修这两个缺口及其必要测试，不扩大范围。
+
+#### 10.25.1 核验器同一文件句柄消除替换窗口
+
+- `ArchiveL5Verifier.__init__` 不再提前打开文件计算包身份，`archive_id` 属性返回最近一次成功核验绑定的包身份；构造时不产生可被替换的中间 SHA。
+- `verify(record)` 在**同一个** `open(zip_path, "rb")` 句柄上完成：先 `seek(0)` 分块（64KB）流式读完整包计算包身份 SHA256，再 `seek(0)` 交 `zipfile.ZipFile(raw)` 解析同一份内容；条目唯一定位后流读正文回算 body SHA。
+- 句柄在打开后绑定当时的底层 inode，句柄内不会因路径被替换而跳到新文件；用于签发凭据的包身份 SHA 与实际被打开读取的是同一份归档。句柄在 `finally` 关闭。
+- 包身份无法计算、条目重复 / 缺失 / 身份不明、正文读取失败、索引 SHA ≠ 正文 SHA、记录包身份与本包身份不一致时，一律返回 `None`，不签发可信凭据。
+
+#### 10.25.2 服务层凭可靠路径复核归档当前磁盘身份
+
+- L5 最终准入闸门在既有校验（签发标记、`verified`、包身份内存一致、条目身份对应、正文 SHA == 索引 SHA、记录指纹 == 索引 SHA）之后，新增**磁盘当前身份复核**：
+  - 取 `record.path`（归档文件实际路径）；仅含文件名 / locator 的字符串不算路径证据，路径为空即 fail-closed；
+  - 用公开流式哈希 `hash_archive_file(path)` 重新计算归档当前磁盘内容 SHA256；计算失败 / 返回空串一律拒绝；
+  - 当前磁盘 SHA 必须同时等于 `proof.archive_id` 与 `record.archive_id`，三方一致才放行；任一缺失 / 不一致均 `unverified`。
+- 复用既有 `LegacySourceRecord.path` 字段，**未扩大数据模型**；`read_archive_zip` 产出的归档记录 `path = str(zip_path)`，作为服务层复核的可靠归档路径。不把内存缓存的旧 SHA 当作当前文件身份。
+
+#### 10.25.3 已通过部分保留
+
+- R8-R2-R1-R1 废除伪密封、进程内 fail-closed 签发边界、整包内容身份（非文件名）口径保留；
+- 手工构造 `ArchiveL5Proof(verified=True)` 不可信、旧密钥 / 密封函数符号已移除；
+- 来源定位列、定位语义一致、`_mask()` 脱敏、历史版本隔离、未关联独立分组、只读边界保留；
+- 同名不同内容跨包移植、条目身份不符、索引 SHA ≠ 正文 SHA、重复 / 缺失条目继续 fail-closed。
+
+#### 10.25.4 改动文件与未越界边界
+
+- 业务源码（2 个）：`src/ncm2/library/legacy_sources.py`（核验器同句柄签发；`hash_archive_file` 公开流式身份接口；`read_archive_zip` 记录填归档实际路径）；`src/ncm2/library/tag_recovery_service.py`（L5 闸门新增磁盘当前身份复核）。
+- 隔离测试（2 个）：`tests/test_a26_r8_legacy_sources.py`；`tests/test_tag_recovery_ui.py`（UI 夹具补可靠路径与签发后回填包身份）。
+- **未改动**：`models.py`、`tag_recovery_writer.py`、ORM、DB、Cloud；读取器仍只读；未连接 NCM1 / NCM2 正式库、正式资料目录或云端；未接触缤纷 S3。
+
+#### 10.25.5 测试覆盖与回归结果
+
+新增 / 改写用例均经服务层最终准入 `preview_for_book("b1")` → `_legacy_version` → `_l5_proof_trusted` 判定，不只测辅助哈希函数或新建核验器：
+
+- 正向：真实隔离 ZIP 经核验器流读、计算包 SHA 与正文 SHA，文件未变化 → 有效凭据进入当前版预览；
+- 反向（核验后归档变化）：核验后替换 ZIP 内容，保留原 record 与旧 proof → 拒绝；核验后删除 ZIP → 拒绝；核验后 ZIP 变为坏字节不可读 → 拒绝；
+- 反向（路径缺失）：`record.path` 为空（仅留 locator 文件名）→ 拒绝，不把缓存 SHA 当当前文件身份；
+- 同名不同内容 ZIP 之间移植凭据（填 B 包真实路径、挂 A 包凭据）→ 服务层重算 B 包磁盘身份与凭据 A 包身份不符，拒绝；
+- 原有手工构造凭据、伪造 `verified=True`、索引 SHA ≠ 正文 SHA、重复条目 / 缺失条目 / 身份不符、L4 同 SHA 不进预览、历史台账同 SHA 仍历史、未关联不归属本书、只读无写回用例继续通过。
+
+**Linux（云主机 vm）**
+- A26 定向：service 21 + writer 37 + UI 49 + R7 隔离原型 6 + R8 隔离 32 = **145 passed**（15.21s）。
+- 全量回归：**1606 passed, 2 skipped, 0 failed**（166.70s，107 warnings）。
+- 2 skipped 为 Windows 专用用例；warning 为既有 zipfile 重复名 / SQLAlchemy 弃用告警，非断言失败。
+
+**Windows（KEFIRA 本地 PC）**
+- R8-R2-R1-R1-R1 隔离与回归测试本轮**未在 Windows 运行**；Linux 结果仅对 Linux 环境负责，不用 Linux 冒充 Windows / NTFS 通过。历史 Windows 记录保留不改写。
+
+#### 10.25.6 仍无法验证的事项与停止状态
+
+- R7 674 条 L5 结果的稳定身份映射接入（包内容身份 / 条目身份 / 索引 SHA / 正文回算 SHA 对应关系）尚未形成，相关记录继续保持 `unverified`，不宣称已复用、不伪造可信 L5；映射形成后再接线。
+- 生产恢复率不可测：本地 NCM2 空库，跨库 NCM1→NCM2 分桶待导入真实资料后按 R5-R1 出；隔离夹具结果不冒充生产恢复率。
+- 未修改 NCM1 / NCM2 正式数据库，未回填 / 撤销，未重打包 / 覆盖 / 删除 / 迁移归档，未接触缤纷 S3；未改动 R1–R7 已通过部分，未放宽安全规则；未启动广告 C2。
+- 本轮通过只代表 R8-R2-R1-R1-R1 两项复核缺口完成整改，**不代表 A26 全部完成、不代表历史标签已恢复、不代表正式回填已获授权**；R8-R2-R1-R1-R1 到此停止，等待 ChatGPT 再次独立复核。
+
+
 
 
 

@@ -27,7 +27,7 @@ from typing import Any, Optional
 from sqlalchemy import select
 
 from . import models
-from .legacy_sources import LegacySourceRecord
+from .legacy_sources import LegacySourceRecord, hash_archive_file
 from .orm import (
     BookFileRow,
     BookRow,
@@ -420,7 +420,9 @@ class TagRecoveryService:
         - 归档包内容身份可核验且凭据包身份与记录包身份一致（拒绝跨包移植）；
         - 凭据条目身份对应记录（``record_id`` / ``book_ref``）；
         - 正文流读回算 SHA 与索引 SHA 一致且非空；
-        - 记录指纹与索引 SHA 一致。
+        - 记录指纹与索引 SHA 一致；
+        - 凭可靠归档路径重算归档**当前磁盘**内容 SHA，与凭据 / 记录包身份一致；
+          路径缺失或计算失败一律 fail-closed，不把内存缓存旧 SHA 当作当前身份。
         任一不满足即返回 False，不凭文件名、数量、题名或手工 L5 字段建立可信关系。
         """
         proof = record.l5_proof
@@ -441,6 +443,18 @@ class TagRecoveryService:
         if not proof.index_sha256 or proof.body_sha256 != proof.index_sha256:
             return False
         if record.sha256 != proof.index_sha256:
+            return False
+
+        # 当前磁盘身份复核：不能只比对内存中缓存的旧 SHA 字符串。必须凭可靠归档
+        # 路径重新流式计算归档当前磁盘内容 SHA；路径缺失 / 计算失败 / 与凭据包身份
+        # 不一致，一律 fail-closed，不进入当前版预览。
+        archive_path = (record.path or "").strip()
+        if not archive_path:
+            return False
+        current_sha = hash_archive_file(archive_path)
+        if not current_sha:
+            return False
+        if current_sha != proof.archive_id or current_sha != record.archive_id:
             return False
         return True
 

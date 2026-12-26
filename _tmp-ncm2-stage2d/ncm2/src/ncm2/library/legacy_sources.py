@@ -63,6 +63,15 @@ def _hash_file_stream(path: Path, chunk: int = 65536) -> str:
         return ""
 
 
+def hash_archive_file(path: Path) -> str:
+    """公开接口：流式计算归档文件当前磁盘内容 SHA256；不可读 / 失败返回空串。
+
+    服务层在 L5 最终准入闸门用它复核归档**当前磁盘身份**，不能只比对内存中
+    缓存的旧 SHA 字符串；路径缺失 / 计算失败时调用方必须按 fail-closed 处理。
+    """
+    return _hash_file_stream(Path(path))
+
+
 # ---------------------------------------------------------------------------
 # 统一内存证据记录
 # ---------------------------------------------------------------------------
@@ -201,7 +210,7 @@ def read_archive_zip(zip_path: Path) -> tuple[list[LegacySourceRecord], list[str
                 record_id=file_id,
                 raw_name=inner,
                 sha256=sha,
-                path="",
+                path=str(zip_path),  # 归档文件实际路径，供服务层复核当前磁盘身份
                 level=models.LEVEL_L4,  # 条目来自包内索引；正文 SHA 是否一致需 L5 流读核验
                 is_current=is_current,
                 title=title,
@@ -218,9 +227,11 @@ def read_archive_zip(zip_path: Path) -> tuple[list[LegacySourceRecord], list[str
 class ArchiveL5Verifier:
     """受控归档条目 L5 流读核验器（只读、不写入任何归档或资料库）。
 
-    可信 L5 凭据的唯一生成路径：核验器**实际打开指定 ZIP 条目、流式读取正文、
-    实时回算 SHA256**，与索引记录 SHA 比对通过后，在本模块内部置签发标记生成
-    :class:`ArchiveL5Proof`。手工构造的凭据对象签发标记为假，服务层不予采信。
+    可信 L5 凭据的唯一生成路径：核验器在**同一个二进制文件句柄**上完成整包内容
+    身份 SHA 计算与 ZIP 条目解析 / 正文流读——先在该句柄上分块流式读完整包算
+    包身份 SHA，再 seek 回首字节交 ``zipfile`` 解析同一份内容。这样用于签发凭据的
+    包身份 SHA 与实际被打开读取的是同一份归档，避免“先对文件 A 算 SHA、随后打开
+    已被替换的文件 B”的替换窗口。手工构造的凭据对象签发标记为假，服务层不予采信。
 
     归档包身份取整包流式 SHA256（非文件名）：凭据绑定该包内容身份、条目身份、
     索引 SHA 与正文回算 SHA。以下情形一律返回 ``None``，不产生可信凭据：
@@ -236,12 +247,13 @@ class ArchiveL5Verifier:
 
     def __init__(self, zip_path: Path) -> None:
         self._zip_path = Path(zip_path)
-        # 包内容身份：整包流式 SHA256；不可读时为空，后续一律不出凭据。
-        self._archive_id = _hash_file_stream(self._zip_path)
+        # 最近一次成功核验的包内容身份；构造时不提前打开文件，避免与后续读取之间
+        # 留下可被替换的窗口。
+        self._archive_id = ""
 
     @property
     def archive_id(self) -> str:
-        """本核验器所绑定归档包的内容身份（整包流式 SHA256）。"""
+        """最近一次成功核验所绑定归档包的内容身份（整包流式 SHA256）。"""
         return self._archive_id
 
     def verify(self, record: LegacySourceRecord) -> Optional[ArchiveL5Proof]:
@@ -251,19 +263,36 @@ class ArchiveL5Verifier:
             return None
         if not record.record_id and not record.book_ref:
             return None
-        # 包身份无法计算 → fail-closed，不出凭据。
-        if not self._archive_id:
-            return None
-        # 记录归档包内容身份必须与本包一致，拒绝把其他 ZIP 的凭据移植过来。
-        if record.archive_id and record.archive_id != self._archive_id:
-            return None
 
+        raw: Optional[io.BufferedReader] = None
         try:
-            zf = zipfile.ZipFile(self._zip_path)
-        except (zipfile.BadZipFile, OSError):
-            return None
+            try:
+                raw = open(self._zip_path, "rb")
+            except OSError:
+                return None
 
-        try:
+            # 同一文件句柄：先分块流式读完整包算包身份 SHA，再 seek 回首字节交
+            # zipfile 解析。句柄在 open 后绑定当时的底层 inode，句柄内不会因路径
+            # 替换跳到新文件；包身份 SHA 与后续条目读取来自同一份内容。
+            archive_digest = hashlib.sha256()
+            raw.seek(0)
+            while True:
+                block = raw.read(65536)
+                if not block:
+                    break
+                archive_digest.update(block)
+            archive_id = archive_digest.hexdigest()
+
+            # 记录归档包身份若非空，必须与本包内容身份一致，拒绝跨包移植。
+            if record.archive_id and record.archive_id != archive_id:
+                return None
+
+            raw.seek(0)
+            try:
+                zf = zipfile.ZipFile(raw)
+            except (zipfile.BadZipFile, OSError):
+                return None
+
             with zf:
                 names = zf.namelist()
                 matches = [n for n in names if n == entry_name]
@@ -271,30 +300,37 @@ class ArchiveL5Verifier:
                 if len(matches) != 1:
                     return None
                 name = matches[0]
-                digest = hashlib.sha256()
+                body_digest = hashlib.sha256()
                 with zf.open(name) as src:
                     while True:
                         chunk = src.read(65536)
                         if not chunk:
                             break
-                        digest.update(chunk)
-                body_digest = digest.hexdigest()
+                        body_digest.update(chunk)
+                body_digest_hex = body_digest.hexdigest()
         except (OSError, zipfile.BadZipFile, KeyError):
             return None
+        finally:
+            if raw is not None:
+                try:
+                    raw.close()
+                except OSError:
+                    pass
 
-        if body_digest != index_sha:
+        if body_digest_hex != index_sha:
             return None
 
         entry_ref = record.record_id or record.book_ref
         proof = ArchiveL5Proof(
-            archive_id=self._archive_id,
+            archive_id=archive_id,
             entry_ref=entry_ref,
             index_sha256=index_sha,
-            body_sha256=body_digest,
+            body_sha256=body_digest_hex,
             verified=True,
         )
         # 核验器内部签发标记；外部手工构造的对象该标记恒为假。
         object.__setattr__(proof, "_issued", True)
+        self._archive_id = archive_id
         return proof
 
 

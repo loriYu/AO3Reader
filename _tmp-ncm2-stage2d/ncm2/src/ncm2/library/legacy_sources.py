@@ -1,0 +1,320 @@
+"""A26-R8 外部历史来源 · 内存只读读取器。
+
+边界（对齐任务书与 R7 核验结论）：
+
+- **只读、不落库**：解析归档包内索引、历史版本台账 CSV、备份 SQLite 的
+  ``original_name``、改名 JSON；结果统一转换为内存中的 :class:`LegacySourceRecord`，
+  交给现有 :class:`TagRecoveryService` 处理。**不新增 ORM 表 / 中间层持久化库，
+  不写入任何外部来源，不修改资料库结构**。
+- **流式按需读取**：归档 ZIP 只打开目录并读取包内索引 JSON 条目，不解压正文、不把
+  整包加载进内存；备份 SQLite 以 ``mode=ro`` 只读打开；CSV / JSON 只读解析。
+- **证据不足不伪装可靠候选**：损坏归档、缺失 / 重复条目、指纹冲突、无法关联都在记录
+  上明确标记；解析错误收集到 ``errors``，不静默丢弃、不臆造关联。
+- 本模块不依赖 Qt；纯函数 / 读取器可直接隔离单测。
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import sqlite3
+import zipfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Optional
+
+from . import models
+
+
+# ---------------------------------------------------------------------------
+# 统一内存证据记录
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class LegacySourceRecord:
+    """一条来自外部历史来源的证据记录（内存对象，不落库、不回填）。
+
+    属性:
+        source_type: 来源类型（``models.SRC_*``）。
+        record_id: 来源侧记录 ID（file_id / CSV 行标识 / JSON 键等）。
+        raw_name: 原始字符串（原始文件名 / 归档条目名 / 旧标题）。
+        sha256: 来源文件指纹，缺失为空串。
+        path: 来源路径，缺失为空串。
+        level: 归档核验层级（``models.LEVEL_L1..L5``），非归档来源为空。
+        is_current: 归档条目是否标记为当前版；改名旧名置 False。
+        old_title / new_title: 改名记录的旧 → 新标题映射。
+        title / author: 来源侧题名 / 作者，仅作辅助线索。
+        locator: 来源定位（归档包名 / 文件名 / 行号等）。
+        book_ref: 来源侧书籍标识（book_id 或辅助键），不用于跨库可靠归并。
+    """
+
+    source_type: str
+    record_id: str
+    raw_name: str
+    sha256: str = ""
+    path: str = ""
+    level: str = ""
+    is_current: bool = True
+    old_title: str = ""
+    new_title: str = ""
+    title: str = ""
+    author: str = ""
+    locator: str = ""
+    book_ref: str = ""
+
+
+# ---------------------------------------------------------------------------
+# 归档 ZIP 包内索引（流式只读，不解压正文）
+# ---------------------------------------------------------------------------
+
+_INDEX_ENTRY = "_包内索引.json"
+
+
+def read_archive_zip(zip_path: Path) -> tuple[list[LegacySourceRecord], list[str]]:
+    """读取单个归档 ZIP 的包内索引，输出条目证据记录。
+
+    只读取索引 JSON 条目；损坏包、重复条目、缺字段均记录到返回的 ``errors``，
+    不抛断整批。返回 ``(records, errors)``。
+    """
+    records: list[LegacySourceRecord] = []
+    errors: list[str] = []
+    locator = Path(zip_path).name
+
+    try:
+        zf = zipfile.ZipFile(zip_path)
+    except (zipfile.BadZipFile, OSError) as exc:
+        return records, [f"归档包不可读 {locator}: {type(exc).__name__}: {exc}"]
+
+    with zf:
+        names = zf.namelist()
+        # 重复条目显式记录，不静默去重。
+        seen: dict[str, int] = {}
+        for n in names:
+            seen[n] = seen.get(n, 0) + 1
+        for n, count in seen.items():
+            if count > 1:
+                errors.append(f"归档包 {locator} 存在重复条目: {n} ×{count}")
+
+        if _INDEX_ENTRY not in names:
+            errors.append(f"归档包 {locator} 缺少包内索引 {_INDEX_ENTRY}")
+            return records, errors
+
+        try:
+            raw = zf.read(_INDEX_ENTRY)
+            index = json.loads(raw.decode("utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            errors.append(f"归档包 {locator} 索引解析失败: {type(exc).__name__}: {exc}")
+            return records, errors
+
+    books = index.get("books") or []
+    for book in books:
+        book_id = str(book.get("book_id") or "")
+        title = str(book.get("title") or "")
+        author = str(book.get("author") or "")
+        files = book.get("files") or []
+        if not files:
+            errors.append(f"归档包 {locator} 书籍 {book_id or title} 索引无文件条目")
+        for f in files:
+            file_id = str(f.get("file_id") or "")
+            inner = str(f.get("inner_name") or f.get("name") or "")
+            sha = str(f.get("sha256") or "")
+            size = f.get("size")
+            is_current = bool(f.get("is_current", True))
+            records.append(LegacySourceRecord(
+                source_type=models.SRC_ARCHIVE_ENTRY,
+                record_id=file_id,
+                raw_name=inner,
+                sha256=sha,
+                path="",
+                level=models.LEVEL_L4,  # 条目来自包内索引；正文 SHA 是否一致需 L5 流读核验
+                is_current=is_current,
+                title=title,
+                author=author,
+                locator=locator,
+                book_ref=book_id,
+            ))
+            # size 暂不进入记录结构；保留以备后续核验层级升级。
+            _ = size
+    return records, errors
+
+
+# ---------------------------------------------------------------------------
+# 历史版本台账 CSV（只读）
+# ---------------------------------------------------------------------------
+
+def read_ledger_csv(csv_path: Path) -> tuple[list[LegacySourceRecord], list[str]]:
+    """只读解析历史版本台账 CSV，输出历史文件名 / 指纹证据记录。"""
+    records: list[LegacySourceRecord] = []
+    errors: list[str] = []
+    locator = Path(csv_path).name
+
+    try:
+        text = Path(csv_path).read_text(encoding="utf-8-sig")
+    except OSError as exc:
+        return records, [f"台账 CSV 不可读 {locator}: {type(exc).__name__}: {exc}"]
+
+    reader = csv.DictReader(io.StringIO(text))
+    headers = reader.fieldnames or []
+
+    def col(*names: str) -> Optional[str]:
+        for name in names:
+            for h in headers:
+                if h and h.strip() == name:
+                    return h
+        return None
+
+    c_book = col("book_id", "书籍ID")
+    c_title = col("书名")
+    c_author = col("作者")
+    c_hist = col("历史文件名")
+    c_sha = col("历史SHA256")
+    c_zip = col("归档ZIP")
+    c_inner = col("归档包内名")
+
+    for row_no, row in enumerate(reader, start=2):
+        hist_name = str((row.get(c_hist) or "") if c_hist else "").strip()
+        if not hist_name:
+            continue
+        records.append(LegacySourceRecord(
+            source_type=models.SRC_ARCHIVE_LEDGER,
+            record_id=str((row.get(c_book) or "") if c_book else ""),
+            raw_name=hist_name,
+            sha256=str((row.get(c_sha) or "") if c_sha else "").strip(),
+            path=str((row.get(c_zip) or "") if c_zip else "").strip(),
+            level="",  # 台账仅记录指向，层级以归档包核验为准
+            title=str((row.get(c_title) or "") if c_title else "").strip(),
+            author=str((row.get(c_author) or "") if c_author else "").strip(),
+            locator=f"{locator}:行{row_no}",
+            book_ref=str((row.get(c_book) or "") if c_book else ""),
+        ))
+    return records, errors
+
+
+# ---------------------------------------------------------------------------
+# 备份 SQLite（mode=ro 只读）
+# ---------------------------------------------------------------------------
+
+
+def read_backup_db(db_path: Path) -> tuple[list[LegacySourceRecord], list[str]]:
+    """以只读方式打开备份 SQLite，读取文件原始文件名 / 指纹证据。
+
+    不执行任何写入；库结构缺表 / 缺列时记录错误并返回已得记录。
+    """
+    records: list[LegacySourceRecord] = []
+    errors: list[str] = []
+    locator = Path(db_path).name
+    uri = f"file:{db_path}?mode=ro"
+
+    try:
+        conn = sqlite3.connect(uri, uri=True)
+    except sqlite3.Error as exc:
+        return records, [f"备份库不可读 {locator}: {type(exc).__name__}: {exc}"]
+
+    try:
+        conn.row_factory = sqlite3.Row
+        # 关联链：book_files.content_id -> book_contents.content_id -> books.book_id。
+        rows = conn.execute(
+            """
+            SELECT f.file_id, f.original_name, f.sha256, f.source_path,
+                   b.title, b.author
+            FROM book_files f
+            LEFT JOIN book_contents c ON f.content_id = c.content_id
+            LEFT JOIN books b ON c.book_id = b.book_id
+            """
+        ).fetchall()
+    except sqlite3.Error as exc:
+        errors.append(f"备份库 {locator} 查询失败: {type(exc).__name__}: {exc}")
+        conn.close()
+        return records, errors
+
+    for r in rows:
+        original = str(r["original_name"] or "")
+        if not original:
+            continue
+        records.append(LegacySourceRecord(
+            source_type=models.SRC_BACKUP_ORIGINAL,
+            record_id=str(r["file_id"] or ""),
+            raw_name=original,
+            sha256=str(r["sha256"] or ""),
+            path=str(r["source_path"] or ""),
+            title=str(r["title"] or ""),
+            author=str(r["author"] or ""),
+            locator=locator,
+            book_ref="",
+        ))
+    conn.close()
+    return records, errors
+
+
+# ---------------------------------------------------------------------------
+# 改名记录 JSON（只读；old → new 标题映射）
+# ---------------------------------------------------------------------------
+
+_RENAME_KIND_SOURCE = {
+    models.SRC_RENAME_USER: "user",
+    models.SRC_RENAME_GAP: "gap",
+    models.SRC_RENAME_BRACKET: "bracket",
+    models.SRC_RENAME_ALIGN: "align",
+}
+
+
+def read_rename_json(json_path: Path, kind: str) -> tuple[list[LegacySourceRecord], list[str]]:
+    """解析改名记录 JSON。
+
+    ``kind`` 取 ``models.SRC_RENAME_*``；user 类读取 ``report.renamed[{book_id,old,new}]``，
+    其余按容错结构抽取含 ``orig / old / new`` 的条目。返回 ``(records, errors)``。
+    """
+    records: list[LegacySourceRecord] = []
+    errors: list[str] = []
+    locator = Path(json_path).name
+    source = _RENAME_KIND_SOURCE.get(kind)
+    if source is None:
+        return records, [f"未知改名记录类型: {kind}"]
+
+    try:
+        data = json.loads(Path(json_path).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return records, [f"改名 JSON 不可读 {locator}: {type(exc).__name__}: {exc}"]
+
+    entries: list[dict[str, Any]] = []
+    if source == "user":
+        report = (data or {}).get("report") or {}
+        entries = report.get("renamed") or []
+    else:
+        # 容错：data 可能是 dict 包列表，或直接是列表。
+        if isinstance(data, list):
+            entries = [e for e in data if isinstance(e, dict)]
+        elif isinstance(data, dict):
+            for key in ("renamed", "items", "records", "detail"):
+                if isinstance(data.get(key), list):
+                    entries = [e for e in data[key] if isinstance(e, dict)]
+                    break
+
+    for row_no, e in enumerate(entries, start=1):
+        old = str(e.get("old") or e.get("orig") or e.get("original") or "")
+        new = str(e.get("new") or e.get("new_name") or "")
+        book_ref = str(e.get("book_id") or e.get("id") or "")
+        if not old and not new:
+            continue
+        records.append(LegacySourceRecord(
+            source_type=kind,
+            record_id=book_ref,
+            raw_name=old,
+            old_title=old,
+            new_title=new,
+            title=new,
+            locator=f"{locator}:#{row_no}",
+            book_ref=book_ref,
+            is_current=False,  # 旧标题属历史信息，不冒充当前版
+        ))
+    return records, errors
+
+
+def collect_read_errors(results: list[tuple[list[LegacySourceRecord], list[str]]]) -> list[str]:
+    """汇总各读取器错误信息（服务层记录到预览备注，不静默丢弃）。"""
+    out: list[str] = []
+    for _, errs in results:
+        out.extend(errs)
+    return out

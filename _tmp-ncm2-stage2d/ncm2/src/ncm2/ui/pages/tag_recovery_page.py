@@ -65,9 +65,25 @@ _CATEGORY_LABELS: dict[str, str] = {
     models.TAG_CATEGORY_UNCLASSIFIED: "未分类",
 }
 
-# 证据来源 -> 展示文案（当前候选仅来自原始文件名；归档旧名 / 备份快照尚未接入）。
+# 证据来源 -> 展示文案（R8 接入归档 / 台账 / 备份 / 改名记录等外部历史来源）。
 _EVIDENCE_LABELS: dict[str, str] = {
     "original_name": "原始文件名",
+    models.SRC_ARCHIVE_ENTRY: "归档条目",
+    models.SRC_ARCHIVE_LEDGER: "历史台账",
+    models.SRC_BACKUP_ORIGINAL: "备份原名",
+    models.SRC_RENAME_USER: "改名记录",
+    models.SRC_RENAME_GAP: "改名缺口",
+    models.SRC_RENAME_BRACKET: "括号改名",
+    models.SRC_RENAME_ALIGN: "名称对齐",
+}
+
+# 关联依据 -> 展示文案（保守口径：冲突 / 未关联不冒充可靠候选）。
+_MATCH_LABELS: dict[str, str] = {
+    models.MATCH_FINGERPRINT: "指纹一致",
+    models.MATCH_PATH_FALLBACK: "路径降级",
+    models.MATCH_CONFLICT: "指纹冲突",
+    models.MATCH_AUXILIARY: "题名辅助",
+    models.MATCH_UNMATCHED: "未关联",
 }
 
 # 人工确认状态 -> 展示文案。
@@ -87,7 +103,7 @@ def _fmt_time(value: Any) -> str:
 # 候选明细表头（首列为勾选框，其余为只读文本）。
 _CAND_COLUMNS = (
     "勾选", "标签", "版本归属", "分类", "歧义原因",
-    "原始文件名", "文件来源", "文件 ID", "确认状态",
+    "原始文件名", "文件来源", "记录 ID", "关联依据", "层级", "指纹", "确认状态",
 )
 
 # R4 回填结果表头。
@@ -390,6 +406,11 @@ class TagRecoveryPage(QWidget):
                 )
             self.candidates_table.setCellWidget(row, 0, checkbox)
 
+            record_id = c.source_record_id or c.file_id
+            fp = c.source_sha256 or ""
+            fp_view = (fp[:8] + "…") if len(fp) > 8 else fp
+            basis_view = _MATCH_LABELS.get(c.match_basis, c.match_basis) if c.match_basis else ""
+            level_view = c.source_level or "—"
             values = (
                 self._mask(c.tag),
                 _VERSION_LABELS.get(c.version, c.version),
@@ -397,7 +418,10 @@ class TagRecoveryPage(QWidget):
                 self._mask(c.ambiguity_reason) if c.ambiguous else "",
                 self._mask(c.original_name),
                 _EVIDENCE_LABELS.get(c.evidence, c.evidence),
-                self._mask(c.file_id),
+                self._mask(record_id),
+                basis_view,
+                level_view,
+                self._mask(fp_view),
                 _REVIEW_LABELS.get(c.review, c.review),
             )
             for col, value in enumerate(values, start=1):

@@ -27,6 +27,7 @@ from typing import Any, Optional
 from sqlalchemy import select
 
 from . import models
+from .legacy_sources import LegacySourceRecord
 from .orm import (
     BookFileRow,
     BookRow,
@@ -169,8 +170,10 @@ class TagRecoveryService:
         db: 隔离数据库实例（``ncm2.db.database.Database``）。
     """
 
-    def __init__(self, db: Any) -> None:
+    def __init__(self, db: Any, legacy_records: Optional[list[LegacySourceRecord]] = None) -> None:
         self._db = db
+        # R8 外部历史来源内存记录（只读，不落库）；为空时行为与 R1–R7 一致。
+        self._legacy: list[LegacySourceRecord] = list(legacy_records or [])
 
     # ------------------------------------------------------------------
     # 批次 / 单本只读预览
@@ -237,33 +240,59 @@ class TagRecoveryService:
                         evidence="original_name",
                     ))
 
-            # 可进入当前简介预览的标签：版本归属明确为 current 且非歧义；
-            # 去重保序。historical / unverified / 歧义项只留在候选明细，不进预览。
-            preview_tags: list[str] = []
-            preview_seen: set[str] = set()
-            for c in candidates:
-                if c.version != models.TAG_VERSION_CURRENT or c.ambiguous:
-                    continue
-                key = c.tag.casefold()
-                if key not in preview_seen:
-                    preview_seen.add(key)
-                    preview_tags.append(c.tag)
-            proposed = build_preview_summary(row.summary or "", preview_tags)
-            version_note = self._version_note(current, files, version_notes)
-            # updated_at 在读取 BookRow 的同一会话内取得，与 original_summary /
-            # preview_tags 构成同一份预览结果；不在预览结束后再单独查库补填。
-            return models.TagRecoveryPreview(
-                book_id=book_id,
-                title=row.title or "",
-                author=row.author or "",
-                original_summary=row.summary or "",
-                candidates=tuple(candidates),
-                proposed_summary=proposed,
-                version_note=version_note,
-                preview_tags=tuple(preview_tags),
-                updated_at=_iso(row.updated_at),
-                status=models.TAG_PREVIEW_OK,
-            )
+        # R8：外部历史来源候选（归档条目 / 台账 / 备份 original_name / 改名记录）。
+        # 关联判定保守：指纹优先，冲突不被路径覆盖；题名 / 作者仅辅助线索。
+        # 冲突、未关联、历史版候选保留在明细并标注依据，不进拟恢复标签。
+        for record in self._legacy:
+            basis = self._match_legacy(files, record, row)
+            legacy_version = self._legacy_version(record, basis)
+            for item in extract_candidates(record.raw_name or ""):
+                candidates.append(models.TagCandidate(
+                    tag=item["tag"],
+                    book_id=book_id,
+                    file_id=record.record_id,
+                    original_name=record.raw_name,
+                    version=legacy_version,
+                    category=item["category"],
+                    review=models.TAG_REVIEW_MANUAL,
+                    ambiguous=item["ambiguous"] == "true",
+                    ambiguity_reason=item["ambiguity_reason"],
+                    evidence=record.source_type,
+                    source_record_id=record.record_id,
+                    source_sha256=record.sha256,
+                    match_basis=basis,
+                    source_level=record.level,
+                    source_locator=record.locator,
+                ))
+
+        # 可进入当前简介预览的标签：版本归属明确为 current 且非歧义；
+        # 去重保序。historical / unverified / 歧义项只留在候选明细，不进预览。
+        # R8：外部来源冲突、未关联、历史版候选同样被此过滤排除，不进拟恢复简介。
+        preview_tags: list[str] = []
+        preview_seen: set[str] = set()
+        for c in candidates:
+            if c.version != models.TAG_VERSION_CURRENT or c.ambiguous:
+                continue
+            key = c.tag.casefold()
+            if key not in preview_seen:
+                preview_seen.add(key)
+                preview_tags.append(c.tag)
+        proposed = build_preview_summary(row.summary or "", preview_tags)
+        version_note = self._version_note(current, files, version_notes)
+        # updated_at 在读取 BookRow 的同一会话内取得，与 original_summary /
+        # preview_tags 构成同一份预览结果；不在预览结束后再单独查库补填。
+        return models.TagRecoveryPreview(
+            book_id=book_id,
+            title=row.title or "",
+            author=row.author or "",
+            original_summary=row.summary or "",
+            candidates=tuple(candidates),
+            proposed_summary=proposed,
+            version_note=version_note,
+            preview_tags=tuple(preview_tags),
+            updated_at=_iso(row.updated_at),
+            status=models.TAG_PREVIEW_OK,
+        )
 
     # ------------------------------------------------------------------
     # 版本身份核对
@@ -338,6 +367,54 @@ class TagRecoveryService:
             if TagRecoveryService._matches(h, f):
                 return models.TAG_VERSION_HISTORICAL, "文件匹配到历史版本留痕，标签不自动挂当前版"
         return models.TAG_VERSION_UNVERIFIED, "文件未匹配到当前/历史版本留痕，候选归属待核实"
+
+    # ------------------------------------------------------------------
+    # R8 外部历史来源关联（复用指纹优先 / 路径降级保守口径）
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _match_legacy(
+        files: list[BookFileRow],
+        record: LegacySourceRecord,
+        row: BookRow,
+    ) -> str:
+        """外部来源记录与本书库内文件的关联依据（保守，不跨源臆断归并）。
+
+        - 双方 SHA 非空：一致 → ``fingerprint``；不一致 → ``conflict``（路径 / 题名 /
+          作者不得覆盖该冲突）。
+        - 至少一方 SHA 缺失：双方非空路径完全一致 → ``path_fallback``。
+        - 仅题名相同 → ``auxiliary`` 辅助线索，不足以可靠归并。
+        - 其余 → ``unmatched``。
+        """
+        rec_sha = (record.sha256 or "").strip()
+        rec_path = (record.path or "").strip()
+        file_shas = [(f.sha256 or "").strip() for f in files]
+        file_paths = [(f.source_path or "").strip() for f in files]
+        nonempty_sha = [s for s in file_shas if s]
+
+        if rec_sha:
+            if rec_sha in nonempty_sha:
+                return models.MATCH_FINGERPRINT
+            if nonempty_sha:
+                return models.MATCH_CONFLICT
+
+        if rec_path and rec_path in [p for p in file_paths if p]:
+            return models.MATCH_PATH_FALLBACK
+
+        if record.title and row.title and record.title.strip() == (row.title or "").strip():
+            return models.MATCH_AUXILIARY
+        return models.MATCH_UNMATCHED
+
+    @staticmethod
+    def _legacy_version(record: LegacySourceRecord, basis: str) -> str:
+        """外部来源候选的版本归属：冲突 / 未关联归 unverified；旧版记录归 historical。"""
+        if basis == models.MATCH_CONFLICT:
+            return models.TAG_VERSION_UNVERIFIED
+        if not record.is_current:
+            return models.TAG_VERSION_HISTORICAL
+        if basis in (models.MATCH_FINGERPRINT, models.MATCH_PATH_FALLBACK):
+            return models.TAG_VERSION_CURRENT
+        return models.TAG_VERSION_UNVERIFIED
 
     @staticmethod
     def _version_note(

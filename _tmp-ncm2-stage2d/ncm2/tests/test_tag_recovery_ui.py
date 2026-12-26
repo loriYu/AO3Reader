@@ -114,7 +114,7 @@ def test_single_book_shows_current_only_in_preview(assembled, qapp):
     # 明细展示文件来源（原始文件名）与人工确认状态；拟恢复标签单列展示。
     rows = _rows_by_tag(page)
     src_col = page.candidates_table.item(rows["瓶邪"], 6).text()
-    review_col = page.candidates_table.item(rows["瓶邪"], 8).text()
+    review_col = page.candidates_table.item(rows["瓶邪"], 11).text()
     assert src_col == "原始文件名"
     assert review_col == "待人工确认"
     assert "瓶邪" in page.proposed_tags_label.text()

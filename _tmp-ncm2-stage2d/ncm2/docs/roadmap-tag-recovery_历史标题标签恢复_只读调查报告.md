@@ -1058,4 +1058,82 @@ R4 接入后独立复核发现：`tag_recovery_page.py` 的 `_apply_action_state
 - 未改动 R1–R6 已通过的候选提取、预览、受控回填、撤销、准入与指纹 / 路径 / 版本归属 fail-closed 规则；未放宽任何安全规则；未启动广告 C2。
 - 本轮通过只代表历史来源核验与接入准备完成，**不代表 A26 全部完成、不代表历史标签已恢复、不代表正式回填已获授权**。R7 到此停止，等待 ChatGPT 独立复核。
 
+### 10.20 R8：归档与历史备份来源接入现有历史标签候选服务（只读接入、候选关联与预览，未回填）
+
+> 基线 `9086f469a700b15fda346d372c470707fba39375`（R7 最终 HEAD）。本轮把 R7 已核验的归档 ZIP 包内索引、历史版本台账 CSV、备份库 `original_name`、`user-titles` 旧→新标题映射、`name-gap` / `bracket-rename` / `name-align` 改名记录，接入现有 `TagRecoveryService` 候选提取体系。本轮只做只读来源接入、候选关联与预览，**不执行任何回填**；未修改 NCM1 / NCM2 正式数据库，未连接云端或缤纷 S3，未上传 / 删除 / 覆盖 / 迁移归档文件，未绕过 R3 Writer 与 R4 `ProtectedOperationEntry`，未开放生产写入，未改变已通过的 SHA / 版本归属 / 歧义拒绝规则，未启动广告 C2。
+
+#### 10.20.1 接入范围与来源类型
+
+本轮读取器覆盖的外部历史来源（与 R7 §10.19 取证范围对齐）：
+
+| 来源类型常量 | 展示文案 | 读取器 / 来源 |
+| --- | --- | --- |
+| `SRC_ARCHIVE_ENTRY` | 归档条目 | `read_archive_zip`：归档 ZIP 包内索引 `_包内索引.json` 条目名、`file_id`、`sha256`、`is_current`、题名 / 作者、归档包定位 |
+| `SRC_ARCHIVE_LEDGER` | 历史台账 | `read_ledger_csv`：历史版本台账 CSV（book_id / 书名 / 作者 / 历史文件名 / 历史 SHA / 归档 ZIP / 包内名 / 行号） |
+| `SRC_BACKUP_ORIGINAL` | 备份原名 | `read_backup_db`：备份 SQLite 以 `mode=ro` 只读打开，取 `original_name` / 指纹 / 路径 / 题名 / 作者 |
+| `SRC_RENAME_USER` | 改名记录 | `read_rename_json(kind="user")`：`user-titles` `report.renamed` `{book_id, old, new}` 旧→新映射 |
+| `SRC_RENAME_GAP` | 改名缺口 | `read_rename_json(kind="gap")`：`name-gap` 原名线索 |
+| `SRC_RENAME_BRACKET` | 括号改名 | `read_rename_json(kind="bracket")`：`bracket-rename` 记录 |
+| `SRC_RENAME_ALIGN` | 名称对齐 | `read_rename_json(kind="align")`：`name-align` 记录 |
+
+**未接入的弱关联**：`imported.json` 以原始路径 | 大小 | mtime 为键、无 `book_id`，属 R7 §10.19.5 已确认的弱关联线索，本轮**不提供读取器、不作可靠书籍关联**；`risky-names` 等仅作线索、不单独成候选来源。
+
+#### 10.20.2 落地架构（方案 1：内存只读读取器，不新增持久化层）
+
+- **读取器现场解析临时 / 外部文件，产出内存标准证据记录** `LegacySourceRecord`，交现有 `TagRecoveryService` 处理；**不新增 ORM 表、不建中间层持久化库、不写入外部来源、不改资料库结构**。
+- **流式按需读取**：归档 ZIP 只打开目录并读取包内索引 JSON 条目，不解压正文、不把整包加载进内存；备份 SQLite 以 `file:…?mode=ro` 只读打开；CSV / JSON 只读解析。
+- 解析错误（损坏归档、缺索引、JSON / CSV 解析失败等）收集到 `errors`，不静默丢弃、不臆造关联；重复条目显式检出，不静默去重。
+- 每条内存证据记录保留：来源类型、来源记录 ID、原始字符串、来源文件指纹、来源路径、归档核验层级（L1–L5）、是否当前版、来源定位（归档包 / 文件 / 行号）、来源侧书籍标识（仅辅助，不用于跨库可靠归并）。
+
+#### 10.20.3 候选关联规则（复用 R1 / R5-R1 保守口径，不另造规则）
+
+服务层新增静态方法 `_match_legacy`，按既有指纹优先口径判定外部记录与本书库内文件的关联依据：
+
+| 关联依据常量 | 判定条件 | 版本归属 |
+| --- | --- | --- |
+| `MATCH_FINGERPRINT` | 双方 SHA 非空且一致 | 指纹 / 路径降级一致且当前版 → `current` |
+| `MATCH_PATH_FALLBACK` | 至少一方 SHA 缺失，且双方非空路径完全一致 | 同上 → `current` |
+| `MATCH_CONFLICT` | 双方 SHA 非空但不一致；路径 / 题名 / 作者不得覆盖该冲突 | 一律 `unverified` |
+| `MATCH_AUXILIARY` | 仅题名相同，作辅助线索，不足以可靠归并 | `unverified` |
+| `MATCH_UNMATCHED` | 其余情形，无法可靠关联 | `unverified` |
+
+`_legacy_version` 归属口径：冲突 → `unverified`；旧版记录（`is_current=False`，如改名旧名）→ `historical`；指纹 / 路径降级一致且当前版 → `current`；其余 → `unverified`。历史版本不冒充当前版本；题名 / 作者 / 大小 / 章节数仅作辅助线索，不能覆盖明确 SHA 冲突。
+
+冲突、未关联、历史版、歧义候选一律保留在候选明细并标注依据，被既有 `preview_tags` 过滤排除，**不进拟恢复简介**；多来源冲突分别保留证据、单独展示，不自动择一、不互相覆盖。
+
+#### 10.20.4 服务层与 UI 改动
+
+- **`library/models.py`**：追加 `SRC_*` 来源类型、`MATCH_*` 关联依据、`LEVEL_L1..L5` 层级常量；`TagCandidate` 追加 5 个可空默认字段 `source_record_id / source_sha256 / match_basis / source_level / source_locator`。回填链路（writer）只消费 `preview_tags / original_summary / updated_at`，新增字段不破坏既有写回与撤销编排。
+- **新建 `library/legacy_sources.py`**：`LegacySourceRecord` 数据类 + 四个只读读取器 + `collect_read_errors`；不依赖 Qt，纯函数 / 读取器可直接隔离单测。
+- **`library/tag_recovery_service.py`**：`__init__` 增可选 `legacy_records` 参数；库内文件候选之后追加外部来源候选；新增 `_match_legacy / _legacy_version`。
+- **`ui/pages/tag_recovery_page.py`**：候选表由 9 列扩为 12 列，新增「记录 ID / 关联依据 / 层级 / 指纹」四列；补来源类型与关联依据展示映射；记录 ID 取 `source_record_id or file_id`，指纹展示前缀，层级空显示 `—`；展示文本仍走现有 `_mask()` 脱敏，内存条目与库内原简介保持原样、不回写。
+
+#### 10.20.5 接入程度与未接线边界
+
+本轮落地的是**只读来源读取服务、服务层可选证据装配点、关联判定与 UI 证据明细展示**。应用装配层（`app.py` / 主窗口）尚未调用读取器把真实外部文件解析结果注入 service：`legacy_records` 默认为空，现有库内原始文件名候选链路行为不变。
+
+真实外部来源的应用装配接线（读取器 → service 注入）需在 NCM2 具备可隔离访问的真实资料 / 归档副本后再接；本轮本地 NCM2 为空库，真实归档 / 备份 / 云端不可达，不产生生产归档解析成功率或标签恢复率。隔离夹具测试只验证临时 ZIP / CSV / 备份 SQLite / 内存对象上的解析与关联判定逻辑，**不代表生产归档解析链路已接通、不代表真实归档条目可读或正文完整、不代表恢复率**。
+
+#### 10.20.6 隔离测试覆盖
+
+新增 `tests/test_a26_r8_legacy_sources.py` 14 例（隔离 SQLite + 临时 ZIP / CSV / 备份夹具 + 虚构记录，真实生产服务 / 读取器 / 页面链路，非测试模拟函数）：
+
+- 损坏 ZIP 报错不强行读条目；缺索引报错；重复条目显式检出不静默去重；归档索引解析并携带层级；台账 CSV 解析；`user-titles` 旧→新映射解析；备份 SQLite 只读解析；
+- 指纹一致 current 候选进入预览；SHA 冲突不被路径覆盖；一方缺 SHA 路径完全一致降级；多来源冲突分别留证不合并；历史版不挂当前版；未关联标 `unverified`；服务只读无写回。
+
+既有规则回归：service 21、writer 37、UI 45、R7 隔离原型 6 例全部复跑通过。
+
+#### 10.20.7 仍无法验证的事项与后续必要条件
+
+- **真实外部来源接线未接**：读取器 → service 注入留待 NCM2 有可隔离访问的真实资料 / 归档副本后；接线前不得宣称归档 / 备份来源已进入候选提取。
+- **生产恢复率不可测**：本地 NCM2 空库，跨库 NCM1→NCM2 关联率、冲突比例待 NCM2 导入真实资料后按 R5-R1 出分桶；隔离夹具结果不冒充生产恢复率。
+- **旧整包 db / staging 库 / 1,969 条旧归档条目**沿用 R7 §10.19.10 挂账，本轮未取得新正文证据；弱关联 `imported.json` 不接入。
+- 未来任何回填仍须走 R3 `TagRecoveryWriter` 快照绑定 / 二次校验 / 乐观并发 / 留痕撤销与 R4 准入闸门；授权绑定 / 审计 / 锁 / 模式屏障 / `MetadataGateway` / `LibraryWriter` 齐备，缺一即 fail-closed。
+
+#### 10.20.8 R8 边界声明与停止状态
+
+- 本轮为只读来源接入与候选关联预览：未修改 NCM1 / NCM2 正式数据库，未执行标签 / 标题 / 简介回填或撤销；未做归档重打包、覆盖、删除或迁移；未进行云端上传 / 下载 / 迁移 / 对账，未接触缤纷 S3，未将真实资料上传外部服务；未影响 NCM1 正常使用。
+- 未改动 R1–R7 已通过的候选提取、预览、受控回填、撤销、准入与指纹 / 路径 / 版本归属 fail-closed 规则；未放宽任何安全规则；未启动广告 C2。
+- 本轮通过只代表归档 / 历史备份来源的只读接入准备在服务层落地，**不代表 A26 全部完成、不代表历史标签已恢复、不代表正式回填已获授权**；R8 到此停止，等待 ChatGPT 独立复核。
+
 

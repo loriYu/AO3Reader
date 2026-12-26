@@ -457,6 +457,38 @@ TAG_CATEGORY_UNCLASSIFIED = "unclassified"
 # 复核状态：民间写法 / 未命中词表 / 歧义项一律人工确认，不自动定性。
 TAG_REVIEW_MANUAL = "manual"
 
+# ---- A26-R8 外部历史来源（内存只读，不落库）----
+
+# 来源类型：归档包内索引条目 / 历史版本台账 CSV / 备份库 original_name / 各类改名记录。
+# imported.json 以路径|大小|mtime 为键、无 book_id，属弱关联，不提供读取器、不作可靠书籍关联。
+SRC_ARCHIVE_ENTRY = "archive_entry"
+SRC_ARCHIVE_LEDGER = "archive_ledger"
+SRC_BACKUP_ORIGINAL = "backup_original_name"
+SRC_RENAME_USER = "rename_user_title"
+SRC_RENAME_GAP = "rename_gap"
+SRC_RENAME_BRACKET = "rename_bracket"
+SRC_RENAME_ALIGN = "rename_align"
+
+# 来源记录与库内资料的关联依据（保守口径，复用 R1 指纹优先 / 路径降级规则）：
+# fingerprint    双方 SHA 非空且一致；
+# path_fallback  至少一方 SHA 缺失，且双方非空路径完全一致；
+# conflict       双方 SHA 非空但不一致，指纹冲突，路径 / 题名 / 作者不得覆盖；
+# auxiliary      仅题名 / 作者 / 大小等辅助线索，不足以可靠归并；
+# unmatched      指纹与路径都无法可靠关联。
+MATCH_FINGERPRINT = "fingerprint"
+MATCH_PATH_FALLBACK = "path_fallback"
+MATCH_CONFLICT = "conflict"
+MATCH_AUXILIARY = "auxiliary"
+MATCH_UNMATCHED = "unmatched"
+
+# 归档核验层级（对齐 R7 五层口径）：L1 外部索引有记录 / L2 ZIP 存在 / L3 可打开 /
+# L4 包内条目存在 / L5 正文 SHA 与索引一致。来源记录只保留其已达层级，不得把 L3/L4 冒充 L5。
+LEVEL_L1 = "L1"
+LEVEL_L2 = "L2"
+LEVEL_L3 = "L3"
+LEVEL_L4 = "L4"
+LEVEL_L5 = "L5"
+
 # 预览条目状态：ok / not_found / error（error 为单本异常，不拖垮整批）。
 TAG_PREVIEW_OK = "ok"
 TAG_PREVIEW_NOT_FOUND = "not_found"
@@ -482,6 +514,14 @@ class TagCandidate:
     ambiguous: bool
     ambiguity_reason: str
     evidence: str = "original_name"
+    # R8 外部历史来源证据字段（仅 original_name 来源时为空）：
+    # source_record_id 来源记录 ID；source_sha256 来源文件指纹；match_basis 关联依据；
+    # source_level 归档核验层级；source_locator 来源定位（归档包 / 文件 / 行号等）。
+    source_record_id: str = ""
+    source_sha256: str = ""
+    match_basis: str = ""
+    source_level: str = ""
+    source_locator: str = ""
 
 
 @dataclass(frozen=True)

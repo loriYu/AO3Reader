@@ -306,8 +306,8 @@ R1-R3 到此停止，等待 ChatGPT 独立复核生产服务源码、指纹优�
 
 | 笔 | HEAD | 父提交 | 说明 |
 | --- | --- | --- | --- |
-| R2-1 | _本业务笔，SHA 见 git log_ | `ebd787e2f7a9621a7b4398a8a202ed02bcb4f349` | feat(ncm2-a26-r2): 只读预览 UI 页接入真实服务，单本/批次浏览、四类分桶、内存排除与预览刷新，只读不落库；补 UI 隔离测试与文档 |
-| R2-2 | _收口笔，SHA 见 git log_ | _R2-1_ | docs(ncm2-a26-r2): 台账收口（提交链 / 指纹 / Raw 核验结论回填） |
+| R2-1 | `eba6bdc402212ae68628d8261a20e9b530bf1821` | `ebd787e2f7a9621a7b4398a8a202ed02bcb4f349` | feat(ncm2-a26-r2): 只读预览 UI 页接入真实服务，单本/批次浏览、四类分桶、内存排除与预览刷新，只读不落库；补 UI 隔离测试与文档 |
+| R2-2 | _收口笔，SHA 见 git log_ | `eba6bdc402212ae68628d8261a20e9b530bf1821` | docs(ncm2-a26-r2): 台账收口（提交链 / 指纹 / Raw 核验结论回填） |
 | R2-3 | _自指回填笔，SHA 见 git log_ | _R2-2_ | docs(ncm2-a26-r2): 回填 R2-2 自身提交 SHA（收口笔自指回填，非业务改动） |
 
 ### 11.3 修改文件清单
@@ -336,14 +336,14 @@ R1-R3 到此停止，等待 ChatGPT 独立复核生产服务源码、指纹优�
 
 | 文件 | blob SHA1 | 字节 | SHA-256 前 16 | 备注 |
 | --- | --- | --- | --- | --- |
-| `src/ncm2/ui/pages/tag_recovery_page.py` | _收口回填_ | _收口回填_ | _收口回填_ | R2 新增只读预览页 |
-| `src/ncm2/ui/pages/__init__.py` | _收口回填_ | _收口回填_ | _收口回填_ | 导出新页面 |
-| `src/ncm2/ui/main_window.py` | _收口回填_ | _收口回填_ | _收口回填_ | 导航 / 栈 / 注入接线 |
-| `src/ncm2/ui/app.py` | _收口回填_ | _收口回填_ | _收口回填_ | 构造服务并传入主窗口 |
-| `tests/test_tag_recovery_ui.py` | _收口回填_ | _收口回填_ | _收口回填_ | R2 UI 隔离测试 12 例 |
-| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | _收口回填_ | _收口回填_ | _收口回填_ | §10.9 R2 段 |
-| `docs/NCM2.0_新旧功能映射表.md` | _收口回填_ | _收口回填_ | _收口回填_ | A26 S2+ |
-| `docs/NCM2.0_第二阶段专题覆盖矩阵.md` | _收口回填_ | _收口回填_ | _收口回填_ | §07 第 7 条 |
+| `src/ncm2/ui/pages/tag_recovery_page.py` | `7a2acf55044bf1ae47ed2e09a6f97f54566dab06` | 16068 | `881ecd1479853274` | R2 新增只读预览页 |
+| `src/ncm2/ui/pages/__init__.py` | `8802b7b4c175e5fff156bac5982822100588da92` | 630 | `026b50a1a34d7a5b` | 导出新页面 |
+| `src/ncm2/ui/main_window.py` | `c7093d6c8d4157628c77697a828fc0d82fe241fe` | 20931 | `b6e1b1674ebc31ee` | 导航 / 栈 / 注入接线 |
+| `src/ncm2/ui/app.py` | `92746717244f8cdd9f2c4a25e174888df3d3028a` | 8587 | `f6ec41a7f9d4f36d` | 构造服务并传入主窗口 |
+| `tests/test_tag_recovery_ui.py` | `3b693e478151b3c3f6a3574fa2af503899f39940` | 11147 | `98f863a158e92b1c` | R2 UI 隔离测试 12 例 |
+| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | `89606a4ccfa2e7864fbb68696c47f7785efdde8f` | 50908 | `7389ba14c58f1f5d` | §10.9 R2 段 |
+| `docs/NCM2.0_新旧功能映射表.md` | `ee515b3b3948f9f2380c354a1532c1d838ba324c` | 51337 | `75a5b86a0d16e09c` | A26 S2+ |
+| `docs/NCM2.0_第二阶段专题覆盖矩阵.md` | `a42ad68ffd14f4df06fe79e1595ed5bec0019784` | 37833 | `7b8da655b0bccfa` | §07 第 7 条 |
 
 > 台账自身 blob 随收口笔变化，按自指口径不列入指纹表。服务层三文件未改，沿用 R1-R3 已核验指纹。
 
@@ -367,7 +367,16 @@ R1-R3 到此停止，等待 ChatGPT 独立复核生产服务源码、指纹优�
 
 | 文件 | blob SHA1 | 字节 | 下载核验 | 结论 |
 | --- | --- | --- | --- | --- |
-| _收口回填_ | _收口回填_ | _收口回填_ | _收口回填_ | _收口回填_ |
+| `src/ncm2/ui/pages/tag_recovery_page.py` | `7a2acf55044bf1ae47ed2e09a6f97f54566dab06` | 16068 | HTTP 200 / CL 16068 / 下载 16068 / 本地 16068 / SHA-256 `881ecd14…dbdbfce` 一致 | PASS |
+| `src/ncm2/ui/pages/__init__.py` | `8802b7b4c175e5fff156bac5982822100588da92` | 630 | HTTP 200 / CL 630 / 下载 630 / 本地 630 / SHA-256 `026b50a1…1019e9d` 一致 | PASS |
+| `src/ncm2/ui/main_window.py` | `c7093d6c8d4157628c77697a828fc0d82fe241fe` | 20931 | HTTP 200 / CL 20931 / 下载 20931 / 本地 20931 / SHA-256 `b6e1b167…b0749c7` 一致 | PASS |
+| `src/ncm2/ui/app.py` | `92746717244f8cdd9f2c4a25e174888df3d3028a` | 8587 | HTTP 200 / CL 8587 / 下载 8587 / 本地 8587 / SHA-256 `f6ec41a7…003b67` 一致 | PASS |
+| `tests/test_tag_recovery_ui.py` | `3b693e478151b3c3f6a3574fa2af503899f39940` | 11147 | HTTP 200 / CL 11147 / 下载 11147 / 本地 11147 / SHA-256 `98f863a1…9db5d50` 一致 | PASS |
+| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | `89606a4ccfa2e7864fbb68696c47f7785efdde8f` | 50908 | HTTP 200 / CL 50908 / 下载 50908 / 本地 50908 / SHA-256 `7389ba14…118ad25` 一致 | PASS |
+| `docs/NCM2.0_新旧功能映射表.md` | `ee515b3b3948f9f2380c354a1532c1d838ba324c` | 51337 | HTTP 200 / CL 51337 / 下载 51337 / 本地 51337 / SHA-256 `75a5b86a…4451c5d` 一致 | PASS |
+| `docs/NCM2.0_第二阶段专题覆盖矩阵.md` | `a42ad68ffd14f4df06fe79e1595ed5bec0019784` | 37833 | HTTP 200 / CL 37833 / 下载 37833 / 本地 37833 / SHA-256 `7b8da655…e8e2b43` 一致 | PASS |
+
+**R2 合计 8/8 PASS，0 FAIL**；无截断、无编码转义、无远端本地不一致。台账自身 blob 随收口笔变化，按自指口径不列入核验表。服务层 `tag_recovery_service.py` / `models.py` / `test_tag_recovery_service.py` 本轮未改，blob 沿用 R1-R3 已核验值。
 
 ### 11.7 R2 边界与挂账
 

@@ -194,6 +194,42 @@ def _seed(db: Database) -> None:
         _add_version(s, book_id="b7", version_id="v8", sha="l" * 64,
                      status=orm.VERSION_STATUS_CURRENT, relation=orm.REL_INITIAL)
 
+        # B8：current 留痕与文件路径相同、但 SHA 不同（同路径被替换、指纹已变）
+        # → 指纹冲突为准，路径不能覆盖；无历史留痕 → unverified，不进预览。
+        _add_book(s, book_id="b8", title="指纹冲突书名", author="佚名", summary="")
+        _add_file(s, book_id="b8", file_id="f11", original_name="【冲突标】指纹冲突书名.txt",
+                  sha="h" * 64, source_path="/lib/b8.txt")
+        _add_version(s, book_id="b8", version_id="v10", sha="g" * 64,
+                     status=orm.VERSION_STATUS_CURRENT, relation=orm.REL_INITIAL,
+                     source_path="/lib/b8.txt")
+
+        # B9：historical 留痕与文件路径相同、但 SHA 不同 → 不得误判 historical → unverified。
+        _add_book(s, book_id="b9", title="历史指纹冲突书名", author="佚名", summary="")
+        _add_file(s, book_id="b9", file_id="f12", original_name="【旧版冲突】历史指纹冲突书名.txt",
+                  sha="i" * 64, source_path="/lib/b9.txt")
+        _add_version(s, book_id="b9", version_id="v11", sha="j" * 64,
+                     status=orm.VERSION_STATUS_CURRENT, relation=orm.REL_INITIAL,
+                     source_path="/lib/v11.txt")
+        _add_version(s, book_id="b9", version_id="v11h", sha="k" * 64,
+                     status=orm.VERSION_STATUS_HISTORICAL, relation=orm.REL_CHANGED,
+                     source_path="/lib/b9.txt")
+
+        # B10：一方 SHA 缺失、路径相同 → 降级路径匹配，归 current。
+        _add_book(s, book_id="b10", title="缺指纹路径书名", author="佚名", summary="")
+        _add_file(s, book_id="b10", file_id="f13", original_name="【路径标】缺指纹路径书名.txt",
+                  sha="m" * 64, source_path="/lib/b10.txt")
+        _add_version(s, book_id="b10", version_id="v12", sha="",
+                     status=orm.VERSION_STATUS_CURRENT, relation=orm.REL_INITIAL,
+                     source_path="/lib/b10.txt")
+
+        # B11：双方 SHA 均缺失、路径不同 → 无法可靠匹配 → unverified。
+        _add_book(s, book_id="b11", title="双缺指纹书名", author="佚名", summary="")
+        _add_file(s, book_id="b11", file_id="f14", original_name="【双缺标】双缺指纹书名.txt",
+                  sha="", source_path="/lib/f14.txt")
+        _add_version(s, book_id="b11", version_id="v13", sha="",
+                     status=orm.VERSION_STATUS_CURRENT, relation=orm.REL_INITIAL,
+                     source_path="/lib/v13.txt")
+
 
 def test_service_links_candidates_to_real_book_and_file(tmp_path: Path):
     """生产服务装配真实库；候选关联到正确 book_id / file_id，不错配。"""
@@ -399,3 +435,69 @@ def test_batch_isolates_single_book_exception(tmp_path: Path, monkeypatch: pytes
     assert "单本预览异常" in by_id["b1"].error
     assert by_id["b2"].status == models.TAG_PREVIEW_OK
     assert batch.error_count == 1 and batch.ok_count == 1
+
+
+# ---------------------------------------------------------------------------
+# R1-R3：SHA256 与路径冲突时的身份匹配口径
+# ---------------------------------------------------------------------------
+
+def test_sha_match_path_diff_still_current(tmp_path: Path):
+    """双方 SHA 相同、路径不同：允许内容指纹匹配，归 current。"""
+    db = _make_db(tmp_path)
+    _seed(db)
+    svc = TagRecoveryService(db)
+    preview = svc.preview_for_book("b1")
+    f1 = next(c for c in preview.candidates if c.file_id == "f1")
+    assert f1.version == models.TAG_VERSION_CURRENT
+    assert f1.tag == "瓶邪"
+    assert preview.preview_tags == ("瓶邪",)
+
+
+def test_current_same_path_sha_diff_is_unverified(tmp_path: Path):
+    """current 留痕与文件路径相同、SHA 不同：指纹冲突为准，不得归 current。"""
+    db = _make_db(tmp_path)
+    _seed(db)
+    svc = TagRecoveryService(db)
+    preview = svc.preview_for_book("b8")
+    assert {c.tag for c in preview.candidates} == {"冲突标"}
+    assert all(c.version == models.TAG_VERSION_UNVERIFIED for c in preview.candidates)
+    assert preview.preview_tags == ()
+    assert "冲突标" not in preview.proposed_summary
+
+
+def test_historical_same_path_sha_diff_not_misclassified(tmp_path: Path):
+    """historical 留痕与文件路径相同、SHA 不同：不得误判 historical，归 unverified。"""
+    db = _make_db(tmp_path)
+    _seed(db)
+    svc = TagRecoveryService(db)
+    preview = svc.preview_for_book("b9")
+    assert {c.tag for c in preview.candidates} == {"旧版冲突"}
+    versions = {c.version for c in preview.candidates}
+    assert versions == {models.TAG_VERSION_UNVERIFIED}
+    assert models.TAG_VERSION_HISTORICAL not in versions
+    assert preview.preview_tags == ()
+    assert "旧版冲突" not in preview.proposed_summary
+
+
+def test_one_side_sha_missing_same_path_fallback_match(tmp_path: Path):
+    """一方 SHA 缺失、路径相同：允许降级路径匹配，归 current 并进预览。"""
+    db = _make_db(tmp_path)
+    _seed(db)
+    svc = TagRecoveryService(db)
+    preview = svc.preview_for_book("b10")
+    assert {c.tag for c in preview.candidates} == {"路径标"}
+    assert all(c.version == models.TAG_VERSION_CURRENT for c in preview.candidates)
+    assert preview.preview_tags == ("路径标",)
+    assert preview.proposed_summary.startswith("路径标")
+
+
+def test_both_sha_missing_path_diff_is_unverified(tmp_path: Path):
+    """双方 SHA 均缺失、路径不同：无法可靠匹配，归 unverified。"""
+    db = _make_db(tmp_path)
+    _seed(db)
+    svc = TagRecoveryService(db)
+    preview = svc.preview_for_book("b11")
+    assert {c.tag for c in preview.candidates} == {"双缺标"}
+    assert all(c.version == models.TAG_VERSION_UNVERIFIED for c in preview.candidates)
+    assert preview.preview_tags == ()
+    assert "双缺标" not in preview.proposed_summary

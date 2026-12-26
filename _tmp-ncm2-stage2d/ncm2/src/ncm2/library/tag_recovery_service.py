@@ -278,11 +278,22 @@ class TagRecoveryService:
 
     @staticmethod
     def _matches(version: BookVersionRow, f: BookFileRow) -> bool:
-        """文件与版本留痕按 SHA256（非空）或 source_path 匹配。"""
-        if version.sha256 and f.sha256 and version.sha256 == f.sha256:
-            return True
-        if version.source_path and f.source_path and version.source_path == f.source_path:
-            return True
+        """文件与版本留痕身份匹配（保守口径，指纹优先于路径）。
+
+        - 双方 SHA256 均非空：以 SHA256 为准，**必须相同才匹配**；指纹不一致时
+          即使 ``source_path`` 相同也判不匹配，路径不能覆盖明确的指纹冲突。
+        - 至少一方 SHA256 缺失：降级使用双方非空且完全相同的 ``source_path`` 匹配。
+        - 指纹与路径都无法可靠匹配时返回 ``False``，由上层归 ``unverified``。
+        """
+        v_sha = (version.sha256 or "").strip()
+        f_sha = (f.sha256 or "").strip()
+        if v_sha and f_sha:
+            # 双方指纹都在：指纹一致才算同一版本，路径相同不构成覆盖理由。
+            return v_sha == f_sha
+        v_path = (version.source_path or "").strip()
+        f_path = (f.source_path or "").strip()
+        if v_path and f_path:
+            return v_path == f_path
         return False
 
     @staticmethod

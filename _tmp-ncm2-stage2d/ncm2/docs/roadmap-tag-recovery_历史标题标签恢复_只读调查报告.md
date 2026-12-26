@@ -431,10 +431,11 @@ file_id = self.ctx.library.add_file(
 
 1. **括号覆盖 9 种**（对齐 NCM1 `identify.BRACKETS`）：（）、()、【】、[]、［］、〈〉、『』、「」、〔〕。**〈〉是标签括号，不是书名号**；书名号兜底只认《》，《》整体先移除，其内部括号不抽。
 2. **来源证据**：候选仅来自 `BookFileRow.original_name`（导入时留存的原始文件名）；不凭题材、作者名或正文猜测标签。
-3. **版本归属（先核对身份，再归属）**：
-   - 匹配到当前版本留痕（`status=current`，`relation≠uncertain`，按 SHA256 非空或 `source_path` 匹配）→ `current`；
-   - 不匹配当前版时，再核对历史版本留痕（`status=historical`），匹配上才 `historical`；
-   - 无当前版本留痕、`relation=uncertain`、当前 / 历史留痕都匹配不上 → `unverified`，候选**不自动挂当前版**，交人工确认。
+3. **版本归属（先核对身份，再归属；指纹优先于路径，R1-R3 收口）**：
+   - 双方 SHA256 均非空：**必须 SHA256 相同**才匹配；指纹不一致时即使 `source_path` 相同也判不匹配，路径不能覆盖明确的指纹冲突；
+   - 至少一方 SHA256 缺失：才允许降级使用双方非空且完全相同的 `source_path` 匹配；
+   - 匹配到当前版本留痕（`status=current`，`relation≠uncertain`）→ `current`；不匹配当前版时，再核对历史版本留痕（`status=historical`），匹配上才 `historical`；
+   - 无当前版本留痕、`relation=uncertain`、指纹与路径都无法可靠匹配 → `unverified`，候选**不自动挂当前版**，交人工确认。
 4. **词表分桶**：词表取值复制自 NCM1 `eaa36658 modules/rules.py DEFAULT_LEXICON`（version / status / quality 三类，子串包含、忽略大小写）；命中记录对应 category，未命中 `unclassified`。**所有候选 `review=manual`**，民间写法（CP 向 / H1 / 缓读 / 高效文 / 重填文等）不自动定性。
 5. **歧义保守判定**：空括号丢弃；长度 > 24 标歧义；含句读 / 分隔标点（`。！？!?，,、；;：:…·`）标歧义；残留书名号标歧义。短字符串（如 H1）不因长度被排除。
 6. **预览标签过滤（R1-R2 收口）**：`candidates` 明细保留全部候选（current / historical / unverified，含歧义项）及其来源文件、版本归属、歧义原因；**只有版本归属明确为 `current` 且非歧义的候选**才进入 `preview_tags`（去重保序），`proposed_summary` 仅由 `preview_tags` 拼装。historical / unverified / 歧义项一律不进入当前简介预览，避免 UI 把候选明细误当成确定恢复结果。
@@ -451,7 +452,7 @@ file_id = self.ctx.library.add_file(
 
 ### 10.5 测试证据边界（R1）
 
-文件：`tests/test_tag_recovery_service.py`，临时 SQLite + 虚构夹具，**16 例**，直接装配真实 `Database` 调用生产服务 `TagRecoveryService`。
+文件：`tests/test_tag_recovery_service.py`，临时 SQLite + 虚构夹具，**21 例**，直接装配真实 `Database` 调用生产服务 `TagRecoveryService`。
 
 **证据边界【生产服务隔离测试】**：用例在隔离夹具上验证生产服务的提取、关联、版本归属、预览拼装与只读不变量；**不连接正式 NCM1/NCM2 资料库、正式资料目录或云端**，不代表真实资料的恢复率，也不代表回填 / 撤销链路已接通。
 
@@ -462,12 +463,13 @@ file_id = self.ctx.library.add_file(
 | 词表分桶 | 词表命中分 status / quality；民间写法全落 `unclassified` 且人工确认 |
 | 缺名 / 不完整名 | 缺 `original_name`、空名、纯文本无括号、残缺括号不臆造、不崩 |
 | 多文件 / 多版本归属 | 当前版 / 历史版 / 待核实归属；无留痕、uncertain、指纹路径都不匹配均 `unverified`；历史版与待核实候选留明细、不进当前预览 |
+| 指纹 / 路径冲突匹配（R1-R3） | 双方 SHA 相同、路径不同按内容指纹归 current；路径相同但 SHA 不同（current / historical 均如此）判指纹冲突、归 `unverified`，不误判 historical；一方 SHA 缺失、路径相同降级路径匹配；双方 SHA 缺失、路径不同 `unverified` |
 | 预览标签过滤（R1-R2） | 仅 current 且非歧义进入 `preview_tags`；历史版 H1/重填文、待核实缓读 / 高效文 / CP向、当前版歧义项均不进 `proposed_summary`；当前版无候选、历史版有候选时简介保持原简介不变；当前 / 历史同标签不改变当前版归属 |
 | 多来源冲突 / 关联 | 两来源文件分别保留 `file_id` 与原文件名；候选 `book_id` 正确、不错配其他书；跨文件同标签去重、来源明细保留 |
 | 简介保留 | 原简介为空 / 首尾空格 / 连续换行 / 特殊字符逐字节保留；预览前后库内 `title/author/summary/tags` 不变 |
 | 批次容错 | 不存在的书 `not_found`；单本异常 `error`，其余条目照常；批次预览后无 `MetadataOpRecord` 新增 |
 
-**测试结果（Linux 云主机 vm）**：定向 **16 passed**；全量回归 **1477 passed, 2 skipped, 0 failed**（R1 基线 1475 + R1-R2 新增 2；2 skipped 为 Windows 专用用例；104 条 warning 为既有 zipfile 重复名夹具告警，非断言失败）。环境：Debian/Ubuntu x86_64 / Python 3.12.11 / pytest 9.2.0 / SQLAlchemy 2.1.10，`QT_QPA_PLATFORM=offscreen`、`PYTHONPATH=src`。
+**测试结果（Linux 云主机 vm）**：定向 **21 passed**；全量回归 **1482 passed, 2 skipped, 0 failed**（R1-R2 基线 1477 + R1-R3 新增 5；2 skipped 为 Windows 专用用例；104 条 warning 为既有 zipfile 重复名夹具告警，非断言失败）。环境：Debian/Ubuntu x86_64 / Python 3.12.11 / pytest 9.2.0 / SQLAlchemy 2.1.10，`QT_QPA_PLATFORM=offscreen`、`PYTHONPATH=src`。
 
 **Windows**：R1 生产服务测试本轮**未在 Windows 复跑**；Linux 结果仅对 Linux 环境负责，不用 Linux 结果冒充 Windows 通过。历史 Windows 记录（`stage2d-impl_A26_历史标签恢复_windows_实测_result.txt`，调查批次）保留不改写。
 
@@ -480,7 +482,15 @@ file_id = self.ctx.library.add_file(
 - 未放宽版本身份判断；重复候选继续保留来源明细，当前预览标签去重保序。
 - 回归用例覆盖：b1 仅当前版瓶邪进预览、历史版 H1/重填文不进；b2 缓读、b3 高效文、b5 CP向（unverified）不进；b4 当前 / 历史同标签不改归属；b6 当前版无候选、历史版有候选时简介不变；b7 当前版歧义项留明细不进预览。
 
-### 10.7 R1-R2 边界声明
+### 10.7 R1-R3 复核修复：SHA 与路径冲突口径
+
+独立复核发现 `_matches()` 原逻辑为 SHA 相同 **OR** 路径相同，存在同一路径文件被替换、SHA 已变化时仍被误判为同一版本的问题。R1-R3 收口：
+
+- 双方 SHA256 均非空时，以 SHA256 为准：必须相同才匹配；指纹不一致，即使 `source_path` 相同也判不匹配，路径不能覆盖明确的指纹冲突。
+- 仅当至少一方 SHA256 缺失时，才降级到双方非空且完全相同的 `source_path` 匹配；指纹与路径都无法可靠匹配时归 `unverified`，不放宽现有核验标准。
+- 回归用例：b8 current 路径同 / SHA 不同 → unverified；b9 historical 路径同 / SHA 不同 → 不误判 historical、归 unverified；b10 一方缺 SHA、路径同 → 降级路径匹配归 current；b11 双方缺 SHA、路径不同 → unverified；既有历史版隔离、歧义过滤、简介保留用例继续通过。
+
+### 10.8 R1-R3 边界声明
 
 - 本轮未修改任何真实书籍标题、作者、简介、标签或文件名；未执行回填、批量更新或自动修复；未调用 Writer 确认写回 / 撤销；未连接正式库 / 正式资料目录 / 云端；未上传、下载、删除、覆盖或迁移任何对象；未改动既有授权、审计、fail-closed 与写入保护；未启动 A25 广告 C2。
-- R1 到此停止，等待 ChatGPT 独立复核；复核通过前不开发人工确认写回、受控回填或 UI，不启动广告 C2，不扩大范围。
+- R1-R3 到此停止，等待 ChatGPT 独立复核；复核通过前不开发人工确认写回、受控回填或 UI，不启动广告 C2，不扩大范围。

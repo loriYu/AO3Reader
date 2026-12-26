@@ -3,7 +3,8 @@
 > 任务编号：NCM2-TAG-RECOVERY-INV
 > 仓库：https://github.com/loriYu/AO3Reader
 > NCM1 固定参考 SHA：`eaa3665830a91b8944e3c68ff9f96152f7ec4eb4`
-> NCM2 工作基线 HEAD：`3d5316b025523d462c7ca42029e856a6e3640e42`
+> NCM2 开工基线 HEAD：`3d5316b025523d462c7ca42029e856a6e3640e42`
+> 复核补证前 HEAD：`fca9cdcbb37c01081516bb4c3574fcfed3ad799b`（= `origin/main`，0 ahead / 0 behind）
 > 性质：**只读调查 / 可恢复性盘点**；不实现回填、不写正式库、不连正式资料目录、不操作云端。
 
 ## 1. 基线与同步状态
@@ -11,16 +12,25 @@
 | 项 | 值 |
 | --- | --- |
 | 起点基线 | `3d5316b025523d462c7ca42029e856a6e3640e42`，与 `origin/main` 一致；开工前 `fetch origin`，0 ahead / 0 behind，工作区干净 |
-| 远端核对 | 未覆盖或回退他人提交；本批 tracked 改动为 2 份矩阵回填 + 1 份调查报告 + 1 份隔离测试 |
+| 复核补证基线 | `fca9cdcbb37c01081516bb4c3574fcfed3ad799b`，与 `origin/main` 一致；补证前 0 ahead / 0 behind，未覆盖或回退他人提交 |
+| 远端核对 | 未覆盖或回退他人提交；本轮 tracked 改动为 1 份调查报告 + 1 份隔离测试 + 2 份矩阵回填（补证口径） |
 | 工作区 | `__pycache__/`、`dev/`、`logs/`、`.pytest_cache` 为未跟踪本地产物，未入库 |
 
 ## 2. 提交链
+
+线性链、无合并提交（`git rev-list --merges` 为空）；父子关系逐笔核对如下：
 
 | 序号 | 提交 SHA | 父提交 | 说明 |
 | --- | --- | --- | --- |
 | TR-1 | `57d5f81efd705b8dda10d7b79a3d9b4bcb96f8e9` | `3d5316b025523d462c7ca42029e856a6e3640e42` | docs(ncm2-a26-inv): 历史标题标签恢复只读调查报告 + 隔离测试 + 矩阵回填 |
 | TR-2 | `ae70eb133f939b386582130cb8a7d6c6b7d1a88f` | `57d5f81efd705b8dda10d7b79a3d9b4bcb96f8e9` | docs(ncm2-a26-inv): 台账收口（提交链 / 指纹 / Raw 核验结论回填） |
+| TR-2b | `ae27250ec787d229073ef188bf747f6cd836bda9` | `ae70eb133f939b386582130cb8a7d6c6b7d1a88f` | docs(ncm2-a26-inv): 回填台账收口提交 SHA |
 | TR-3 | `01213056df42a07d1c8e409da0f60dea3a55ab7e` | `ae27250ec787d229073ef188bf747f6cd836bda9` | docs(ncm2-a26-inv): Windows 补测结果并入报告与台账（新增 Windows 实测记录文件） |
+| TR-3b | `fca9cdcbb37c01081516bb4c3574fcfed3ad799b` | `01213056df42a07d1c8e409da0f60dea3a55ab7e` | docs(ncm2-a26-inv): 台账收口（TR-3 提交链 / 指纹 / Raw 核验结论回填） |
+| TR-4 | _待收口回填_ | `fca9cdcbb37c01081516bb4c3574fcfed3ad799b` | docs(ncm2-a26-inv): 复核补证——NCM1/NCM2 源码证据段、隔离测试边界修正与补例、矩阵口径回填 |
+| TR-5 | _待收口回填_ | _TR-4_ | docs(ncm2-a26-inv): 台账收口（提交链 / 指纹 / Raw 核验结论回填） |
+
+> 复核前历史链（TR-1 → TR-3b）与 `git log` 逐笔一致，无未列出的中间提交、无断裂。
 
 ## 3. 修改文件清单
 
@@ -28,66 +38,67 @@
 
 **本批无业务源码改动**。未新增生产模块、未改表结构、未接入任何回填链路。
 
-### 3.2 隔离测试（TR-1）
+### 3.2 隔离测试（TR-1 / TR-4 补证）
 
-- `tests/test_ncm2_tag_recovery_investigation.py`：临时 SQLite + 临时夹具；验证候选从 `original_name` 抽取、关联 `book_id`、歧义排除、缺名不臆造、预览不改变库内 title/author/summary/tags、空简介与无候选口径。7 例。
+- `tests/test_ncm2_tag_recovery_investigation.py`：临时 SQLite + 临时夹具；10 例。验证候选从 `original_name` 抽取、关联 `book_id`、〈〉标签/《》书名号正反例、歧义排除、缺名不臆造、首尾空白与换行逐字节保留、预览不改变库内 title/author/summary/tags、多文件多版本旧版标签不错挂当前版。函数为测试内自包含模拟，未接生产服务。
 
-### 3.3 文档（TR-1）
+### 3.3 文档（TR-1 / TR-3 / TR-4 补证）
 
-- `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md`：主调查报告（链路证据、逐来源盘点、逐类标签可恢复性分类、十问回答、风险、下一阶段方案、未验证假设清单、边界声明）。
-- `docs/NCM2.0_新旧功能映射表.md`：C 部分新增 A26 条目（S4，调查盘点完成、回填链路未迁入）；标题编号 A01–A26。
-- `docs/NCM2.0_第二阶段专题覆盖矩阵.md`：§07 补第 7 条历史标题标签恢复（A26）说明，标注与 A25 广告闭环相互独立。
-- `docs/stage2d-impl_A26_历史标签恢复_windows_实测_result.txt`（TR-3 新增）：Windows 本地 PC 补测记录（环境指纹、分组命令、209 passed / 2 failed 符号链接特权 / 1 warning / 未覆盖项）。
+- `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md`：主调查报告。TR-4 补证：NCM1 固定 SHA 实际源码段与行号（§1.4.1–1.4.3）、NCM2 生产源码现状与骨架/已接通区分（§1.4.4）、括号口径由误写 11 种更正为实测 9 种、隔离测试边界与 10 例清单、版本基线口径、词表自动分类未实现说明。
+- `docs/NCM2.0_新旧功能映射表.md`：C 部分 A26 条目（S4，调查盘点完成、回填链路未迁入）；TR-4 补注隔离测试 10 例纯模拟、词表自动分类未实现、9 种括号核实。
+- `docs/NCM2.0_第二阶段专题覆盖矩阵.md`：§07 第 7 条历史标题标签恢复（A26）；TR-4 同步补注隔离口径与 9 种括号核实。
+- `docs/stage2d-impl_A26_历史标签恢复_windows_实测_result.txt`（TR-3 新增，本轮未改）：Windows 本地 PC 补测记录（环境指纹、分组命令、209 passed / 2 failed 符号链接特权 / 1 warning / 未覆盖项）。
 
-## 4. 文件指纹（提交前本地口径）
+## 4. 文件指纹（提交前本地口径，TR-4 工作区值）
 
 | 文件 | blob SHA1 | 字节 | SHA-256 前 16 | 备注 |
 | --- | --- | --- | --- | --- |
-| `tests/test_ncm2_tag_recovery_investigation.py` | `ce02e16d2e61773d1fd4ff4e81770cc248a3ba54` | 8531 | `548511e42976fa9d` | TR-1 未变 |
-| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | `c68ab2f37351b7375780981ebbde5fb6c193ae70` | 23913 | `1dd98f67e1bfe52b` | TR-3 回填 Windows 结果 |
-| `docs/NCM2.0_新旧功能映射表.md` | `2341d16eb3b825381d32027803d171fc8ce99f11` | 49804 | `afea2dd505ab00a8` | TR-1 未变 |
-| `docs/NCM2.0_第二阶段专题覆盖矩阵.md` | `56daaac6c8728632174d8395eed7b15d1ef67928` | 36251 | `8d5a8ee587844fc6` | TR-1 未变 |
-| `docs/stage2d-impl_A26_历史标签恢复_windows_实测_result.txt` | `96475a288724227dec5f43c661f26026f5732cce` | 3112 | `f15d59036d47d1e1` | TR-3 新增 |
+| `tests/test_ncm2_tag_recovery_investigation.py` | `1aa476e1d8de53886631c74163984a5a0ef2a72b` | 13627 | `5c9d53289f1174bc` | TR-4 补例后版本 |
+| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | `083ae95d5c646183b7c2c0066998992f41376aa4` | 35546 | `272b7474e8424170` | TR-4 补证段 |
+| `docs/NCM2.0_新旧功能映射表.md` | `507b449ce076594ef3ced0e50b62e53f5216deff` | 50057 | `6cd49e0936a5448a` | TR-4 口径补注 |
+| `docs/NCM2.0_第二阶段专题覆盖矩阵.md` | `90327745cbb43fcd73c8f82e645459b6b8ddd715` | 36469 | `f7d3b3d909b0516c` | TR-4 口径补注 |
+| `docs/stage2d-impl_A26_历史标签恢复_windows_实测_result.txt` | `96475a288724227dec5f43c661f26026f5732cce` | 3112 | `f15d59036d47d1e1` | TR-3 新增，本轮未改 |
 
-> 台账自身 blob 随收口笔变化，按自指口径不列入指纹表。
+> 台账自身 blob 随收口笔变化，按自指口径不列入指纹表。TR-4 提交后 blob 以 `git hash-object` 与 Raw 核验为准；TR-5 收口回填。
 
 ## 5. 测试结果
 
-### 5.1 本批隔离测试
+### 5.1 本批隔离测试（TR-4 补证，Linux 云主机 vm）
 
 - 命令：`PYTHONPATH=src QT_QPA_PLATFORM=offscreen pytest tests/test_ncm2_tag_recovery_investigation.py -q`
-- 结果：**7 passed**。
+- 结果：**10 passed**。
 
 ### 5.2 定向回归
 
 - 命令：`PYTHONPATH=src QT_QPA_PLATFORM=offscreen pytest tests/test_writer_metadata.py tests/test_writer_batch_scope.py tests/test_writer_batch_task.py tests/test_writer_preview_consistency.py tests/test_ingest_innext_a.py tests/test_ingest_pipeline.py tests/test_ncm2_tag_recovery_investigation.py -q`
-- 结果：**105 passed**。
+- 结果：**108 passed**。
 
 ### 5.3 全量回归
 
 - 命令：`PYTHONPATH=src QT_QPA_PLATFORM=offscreen pytest tests/ -q`
-- 结果：**1458 passed, 2 skipped, 0 failed**（基线 1451 passed + 本批新增 7；无回归）。
+- 结果：**1461 passed, 2 skipped, 0 failed**（复核前 Linux 基线 1458 passed + TR-4 新增 3 例；2 skipped 为 Windows 专用用例；无回归）。104 条 warning 为既有 zipfile 重复名夹具告警，非断言失败。
 
 ### 5.4 环境与跨平台结果
 
 **Linux（云主机 vm）**
 - 环境：Debian/Ubuntu Linux x86_64；Python 3.12.11；pytest 9.2.0；`QT_QPA_PLATFORM=offscreen`；`PYTHONPATH=src`。
-- 定向 105 passed；全量 **1458 passed, 2 skipped, 0 failed**。
+- 隔离 10 passed；定向 108 passed；全量 **1461 passed, 2 skipped, 0 failed**。
 
-**Windows（KEFIRA 本地 PC，2026-12-26 12:10 +0800 补测）**
+**Windows（KEFIRA 本地 PC，2026-12-26 12:10 +0800 补测，历史结果保留不改写）**
 - 环境：Windows-11 10.0.22000 AMD64；Python 3.13.16；pytest 9.2.0；SQLAlchemy 2.1.10；**PySide6 未安装**。
 - 副本：本地 git clone `origin main @ ae27250`，未改动源码/测试/文档。
-- 实跑子集：A26 新增隔离测试 **7 passed**；writer/ingest/database/schema/归档后端子集合计 **202 passed**；整体 **209 passed, 2 failed, 1 warning**。
+- 实跑子集：A26 隔离测试 **7 passed**；writer/ingest/database/schema/归档后端子集合计 **202 passed**；整体 **209 passed, 2 failed, 1 warning**。
 - 2 个 failed：`test_ingest_pipeline.py::test_symlink_file_to_outside_root_rejected`、`test_symlink_dir_to_outside_not_recursed`，setup 阶段建符号链接失败，`OSError WinError 1314`（无 `SeCreateSymbolicLinkPrivilege`，需管理员/开发者模式），**非业务断言失败、非本批代码回归**；拒绝逃逸/不递归逻辑在 Linux 已验证。
 - 1 warning：`test_duplicate_exact_name_rejected` zipfile 重复名夹具告警，历史既有。
 - **未覆盖**：Qt/UI/D6-D 独立进程组、base 全量（PySide6 未装，不擅自安装）；Linux 全量结果仅对 Linux 环境负责。明细见 `stage2d-impl_A26_历史标签恢复_windows_实测_result.txt`。
+- 版本关系：Windows 补测基线 `ae27250`，最终收口 `fca9cdc`；两笔之间被测业务源码与测试文件 blob 一致，本轮 TR-4 在 `fca9cdc` 之上继续，测试文件为补例后版本。
 
 ## 6. 调查结论要点（详见主报告）
 
-1. 被剥的民间写法标签（CP 向/H1/缓读/高效文/重填文）未落入 NCM1 任何业务字段；本机最稳定线索为 `book_files.original_name`，其次归档旧名、历史备份为待核实来源。
+1. 被剥的民间写法标签（CP 向/H1/缓读/高效文/重填文）未落入 NCM1 任何业务字段；本机最稳定线索为 `book_files.original_name`，其次归档旧名、历史备份为待核实来源。NCM1 固定 SHA 实测 **9 种**成对括号，未命中词表的括号内容不落任何业务字段（报告 §1.4.1–1.4.3）。
 2. 本环境不可达正式库 / 归档库 / 历史备份，**真实恢复率与各类标签数量未实测**，相关判断为【未验证假设】。
-3. 词表内版本/状态/质量词本就留有 `tags` / 文件行痕迹；民间写法一律人工确认；书名号内与长句/含标点括号为歧义，不自动提取。
-4. 下一阶段回填只写 `summary` 首行，`title`/`author` 不动；复用 Writer 预览/留痕/撤销骨架，过授权、审计、写入保护；与 A25 广告闭环相互独立。
+3. 词表内版本/状态/质量词本就留有 `tags` / 文件行痕迹；民间写法一律人工确认；书名号《》内与长句/含标点括号为歧义，不自动提取；〈〉在 NCM1 是标签括号，不是书名号。
+4. NCM2 侧 writer + gateway 的预览/留痕/撤销生产骨架已接通，可供下一阶段复用；标签候选提取、关联、预览回填链路尚未接入，词表命中自动分类未实现。下一阶段回填只写 `summary` 首行，`title`/`author` 不动；过授权、审计、写入保护；与 A25 广告闭环相互独立。
 
 ## 7. 边界与挂账
 
@@ -116,6 +127,18 @@
 | `docs/stage2d-impl_A26_历史标签恢复_windows_实测_result.txt` | `96475a288724227dec5f43c661f26026f5732cce` | 3112 | HTTP 200 / CL 3112 / 下载 3112 / 本地 3112 / SHA-256 一致 | PASS |
 
 **TR-3 合计 2/2 PASS，0 FAIL**；无截断、无编码转义、无远端本地不一致。
+
+### 8.3 TR-4（复核补证，SHA 待收口回填）
+
+提交推送后按固定 SHA 从 `raw.githubusercontent.com` 逐件下载，比对 HTTP 200 / Content-Length / 下载字节 / 本地字节 / SHA-256；结果在 TR-5 收口回填。工作区指纹见 §4。
+
+| 文件 | blob SHA1 | 字节 | 下载核验 | 结论 |
+| --- | --- | --- | --- | --- |
+| `tests/test_ncm2_tag_recovery_investigation.py` | `1aa476e1d8de53886631c74163984a5a0ef2a72b` | 13627 | _待 TR-5 回填_ | 待核验 |
+| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | `083ae95d5c646183b7c2c0066998992f41376aa4` | 35546 | _待 TR-5 回填_ | 待核验 |
+| `docs/NCM2.0_新旧功能映射表.md` | `507b449ce076594ef3ced0e50b62e53f5216deff` | 50057 | _待 TR-5 回填_ | 待核验 |
+| `docs/NCM2.0_第二阶段专题覆盖矩阵.md` | `90327745cbb43fcd73c8f82e645459b6b8ddd715` | 36469 | _待 TR-5 回填_ | 待核验 |
+| `docs/stage2d-impl_A26_历史标签恢复_windows_实测_result.txt` | `96475a288724227dec5f43c661f26026f5732cce` | 3112 | 沿用 TR-3 已核验结论 | PASS（未改） |
 
 > 台账自身 blob 随收口笔变化，按自指口径不列入指纹表。
 

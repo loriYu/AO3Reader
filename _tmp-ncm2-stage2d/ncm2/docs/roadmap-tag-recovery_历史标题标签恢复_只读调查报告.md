@@ -1,9 +1,10 @@
 # 历史标题标签恢复 · 只读调查报告与可恢复性盘点
 
 > 任务编号：NCM2-TAG-RECOVERY-INV（**只读调查 / 可恢复性盘点，不实现回填、不写正式库、不连正式资料目录**）
-> NCM2 工作基线 HEAD：`3d5316b025523d462c7ca42029e856a6e3640e42`（开工前核对 `HEAD == origin/main`，0 ahead / 0 behind，工作区干净）。
+> NCM2 开工基线 HEAD：`3d5316b025523d462c7ca42029e856a6e3640e42`（开工前核对 `HEAD == origin/main`，0 ahead / 0 behind，工作区干净）。
+> 本轮（复核补证）复核前 HEAD：`fca9cdcbb37c01081516bb4c3574fcfed3ad799b`（= `origin/main`，0 ahead / 0 behind）；补证提交以实际最新 HEAD 为准，不覆盖他人提交。
 > NCM1 固定参考 SHA：`eaa3665830a91b8944e3c68ff9f96152f7ec4eb4`（脱敏快照 `_tmp-ncm1-source-audit/`）。
-> 配套隔离测试：`tests/test_ncm2_tag_recovery_investigation.py`（7 例，临时 SQLite + 临时夹具，不落真实库）。
+> 配套隔离测试：`tests/test_ncm2_tag_recovery_investigation.py`（10 例，临时 SQLite + 临时夹具，不落真实库；纯测试内模拟函数，未接生产服务，见 §7）。
 
 ---
 
@@ -36,13 +37,13 @@
 
 | 环节 | 文件 | 关键事实 |
 | --- | --- | --- |
-| 文件名括号解析 | `modules/identify.py` `parse_filename` / `_identity_from_name_match` L350–403 | 11 种括号对内容先收进 `groups`；只把归类为 version/status/quality 的片段转成 `ident.version_tags / status_tags / quality_tags`；**未归类的括号片段不进入任何落库字段** |
-| 标签词表分类 | `modules/rules.py` `RuleStore.classify` L251–258；`DEFAULT_LEXICON` L12–19 | 内置词表只收 version（精校/完整版…）、status（完结/连载…）、quality（无广告/去水印…）三类；**CP 向 / H1 / 缓读 / 高效文 / 重填文不在词表内** |
-| 已知标签入库 | `modules/tagging.py` `extract_tags` | 仅当括号片段命中内置 TAXONOMY 才映射进 `book.tags`；未命中词表的 token 被丢弃 |
-| 候选表 | `modules/models.py` `CandidateRow` | 候选只存 `field ∈ {title, author, completion, summary}`；**文件名括号标签不进候选表** |
-| 原始文件名留痕 | `modules/pipeline.py` L318 一带；`modules/library.py` `add_file` L483–504 | `original_name = decode_mojibake(path.name)` 写入 `book_files.original_name`；`current_name` 为清洗后命名；`version_tag / quality_flags` 落到文件行 |
-| 归档内命名 | `modules/archiver.py` L590 / L781 / L797 / L815 / L955–959 | 归档条目名优先 `current_name`，`current_name` 为空才回退 `original_name`；即**归档内通常已是清洗后名** |
-| 整库备份 | `modules/sysbackup.py` `backup_software_data` L18–43 | 把整份 `library.db` 连同配置打包进 `software_backup_*.zip`；文件级快照，含当时所有字段 |
+| 文件名括号解析 | `modules/identify.py` `BRACKETS` L19–L34；`parse_filename` L489–494（收进 `groups`）、L616–636（逐段 `rules.classify`） | 实测 **9 种**成对括号（非此前稿误写的 11 种）：（）、()、【】、[]、［］、〈〉、『』、「」、〔〕；只把归类为 version/status/quality 的片段转成 `ident.version_tags / status_tags / quality_tags`；**未归类的括号片段不进入任何落库字段**（详见 §1.4.1 代码段） |
+| 标签词表分类 | `modules/rules.py` `DEFAULT_LEXICON` L12–19；`RuleStore.classify` L251–258 | 内置词表只收 version（精校/完整版…）、status（完结/连载…）、quality（无广告/去水印…）三类；`classify` 为子串包含匹配、未命中返回 `None`；**CP 向 / H1 / 缓读 / 高效文 / 重填文不在词表内** |
+| 已知标签入库 | `modules/tagging.py` `extract_tags` L335–349；`_map_token` L300–327；`summary_of` L393–415 | 仅当括号片段命中内置 ALIAS/PATTERNS 才映射进 `book.tags`；未命中 token 被丢弃；`summary_of` 简介来自正文书头，**不来自文件名括号标签** |
+| 候选表 | `modules/models.py` `Candidate` L281–294（`field` L288） | 候选 `field ∈ {title, author, completion, summary}`；**文件名括号标签不进候选表** |
+| 原始文件名留痕 | `modules/pipeline.py` L316–320；`modules/library.py` `add_file` L483–512 | `original_name = decode_mojibake(path.name)` 写入 `book_files.original_name`（L503 一带截断 400 字符）；`current_name` 为清洗后命名；`version_tag` L496、`quality_flags` L497 落到文件行 |
+| 归档内命名 | `modules/archiver.py` L590；L955–958 | 归档条目名优先 `current_name`，`current_name` 为空才回退 `original_name`；`zf.write(src, arcname=inner)`；即**归档内通常已是清洗后名** |
+| 整库备份 | `modules/sysbackup.py` `backup_software_data` L18–57 | 只读 `sqlite3 backup` 复制 `library.db` 到 staging，连同 `rules.json/imported.json/config.json` 打包 `software_backup_<stamp>.zip`；文件级快照，含当时所有字段 |
 | 标题/作者规范化前备份 | `docs/资料管理器项目交接.md` L26 / L35 | 历史上做标题/作者批量规范化前，另存过 `library-*-before-title.db` 与 `archive_index-before-title-*.json` 备份 |
 
 ### 1.3 真实数据可达性（限制声明，务必先看）
@@ -57,6 +58,142 @@
 - 无法统计「真实有多少本书丢过标签」「每类标签各剩多少可恢复 / 需人工确认 / 无法恢复」；
 - 凡涉及真实命中率、数量分布、多来源冲突比例的判断，当前均为 **【未验证假设】**，须在取得只读访问后补实测；
 - 本报告给出的分类、口径与下一阶段方案，是基于源码证据的**可恢复性设计前提**，不是已落地的恢复结果。
+
+### 1.4 复核补证：固定 SHA 实际源码段（含行号）
+
+> 下列代码段均取自 NCM1 固定 SHA `eaa36658` 脱敏快照；NCM2 段取自当前复核前 HEAD `fca9cdc`。行号为读取时文件实际行号，非报告转述。**【源码证实】**。
+
+#### 1.4.1 NCM1：括号解析与未命中词表内容的去向
+
+`modules/identify.py` `BRACKETS`（L19–L34）实测 9 个 `re.compile`，依次为：
+
+```python
+BRACKETS = [
+    re.compile(r"（([^（）]{0,120})）"),   # L20
+    re.compile(r"\(([^()]{0,120})\)"),    # L21
+    re.compile(r"【([^【】]{0,120})】"),   # L22
+    re.compile(r"\[([^\[\]]{0,120})\]"),  # L23
+    re.compile(r"［([^［］]{0,120})］"),  # L25
+    re.compile(r"〈([^〈〉]{0,120})〉"),   # L27
+    re.compile(r"『([^『』]{0,120})』"),   # L29
+    re.compile(r"「([^「」]{0,120})」"),   # L31
+    re.compile(r"〔([^〔〕]{0,120})〕"),   # L33
+]
+```
+
+注意：**〈〉在 NCM1 属标签括号**（L27 已入 `BRACKETS`），不是书名号；书名号兜底正则 `BOOK_TITLE_RE` 只认《》。此前测试把 〈〉整体当书名号移除属过度排除，已在隔离测试修正（§7）。
+
+`parse_filename` 收括号内容（L489–494）：
+
+```python
+for pattern in BRACKETS:
+    for match in pattern.finditer(stem):
+        content = match.group(1).strip()
+        if content:
+            groups.append(content)
+    stem = pattern.sub(" ", stem)
+```
+
+逐段分类（L616–636）：仅 version/status/quality 进 `ident` 三类标签；其余先尝试卷/部正则，**仍不命中则丢弃**，不进任何落库字段：
+
+```python
+for content in groups:
+    category = rules.classify(content)
+    if category == "version":
+        ident.version_tags.append(content)
+    elif category == "status":
+        ident.status_tags.append(content)
+    elif category == "quality":
+        ident.quality_tags.append(content)
+    else:
+        volume = VOLUME_RE.search(content)
+        if volume:
+            ident.volume_label = content[:40]
+            ident.volume_index = cn_to_int(token) or 0
+        elif PART_RE.search(content):
+            ident.volume_label = content[:40]
+            ident.volume_index = {...}
+        # 番外/外传不再单独识别，括号里的「番外」按普通标签丢掉
+```
+
+**核实结论【源码证实】**：未命中词表的括号内容，既不进 `title/author/summary/tags`，也不进 `Candidate`；`ident.summary` 在文件名解析链路从不赋值，`ident.candidates` 也不在 `parse_filename` 填充。唯一随文件行留存的原始线索是 `original_name`。
+
+#### 1.4.2 NCM1：词表分类与标签/简介抽取
+
+`modules/rules.py` `DEFAULT_LEXICON`（L12–19）三类：
+
+```python
+DEFAULT_LEXICON = {
+    "version": ["精校版", "精校", "修订版", "校对版", "典藏版", "珍藏版", "完整版",
+                "全集", "合集", "未删减", "完整精校", "精排", "精排版", "番外全",
+                "V2", "V3", "V4"],
+    "status": ["完结", "已完结", "全本", "完本", "连载中", "连载", "未完结", "太监", "TJ"],
+    "quality": ["无广告", "去水印", "无弹窗", "纯净版", "无水印", "无乱码"],
+}
+```
+
+`RuleStore.classify`（L251–258）子串包含匹配，未命中返回 `None`：
+
+```python
+def classify(self, token: str) -> str | None:
+    token = token.strip()
+    for category, values in self.lexicon.items():
+        for value in values:
+            if value and value.lower() in token.lower():
+                return category
+    return None
+```
+
+`modules/tagging.py`：`extract_tags`（L335–349）对 head/original/summary 抽 token，经 `_map_token`（L300–327）只映射内置 ALIAS/PATTERNS，未命中丢弃；`summary_of`（L393–415）从正文 head 抽简介，**不来自文件名括号标签**。
+
+#### 1.4.3 NCM1：表结构与落库 / 归档 / 备份
+
+`modules/models.py`（`database-schema/models.py`，与 modules 平级）：
+
+- `Book` L108–153：`title/author/summary/tags/series/completion` 等；**无原始标题历史快照表**。
+- `BookFile` L216–249：`version_tag` L231、`quality_flags` L232、`original_name` L236、`current_name` L237、`is_current`。
+- `Candidate` L281–294：`field` L288（取值 title/author/completion/summary），无标签类字段。
+
+`modules/pipeline.py` L316–320：
+
+```python
+file_id = self.ctx.library.add_file(
+    content_id, parse, ident, final_path, final_path.name,
+    original_name=decode_mojibake(path.name), source_ref=...,
+    is_current=is_current, compare_note=compare_note,
+)
+```
+
+`modules/library.py` `add_file` L483–512：`version_tag="、".join(ident.version_tags)` L496、`quality_flags="、".join(ident.quality_tags)` L497、`original_name=original_name[:400]` L503、`current_name=current_name[:400]` L504。
+
+`modules/archiver.py`：条目名 L590 `file_row.current_name or file_row.original_name or path.name`；打包 L955–958 `zf.write(src, arcname=inner)`。
+
+`modules/sysbackup.py` `backup_software_data` L18–57：以只读 URI 打开 `library.db` 做 `src.backup(dst)` 到 staging，复制 `rules.json/imported.json/config.json`，打包 `software_backup_<stamp>.zip`。
+
+#### 1.4.4 NCM2：生产源码现状（区分「已有骨架」与「已接通生产功能」）
+
+**【源码证实】ORM 定义**（`src/ncm2/library/orm.py`）：
+
+- `BookRow` L81–103：`title/author/summary/tags/series/completion/rating/...`；**无 `original_title`，无独立标题历史表**。
+- `MetadataOpRecord` L106–127：`before_json/after_json/field_changes/status/expected_updated_at/undone_at`，与 `books` 写回同事务落库。
+- `BookFileRow` L130–152：`source_path/original_name/chars/chapter_count/last_chapter`；**无 `current_name/version_tag/quality_flags/is_current` 字段**。
+
+**【源码证实】原始文件名落库**（`src/ncm2/library/ingest/service.py`）：`original_name=path.name` 出现在 L182/L225/L266/…/L444 等登记路径；`_register_source` L423–454 落 `original_name=path.name`。NCM2 侧同样保留原始文件名，但无清洗后命名字段。
+
+**【源码证实】字段白名单与写回骨架**：
+
+- `src/ncm2/library/validation.py`：`EDITABLE_FIELDS` L34（`{title, author, completion, tags, summary, rating}`）；`filter_editable` L125–127 白名单兜底过滤。
+- `src/ncm2/library/writer.py` `LibraryWriter`：`preview_edit` L99–127（只读校验 + 差异 + 并发快照，不落库）；`apply_edit` L140–231（经安全执行入口 `_entry`，传 `AuthorizationBinding`、乐观并发 `expected_updated_at`，缺绑定 fail-closed 拒绝）；`apply_batch` L267–（强制 scope 白名单，生产形态缺 binding fail-closed）；`undo` L390–439（核验记录 `status=ok`、未撤销后经入口恢复 before 快照）。writer 本身不直接写 row/record，落库在入口适配器事务内。
+- `src/ncm2/core/metadata_gateway.py`：`update_book` L73–140（事务内白名单兜底、乐观并发、before/after 快照、写 `MetadataOpRecord(status="ok")`）；`apply_undo` L142–203（核对当前行仍与 after 一致后恢复 before、记 `undone_at`、另写 undo 记录）。
+
+**骨架 / 已接通 / 未接入 区分（务必准确）**：
+
+| 能力 | 现状 |
+| --- | --- |
+| 元数据预览只读、确认写回、留痕、受控撤销 | **已接通生产骨架/实现**：writer + gateway + MetadataOpRecord，经授权绑定/审计/乐观并发/白名单，fail-closed |
+| 字段白名单、写入保护、审计留痕 | **已接通**：`filter_editable` + 入口事务 + 操作记录 |
+| 从原始文件名抽取候选标签、候选-书籍关联、标签回填简介 | **尚未接入**：本批为只读调查，未新增候选提取/预览 UI/回填调用；§7 测试内 `extract_candidates/build_preview_summary` 是**测试自包含模拟函数**，不是生产实现 |
+| 词表命中自动分类 | **生产未实现**；本批测试也未迁入词表归并（见 §3.2 注） |
 
 ---
 
@@ -88,14 +225,14 @@
 
 ### 2.3 NCM2 当前台账可复用字段
 
-【源码证实】（NCM2 HEAD `3d5316b`）：
+【源码证实】（复核前 HEAD `fca9cdc`，行号见 §1.4.4）：
 
 - `BookRow`：`title / author / summary / tags / series / completion`；**无 `original_title`，无独立候选历史表**。
-- `BookFileRow`：`source_path / original_name`（导入链路 `ingest/service.py` L182/L225 等落 `original_name=path.name`），即 NCM2 侧同样保留了原始文件名。
-- `MetadataOpRecord`：元数据变更留痕，含 `before_json / after_json / field_changes / undone_at`；Writer 已有「预览只读 → 确认写回 → 留痕 → 受控撤销」骨架（`library/writer.py`，`EDITABLE_FIELDS = {title, author, completion, tags, summary, rating}`）。
+- `BookFileRow`：`source_path / original_name`（导入链路 `library/ingest/service.py` L182/L225/L444 等落 `original_name=path.name`），即 NCM2 侧同样保留了原始文件名；无清洗后命名字段。
+- `MetadataOpRecord`：元数据变更留痕，含 `before_json / after_json / field_changes / expected_updated_at / undone_at`；Writer 与 gateway 已接通「预览只读 → 确认写回 → 留痕 → 受控撤销」生产骨架（`library/writer.py`、`core/metadata_gateway.py`；`EDITABLE_FIELDS = {title, author, completion, tags, summary, rating}`）。
 - `ArchiveEntryRow`：归档条目索引镜像（归档路径、源哈希、版本链）。
 
-> 下一阶段标签回填到 `summary` 首行，可复用 Writer 的预览/留痕/撤销骨架；`title`、`author` 不参与本次回填。
+> 下一阶段标签回填到 `summary` 首行，可复用 Writer/gateway 的预览/留痕/撤销骨架；`title`、`author` 不参与本次回填。**注意：标签候选提取与回填链路尚未接入**，上述复用指既有写回/留痕/撤销能力，不代表本批已实现标签回填。
 
 ---
 
@@ -117,7 +254,7 @@
 | **缓读** | `[缓读]`、`（缓读）` | 否 | ① `original_name`；② 归档旧名；③ 备份 | **可推断恢复（需人工确认）**：阅读节奏/难度类民间标记，归类需人工 | 同上 |
 | **高效文** | `[高效文]`、`（高效文）` | 否 | ① `original_name`；② 归档旧名；③ 备份 | **可推断恢复（需人工确认）**：与质量词相邻但不在内置 quality 词表内 | 同上 |
 | **重填文** | `[重填文]`、`（重填文）` | 否 | ① `original_name`；② 归档旧名；③ 备份 | **可推断恢复（需人工确认）**：含义（重填/重修版本）需人工确认 | 同上 |
-| **其他括号分类标记** | 版本/状态/质量词（精校版、完结、无广告…） | **部分已在 `tags` 或文件行 `version_tag/quality_flags`** | `book.tags`；`book_files.version_tag/quality_flags` | **可直接恢复（词表内）**：词表命中部分本就留痕；若已丢失，可由 `original_name` 复核 | 【源码证实】 |
+| **其他括号分类标记** | 版本/状态/质量词（精校版、完结、无广告…） | **部分已在 `tags` 或文件行 `version_tag/quality_flags`** | `book.tags`；`book_files.version_tag/quality_flags` | **定性偏可直接恢复（词表内）**：词表命中部分本就留痕；若已丢失，可由 `original_name` 复核 | 【源码证实】；**本批隔离测试未实现词表命中自动归并**，所有候选一律标人工确认，待下一阶段接入词表后再验证自动分类 |
 | **站点/广告前缀** | `【某某小说网】`、网址后缀 | 通常已被规则清洗；不入标签 | ① `original_name`；② 备份 | **不属于本批恢复对象**；站点前缀归广告清洗闭环（A25/C2–C5）处理 | 【源码证实】`rules.py` 站点后缀规则 |
 | **书名号内括号 / 书名正文括号** | `《浮生六记（补注本）》` | 属书名主体 | 文件名 | **歧义，不自动提取**：不得因有括号就判定为标签 | 【隔离测试】夹具验证书名号内括号不被抽出 |
 
@@ -153,7 +290,8 @@
 
 ### 4.6 哪些可安全自动提取，哪些必须人工确认？
 
-- **可自动（候选层，仍不写库）**：从 `original_name` 抽取括号片段、按词表命中归类、生成对照预览。
+- **下一阶段候选层（仍不写库）可自动做的**：从 `original_name` 抽取括号片段、排除书名号《》内括号、生成对照预览。
+- **本批未实现、需后续接入的**：按词表命中自动归类为 version/status/quality。本批隔离测试**未迁入 NCM1 词表、未实现自动分类**，测试内所有候选一律标 `manual`；报告此处的「词表命中归类」是后续设计前提，不是已验证的生产能力。
 - **必须人工确认**：民间写法标签的定性与归类、CP 向判定、缩写（H1 等）含义、书名号内/长句/含标点的歧义括号、多来源冲突项。
 - 自动提取只产出候选与证据，**未经确认不回填**。
 
@@ -193,7 +331,7 @@
 > 边界：本批不启动提取回填、不改真实简介、不接广告 C2。下列为后续批次的设计前提，须经独立复核与准入后实施。
 
 1. **只读来源盘点**：扫描 `book_files.original_name`，必要时只读列举归档条目名、核对备份；按 `book_id` 关联书籍与版本。
-2. **候选提取**：抽取括号片段；排除书名号《》〈〉内括号；标注证据来源（`original_name` / 归档旧名 / 备份）；词表命中与未命中分桶；歧义项单独标记。
+2. **候选提取**：抽取括号片段；排除书名号《》内括号（注意 〈〉在 NCM1 是标签括号，不是书名号，不整体移除）；标注证据来源（`original_name` / 归档旧名 / 备份）；词表命中与未命中分桶；歧义项单独标记。
 3. **候选-书籍关联**：按当前版本与文件记录挂接；多文件/多版本标注版本线索，避免错挂。
 4. **恢复预览**：展示原简介、拟恢复标签、恢复后简介（标签置首行，原简介完整保留）、所用来源与歧义标记；标题/作者只读展示、不可改。
 5. **人工确认**：逐本确认/取消；批次预览后允许剔除个别项；未确认不写回。
@@ -212,23 +350,35 @@
 
 ## 7. 隔离测试证据（仅隔离逻辑，非真实恢复率）
 
-文件：`tests/test_ncm2_tag_recovery_investigation.py`，临时 SQLite + 临时夹具，7 例：
+文件：`tests/test_ncm2_tag_recovery_investigation.py`，临时 SQLite + 临时夹具，10 例。
+
+**证据边界【隔离测试】**：`extract_candidates()` / `build_preview_summary()` 是**测试文件内自包含的模拟纯函数**，未调用任何 NCM2 生产服务，也未接入生产的候选提取、书籍关联、预览视图或回填链路。本批只验证隔离模拟口径，**不代表生产候选提取、真实版本核对、真实关联或回填链路已接通**，也不代表真实资料的恢复率；真实命中率/数量须待取得正式库只读访问后另行实测。
 
 | 用例 | 验证点 | 结果 |
 | --- | --- | --- |
 | `test_candidates_linked_to_book_original_name` | 候选来自 `original_name`，关联到正确 `book_id`，不错配 | PASS |
 | `test_unknown_colloquial_tags_marked_manual` | H1/缓读/高效文/重填文 作为候选，全部标人工确认，不自动归并 | PASS |
-| `test_book_title_body_bracket_is_ambiguous_not_tag` | 书名号内「补注本」不被当标签 | PASS |
+| `test_book_title_body_bracket_is_ambiguous_not_tag` | 书名号《》内「补注本」不被当标签 | PASS |
+| `test_angle_bracket_label_is_candidate_not_book_mark` | 〈〉是标签括号：独立 〈瓶邪〉 抽出；《》内〈补注本〉反例不抽 | PASS |
 | `test_no_original_name_no_guessed_candidate` | 缺 `original_name` 时不臆造候选 | PASS |
 | `test_preview_keeps_title_author_summary_intact` | 预览只生成新简介字符串；库内 title/author/summary/tags 不变 | PASS |
+| `test_preview_preserves_leading_trailing_whitespace_and_newlines` | 原简介首尾空白、内部换行逐字节保留，不用 `.strip()` 后丢失内容 | PASS |
 | `test_preview_empty_summary_keeps_tag_line` | 原简介为空时只留标签行，无多余空行 | PASS |
 | `test_preview_full_retain_when_no_candidate` | 无候选时简介与原简介一致，不追加空标签行 | PASS |
+| `test_old_version_tags_not_attached_to_current_book` | 多文件/多版本：未经过版本核对，旧版文件名标签不自动挂到当前版 | PASS |
 
-**测试结果**：
+**括号覆盖核对**：测试 9 种括号模式与 NCM1 `identify.BRACKETS`（L19–L34）逐一对齐，无遗漏；此前稿「11 种括号」系误写，实测为 9 种（见 §1.4.1）。
 
-- **Linux（云主机 vm）**：隔离测试 7 passed；定向回归 105 passed；全量回归 **1458 passed, 2 skipped, 0 failed**（基线 1451 passed + 本批新增 7；2 skipped 为 Windows 专用用例）。
-- **Windows（KEFIRA 本地 PC，2026-12-26 补测）**：固定基线 `ae27250`，本地 clone 副本；A26 新增隔离测试 **7 passed**，writer/ingest/database/schema/归档后端子集合计 **202 passed**；整体 **209 passed, 2 failed, 1 warning**。2 个 failed 为符号链接特权 `OSError WinError 1314`（无 `SeCreateSymbolicLinkPrivilege`，需管理员/开发者模式），setup 阶段建链失败、非业务断言失败、非本批代码回归；1 warning 为 zipfile 重复名夹具告警。明细见 `stage2d-impl_A26_历史标签恢复_windows_实测_result.txt`。
+**测试结果（本轮补证，Linux 云主机 vm）**：
+
+- 隔离测试 **10 passed**；定向回归 **108 passed**（writer/ingest/database/schema/归档后端子集 + 本批隔离用例）；全量回归 **1461 passed, 2 skipped, 0 failed**（复核前 Linux 基线 1458 passed + 本轮新增 3 例；2 skipped 为 Windows 专用用例）。104 条 warning 为既有 zipfile 重复名夹具告警，非断言失败。
+- **Windows（KEFIRA 本地 PC，2026-12-26 补测，历史结果保留不改写）**：固定基线 `ae27250`，本地 clone 副本；当时 A26 隔离测试 **7 passed**，writer/ingest/database/schema/归档后端子集合计 **202 passed**；整体 **209 passed, 2 failed, 1 warning**。2 个 failed 为符号链接特权 `OSError WinError 1314`（无 `SeCreateSymbolicLinkPrivilege`，需管理员/开发者模式），setup 阶段建链失败、非业务断言失败、非本批代码回归；1 warning 为 zipfile 重复名夹具告警。明细见 `stage2d-impl_A26_历史标签恢复_windows_实测_result.txt`。
 - **未覆盖**：Windows 侧未装 PySide6，Qt/UI/D6-D 独立进程组与 base 全量未在 Windows 复跑；Linux 全量结果仅对 Linux 环境负责，不用 Linux 结果冒充 Windows 通过。
+
+**版本与基线口径（§4 核对）**：
+
+- Windows 补测在 `ae27250ec787d229073ef188bf747f6cd836bda9` 上执行；最终交付收口为 `fca9cdcbb37c01081516bb4c3574fcfed3ad799b`。两笔之间为文档收口/台账提交，**被测业务源码与测试文件在 `ae27250` → `fca9cdc` 之间 blob 一致**（映射表、矩阵文档未变）；本轮补证在 `fca9cdc` 之上继续，测试文件为本轮修改后版本。
+- Windows 的 2 个权限失败继续记为环境限制、非回归，不改成 PASS；真实库/归档/备份不可达的限制保留，隔离结果不冒充真实恢复率。
 
 环境：Linux 为 Debian/Ubuntu x86_64 / Python 3.12.11 / pytest 9.2.0；Windows 为 Windows-11 10.0.22000 AMD64 / Python 3.13.16 / pytest 9.2.0 / SQLAlchemy 2.1.10 / PySide6 未安装；均 `QT_QPA_PLATFORM=offscreen`、`PYTHONPATH=src`。
 

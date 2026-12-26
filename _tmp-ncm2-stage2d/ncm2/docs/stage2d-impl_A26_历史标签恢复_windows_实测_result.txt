@@ -1,0 +1,48 @@
+# 批次: A26 历史标题标签恢复 · 只读调查 · Windows 补测记录
+# 取证时间: 2026-12-26 12:10:15 +0800
+# 固定基线 SHA: ae27250ec787d229073ef188bf747f6cd836bda9（与 origin/main 一致）
+# NCM1 固定参考 SHA: eaa3665830a91b8944e3c68ff9f96152f7ec4eb4
+# PLATFORM: Windows-11-10.0.22000-SP0 AMD64  PYTHON=3.13.16 (MSC v.1944 64 bit)
+# pytest=9.2.0  SQLAlchemy=2.1.10  PySide6=未安装
+# 副本: Windows 本地 git clone origin main @ ae27250（新克隆，未改动源码/测试/文档）
+# 命令公共前缀: $env:PYTHONPATH='src'; $env:QT_QPA_PLATFORM='offscreen'; python -m pytest <files> -q
+# 口径: 只跑本批新增隔离测试与其关联的后端子集；不擅自 pip 安装缺依赖；不以 Linux 结果冒充 Windows 通过。
+
+## 1) tests/test_ncm2_tag_recovery_investigation.py（A26 本批新增 7 例）
+7 passed in 7.52s
+（候选抽取 / 关联 book_id / 歧义排除 / 缺名不臆造 / 预览不改库内 title·author·summary·tags / 空简介 / 无候选口径，全部在 Windows 通过。）
+
+## 2) tests/test_writer_metadata.py + tests/test_ingest_innext_a.py + tests/test_ingest_pipeline.py
+84 passed, 2 failed in 16.49s
+
+FAILED tests/test_ingest_pipeline.py::test_symlink_file_to_outside_root_rejected
+FAILED tests/test_ingest_pipeline.py::test_symlink_dir_to_outside_not_recursed
+
+失败证据（setup 阶段建符号链接失败，非业务断言失败）：
+  E  OSError: [WinError 1314] 客户端没有所需的特权。
+     '...\outside\外来.txt' -> '...\Library\指向外部.txt'
+  E  OSError: [WinError 1314] 客户端没有所需的特权。
+     '...\outside' -> '...\Library\外链目录'
+（HRESULT WinError 1314：当前进程无 SeCreateSymbolicLinkPrivilege，需管理员或开发者模式；
+  拒绝逃逸 / 不递归逻辑在 Linux 已验证；该 2 例与历史 D7-C-1 等批次同一环境权限口径，
+  非本批代码回归。）
+
+## 3) tests/test_writer_batch_scope.py + tests/test_writer_batch_task.py + tests/test_writer_preview_consistency.py
+12 passed in 5.84s
+
+## 4) tests/test_schema_migration.py + tests/test_database.py
+20 passed in 6.74s
+
+## 5) tests/test_ingest_archive.py + tests/test_archive.py + tests/test_archive_service.py + tests/test_archive_task.py
+86 passed, 1 warning in 19.84s
+（warning: test_duplicate_exact_name_rejected —— zipfile Duplicate name: '甲.txt'，历史夹具告警，非回归。）
+
+## 合计（本批 Windows 实跑子集）
+- passed: 209（7 + 84 + 12 + 20 + 86）
+- failed: 2（均为符号链接特权 WinError 1314，环境权限限制，非回归）
+- warning: 1（zipfile 重复名夹具告警）
+
+## 未覆盖（如实标注，不用 Linux 结果冒充 Windows 通过）
+- Qt / UI / D6-D 独立进程组、base 全量：副本未安装 PySide6，本轮不要求重装 PySide6，未覆盖项继续挂账 R-WIN-1。
+- 本批未在 Windows 复跑 base / qt / ui / d6d 分组；Linux 分组结果（1458 passed, 2 skipped）仅对 Linux 环境负责。
+- A26 为只读调查批次，无业务源码改动；本批新增逻辑仅上述 7 例隔离测试，已在 Windows 通过。

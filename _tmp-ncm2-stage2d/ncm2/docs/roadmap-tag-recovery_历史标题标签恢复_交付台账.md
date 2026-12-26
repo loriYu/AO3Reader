@@ -20,6 +20,7 @@
 | --- | --- | --- | --- |
 | TR-1 | `57d5f81efd705b8dda10d7b79a3d9b4bcb96f8e9` | `3d5316b025523d462c7ca42029e856a6e3640e42` | docs(ncm2-a26-inv): 历史标题标签恢复只读调查报告 + 隔离测试 + 矩阵回填 |
 | TR-2 | `ae70eb133f939b386582130cb8a7d6c6b7d1a88f` | `57d5f81efd705b8dda10d7b79a3d9b4bcb96f8e9` | docs(ncm2-a26-inv): 台账收口（提交链 / 指纹 / Raw 核验结论回填） |
+| TR-3 | （提交后回填） | `ae27250ec787d229073ef188bf747f6cd836bda9` | docs(ncm2-a26-inv): Windows 补测结果并入报告与台账（新增 Windows 实测记录文件） |
 
 ## 3. 修改文件清单
 
@@ -36,15 +37,17 @@
 - `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md`：主调查报告（链路证据、逐来源盘点、逐类标签可恢复性分类、十问回答、风险、下一阶段方案、未验证假设清单、边界声明）。
 - `docs/NCM2.0_新旧功能映射表.md`：C 部分新增 A26 条目（S4，调查盘点完成、回填链路未迁入）；标题编号 A01–A26。
 - `docs/NCM2.0_第二阶段专题覆盖矩阵.md`：§07 补第 7 条历史标题标签恢复（A26）说明，标注与 A25 广告闭环相互独立。
+- `docs/stage2d-impl_A26_历史标签恢复_windows_实测_result.txt`（TR-3 新增）：Windows 本地 PC 补测记录（环境指纹、分组命令、209 passed / 2 failed 符号链接特权 / 1 warning / 未覆盖项）。
 
 ## 4. 文件指纹（提交前本地口径）
 
-| 文件 | blob SHA1 | 字节 | SHA-256 前 16 |
-| --- | --- | --- | --- |
-| `tests/test_ncm2_tag_recovery_investigation.py` | `ce02e16d2e61773d1fd4ff4e81770cc248a3ba54` | 8531 | `548511e42976fa9d` |
-| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | `e6bf078fbb0542c0965e333717f9d77331119102` | 23144 | `4040ed73bf9f1276` |
-| `docs/NCM2.0_新旧功能映射表.md` | `2341d16eb3b825381d32027803d171fc8ce99f11` | 49804 | `afea2dd505ab00a8` |
-| `docs/NCM2.0_第二阶段专题覆盖矩阵.md` | `56daaac6c8728632174d8395eed7b15d1ef67928` | 36251 | `8d5a8ee587844fc6` |
+| 文件 | blob SHA1 | 字节 | SHA-256 前 16 | 备注 |
+| --- | --- | --- | --- | --- |
+| `tests/test_ncm2_tag_recovery_investigation.py` | `ce02e16d2e61773d1fd4ff4e81770cc248a3ba54` | 8531 | `548511e42976fa9d` | TR-1 未变 |
+| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | `c68ab2f37351b7375780981ebbde5fb6c193ae70` | 23913 | `1dd98f67e1bfe52b` | TR-3 回填 Windows 结果 |
+| `docs/NCM2.0_新旧功能映射表.md` | `2341d16eb3b825381d32027803d171fc8ce99f11` | 49804 | `afea2dd505ab00a8` | TR-1 未变 |
+| `docs/NCM2.0_第二阶段专题覆盖矩阵.md` | `56daaac6c8728632174d8395eed7b15d1ef67928` | 36251 | `8d5a8ee587844fc6` | TR-1 未变 |
+| `docs/stage2d-impl_A26_历史标签恢复_windows_实测_result.txt` | `96475a288724227dec5f43c661f26026f5732cce` | 3112 | `f15d59036d47d1e1` | TR-3 新增 |
 
 > 台账自身 blob 随收口笔变化，按自指口径不列入指纹表。
 
@@ -65,10 +68,19 @@
 - 命令：`PYTHONPATH=src QT_QPA_PLATFORM=offscreen pytest tests/ -q`
 - 结果：**1458 passed, 2 skipped, 0 failed**（基线 1451 passed + 本批新增 7；无回归）。
 
-### 5.4 环境与跨平台声明
+### 5.4 环境与跨平台结果
 
+**Linux（云主机 vm）**
 - 环境：Debian/Ubuntu Linux x86_64；Python 3.12.11；pytest 9.2.0；`QT_QPA_PLATFORM=offscreen`；`PYTHONPATH=src`。
-- **Windows 测试：本批未运行**；2 skipped 为 Windows 专用用例，Linux 结果不冒充 Windows 通过。
+- 定向 105 passed；全量 **1458 passed, 2 skipped, 0 failed**。
+
+**Windows（KEFIRA 本地 PC，2026-12-26 12:10 +0800 补测）**
+- 环境：Windows-11 10.0.22000 AMD64；Python 3.13.16；pytest 9.2.0；SQLAlchemy 2.1.10；**PySide6 未安装**。
+- 副本：本地 git clone `origin main @ ae27250`，未改动源码/测试/文档。
+- 实跑子集：A26 新增隔离测试 **7 passed**；writer/ingest/database/schema/归档后端子集合计 **202 passed**；整体 **209 passed, 2 failed, 1 warning**。
+- 2 个 failed：`test_ingest_pipeline.py::test_symlink_file_to_outside_root_rejected`、`test_symlink_dir_to_outside_not_recursed`，setup 阶段建符号链接失败，`OSError WinError 1314`（无 `SeCreateSymbolicLinkPrivilege`，需管理员/开发者模式），**非业务断言失败、非本批代码回归**；拒绝逃逸/不递归逻辑在 Linux 已验证。
+- 1 warning：`test_duplicate_exact_name_rejected` zipfile 重复名夹具告警，历史既有。
+- **未覆盖**：Qt/UI/D6-D 独立进程组、base 全量（PySide6 未装，不擅自安装）；Linux 全量结果仅对 Linux 环境负责。明细见 `stage2d-impl_A26_历史标签恢复_windows_实测_result.txt`。
 
 ## 6. 调查结论要点（详见主报告）
 
@@ -85,16 +97,25 @@
 
 ## 8. Raw 逐字节核验
 
-按 TR-1 提交 SHA `57d5f81efd705b8dda10d7b79a3d9b4bcb96f8e9` 从 `raw.githubusercontent.com` 下载核验 4 件非台账文件：
+### 8.1 TR-1（`57d5f81efd705b8dda10d7b79a3d9b4bcb96f8e9`）
+
+当时从 `raw.githubusercontent.com` 下载核验 4 件非台账文件：
 
 | 文件 | HTTP | Content-Length | 下载字节 | 本地字节 | SHA-256 | 结论 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `tests/test_ncm2_tag_recovery_investigation.py` | 200 | 8531 | 8531 | 8531 | 一致 | PASS |
-| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | 200 | 23144 | 23144 | 23144 | 一致 | PASS |
+| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | 200 | 23144 | 23144 | 23144 | 一致 | PASS（TR-1 版本，TR-3 已回填 Windows 结果） |
 | `docs/NCM2.0_新旧功能映射表.md` | 200 | 49804 | 49804 | 49804 | 一致 | PASS |
 | `docs/NCM2.0_第二阶段专题覆盖矩阵.md` | 200 | 36251 | 36251 | 36251 | 一致 | PASS |
 
-**合计 4/4 PASS，0 FAIL**；无截断、无编码转义、无远端本地不一致。台账自身 blob 随 TR-2 收口笔变化，按自指口径不列入指纹表。
+### 8.2 TR-3（SHA 提交后回填）
+
+| 文件 | blob SHA1 | 字节 | 下载核验 | 结论 |
+| --- | --- | --- | --- | --- |
+| `docs/roadmap-tag-recovery_历史标题标签恢复_只读调查报告.md` | `c68ab2f37351b7375780981ebbde5fb6c193ae70` | 23913 | 提交后回填 | 待核验 |
+| `docs/stage2d-impl_A26_历史标签恢复_windows_实测_result.txt` | `96475a288724227dec5f43c661f26026f5732cce` | 3112 | 提交后回填 | 待核验 |
+
+> 台账自身 blob 随收口笔变化，按自指口径不列入指纹表。
 
 ## 9. 停止状态
 

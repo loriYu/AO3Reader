@@ -224,14 +224,13 @@
 | `test_preview_empty_summary_keeps_tag_line` | 原简介为空时只留标签行，无多余空行 | PASS |
 | `test_preview_full_retain_when_no_candidate` | 无候选时简介与原简介一致，不追加空标签行 | PASS |
 
-**测试结果（本环境）**：
+**测试结果**：
 
-- 隔离测试：7 passed。
-- 定向回归（writer / ingest / 本测试）：105 passed。
-- 全量回归：**1458 passed, 2 skipped, 0 failed**（基线 1451 passed + 本批新增 7；2 skipped 为 Windows 专用用例）。
-- **Windows 测试：本批未运行**；2 skipped 未在 Windows 实跑，Linux 结果不冒充 Windows 通过。
+- **Linux（云主机 vm）**：隔离测试 7 passed；定向回归 105 passed；全量回归 **1458 passed, 2 skipped, 0 failed**（基线 1451 passed + 本批新增 7；2 skipped 为 Windows 专用用例）。
+- **Windows（KEFIRA 本地 PC，2026-12-26 补测）**：固定基线 `ae27250`，本地 clone 副本；A26 新增隔离测试 **7 passed**，writer/ingest/database/schema/归档后端子集合计 **202 passed**；整体 **209 passed, 2 failed, 1 warning**。2 个 failed 为符号链接特权 `OSError WinError 1314`（无 `SeCreateSymbolicLinkPrivilege`，需管理员/开发者模式），setup 阶段建链失败、非业务断言失败、非本批代码回归；1 warning 为 zipfile 重复名夹具告警。明细见 `stage2d-impl_A26_历史标签恢复_windows_实测_result.txt`。
+- **未覆盖**：Windows 侧未装 PySide6，Qt/UI/D6-D 独立进程组与 base 全量未在 Windows 复跑；Linux 全量结果仅对 Linux 环境负责，不用 Linux 结果冒充 Windows 通过。
 
-环境：Debian/Ubuntu Linux x86_64；Python 3.12.11；pytest 9.2.0；`QT_QPA_PLATFORM=offscreen`；`PYTHONPATH=src`。
+环境：Linux 为 Debian/Ubuntu x86_64 / Python 3.12.11 / pytest 9.2.0；Windows 为 Windows-11 10.0.22000 AMD64 / Python 3.13.16 / pytest 9.2.0 / SQLAlchemy 2.1.10 / PySide6 未安装；均 `QT_QPA_PLATFORM=offscreen`、`PYTHONPATH=src`。
 
 ---
 

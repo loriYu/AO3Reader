@@ -18,18 +18,40 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from PySide6.QtWidgets import QMessageBox
 
+from ncm2.core.hash_service import HashService
+from ncm2.core.path_guard import PathGuard
 from ncm2.db.database import Database
 from ncm2.library import models, orm
 from ncm2.library.orm import BookRow, MetadataOpRecord
 from ncm2.library.tag_recovery_service import TagRecoveryService
+from ncm2.library.tag_recovery_writer import TagRecoveryWriter
 from ncm2.library.tasks_reader import TaskReader
+from ncm2.library.writer import LibraryWriter
+from ncm2.security import AuditService
+from ncm2.security.entry_point import ProtectedOperationEntry
+from ncm2.security.issuer import PermitIssuer
+from ncm2.security.sec_context import SecurityContext
 from ncm2.ui.main_window import MainWindow
 from ncm2.ui.presentation import PresentationController
 from ncm2.ui.pages.tag_recovery_page import TagRecoveryPage
 
 # 复用 R1 已验证的隔离夹具与种子数据（b1–b11），保证 UI 与服务层同一套身份口径。
 from test_tag_recovery_service import _make_db, _seed  # noqa: E402
+
+
+def _make_entry(root: Path, db: Database, *, isolated_test: bool = True,
+                audit_service=None, grant_service=None) -> ProtectedOperationEntry:
+    guard = PathGuard([root])
+    hs = HashService()
+    ctx = SecurityContext(mode="local", authorization="rw")
+    issuer = PermitIssuer(ctx)
+    return ProtectedOperationEntry(
+        guard, hs, issuer, ctx, root / "stage", database=db,
+        grant_service=grant_service, audit_service=audit_service,
+        isolated_test=isolated_test,
+    )
 
 
 @pytest.fixture(scope="session")
@@ -231,9 +253,11 @@ def test_preview_does_not_mutate_book_records(assembled, qapp):
 
 def test_page_has_no_writer_or_undo(assembled, qapp):
     _, _, page = assembled
-    # 页面不持有任何写回 / 撤销入口。
-    assert not hasattr(page, "_writer")
-    assert not hasattr(page, "submit_undo")
+    # 未装配 Writer 时页面保持只读：无写回服务、回填 / 撤销按钮禁用。
+    assert page.has_writer() is False
+    assert not page.apply_single_btn.isEnabled()
+    assert not page.apply_batch_btn.isEnabled()
+    assert not page.undo_btn.isEnabled()
 
 
 # ---------------------------------------------------------------- 主窗口接线
@@ -460,3 +484,312 @@ def test_clear_button_resets_all_views_privacy_on(assembled_pres, qapp):
     assert before == after
     assert before_ops == after_ops
 
+
+
+# =====================================================================
+# A26-R4：受控回填 / 撤销 UI 接入（真实 Writer / Entry / 隔离 SQLite）
+# =====================================================================
+
+
+@pytest.fixture()
+def writer_env(tmp_path: Path):
+    db = _make_db(tmp_path)
+    _seed(db)
+    entry = _make_entry(tmp_path, db)
+    writer = LibraryWriter(db, entry)
+    recovery = TagRecoveryService(db)
+    rw = TagRecoveryWriter(db, recovery, entry=entry, writer=writer)
+    pres = PresentationController(privacy=False)
+    page = TagRecoveryPage(recovery, presentation=pres, writer=rw)
+    yield db, entry, recovery, rw, writer, page
+    db.close()
+
+
+def _summary(db: Database, book_id: str) -> str:
+    with db.session() as s:
+        row = s.get(BookRow, book_id)
+        return "" if row is None else (row.summary or "")
+
+
+def _tag_recovery_record_count(db: Database) -> int:
+    with db.session() as s:
+        return s.query(MetadataOpRecord).filter(
+            MetadataOpRecord.op_type == models.OP_TAG_RECOVERY
+        ).count()
+
+
+def _stub_confirm(monkeypatch, answer: QMessageBox.StandardButton) -> None:
+    monkeypatch.setattr(
+        QMessageBox, "question",
+        staticmethod(lambda *a, **k: answer),
+    )
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: None))
+
+
+def _result_rows(page: TagRecoveryPage) -> list[dict]:
+    return page.batch_results()
+
+
+# ---- 1. 单本预览与标签选择 ----
+
+def test_r4_single_preview_selects_tags(writer_env, qapp):
+    db, _e, _r, _rw, _w, page = writer_env
+    page.load_single("b1")
+    assert page.active_tags_for("b1") == ["瓶邪"]
+    proposed = page.preview_summary_for("b1")
+    assert proposed.startswith("瓶邪")
+    assert "H1" not in proposed and "重填文" not in proposed
+
+
+# ---- 2. 单本确认后成功回填 ----
+
+def test_r4_single_confirm_apply_writes_tag(writer_env, qapp, monkeypatch):
+    db, _e, _r, _rw, _w, page = writer_env
+    page.load_single("b1")
+    before = _summary(db, "b1")
+    _stub_confirm(monkeypatch, QMessageBox.StandardButton.Yes)
+
+    page.apply_single_btn.click()
+
+    after = _summary(db, "b1")
+    assert after == "瓶邪\n\n" + before
+    rows = _result_rows(page)
+    assert len(rows) == 1 and rows[0]["ok"] is True and rows[0]["changed"] is True
+    assert _tag_recovery_record_count(db) == 1
+    # 身份字段不变。
+    with db.session() as s:
+        row = s.get(BookRow, "b1")
+        assert row.title == "当前版书名" and row.author == "文九" and row.tags == ""
+
+
+# ---- 3. 取消确认不产生写入 ----
+
+def test_r4_cancel_confirm_writes_nothing(writer_env, qapp, monkeypatch):
+    db, _e, _r, _rw, _w, page = writer_env
+    page.load_single("b1")
+    before = _summary(db, "b1")
+    _stub_confirm(monkeypatch, QMessageBox.StandardButton.No)
+
+    page.apply_single_btn.click()
+
+    assert _summary(db, "b1") == before
+    assert _result_rows(page) == []
+    assert _tag_recovery_record_count(db) == 0
+
+
+# ---- 4. 预览后原简介被修改 → 拒绝写入 ----
+
+def test_r4_conflicting_summary_change_denied(writer_env, qapp, monkeypatch):
+    db, _e, _r, _rw, _w, page = writer_env
+    page.load_single("b1")
+    with db.session() as s:
+        s.get(BookRow, "b1").summary = "预览后被改掉的简介。"
+    _stub_confirm(monkeypatch, QMessageBox.StandardButton.Yes)
+
+    page.apply_single_btn.click()
+
+    assert _summary(db, "b1") == "预览后被改掉的简介。"
+    rows = _result_rows(page)
+    assert rows and rows[0]["ok"] is False and rows[0]["outcome"] == "denied"
+    assert _tag_recovery_record_count(db) == 0
+
+
+# ---- 5. 预览后更新时间变化 → 拒绝写入 ----
+
+def test_r4_conflicting_updated_at_denied(writer_env, qapp, monkeypatch):
+    from datetime import datetime, timedelta
+    db, _e, _r, _rw, _w, page = writer_env
+    page.load_single("b1")
+    with db.session() as s:
+        s.get(BookRow, "b1").updated_at = datetime.now() + timedelta(hours=1)
+    _stub_confirm(monkeypatch, QMessageBox.StandardButton.Yes)
+
+    page.apply_single_btn.click()
+
+    assert _summary(db, "b1") == "一段围绕快递展开的故事。"
+    rows = _result_rows(page)
+    assert rows and rows[0]["ok"] is False
+    assert _tag_recovery_record_count(db) == 0
+
+
+# ---- 6. 批量每本使用各自独立快照 ----
+
+def test_r4_batch_uses_independent_snapshots(writer_env, qapp, monkeypatch):
+    db, _e, _r, _rw, _w, page = writer_env
+    page.load_batch()
+    _stub_confirm(monkeypatch, QMessageBox.StandardButton.Yes)
+
+    page.apply_batch_btn.click()
+
+    assert _summary(db, "b1").startswith("瓶邪")
+    assert _summary(db, "b4").startswith("黑花")
+    by = {r["book_id"]: r for r in _result_rows(page)}
+    assert by["b1"]["ok"] is True
+    assert by["b4"]["ok"] is True
+
+
+# ---- 7. 批量部分成功逐本独立展示，不伪装整批成功 ----
+
+def test_r4_batch_partial_success_shown_independently(writer_env, qapp, monkeypatch):
+    db, _e, _r, _rw, _w, page = writer_env
+    page.load_batch()
+    # b4 在批量快照生成后被改简介，批量回填时 b4 冲突拒绝，b1 正常成功。
+    with db.session() as s:
+        s.get(BookRow, "b4").summary = "b4 预览后被改动。"
+    _stub_confirm(monkeypatch, QMessageBox.StandardButton.Yes)
+
+    page.apply_batch_btn.click()
+
+    by = {r["book_id"]: r for r in _result_rows(page)}
+    assert by["b1"]["ok"] is True
+    assert by["b4"]["ok"] is False and by["b4"]["outcome"] == "denied"
+    # 不把部分成功当成整批成功。
+    assert any(not r["ok"] for r in _result_rows(page))
+
+
+# ---- 8. 批量失败不自动重试、失败本不留记录 ----
+
+def test_r4_batch_failure_not_retried(writer_env, qapp, monkeypatch):
+    db, _e, _r, _rw, _w, page = writer_env
+    page.load_batch()
+    with db.session() as s:
+        s.get(BookRow, "b4").summary = "b4 预览后被改动。"
+    _stub_confirm(monkeypatch, QMessageBox.StandardButton.Yes)
+
+    page.apply_batch_btn.click()
+
+    changed = sum(1 for r in _result_rows(page) if r["changed"])
+    assert _tag_recovery_record_count(db) == changed  # 失败本不产生第二条重试记录
+
+
+# ---- 9. 历史 / 待核实 / 歧义候选不进入批量回填范围 ----
+
+def test_r4_history_unverified_ambiguous_not_in_batch(writer_env, qapp):
+    db, _e, _r, _rw, _w, page = writer_env
+    page.load_batch()
+    choices, scope, _lines = page._collect_batch_targets()  # noqa: SLF001
+    # b3 待核实、b7 歧义、b2/b5 未核实均不进入回填范围。
+    for banned in ("b2", "b3", "b5", "b7"):
+        assert banned not in choices
+        assert banned not in scope
+    # 允许候选仍在范围内。
+    assert "b1" in choices and "b4" in choices
+
+
+# ---- 10. 隐私开关下结果与记录脱敏 ----
+
+def test_r4_privacy_redacts_result_and_record(writer_env, qapp, monkeypatch):
+    db, _e, _r, _rw, _w, pres_page = writer_env
+    pres = pres_page._pres  # noqa: SLF001
+    pres.set_privacy_mode(True)
+    pres_page.load_single("b1")
+    _stub_confirm(monkeypatch, QMessageBox.StandardButton.Yes)
+    pres_page.apply_single_btn.click()
+
+    # 展示层不含标签 / 简介明文；内存业务对象保留原值。
+    record_text = " ".join(
+        pres_page.records_table.item(r, c).text()
+        for r in range(pres_page.records_table.rowCount())
+        for c in range(pres_page.records_table.columnCount())
+    )
+    assert "瓶邪" not in record_text
+    assert "快递" not in record_text
+    assert pres_page.active_tags_for("b1") == ["瓶邪"]
+
+
+# ---- 11. 成功回填后可撤销 ----
+
+def test_r4_undo_restores_summary(writer_env, qapp, monkeypatch):
+    db, _e, _r, _rw, _w, page = writer_env
+    page.load_single("b1")
+    original = _summary(db, "b1")
+    _stub_confirm(monkeypatch, QMessageBox.StandardButton.Yes)
+    page.apply_single_btn.click()
+    assert _summary(db, "b1") != original
+
+    page._refresh_records()  # noqa: SLF001
+    page.records_table.selectRow(0)
+    page._on_undo_record()  # noqa: SLF001
+
+    assert _summary(db, "b1") == original
+
+
+# ---- 12. 撤销遇后续修改拒绝覆盖 ----
+
+def test_r4_undo_blocked_after_later_change(writer_env, qapp, monkeypatch):
+    db, _e, _r, _rw, w, page = writer_env
+    page.load_single("b1")
+    _stub_confirm(monkeypatch, QMessageBox.StandardButton.Yes)
+    page.apply_single_btn.click()
+
+    # 撤销前又做了一次新的简介修改。
+    w.apply_edit("b1", {"summary": "第二轮被改掉的简介。"})
+    page._refresh_records()  # noqa: SLF001
+    page.records_table.selectRow(0)
+    page._on_undo_record()  # noqa: SLF001
+
+    assert _summary(db, "b1") == "第二轮被改掉的简介。"
+
+
+# ---- 13. 授权屏障未通过：UI 不绕过、不显示成功 ----
+
+def test_r4_authorization_missing_does_not_bypass(tmp_path: Path, qapp, monkeypatch):
+    db = _make_db(tmp_path)
+    _seed(db)
+    entry = _make_entry(tmp_path, db, isolated_test=False, audit_service=AuditService(db), grant_service=None)
+    writer = LibraryWriter(db, entry)
+    recovery = TagRecoveryService(db)
+    rw = TagRecoveryWriter(db, recovery, entry=entry, writer=writer)
+    page = TagRecoveryPage(recovery, presentation=PresentationController(privacy=False), writer=rw)
+
+    page.load_single("b1")
+    _stub_confirm(monkeypatch, QMessageBox.StandardButton.Yes)
+    page.apply_single_btn.click()
+
+    assert _summary(db, "b1") == "一段围绕快递展开的故事。"
+    rows = _result_rows(page)
+    assert rows and rows[0]["ok"] is False
+    assert _tag_recovery_record_count(db) == 0
+    db.close()
+
+
+# ---- 14. 审计记录不可用：UI 不显示成功 ----
+
+def test_r4_audit_failure_does_not_show_success(tmp_path: Path, qapp, monkeypatch):
+    db = _make_db(tmp_path)
+    _seed(db)
+    entry = _make_entry(tmp_path, db, isolated_test=False, audit_service=None, grant_service=None)
+    writer = LibraryWriter(db, entry)
+    recovery = TagRecoveryService(db)
+    rw = TagRecoveryWriter(db, recovery, entry=entry, writer=writer)
+    page = TagRecoveryPage(recovery, presentation=PresentationController(privacy=False), writer=rw)
+
+    page.load_single("b1")
+    _stub_confirm(monkeypatch, QMessageBox.StandardButton.Yes)
+    page.apply_single_btn.click()
+
+    assert _summary(db, "b1") == "一段围绕快递展开的故事。"
+    rows = _result_rows(page)
+    assert rows and rows[0]["ok"] is False
+    assert _tag_recovery_record_count(db) == 0
+    db.close()
+
+
+# ---- 15. 清空 / 切换资料 / 刷新隐私后不残留旧资料内容 ----
+
+def test_r4_clear_and_switch_leave_no_residue(writer_env, qapp, monkeypatch):
+    db, _e, _r, _rw, _w, page = writer_env
+    page.load_single("b1")
+    _stub_confirm(monkeypatch, QMessageBox.StandardButton.Yes)
+    page.apply_single_btn.click()
+
+    # 切换到批次列表，再清空。
+    page.load_batch()
+    page.clear_btn.click()
+
+    _assert_cleared(page)
+    assert page.records_table.rowCount() == 0
+    assert page.result_table.rowCount() == 0
+    assert page.batch_results() == []
+    assert page.recovery_records() == []

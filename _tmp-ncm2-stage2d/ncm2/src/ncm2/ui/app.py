@@ -102,6 +102,12 @@ class Ncm2Application:
         # C1：动态广告规则词库持久化仓储（隔离库）；规则只参与只读诊断。
         self.rule_store = self.context.attach_rule_store(db)
         self.tag_recovery_service = TagRecoveryService(db)
+        # R4：受控回填 / 撤销编排复用既有 writer / entry / 审计骨架，不另造平行写回体系。
+        from ..library.tag_recovery_writer import TagRecoveryWriter
+        self.tag_recovery_writer = TagRecoveryWriter(
+            db, self.tag_recovery_service, entry=entry,
+            writer=self.writer, grant_service=grant_service,
+        )
         self.scheduler.register(
             "archive-books",
             build_archive_handler(self.archive_service, self.repo, self.grant_tasks),
@@ -139,6 +145,7 @@ class Ncm2Application:
             paths=self.context.paths,
             rule_store=self.rule_store,
             tag_recovery_service=self.tag_recovery_service,
+            tag_recovery_writer=self.tag_recovery_writer,
         )
 
         # 启动恢复：归位未完成任务（PENDING→QUEUED；RUNNING/CANCEL_REQUESTED→

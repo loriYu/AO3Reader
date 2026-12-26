@@ -83,6 +83,7 @@ class MainWindow(QMainWindow):
         rule_store=None,
         diagnosis_service: RuleDiagnosisService | None = None,
         tag_recovery_service: TagRecoveryService | None = None,
+        tag_recovery_writer=None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -101,6 +102,7 @@ class MainWindow(QMainWindow):
         self._pending_service = pending_service
         self._rule_store = rule_store
         self._tag_recovery_service = tag_recovery_service
+        self._tag_recovery_writer = tag_recovery_writer
         # 诊断服务复用注入的同一词库仓储；未显式传入时由主窗口按 rule_store 构造，
         # 保证诊断预览页与词库管理页读写同一个持久化词库实例。
         self._diagnosis_service = diagnosis_service or RuleDiagnosisService(rule_store=self._rule_store)
@@ -184,7 +186,10 @@ class MainWindow(QMainWindow):
             if rule_store is not None else None
         )
         self.tag_recovery_page = (
-            TagRecoveryPage(tag_recovery_service, presentation=self._pres)
+            TagRecoveryPage(
+                tag_recovery_service, presentation=self._pres,
+                writer=tag_recovery_writer,
+            )
             if tag_recovery_service is not None else None
         )
         self.stack.addWidget(self.library_page)

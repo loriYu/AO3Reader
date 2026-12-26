@@ -1,18 +1,23 @@
-"""A26-R2 历史标题标签恢复 · 只读预览与人工确认流程页。
+"""A26-R2/R4 历史标题标签恢复 · 只读预览 + 受控回填 / 撤销流程页。
 
-边界（严格保持只读）：
-- 只调用 ``TagRecoveryService`` 的只读预览方法；所有勾选 / 排除都只在内存中形成
-  本页预览选择，**不写入数据库**、不调用 Writer 确认写回 / 撤销、不触发回填。
-- 页面上的“确认”仅表示确认当前预览内容；资料库中的标题 / 作者 / 简介 / 标签
-  保持原样，页面醒目标注“尚未写入资料库”。
-- 历史版 / 待核实 / 歧义候选只在明细区展示，不可勾选进入当前简介预览；
-  被用户排除的标签不出现在该本最终预览中。
-- 原简介逐字节保留，拟恢复简介由 ``build_preview_summary`` 在内存拼装，不落库。
+边界：
+- 只读预览部分只调用 ``TagRecoveryService`` 的只读方法；勾选 / 排除都先在内存中
+  形成本页预览选择，回填前不落库。
+- 受控写回部分（R4）复用既有 ``TagRecoveryWriter`` 编排服务，不另造平行写回体系：
+  单本 / 批量回填均由页面把**当前内存预览**经 ``writer.capture()`` 生成同一份
+  :class:`RecoverySnapshot` 后提交，确认之后不重新生成预览快照替代用户实际确认的
+  内容；历史版 / 待核实 / 歧义候选不可回填。
+- 页面不直连数据库会话；授权 / 审计 / 屏障 / 事务 / 乐观并发全部由 writer 内部经
+  ``ProtectedOperationEntry`` / ``MetadataGateway`` 完成。writer 未装配或准入不可用时，
+  回填 / 撤销按钮禁用并明确提示，不伪造执行成功。
+- 原简介逐字节保留，标签置于简介第一行；回填 / 撤销结果逐本独立展示，部分成功不
+  伪装整批成功，失败不自动重试。
 """
 
 from __future__ import annotations
 
-from typing import Optional
+import json
+from typing import Any, Callable, Optional
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -22,6 +27,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QSplitter,
@@ -32,8 +38,17 @@ from PySide6.QtWidgets import (
 )
 
 from ...library import models
+from ...library.models import OP_TAG_RECOVERY
 from ...library.tag_recovery_service import TagRecoveryService, build_preview_summary
+from ...security import Action, Category, Scope
 from ...security.redact_ext import redact_extended
+from ..presentation import (
+    ENTRY_DISABLED,
+    ENTRY_HIDDEN,
+    ENTRY_UNAVAILABLE,
+    is_entry_enabled,
+    is_entry_visible,
+)
 
 # 版本归属 -> 展示文案。
 _VERSION_LABELS: dict[str, str] = {
@@ -60,11 +75,26 @@ _REVIEW_LABELS: dict[str, str] = {
     models.TAG_REVIEW_MANUAL: "待人工确认",
 }
 
+
+def _fmt_time(value: Any) -> str:
+    if value is None:
+        return "—"
+    try:
+        return value.strftime("%Y-%m-%d %H:%M")
+    except (AttributeError, ValueError):
+        return str(value)
+
 # 候选明细表头（首列为勾选框，其余为只读文本）。
 _CAND_COLUMNS = (
     "勾选", "标签", "版本归属", "分类", "歧义原因",
     "原始文件名", "文件来源", "文件 ID", "确认状态",
 )
+
+# R4 回填结果表头。
+_RESULT_COLUMNS = ("资料", "状态", "是否变更", "原因 / 说明")
+
+# R4 历史回填记录表头。
+_RECORD_COLUMNS = ("时间", "资料", "变更摘要", "状态", "可撤销")
 
 
 class TagRecoveryPage(QWidget):
@@ -74,16 +104,29 @@ class TagRecoveryPage(QWidget):
         self,
         recovery_service: TagRecoveryService | None = None,
         presentation: object | None = None,
+        writer: Any = None,
+        on_recover_single: Callable[[str, list[str], Any], bool] | None = None,
+        on_recover_batch: Callable[[dict[str, list[str]], dict[str, Any]], bool] | None = None,
+        on_undo: Callable[[str], bool] | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self._svc = recovery_service
         self._pres = presentation
+        # R4 受控写回编排服务（可选）；未注入时页面保持只读，不显示可执行写入口。
+        self._writer = writer
+        self._on_recover_single = on_recover_single
+        self._on_recover_batch = on_recover_batch
+        self._on_undo = on_undo
 
         # 内存中的预览状态：book_id -> 预览条目；book_id -> 被排除标签的 casefold 集合。
         self._entries: dict[str, models.TagRecoveryPreview] = {}
         self._excluded: dict[str, set[str]] = {}
         self._current_id: Optional[str] = None
+
+        # R4 回填结果与历史记录（仅展示层内存缓存，不落库）。
+        self._batch_results: list[dict[str, Any]] = []
+        self._records: list[Any] = []
 
         self._build_ui()
         self.refresh_presentation()
@@ -95,9 +138,9 @@ class TagRecoveryPage(QWidget):
         root.setContentsMargins(16, 16, 16, 16)
         root.setSpacing(10)
 
-        notice = QLabel("只读预览：仅在内存中形成候选选择与拟恢复简介，尚未写入资料库。")
-        notice.setObjectName("Stat")
-        root.addWidget(notice)
+        self.notice = QLabel("只读预览：仅在内存中形成候选选择与拟恢复简介，尚未写入资料库。")
+        self.notice.setObjectName("Stat")
+        root.addWidget(self.notice)
 
         # 批次 / 单本加载入口。
         controls = QHBoxLayout()
@@ -172,6 +215,45 @@ class TagRecoveryPage(QWidget):
         splitter.addWidget(right)
         splitter.setStretchFactor(0, 1)
         splitter.setStretchFactor(1, 3)
+
+        # R4 受控回填操作行（writer 未装配时禁用）。
+        action_row = QHBoxLayout()
+        self.apply_single_btn = QPushButton("确认回填本")
+        self.apply_single_btn.clicked.connect(self._on_apply_single)
+        self.apply_batch_btn = QPushButton("批量回填所选")
+        self.apply_batch_btn.clicked.connect(self._on_apply_batch)
+        self.refresh_records_btn = QPushButton("刷新回填记录")
+        self.refresh_records_btn.clicked.connect(self._refresh_records)
+        action_row.addWidget(self.apply_single_btn)
+        action_row.addWidget(self.apply_batch_btn)
+        action_row.addStretch(1)
+        action_row.addWidget(self.refresh_records_btn)
+        root.addLayout(action_row)
+
+        # R4 回填结果表：逐本展示成功 / 跳过 / 冲突 / 拒绝 / 失败。
+        root.addWidget(QLabel("回填结果（逐本独立，部分成功不代表整批成功）："))
+        self.result_table = QTableWidget(0, len(_RESULT_COLUMNS))
+        self.result_table.setHorizontalHeaderLabels(_RESULT_COLUMNS)
+        self.result_table.verticalHeader().setVisible(False)
+        self.result_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.result_table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.result_table.setAlternatingRowColors(True)
+        root.addWidget(self.result_table, stretch=1)
+
+        # R4 历史回填记录区。
+        root.addWidget(QLabel("历史回填记录："))
+        self.records_table = QTableWidget(0, len(_RECORD_COLUMNS))
+        self.records_table.setHorizontalHeaderLabels(_RECORD_COLUMNS)
+        self.records_table.verticalHeader().setVisible(False)
+        self.records_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.records_table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.records_table.setAlternatingRowColors(True)
+        root.addWidget(self.records_table, stretch=1)
+        self.undo_btn = QPushButton("撤销选中记录")
+        self.undo_btn.clicked.connect(self._on_undo_record)
+        root.addWidget(self.undo_btn)
+
+        self._apply_action_states()
 
     # ------------------------------------------------------------------ 脱敏
 
@@ -366,12 +448,267 @@ class TagRecoveryPage(QWidget):
         if entry is not None:
             self._refresh_preview_views(entry)
 
+    # ------------------------------------------------------------------ R4 受控回填 / 撤销
+
+    def _entry_writable(self) -> bool:
+        return self._writer is not None
+
+    def _action_state(self) -> str:
+        if self._pres is None:
+            return ENTRY_UNAVAILABLE
+        return self._pres.entry_state(
+            action=Action.METADATA_WRITE, category=Category.LOCAL, scope=Scope.SINGLE,
+        )
+
+    def _apply_action_states(self) -> None:
+        """按 writer 装配情况与准入结论启用 / 禁用回填、撤销入口。"""
+        writable = self._entry_writable()
+        state = self._action_state()
+        enabled = writable and (state == ENTRY_UNAVAILABLE or is_entry_enabled(state))
+        for btn in (self.apply_single_btn, self.apply_batch_btn, self.undo_btn):
+            btn.setEnabled(enabled)
+        if not writable:
+            self.notice.setText("只读预览：未装配受控写回服务，回填 / 撤销不可用。")
+        elif state == ENTRY_HIDDEN:
+            self.notice.setText("受控写回被准入策略拒绝，回填 / 撤销不可用。")
+        elif not is_entry_enabled(state) and state != ENTRY_UNAVAILABLE:
+            self.notice.setText("受控写回当前不可用（准入未通过）；仅提供只读预览。")
+        else:
+            self.notice.setText("受控写回已装配：确认后标签置于简介首行，原简介逐字节保留。")
+
+    @staticmethod
+    def _outcome_label(outcome: str) -> str:
+        return {
+            "success": "成功",
+            "denied": "拒绝",
+            "failed": "失败",
+            "uncertain": "存疑",
+        }.get(outcome, outcome)
+
+    def _render_single_result(self, book_id: str, ok: bool, outcome: str,
+                              reason: str, changed: bool) -> None:
+        self._batch_results = [{
+            "book_id": book_id, "ok": ok, "outcome": outcome,
+            "reason": reason, "changed": bool(changed),
+        }]
+        self.result_table.setRowCount(0)
+        self._append_result_row(self._batch_results[0])
+
+    def _render_batch_results(self, results: list[dict[str, Any]]) -> None:
+        self._batch_results = list(results)
+        self.result_table.setRowCount(0)
+        for item in self._batch_results:
+            self._append_result_row(item)
+
+    def _append_result_row(self, item: dict[str, Any]) -> None:
+        row = self.result_table.rowCount()
+        self.result_table.insertRow(row)
+        outcome = item.get("outcome", "")
+        values = (
+            self._mask(item.get("book_id", "")),
+            self._outcome_label(outcome),
+            "是" if item.get("changed") else "否",
+            self._mask(item.get("reason") or ""),
+        )
+        for col, value in enumerate(values):
+            cell = QTableWidgetItem(str(value))
+            cell.setFlags(cell.flags() & ~Qt.ItemIsEditable)
+            self.result_table.setItem(row, col, cell)
+
+    def _collect_batch_targets(self) -> tuple[dict[str, list[str]], dict[str, Any], list[str]]:
+        """收集可回填本：choices 标签、scope 各自快照、汇总确认文案。
+
+        每本快照都由当前内存预览经 ``writer.capture`` 生成；capture 失败的本不进入
+        批量范围，不补查数据库时间。
+        """
+        choices: dict[str, list[str]] = {}
+        scope: dict[str, Any] = {}
+        lines: list[str] = []
+        for book_id, entry in self._entries.items():
+            if entry.status != models.TAG_PREVIEW_OK:
+                continue
+            tags = self._active_tags(entry)
+            if not tags:
+                continue
+            snap = self._writer.capture(entry)
+            if snap is None:
+                continue
+            choices[book_id] = tags
+            scope[book_id] = snap
+            lines.append(f"{book_id}：【{'、'.join(tags)}】")
+        return choices, scope, lines
+
+    def _on_apply_single(self) -> None:
+        if not self._entry_writable():
+            QMessageBox.information(self, "不可用", "受控写回服务未装配，无法回填。")
+            return
+        entry = self.current_entry()
+        if entry is None or entry.status != models.TAG_PREVIEW_OK:
+            QMessageBox.information(self, "无可回填资料", "当前没有可预览的资料。")
+            return
+        tags = self._active_tags(entry)
+        if not tags:
+            QMessageBox.information(self, "无可回填标签", "当前未勾选任何可进入预览的标签。")
+            return
+        # 快照来自用户当前看到的这份内存预览；不在确认后重新预览替代。
+        snap = self._writer.capture(entry)
+        if snap is None:
+            QMessageBox.warning(self, "快照无效", "无法基于当前预览生成有效快照，请重新预览后再确认。")
+            return
+        proposed = self.preview_summary_for(entry.book_id)
+        confirm = QMessageBox.question(
+            self, "确认回填",
+            f"将把标签【{'、'.join(tags)}】置于简介第一行；原简介将逐字节保留。\n\n"
+            f"原简介：\n{entry.original_summary or '（空）'}\n\n"
+            f"回填后简介：\n{proposed}\n\n确认提交本次回填？",
+        )
+        if confirm != QMessageBox.StandardButton.Yes:
+            return  # 取消确认：不调用写回入口，不产生任何写入。
+        if self._on_recover_single is not None:
+            accepted = self._on_recover_single(entry.book_id, tags, snap)
+            self.status_label.setText("已提交受控回填请求。" if accepted else "授权链路未受理本次回填。")
+            self._refresh_records()
+            return
+        res = self._writer.apply_recovery(entry.book_id, tags, snapshot=snap)
+        self._render_single_result(
+            entry.book_id, res.ok, res.outcome.value, res.reason,
+            bool(res.payload and res.payload.get("changed")),
+        )
+        self.status_label.setText(self._mask(res.reason) if not res.ok else "回填成功。")
+        self._refresh_records()
+        self._refresh_current_after_write()
+
+    def _on_apply_batch(self) -> None:
+        if not self._entry_writable():
+            QMessageBox.information(self, "不可用", "受控写回服务未装配，无法批量回填。")
+            return
+        choices, scope, lines = self._collect_batch_targets()
+        if not choices:
+            QMessageBox.information(self, "无可批量回填资料", "当前没有勾选了可回填标签的资料。")
+            return
+        confirm = QMessageBox.question(
+            self, "确认批量回填",
+            "将逐本确认下列资料回填；每本使用各自预览快照，部分失败不影响其余，失败不自动重试。\n\n"
+            + "\n".join(lines) + "\n\n确认提交批量回填？",
+        )
+        if confirm != QMessageBox.StandardButton.Yes:
+            return
+        if self._on_recover_batch is not None:
+            accepted = self._on_recover_batch(choices, scope)
+            self.status_label.setText("已提交批量回填请求。" if accepted else "授权链路未受理本次批量回填。")
+            self._refresh_records()
+            return
+        results = self._writer.apply_batch(choices, scope=scope)
+        self._render_batch_results(results)
+        ok = sum(1 for r in results if r["ok"])
+        self.status_label.setText(f"批量回填完成：成功 {ok}/{len(results)}（其余见结果表）。")
+        self._refresh_records()
+        self._refresh_current_after_write()
+
+    @staticmethod
+    def _record_before(rec: Any) -> str:
+        try:
+            data = json.loads(rec.field_changes) if rec.field_changes else {}
+            summary = data.get("summary") or {}
+            before = summary.get("before")
+            return "" if before is None else str(before)
+        except json.JSONDecodeError:
+            return ""
+
+    def _refresh_records(self) -> None:
+        if not self._entry_writable():
+            self._records = []
+            self._render_records()
+            return
+        try:
+            self._records = [
+                rec for rec in self._writer.list_records()
+                if rec.op_type == OP_TAG_RECOVERY
+            ]
+        except Exception as exc:  # noqa: BLE001 - 界面兜底，不崩溃
+            self._records = []
+            self.status_label.setText(self._mask(f"读取回填记录失败：{exc}"))
+        self._render_records()
+
+    def _render_records(self) -> None:
+        self.records_table.setRowCount(0)
+        for rec in self._records:
+            row = self.records_table.rowCount()
+            self.records_table.insertRow(row)
+            undo_state = "已撤销" if rec.undone_at is not None else ("可撤销" if rec.can_undo else "—")
+            label = self._mask(rec.title or rec.book_id)
+            summary = self._record_before(rec)
+            values = (
+                _fmt_time(rec.created_at),
+                label,
+                self._mask(summary),
+                rec.status,
+                undo_state,
+            )
+            for col, value in enumerate(values):
+                cell = QTableWidgetItem(str(value))
+                cell.setFlags(cell.flags() & ~Qt.ItemIsEditable)
+                self.records_table.setItem(row, col, cell)
+
+    def _selected_record(self) -> Any:
+        row = self.records_table.currentRow()
+        if row < 0 or row >= len(self._records):
+            return None
+        return self._records[row]
+
+    def _on_undo_record(self) -> None:
+        if not self._entry_writable():
+            QMessageBox.information(self, "不可用", "受控写回服务未装配，无法撤销。")
+            return
+        rec = self._selected_record()
+        if rec is None:
+            return
+        if not rec.can_undo:
+            QMessageBox.information(self, "不可撤销", "该记录已撤销或不是成功的本地修改。")
+            return
+        before = self._record_before(rec)
+        confirm = QMessageBox.question(
+            self, "确认撤销",
+            f"撤销《{self._mask(rec.title or rec.book_id)}》的本次标签回填？\n"
+            f"恢复后简介：\n{before or '（空）'}",
+        )
+        if confirm != QMessageBox.StandardButton.Yes:
+            return
+        if self._on_undo is not None:
+            accepted = self._on_undo(rec.op_id)
+            self.status_label.setText("已提交撤销请求。" if accepted else "授权链路未受理本次撤销。")
+            self._refresh_records()
+            return
+        res = self._writer.undo(rec.op_id)
+        if res.ok:
+            QMessageBox.information(self, "已撤销", "资料已恢复到回填前的简介。")
+            self.status_label.setText("撤销成功。")
+        else:
+            detail = res.reason or "未知原因"
+            QMessageBox.warning(self, "撤销失败", self._mask(detail))
+            self.status_label.setText(self._mask(detail))
+        self._refresh_records()
+        self._refresh_current_after_write()
+
+    def _refresh_current_after_write(self) -> None:
+        """回填 / 撤销后重新只读加载当前本，展示库内最新简介，不重新生成回填快照。"""
+        if self._current_id is None or self._svc is None:
+            return
+        try:
+            entry = self._svc.preview_for_book(self._current_id)
+            self._entries[entry.book_id] = entry
+            self._render_detail(entry)
+        except Exception:  # noqa: BLE001 - 展示刷新失败不影响已落库结果
+            return
+
     # ------------------------------------------------------------------ 清空 / 钩子
 
     def _clear(self) -> None:
         self._entries = {}
         self._excluded = {}
         self._current_id = None
+        self._batch_results = []
+        self._records = []
         self.title_label.setText("")
         self.author_label.setText("")
         self.proposed_tags_label.setText("")
@@ -380,8 +717,11 @@ class TagRecoveryPage(QWidget):
         self.candidates_table.setRowCount(0)
         self.original_summary_view.setPlainText("")
         self.proposed_summary_view.setPlainText("")
+        self.result_table.setRowCount(0)
+        self.records_table.setRowCount(0)
         self.summary_label.setText("")
         self.status_label.setText("")
+        self._apply_action_states()
 
     # ---- 对外只读测试钩子（不触发任何写库）----
 
@@ -402,8 +742,21 @@ class TagRecoveryPage(QWidget):
         return build_preview_summary(entry.original_summary, self._active_tags(entry))
 
     def refresh_presentation(self) -> None:
-        """隐私模式切换后刷新当前条目（既有页面约定）。"""
+        """隐私模式 / 准入结论变化后刷新当前条目与记录（既有页面约定）。"""
         if self._current_id is not None:
             entry = self._entries.get(self._current_id)
             if entry is not None:
                 self._render_detail(entry)
+        self._render_records()
+        self._apply_action_states()
+
+    # ---- 对外测试钩子（只读，不触发任何写库）----
+
+    def has_writer(self) -> bool:
+        return self._writer is not None
+
+    def batch_results(self) -> list[dict[str, Any]]:
+        return list(self._batch_results)
+
+    def recovery_records(self) -> list[Any]:
+        return list(self._records)

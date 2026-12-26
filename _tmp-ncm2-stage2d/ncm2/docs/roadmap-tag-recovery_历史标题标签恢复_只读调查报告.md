@@ -472,7 +472,7 @@ R2 追加 `tests/test_tag_recovery_ui.py`，临时 SQLite + 同一套隔离夹�
 | 批次容错 | 不存在的书 `not_found`；单本异常 `error`，其余条目照常；批次预览后无 `MetadataOpRecord` 新增 |
 | R2 只读预览 UI | 单本 / 批次浏览；当前版可预览与历史版 / 待核实 / 歧义分桶；明细 file_id / 原始文件名 / 版本归属 / 来源 / 确认状态正确；内存排除当前版候选后预览回到原简介、重新勾选恢复；历史版独有标签保持原简介；原简介首尾空格 / 连续换行 / 特殊字符逐字节保留；预览前后库内 `title/author/summary/tags` 与 `MetadataOpRecord` 不变；页面不持有 Writer / 撤销入口；主窗口注入服务才挂导航、未注入隐藏；单本异常兜底不崩 |
 
-**测试结果（Linux 云主机 vm，R3-R2 收口口径）**：R1 服务层定向 **21 passed**；R3 回填 / 撤销编排定向 **37 passed**（R3-R1 基线 28 + R3-R2 新增 9）；R2/R2-R1/R2-R2 UI 定向 **20 passed**（R2 基线 12 + R2-R1 新增 6 + R2-R2 新增 2）；服务 + UI + 回填编排合计定向 **78 passed**；全量回归首次 **1539 passed, 2 skipped, 0 failed**（2 skipped 为 Windows 专用用例；104 条 warning 为既有 zipfile 重复名夹具告警，非断言失败）。上一轮全量曾出现 1 个并发时序用例 `test_archive_service.py::test_concurrent_archive_same_target_at_most_one_wins` 失败、单独复跑通过；本轮全量首次该用例即通过，单项复跑 **1 passed**，未抹掉首次记录。环境：Debian/Ubuntu x86_64 / Python 3.12.11 / pytest 9.2.0 / SQLAlchemy 2.1.10，`QT_QPA_PLATFORM=offscreen`、`PYTHONPATH=src`。
+**测试结果（Linux 云主机 vm，R4 收口口径）**：R1 服务层定向 **21 passed**；R3 回填 / 撤销编排定向 **37 passed**；R2/R2-R1/R2-R2/R4 UI 定向 **35 passed**（R2 基线 12 + R2-R1 新增 6 + R2-R2 新增 2 + R4 新增 15）；服务 + UI + 回填编排合计定向 **93 passed**（另历史调查批次 10 例自包含模拟，与生产链路分开）；全量回归首次 **1554 passed, 2 skipped, 0 failed**（2 skipped 为 Windows 专用用例；104 条 warning 为既有 zipfile 重复名夹具告警，非断言失败）。上一轮全量曾出现 1 个并发时序用例 `test_archive_service.py::test_concurrent_archive_same_target_at_most_one_wins` 失败、单独复跑通过；本轮全量首次该用例即通过，未出现并发时序失败，无需单项复跑。环境：Debian/Ubuntu x86_64 / Python 3.12.11 / pytest 9.2.0 / SQLAlchemy 2.1.10，`QT_QPA_PLATFORM=offscreen`、`PYTHONPATH=src`。
 
 **Windows**：R1 生产服务、R2 预览 UI 与 R3 回填 / 撤销编排测试本轮**均未在 Windows 复跑**；Linux 结果仅对 Linux 环境负责，不用 Linux 结果冒充 Windows 通过。历史 Windows 记录（`stage2d-impl_A26_历史标签恢复_windows_实测_result.txt`，调查批次）保留不改写。
 
@@ -633,5 +633,24 @@ R3-R1 已强制回填绑定预览快照，但独立复核发现 `capture(preview
 **R3-R2 边界声明**
 - 未改动已通过的标签提取、版本归属、指纹匹配规则，未改动简介拼接与逐字节保留逻辑；未绕过 `ProtectedOperationEntry` / `MetadataGateway` / `LibraryWriter`，未放宽授权或审计；未接 UI、未加回填按钮；未连接正式资料库 / 正式资料目录 / 云端，未执行真实资料回填或撤销；未启动广告 C2。
 - 本轮没有任何真实资料写回；隔离 SQLite 结果不宣称生产写入已获准。R3-R2 到此停止，等待 ChatGPT 独立复核，不自行宣布 R3 通过，不启动下一批。
+
+### 10.15 R4：受控回填 / 撤销 UI 接入与受控操作界面
+
+R3-R2 受控回填 / 撤销编排服务已通过复核，本轮把该服务接入既有只读预览页 `TagRecoveryPage`，使用户可在页面完成单本 / 批量标签选择、回填前差异预览、明确确认后受控回填、逐本结果查看、历史记录查看与符合条件者受控撤销；全程复用 R3 已通过的 `TagRecoveryWriter`，不另造平行写回体系。本轮只做 UI 接入与应用接线，不放宽生产授权屏障。
+
+**接入落点（源码证实）**
+- `src/ncm2/ui/pages/tag_recovery_page.py`：页面构造新增可选 `writer`（`on_recover_single` / `on_recover_batch` / `on_undo` 回调参数保留给未来生产入队，本轮不传回调、走 writer 直调分支，与既有 `RecordsPage` 未注入回调时同构）。新增回填按钮组（确认回填本 / 批量回填所选 / 刷新回填记录）、回填结果表（资料 / 状态 / 是否变更 / 原因说明）、历史回填记录表（时间 / 资料 / 变更摘要 / 状态 / 可撤销）与撤销按钮。
+  - 快照绑定：单本回填与批量收集均由当前内存预览条目经 `writer.capture(entry)` 生成本次 `RecoverySnapshot`；快照字段全部来自用户当前看到的这份预览，确认之后不重新 `prepare` 替代已确认内容。批量每本使用各自预览生成的快照，不在批量预览结束后统一读库时间补齐。
+  - 确认流程：回填前展示原简介与回填后完整差异，提示原简介逐字节保留、标签置于简介首行；取消确认不调用写回入口、不产生写入。批量逐本独立结果，成功 / 跳过 / 冲突 / 拒绝 / 失败分列，部分成功不显整批成功，失败不自动重试。
+  - 撤销：记录区列出可撤销历史操作（时间、资料、修改前简介、状态、可撤销标记），撤销前展示将恢复的简介；撤销仅调用 `writer.undo(op_id)`，遇后续修改由 writer 拒绝覆盖并展示冲突原因，页面不直接改库。
+  - 准入态：writer 未装配 / 准入不可用时回填与撤销按钮禁用并明确提示，不显示虚假成功；授权缺失、审计不可用、屏障未通过均由 writer 内部 entry 拒绝，UI 不绕过。清空、切换资料、刷新隐私状态时结果表 / 记录表 / 内存缓存同步清空，不残留旧资料内容；展示文本沿用既有 `_mask()` 脱敏，不反写业务对象或库内数据。
+- `src/ncm2/ui/main_window.py`：主窗口构造新增 `tag_recovery_writer` 可选参数，传入 `TagRecoveryPage(writer=...)`；服务仍按是否注入条件挂导航。
+- `src/ncm2/ui/app.py`：在 `TagRecoveryService` 之后构造 `TagRecoveryWriter(db, service, entry=entry, writer=self.writer, grant_service=grant_service)`，复用既有 entry / LibraryWriter / 授权骨架，随 `tag_recovery_writer` 传入主窗口。
+
+**测试（隔离 SQLite + 虚构夹具，真实 `TagRecoveryPage` / `TagRecoveryWriter` / `TagRecoveryService` / `LibraryWriter` / `ProtectedOperationEntry`，非测试模拟）**：单本预览与标签选择；单本确认成功回填（身份字段不变）；取消确认不写库；预览后简介变化拒绝；预览后更新时间变化拒绝；批量各本使用独立快照；批量部分成功逐本独立展示、不伪装整批成功；批量失败不自动重试、失败本不留第二条记录；历史版 / 待核实 / 歧义候选不进入回填范围；隐私开关下结果与记录脱敏；成功回填后可撤销恢复原简介；撤销遇后续修改拒绝覆盖；授权缺失 UI 不绕过、不显示成功；审计失败 UI 不显示成功；清空 / 切换资料 / 刷新隐私后无残留。既有只读预览、历史版 / 待核实 / 歧义拒绝、撤销冲突、审计失败、授权失败用例全部保留。
+
+**R4 边界声明**
+- 未改动已通过的标签提取、版本归属、指纹匹配规则与简介拼接逐字节保留逻辑；未绕过 `ProtectedOperationEntry` / `MetadataGateway` / `LibraryWriter`，未放宽授权或审计要求；未在 UI 层直连数据库写入；未连接正式资料库 / 正式资料目录 / 云端，未执行真实资料回填或撤销；未解除生产授权屏障；隔离 SQLite 结果不冒充生产写入获准；未接归档旧名 / 历史备份来源；未启动广告 C2。
+- 本轮没有任何真实资料写回。R4 到此停止，等待 ChatGPT 独立复核，不自行宣布 A26 全部完成、不开发真实回填生产放行、不启动下一批。
 
 

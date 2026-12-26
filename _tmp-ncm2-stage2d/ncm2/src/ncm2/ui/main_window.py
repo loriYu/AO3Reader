@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..library.reader import LibraryReader
+from ..library.tag_recovery_service import TagRecoveryService
 from ..library.tasks_reader import TaskReader
 from ..rules.service import RuleDiagnosisService
 from ..security import Action, Category, GrantObject, Scope, Source
@@ -34,6 +35,7 @@ from .pages import (
     RecordsPage,
     RulesDiagnosisPage,
     RulesLibraryPage,
+    TagRecoveryPage,
     TasksPage,
 )
 from .presentation import PresentationController
@@ -51,6 +53,7 @@ _NAV_ITEMS = (
     ("归档", "archive_page"),
     ("规则诊断", "rules_diagnosis_page"),
     ("规则词库", "rules_library_page"),
+    ("标签恢复", "tag_recovery_page"),
     ("任务中心", "tasks_page"),
     ("操作记录", "records_page"),
 )
@@ -79,6 +82,7 @@ class MainWindow(QMainWindow):
         paths=None,
         rule_store=None,
         diagnosis_service: RuleDiagnosisService | None = None,
+        tag_recovery_service: TagRecoveryService | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -96,6 +100,7 @@ class MainWindow(QMainWindow):
         self._archive_service = archive_service
         self._pending_service = pending_service
         self._rule_store = rule_store
+        self._tag_recovery_service = tag_recovery_service
         # 诊断服务复用注入的同一词库仓储；未显式传入时由主窗口按 rule_store 构造，
         # 保证诊断预览页与词库管理页读写同一个持久化词库实例。
         self._diagnosis_service = diagnosis_service or RuleDiagnosisService(rule_store=self._rule_store)
@@ -126,6 +131,7 @@ class MainWindow(QMainWindow):
             and not (attr == "pending_page" and pending_service is None)
             and not (attr == "archive_page" and archive_service is None)
             and not (attr == "rules_library_page" and rule_store is None)
+            and not (attr == "tag_recovery_page" and tag_recovery_service is None)
         )
         for label, attr in nav_items:
             item = QListWidgetItem(label)
@@ -177,6 +183,10 @@ class MainWindow(QMainWindow):
             RulesLibraryPage(rule_store, presentation=self._pres)
             if rule_store is not None else None
         )
+        self.tag_recovery_page = (
+            TagRecoveryPage(tag_recovery_service, presentation=self._pres)
+            if tag_recovery_service is not None else None
+        )
         self.stack.addWidget(self.library_page)
         self.stack.addWidget(self.detail_page)
         self.stack.addWidget(self.tasks_page)
@@ -190,6 +200,8 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(self.rules_diagnosis_page)
         if self.rules_library_page is not None:
             self.stack.addWidget(self.rules_library_page)
+        if self.tag_recovery_page is not None:
+            self.stack.addWidget(self.tag_recovery_page)
         layout.addWidget(self.stack, stretch=1)
 
         self.library_page.book_selected.connect(self._open_detail)
@@ -221,7 +233,7 @@ class MainWindow(QMainWindow):
         for page in (self.library_page, self.detail_page, self.tasks_page,
                      self.records_page, self.pending_page, self.archive_page,
                      self.import_page, self.rules_diagnosis_page,
-                     self.rules_library_page):
+                     self.rules_library_page, self.tag_recovery_page):
             if page is not None:
                 refresh = getattr(page, "refresh_presentation", None)
                 if callable(refresh):

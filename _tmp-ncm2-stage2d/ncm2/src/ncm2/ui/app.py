@@ -25,6 +25,7 @@ from ..library.ingest import IngestService, build_import_handler
 from ..library.pending_service import PendingService
 from ..library.reader import HistoryReader, LibraryReader
 from ..library.seed import seed_sample
+from ..library.tag_recovery_service import TagRecoveryService
 from ..library.tasks_reader import TaskReader
 from ..library.writer import LibraryWriter
 from ..tasks import GrantedTaskService, ModeSwitchService, RecoveryRecheckService, TaskRecovery, TaskRepository, TaskScheduler
@@ -100,6 +101,7 @@ class Ncm2Application:
         self.pending_service = PendingService(db, audit=self._audit)
         # C1：动态广告规则词库持久化仓储（隔离库）；规则只参与只读诊断。
         self.rule_store = self.context.attach_rule_store(db)
+        self.tag_recovery_service = TagRecoveryService(db)
         self.scheduler.register(
             "archive-books",
             build_archive_handler(self.archive_service, self.repo, self.grant_tasks),
@@ -136,6 +138,7 @@ class Ncm2Application:
             state_store=self.state_store,
             paths=self.context.paths,
             rule_store=self.rule_store,
+            tag_recovery_service=self.tag_recovery_service,
         )
 
         # 启动恢复：归位未完成任务（PENDING→QUEUED；RUNNING/CANCEL_REQUESTED→

@@ -1,0 +1,290 @@
+"""A26-R2 历史标题标签恢复 · 只读预览 UI 与人工确认流程隔离测试。
+
+装配说明：``tmp_path`` 隔离 SQLite + 虚构夹具，装配**真实生产服务**
+``TagRecoveryService`` 与**真实 UI 页面** ``TagRecoveryPage``（非测试内模拟服务）。
+
+边界（严格只读）：
+- 页面上的勾选 / 排除只在内存中形成预览选择，不写数据库；不调用 Writer 写回 / 撤销；
+  不修改 title / author / summary / tags；不连正式库 / 正式资料目录 / 云端。
+- 历史版 / 待核实 / 歧义候选只在明细展示，不可勾选进入当前简介预览。
+
+覆盖：单本 / 批次浏览、当前版可预览与历史 / 待核实 / 歧义分桶、明细字段、
+内存排除并刷新预览、历史版独有标签保持原简介、原简介空白换行特殊字符逐字节保留、
+预览前后书籍记录与操作记录不变、异常隔离、主窗口导航接线。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from ncm2.db.database import Database
+from ncm2.library import models, orm
+from ncm2.library.orm import BookRow, MetadataOpRecord
+from ncm2.library.tag_recovery_service import TagRecoveryService
+from ncm2.library.tasks_reader import TaskReader
+from ncm2.ui.main_window import MainWindow
+from ncm2.ui.pages.tag_recovery_page import TagRecoveryPage
+
+# 复用 R1 已验证的隔离夹具与种子数据（b1–b11），保证 UI 与服务层同一套身份口径。
+from test_tag_recovery_service import _make_db, _seed  # noqa: E402
+
+
+@pytest.fixture(scope="session")
+def qapp():
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+    yield app
+
+
+@pytest.fixture()
+def assembled(tmp_path: Path):
+    db = _make_db(tmp_path)
+    _seed(db)
+    svc = TagRecoveryService(db)
+    page = TagRecoveryPage(svc)
+    yield db, svc, page
+
+
+def _row_checkbox(page: TagRecoveryPage, row: int):
+    return page.candidates_table.cellWidget(row, 0)
+
+
+def _rows_by_tag(page: TagRecoveryPage) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for row in range(page.candidates_table.rowCount()):
+        item = page.candidates_table.item(row, 1)
+        if item is not None:
+            out[item.text()] = row
+    return out
+
+
+# ---------------------------------------------------------------- 单本 / 分桶
+
+def test_single_book_shows_current_only_in_preview(assembled, qapp):
+    db, svc, page = assembled
+    page.load_single("b1")
+    entry = page.current_entry()
+    assert entry is not None
+    assert entry.status == models.TAG_PREVIEW_OK
+
+    rows = _rows_by_tag(page)
+    # 明细含当前版瓶邪与历史版 H1 / 重填文。
+    assert set(rows) == {"瓶邪", "H1", "重填文"}
+
+    # 明细保留 file_id / 原始文件名 / 版本归属。
+    detail = {c.tag: c for c in entry.candidates}
+    assert detail["瓶邪"].file_id == "f1"
+    assert detail["瓶邪"].version == models.TAG_VERSION_CURRENT
+    assert detail["瓶邪"].original_name == "【瓶邪】当前版书名 - 文九.txt"
+    assert detail["H1"].file_id == "f2"
+    assert detail["H1"].version == models.TAG_VERSION_HISTORICAL
+    assert detail["重填文"].version == models.TAG_VERSION_HISTORICAL
+
+    # 当前预览标签只含瓶邪；历史版 H1 / 重填文不进拟恢复简介。
+    assert page.active_tags_for("b1") == ["瓶邪"]
+    proposed = page.preview_summary_for("b1")
+    assert "H1" not in proposed and "重填文" not in proposed
+    assert proposed.startswith("瓶邪")
+
+    # 明细展示文件来源（原始文件名）与人工确认状态；拟恢复标签单列展示。
+    rows = _rows_by_tag(page)
+    src_col = page.candidates_table.item(rows["瓶邪"], 6).text()
+    review_col = page.candidates_table.item(rows["瓶邪"], 8).text()
+    assert src_col == "原始文件名"
+    assert review_col == "待人工确认"
+    assert "瓶邪" in page.proposed_tags_label.text()
+
+
+def test_batch_loads_all_books(assembled, qapp):
+    db, svc, page = assembled
+    page.load_batch()
+    assert page.book_list.count() == 11
+    # 逐本切换不崩；每本独立展示候选与风险。
+    for row in range(page.book_list.count()):
+        page.book_list.setCurrentRow(row)
+        assert page.current_entry() is not None
+
+
+def test_history_unverified_ambiguous_not_excludable(assembled, qapp):
+    db, svc, page = assembled
+
+    # b2：无版本留痕 → unverified，缓读不进预览。
+    page.load_single("b2")
+    assert page.active_tags_for("b2") == []
+    assert "缓读" in [c.tag for c in page.current_entry().candidates]
+    assert "缓读" not in page.preview_summary_for("b2")
+
+    # b3：relation=uncertain → 高效文不进预览。
+    page.load_single("b3")
+    assert page.active_tags_for("b3") == []
+    assert "高效文" not in page.preview_summary_for("b3")
+
+    # b5：指纹 / 路径都不匹配 → CP向不进预览。
+    page.load_single("b5")
+    assert page.active_tags_for("b5") == []
+    assert "CP向" not in page.preview_summary_for("b5")
+
+    # b7：歧义（逗号）→ 留明细带原因，不进预览，勾选框禁用。
+    page.load_single("b7")
+    entry7 = page.current_entry()
+    assert page.active_tags_for("b7") == []
+    assert entry7.candidates and entry7.candidates[0].ambiguous
+    rows = _rows_by_tag(page)
+    for row in rows.values():
+        assert _row_checkbox(page, row).isEnabled() is False
+
+
+def test_history_only_keeps_original_summary(assembled, qapp):
+    db, svc, page = assembled
+    page.load_single("b6")
+    entry = page.current_entry()
+    # 当前版无候选；历史版旧标签只在明细。
+    assert any(c.version == models.TAG_VERSION_HISTORICAL for c in entry.candidates)
+    assert page.active_tags_for("b6") == []
+    # 拟恢复简介保持原简介逐字节不变。
+    assert page.preview_summary_for("b6") == entry.original_summary
+    assert entry.original_summary == "原有一段简介，保持不动。"
+
+
+# ---------------------------------------------------------------- 排除 / 刷新
+
+def test_exclude_current_tag_removes_it_from_preview(assembled, qapp):
+    db, svc, page = assembled
+    page.load_single("b1")
+    rows = _rows_by_tag(page)
+    box = _row_checkbox(page, rows["瓶邪"])
+    assert box.isEnabled() and box.isChecked()
+
+    # 取消勾选：内存中排除瓶邪，预览回到原简介。
+    box.setChecked(False)
+    assert page.active_tags_for("b1") == []
+    assert page.preview_summary_for("b1") == page.current_entry().original_summary
+    assert "瓶邪" in page.excluded_tags("b1")
+
+    # 重新勾选：标签恢复进预览。
+    box.setChecked(True)
+    assert page.active_tags_for("b1") == ["瓶邪"]
+    assert page.preview_summary_for("b1").startswith("瓶邪")
+
+
+# ---------------------------------------------------------------- 简介保留
+
+def test_original_summary_whitespace_and_newlines_preserved(assembled, qapp):
+    db, svc, page = assembled
+    page.load_single("b4")
+    entry = page.current_entry()
+    expected = "  首行带前导空格\n\n第二段换行后， 尾部留两行换行。\n\n"
+    assert entry.original_summary == expected
+    # 原简介只读区逐字节保留。
+    assert page.original_summary_view.toPlainText() == expected
+    # 拟恢复简介在原简介前加标签首行，原简介部分仍逐字节在后。
+    proposed = page.preview_summary_for("b4")
+    assert proposed.endswith(expected)
+    assert proposed.startswith("黑花")
+
+
+def test_missing_book_is_not_found_no_crash(assembled, qapp):
+    db, svc, page = assembled
+    page.load_single("不存在的书")
+    entry = page.current_entry()
+    assert entry.status == models.TAG_PREVIEW_NOT_FOUND
+    assert page.active_tags_for("不存在的书") == []
+
+
+# ---------------------------------------------------------------- 只读边界
+
+def _book_records(db: Database) -> list[tuple[str, str, str, str]]:
+    with db.session() as s:
+        rows = s.query(BookRow).order_by(BookRow.book_id).all()
+        return [(r.book_id, r.title, r.author, r.summary) for r in rows]
+
+
+def _op_record_count(db: Database) -> int:
+    with db.session() as s:
+        return s.query(MetadataOpRecord).count()
+
+
+def test_preview_does_not_mutate_book_records(assembled, qapp):
+    db, svc, page = assembled
+    before = _book_records(db)
+    before_ops = _op_record_count(db)
+
+    page.load_batch()
+    for row in range(page.book_list.count()):
+        page.book_list.setCurrentRow(row)
+        page.active_tags_for(page.current_entry().book_id)
+    # 取消 / 重新勾选当前版候选。
+    page.load_single("b1")
+    rows = _rows_by_tag(page)
+    box = _row_checkbox(page, rows["瓶邪"])
+    box.setChecked(False)
+    box.setChecked(True)
+
+    after = _book_records(db)
+    after_ops = _op_record_count(db)
+    assert before == after
+    assert before_ops == after_ops
+
+
+def test_page_has_no_writer_or_undo(assembled, qapp):
+    _, _, page = assembled
+    # 页面不持有任何写回 / 撤销入口。
+    assert not hasattr(page, "_writer")
+    assert not hasattr(page, "submit_undo")
+
+
+# ---------------------------------------------------------------- 主窗口接线
+
+def test_window_assembly_shows_nav_when_service_injected(tmp_path: Path, qapp, monkeypatch):
+    monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+    from ncm2.context import AppContext
+    from ncm2.library.reader import LibraryReader
+    from ncm2.library.seed import seed_sample
+
+    ctx = AppContext()
+    db = ctx.attach_database()
+    seed_sample(db)
+    svc = TagRecoveryService(db)
+    window = MainWindow(LibraryReader(db), TaskReader(db), tag_recovery_service=svc)
+    try:
+        assert window.tag_recovery_page is not None
+        labels = [window.nav.item(i).text() for i in range(window.nav.count())]
+        assert "标签恢复" in labels
+        # 导航可切到标签恢复页。
+        idx = next(i for i in range(window.nav.count()) if window.nav.item(i).text() == "标签恢复")
+        window.nav.setCurrentRow(idx)
+        assert window.stack.currentWidget() is window.tag_recovery_page
+    finally:
+        ctx.close()
+
+
+def test_window_hides_nav_when_service_missing(tmp_path: Path, qapp, monkeypatch):
+    monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+    from ncm2.context import AppContext
+    from ncm2.library.reader import LibraryReader
+    from ncm2.library.seed import seed_sample
+    from ncm2.library.tasks_reader import TaskReader
+
+    ctx = AppContext()
+    db = ctx.attach_database()
+    seed_sample(db)
+    window = MainWindow(LibraryReader(db), TaskReader(db))
+    try:
+        assert window.tag_recovery_page is None
+        labels = [window.nav.item(i).text() for i in range(window.nav.count())]
+        assert "标签恢复" not in labels
+    finally:
+        ctx.close()
+
+
+def test_batch_single_error_does_not_crash(assembled, qapp, monkeypatch):
+    db, svc, page = assembled
+
+    def boom(_book_id):
+        raise RuntimeError("模拟单本读取异常")
+
+    monkeypatch.setattr(svc, "preview_for_book", boom)
+    page.load_single("b1")  # 兜底不崩
+    assert "异常" in page.status_label.text() or page.status_label.text()

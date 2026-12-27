@@ -1,0 +1,16 @@
+# D8-5-R2 内置规则只读浏览 · Windows / NTFS 未运行记录
+
+## 环境与口径
+
+- 本批测试在 vm Linux（Python 3.12.11，pytest 9.2.0，QT_QPA_PLATFORM=offscreen，SQLAlchemy 2.1.9）隔离 SQLite + 临时目录下完成。
+- Windows / NTFS 本轮**未运行**：未在 Windows 真机或 Windows 容器内执行本批新增或既有用例；Linux offscreen 结果不替代 Windows 验证。
+- 本批为纯常量只读浏览页，不涉及文件覆盖 rename、路径大小写、长路径、NTFS 独占锁等平台相关行为；即便如此，Windows/NTFS 相关行为仍按既有口径标“待实测”，不以 Linux 结果冒充 Windows 通过。
+
+## 待 Windows 复测项
+
+- 导航挂接、只读目录渲染、隐私脱敏在 Windows 显示形态下复核；
+- 若后续涉及文件替换 / 归档回写 / 云端删除，再按 Windows 覆盖 rename 语义与 NTFS 独占锁单独实测。
+
+## 结论
+
+Windows/NTFS：未运行，待实测；本回执不宣称 Windows 已验证通过。

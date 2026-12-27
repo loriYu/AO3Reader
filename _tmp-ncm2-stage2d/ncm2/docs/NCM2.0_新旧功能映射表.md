@@ -72,7 +72,7 @@
 | A07 | body_review 精洗复核 | 人工对照勾选后写回正本；备份盘写入；旧本记清单 | `library/review_service.py` | **S2（服务持久化）/ S4（复核 UI）** | 证据 `test_d7_e4r1_1_review_persist_redact.py`、`test_d7_e4r1_review_service.py`。遗留：人工复核界面、备份盘写入、旧本自动删除未接 |
 | A08 | classify 识别分类 | 正文标签行+文件名认分类，回填标签 | Writer `tags` 字段；`library/tags.py` 解析归一 | **S2** | 标签解析/归一已备；正文识别分类回填链路未完整 |
 | A09 | intro_preview 重刷简介预览 | 重抽简介对照，只预览不回填 | 无 | **S4** | 简介重抽服务未迁 |
-| A10 | open 打开目录 | 打开本地资料目录 | 无目录浏览入口；路径守卫 `core/path_guard.py` 已备 | **S4** | 无写操作；待页面接入 |
+| A10 | open 打开目录 | 打开本地资料目录 | 详情页「打开原文档 / 打开所在目录」经 `PreviewService.local_path` + `PathGuard` 复核后系统默认程序打开；隐私模式禁用外部打开；路径守卫 `core/path_guard.py` 已备 | **S1（本地当前版本文件 / 所在目录）/ S4（归档条目解包、云端副本下载打开）** | 证据 `test_detail_preview_ui.py` S-1 用例；无写库、不触云端；归档包内条目与云端副本打开分支后置 |
 | A11 | csv 导出 CSV | 导出当前清单为 CSV | 无 | **S4** | 选保存位置、脱敏导出未做 |
 | A12 | json 导出 JSON | 导出当前清单为 JSON | 无 | **S4** | 同上 |
 | A13 | trash 移入最近删除 | 选中进回收站，可恢复 | 无 | **S4** | 非直接删；可恢复类确认框未接 |

@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -21,9 +22,11 @@ from ncm2.db.database import Database  # noqa: E402
 from ncm2.library import models, orm  # noqa: E402
 from ncm2.library.orm import BookRow, BookFileRow, BookVersionRow, CandidateRow  # noqa: E402
 from ncm2.library.pending_service import PendingService  # noqa: E402
+from ncm2.library.preview_service import PreviewService  # noqa: E402
 from ncm2.security.audit_service import AuditService  # noqa: E402
 from ncm2.ui.main_window import MainWindow  # noqa: E402
 from ncm2.ui.pages.pending_page import PendingPage  # noqa: E402
+from ncm2.ui.presentation import PresentationController, PRIVACY_PREVIEW  # noqa: E402
 from ncm2.library.reader import LibraryReader  # noqa: E402
 from ncm2.library.tasks_reader import TaskReader  # noqa: E402
 
@@ -203,4 +206,149 @@ def test_main_window_nav_includes_pending(qapp, tmp_path: Path):
     window.nav.setCurrentRow(pending_row)
     assert window.pending_page is not None
     assert window.pending_page.list_widget.count() == 2
+    db.close()
+
+
+# ---- D8-9：待整理页本地正文只读预览接入（复用 PreviewService，只读）----
+
+
+def _preview_paths(tmp_path: Path) -> SimpleNamespace:
+    return SimpleNamespace(
+        library=tmp_path / "Library",
+        archive=tmp_path / "Archive",
+        temp=tmp_path / "Temp",
+    )
+
+
+def _seed_preview_book(s: Database, book_id: str, source_path: str,
+                       *, needs_confirm: bool = True) -> None:
+    s.add(BookRow(
+        book_id=book_id, title="预览待整理", author="作者", sort_title="预览待整理",
+        sort_author="作者", completion="未知", needs_confirm=needs_confirm,
+        confirmed=not needs_confirm, source_platform="测试", title_flagged=False,
+        author_pending=False, created_at=datetime.now(), updated_at=datetime.now(),
+    ))
+    s.add(BookVersionRow(
+        version_id=f"{book_id}-v1", book_id=book_id, source_path=source_path,
+        sha256="c" * 64, size=0, status="current", relation="initial",
+        basis="测试", parent_version_id="", original_name="preview.txt",
+        task_id=None, chars=100, chapter_count=1, last_chapter="",
+        created_at=datetime.now(),
+    ))
+
+
+def _pending_row_by_id(page: PendingPage, book_id: str) -> QListWidgetItem:
+    return next(
+        page.list_widget.item(i) for i in range(page.list_widget.count())
+        if page.list_widget.item(i).data(_ROLE_BOOK_ID) == book_id
+    )
+
+
+def test_pending_preview_renders_local_sample(qapp, tmp_path: Path):
+    db = Database(tmp_path / "pending-preview.db")
+    db.create_all()
+    paths = _preview_paths(tmp_path)
+    fixture = paths.library / "preview.txt"
+    fixture.parent.mkdir(parents=True, exist_ok=True)
+    fixture.write_text("第一章 开头标题\n正文样例行，供预览展示。\n最后一章 全书终\n", encoding="utf-8")
+    with db.session() as s:
+        _seed_preview_book(s, "p1", str(fixture))
+
+    svc = PreviewService(db, paths)
+    page = PendingPage(PendingService(db, audit=AuditService(db)), preview_service=svc)
+    row = _pending_row_by_id(page, "p1")
+    page.list_widget.setCurrentRow(page.list_widget.row(row))
+    page._on_item_clicked(row)
+
+    text = page.preview_view.toPlainText()
+    assert "开头标题" in text
+    assert "全书终" in text
+    assert "—— 开头 ——" in text
+    db.close()
+
+
+def test_pending_preview_missing_file_shows_note(qapp, tmp_path: Path):
+    db = Database(tmp_path / "pending-preview-miss.db")
+    db.create_all()
+    paths = _preview_paths(tmp_path)
+    missing = paths.library / "absent.txt"
+    with db.session() as s:
+        _seed_preview_book(s, "p2", str(missing))
+
+    svc = PreviewService(db, paths)
+    page = PendingPage(PendingService(db, audit=AuditService(db)), preview_service=svc)
+    row = _pending_row_by_id(page, "p2")
+    page._on_item_clicked(row)
+
+    assert "本地文件缺失" in page.preview_view.toPlainText()
+    db.close()
+
+
+def test_pending_preview_absent_service_placeholder(qapp, tmp_path: Path):
+    db = Database(tmp_path / "pending-preview-nosvc.db")
+    db.create_all()
+    with db.session() as s:
+        _seed_preview_book(s, "p3", "")
+
+    page = PendingPage(PendingService(db, audit=AuditService(db)), preview_service=None)
+    row = _pending_row_by_id(page, "p3")
+    page._on_item_clicked(row)
+
+    assert "正文预览未接入" in page.preview_view.toPlainText()
+    db.close()
+
+
+def test_pending_preview_privacy_hides_sample(qapp, tmp_path: Path):
+    db = Database(tmp_path / "pending-preview-priv.db")
+    db.create_all()
+    paths = _preview_paths(tmp_path)
+    fixture = paths.library / "preview-priv.txt"
+    fixture.parent.mkdir(parents=True, exist_ok=True)
+    fixture.write_text("第一章 开头标题\n正文样例行，供预览展示。\n最后一章 全书终\n", encoding="utf-8")
+    with db.session() as s:
+        _seed_preview_book(s, "p4", str(fixture))
+
+    pres = PresentationController(privacy=True)
+    svc = PreviewService(db, paths)
+    page = PendingPage(
+        PendingService(db, audit=AuditService(db)),
+        presentation=pres, preview_service=svc,
+    )
+    row = _pending_row_by_id(page, "p4")
+    page._on_item_clicked(row)
+
+    text = page.preview_view.toPlainText()
+    assert text == PRIVACY_PREVIEW
+    assert "开头标题" not in text
+    assert "全书终" not in text
+    assert fixture.name not in text
+    db.close()
+
+
+def test_pending_preview_privacy_toggle_clears_body(qapp, tmp_path: Path):
+    db = Database(tmp_path / "pending-preview-toggle.db")
+    db.create_all()
+    paths = _preview_paths(tmp_path)
+    fixture = paths.library / "preview-toggle.txt"
+    fixture.parent.mkdir(parents=True, exist_ok=True)
+    fixture.write_text("第一章 开头标题\n正文样例行，供预览展示。\n最后一章 全书终\n", encoding="utf-8")
+    with db.session() as s:
+        _seed_preview_book(s, "p5", str(fixture))
+
+    pres = PresentationController(privacy=False)
+    svc = PreviewService(db, paths)
+    page = PendingPage(
+        PendingService(db, audit=AuditService(db)),
+        presentation=pres, preview_service=svc,
+    )
+    row = _pending_row_by_id(page, "p5")
+    page._on_item_clicked(row)
+    assert "开头标题" in page.preview_view.toPlainText()
+
+    pres.set_privacy_mode(True)
+    page.refresh_presentation()
+
+    text = page.preview_view.toPlainText()
+    assert text == PRIVACY_PREVIEW
+    assert "开头标题" not in text
     db.close()

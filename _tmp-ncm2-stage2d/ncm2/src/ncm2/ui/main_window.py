@@ -174,6 +174,7 @@ class MainWindow(QMainWindow):
             PendingPage(
                 pending_service, scan_service=self._scan_service,
                 presentation=self._pres,
+                preview_service=self._preview_service,
             )
             if pending_service is not None else None
         )

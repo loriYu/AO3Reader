@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QPushButton,
     QSplitter,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -56,12 +57,15 @@ class PendingPage(QWidget):
         scan_service: object | None = None,
         parent: QWidget | None = None,
         presentation: object | None = None,
+        preview_service: object | None = None,
     ) -> None:
         super().__init__(parent)
         self._svc = service
         self._scan_service = scan_service
         self._pres = presentation
+        self._preview_service = preview_service
         self._items: list[models.PendingItem] = []
+        self._selected_book_id = ""
         self._build_ui()
         self.refresh()
 
@@ -131,9 +135,17 @@ class PendingPage(QWidget):
         self.scan_widget = QListWidget()
         self.scan_widget.setObjectName("PendingScanList")
         splitter.addWidget(self.scan_widget)
+
+        self.preview_view = QTextEdit()
+        self.preview_view.setObjectName("PendingPreviewView")
+        self.preview_view.setReadOnly(True)
+        self.preview_view.setMaximumHeight(180)
+        splitter.addWidget(self.preview_view)
+
         splitter.setStretchFactor(0, 3)
         splitter.setStretchFactor(1, 2)
         splitter.setStretchFactor(2, 2)
+        splitter.setStretchFactor(3, 2)
         root.addWidget(splitter, stretch=1)
 
     # ---- 数据刷新 ----
@@ -151,13 +163,22 @@ class PendingPage(QWidget):
             self.status_label.setText(f"读取待整理失败：{exc}")
             return
 
+        prior = self._selected_book_id
         self._render()
-        self._on_item_clicked(self.list_widget.currentItem())
+        row = next(
+            (self.list_widget.item(i) for i in range(self.list_widget.count())
+             if self.list_widget.item(i).data(_ROLE_BOOK_ID) == prior),
+            None,
+        )
+        if row is not None:
+            self.list_widget.setCurrentRow(self.list_widget.row(row))
+        self._on_item_clicked(row)
 
     def _render(self) -> None:
         self.list_widget.clear()
         self.version_widget.clear()
         self.scan_widget.clear()
+        self.preview_view.clear()
         if not self._items:
             self.status_label.setText("暂无待整理资料")
             self._set_resolve_enabled(False)
@@ -203,8 +224,11 @@ class PendingPage(QWidget):
         self.version_widget.clear()
         self._set_resolve_enabled(self._selected_has_candidate())
         if row is None:
+            self._selected_book_id = ""
+            self._render_preview("")
             return
         book_id = str(row.data(_ROLE_BOOK_ID))
+        self._selected_book_id = book_id
         try:
             versions = self._svc.list_versions_for(book_id)
             files = next(
@@ -212,9 +236,11 @@ class PendingPage(QWidget):
             )
         except Exception as exc:  # noqa: BLE001
             self.version_widget.addItem(f"读取版本对比失败：{exc}")
+            self._render_preview(book_id)
             return
         if not versions and not files:
             self.version_widget.addItem("暂无版本 / 文件线索")
+            self._render_preview(book_id)
             return
         for v in versions:
             self.version_widget.addItem(
@@ -227,6 +253,42 @@ class PendingPage(QWidget):
                 f"[文件] 大小 {f.size} B　字数 {f.chars}　章节 {f.chapter_count}　"
                 f"末章：{f.last_chapter or '—'}　{f.original_name}"
             )
+        self._render_preview(book_id)
+
+    def _render_preview(self, book_id: str | None) -> None:
+        """渲染选中条目的本地正文首尾样例（只读，不回写库、不动文件）。
+
+        隐私模式沿用详情页口径：不取回、不渲染正文样例 / 路径 / 原始错误；
+        归档包内条目预览、手动编码切换不在本批范围。
+        """
+        if self._preview_service is None:
+            self.preview_view.setPlainText("正文预览未接入")
+            return
+        if not book_id:
+            self.preview_view.setPlainText("（未选择资料）")
+            return
+        if self._pres is not None and self._pres.privacy_enabled:
+            self.preview_view.setPlainText(self._pres.preview_hidden())
+            return
+        result = self._preview_service.preview(book_id)
+        if not result.ok:
+            self.preview_view.setPlainText(self._pres_error_text(result.note))
+            return
+
+        path_text = self._pres.path(result.path) if self._pres is not None else result.path
+        lines = [f"来源：{path_text} · {result.note}"]
+        if result.head:
+            lines.append("—— 开头 ——")
+            lines.append(result.head)
+        if result.tail:
+            lines.append("—— 结尾 ——")
+            lines.append(result.tail)
+        self.preview_view.setPlainText("\n".join(lines))
+
+    def _pres_error_text(self, detail: str) -> str:
+        if self._pres is not None:
+            return self._pres.error_text(detail)
+        return detail or "读取失败"
 
     def _on_confirm_selected(self) -> None:
         book_ids = self._checked_book_ids()

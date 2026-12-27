@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..config import RUNTIME_PRODUCTION
 from ..library.reader import LibraryReader
 from ..library.tag_recovery_service import TagRecoveryService
 from ..library.tasks_reader import TaskReader
@@ -88,6 +89,7 @@ class MainWindow(QMainWindow):
         tag_recovery_service: TagRecoveryService | None = None,
         tag_recovery_writer=None,
         preview_service=None,
+        runtime_mode: str = RUNTIME_PRODUCTION,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -113,6 +115,7 @@ class MainWindow(QMainWindow):
         # 保证诊断预览页与词库管理页读写同一个持久化词库实例。
         self._diagnosis_service = diagnosis_service or RuleDiagnosisService(rule_store=self._rule_store)
         self._paths = paths
+        self._runtime_mode = runtime_mode
         # D-2 准入策略闸门：Provider 绑定可信注册表；未注入（隔离形态）时由服务层 /
         # 执行层兜底闸门，UI 层不伪造模式来源。
         self._policy_gate = policy_gate
@@ -181,7 +184,7 @@ class MainWindow(QMainWindow):
         self.import_page = ImportPage(
             self._task_reader, scheduler=self._scheduler,
             grant_tasks=self._grant_tasks, paths=self._paths,
-            presentation=self._pres,
+            presentation=self._pres, runtime_mode=self._runtime_mode,
         )
         self.archive_page = (
             ArchivePage(

@@ -186,8 +186,17 @@ class Ncm2Application:
         self.context.close()
 
 
-def run(argv: Sequence[str] | None = None, *, seed: bool = False) -> int:
-    """便捷启动入口；返回事件循环退出码。"""
+def run(
+    argv: Sequence[str] | None = None,
+    *, seed: bool = False,
+    runtime_mode: str | None = None,
+) -> int:
+    """按运行形态路由：生产装配或隔离试用装配（非法/未设回退生产）。"""
+    from ..config import RUNTIME_TRIAL, resolve_runtime_mode
+    from .trial_app import run_trial
+    mode = runtime_mode or resolve_runtime_mode()
+    if mode == RUNTIME_TRIAL:
+        return run_trial(argv)
     app = Ncm2Application(argv, seed=seed)
     try:
         return app.exec()

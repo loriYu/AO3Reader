@@ -242,7 +242,7 @@ def test_open_source_file_and_dir_opens_local(tmp_path: Path, qapp: QApplication
     opened: list[str] = []
     monkeypatch.setattr(
         "ncm2.ui.pages.detail_page.QDesktopServices.openUrl",
-        lambda url: opened.append(url.toString()),
+        lambda url: (opened.append(url.toString()) or True),
     )
 
     page._open_source_file()
@@ -291,3 +291,55 @@ def test_open_missing_file_does_not_open(tmp_path: Path, qapp: QApplication, mon
 
     page._open_source_dir()
     assert opened == []
+
+
+def _build_open_page(tmp_path: Path, book_id: str, fixture_name: str = "open-flag.txt"):
+    db = Database(tmp_path / f"open-{book_id}.db")
+    db.create_all()
+    paths = _paths(tmp_path)
+    fixture = paths.library / fixture_name
+    fixture.parent.mkdir(parents=True, exist_ok=True)
+    fixture.write_text("第一章 开头\n", encoding="utf-8")
+    _seed(db, book_id, str(fixture))
+    svc = PreviewService(db, paths)
+    page = DetailPage(presentation=None, preview_service=svc)
+    page.load_detail(_detail(book_id))
+    return page
+
+
+def test_open_returns_false_shows_failure(tmp_path: Path, qapp: QApplication, monkeypatch) -> None:
+    page = _build_open_page(tmp_path, "op-false")
+    monkeypatch.setattr(
+        "ncm2.ui.pages.detail_page.QDesktopServices.openUrl", lambda url: False,
+    )
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        "ncm2.ui.pages.detail_page.QMessageBox.warning",
+        lambda *a, **k: warnings.append(a[2] if len(a) > 2 else ""),
+    )
+
+    page._open_source_file()
+    page._open_source_dir()
+    assert len(warnings) == 2
+    assert all("未能打开" in w for w in warnings)
+
+
+def test_open_raises_shows_masked_failure(tmp_path: Path, qapp: QApplication, monkeypatch) -> None:
+    page = _build_open_page(tmp_path, "op-raise")
+
+    def _boom(url):
+        raise OSError("secret-system-denied")
+
+    monkeypatch.setattr(
+        "ncm2.ui.pages.detail_page.QDesktopServices.openUrl", _boom,
+    )
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        "ncm2.ui.pages.detail_page.QMessageBox.warning",
+        lambda *a, **k: warnings.append(a[2] if len(a) > 2 else ""),
+    )
+
+    page._open_source_file()
+    assert len(warnings) == 1
+    assert "secret-system-denied" not in warnings[0]
+    assert "系统打开失败" in warnings[0]

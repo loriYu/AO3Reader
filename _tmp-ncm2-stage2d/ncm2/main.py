@@ -33,14 +33,17 @@ def create_application(argv: Sequence[str] | None = None, *, seed: bool = False)
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     seed = "--seed" in argv
+    trial = "--trial" in argv
     if seed:
         argv = [a for a in argv if a != "--seed"]
+    if trial:
+        argv = [a for a in argv if a != "--trial"]
 
-    app = create_application(argv, seed=seed)
-    try:
-        return app.exec()
-    finally:
-        app.close()
+    # 运行形态：显式 --trial 进入隔离试用；否则 app.run 读 NCM2_RUNTIME_MODE，
+    # 非法 / 未设置回退生产形态。生产装配链保持既有 fail-closed，试用不绕过闸门。
+    from ncm2.ui.app import run
+
+    return run(argv, seed=seed, runtime_mode="trial" if trial else None)
 
 
 if __name__ == "__main__":

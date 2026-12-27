@@ -1,0 +1,126 @@
+"""隔离试用形态装配（S-2）。
+
+用途：在**独立试用数据库 + 独立试用资料根目录**内，让用户导入自己的测试资料，
+走通 导入 → 资料库列表 → 详情 → 元数据编辑保存 → 重读 的本地试用闭环。
+
+隔离与边界（严格保持）：
+- 仅构造隔离试用链路：独立 SQLite、独立 Library/Archive/Temp 根；不连正式库、
+  正式资料目录或真实云端，不触发上传 / 下载 / 删除 / 覆盖 / 迁移 / 对账 / 修复。
+- 复用既有 ``IngestService`` / ``build_import_handler`` / 任务中心与既有导入逻辑，
+  不另造一套导入流水线。
+- 试用形态使用既有隔离执行入口（``isolated_test=True``）；**生产形态的可信绑定链
+  （挂账①：新入库对象授权快照模型）不在本形态被接通或绕过**。生产装配保持既有
+  fail-closed，本模块不提供任何生产写 / 云端写入口。
+- 不播种 seed 样例数据；试用资料由用户在试用根目录内选取。
+"""
+
+from __future__ import annotations
+
+import sys
+from dataclasses import dataclass
+from typing import Any, Sequence
+
+from PySide6.QtWidgets import QApplication
+
+from ..config import Ncm2Paths, RUNTIME_TRIAL, load_paths
+from ..context import AppContext
+from ..core.hash_service import HashService
+from ..core.path_guard import PathGuard
+from ..library.archive_probe import ArchiveProbe
+from ..library.ingest import IngestService, build_import_handler
+from ..library.pending_service import PendingService
+from ..library.preview_service import PreviewService
+from ..library.reader import HistoryReader, LibraryReader
+from ..library.tasks_reader import TaskReader
+from ..library.writer import LibraryWriter
+from ..tasks import TaskRepository, TaskScheduler
+from .main_window import MainWindow
+
+
+@dataclass
+class TrialApplication:
+    """隔离试用装配产物：保留各服务句柄供端到端验证与关闭。"""
+
+    window: MainWindow
+    context: AppContext
+    db: Any
+    paths: Ncm2Paths
+    repo: TaskRepository
+    scheduler: TaskScheduler
+    reader: LibraryReader
+    task_reader: TaskReader
+    writer: LibraryWriter
+    preview_service: PreviewService
+    ingest_service: IngestService
+
+    def close(self) -> None:
+        if getattr(self, "scheduler", None) is not None:
+            self.scheduler.stop()
+        self.context.close()
+
+
+def build_trial_application(
+    argv: Sequence[str] | None = None,
+    *,
+    context: AppContext | None = None,
+) -> TrialApplication:
+    """装配隔离试用形态；不播种样例数据。"""
+    app = QApplication.instance() or QApplication(list(argv) if argv is not None else sys.argv)
+
+    ctx = context or AppContext(paths=load_paths(RUNTIME_TRIAL))
+    paths = ctx.paths
+    db = ctx.attach_database()
+    # 隔离试用执行入口：沿用既有 isolated_test 兼容豁免链；不装配生产可信绑定 /
+    # 注册表 / 生产审计链，也不向本形态暴露云端写入口。
+    ctx.attach_protected_entry(db, isolated_test=True)
+    entry = ctx.get("entry")
+
+    reader = LibraryReader(db)
+    history_reader = HistoryReader(db)
+    task_reader = TaskReader(db)
+    writer = LibraryWriter(db, entry)
+    preview_service = PreviewService(db, paths)
+    probe = ArchiveProbe(db, paths)
+    pending = PendingService(db)
+
+    guard = PathGuard([paths.library, paths.archive, paths.temp])
+    ingest_service = IngestService(
+        db, guard, paths, hash_service=HashService(),
+    )
+
+    repo = TaskRepository(db)
+    scheduler = TaskScheduler(repo, entry=entry)
+    scheduler.register(
+        "import-books",
+        build_import_handler(ingest_service, repo),  # 试用隔离链：不传生产 grant_tasks
+    )
+
+    window = MainWindow(
+        reader, task_reader,
+        writer=writer, repo=repo, scheduler=scheduler,
+        history_reader=history_reader, archive_probe=probe,
+        pending_service=pending, paths=paths,
+        preview_service=preview_service, runtime_mode=RUNTIME_TRIAL,
+    )
+
+    # 试用形态不接生产恢复重检；任务终态以调度器实际结果为准。
+    scheduler.restore_pending()
+    scheduler.start()
+
+    return TrialApplication(
+        window=window, context=ctx, db=db, paths=paths, repo=repo,
+        scheduler=scheduler, reader=reader, task_reader=task_reader,
+        writer=writer, preview_service=preview_service,
+        ingest_service=ingest_service,
+    )
+
+
+def run_trial(argv: Sequence[str] | None = None) -> int:
+    """隔离试用形态入口。"""
+    app = build_trial_application(argv)
+    qapp = QApplication.instance()
+    try:
+        app.window.show()
+        return qapp.exec()
+    finally:
+        app.close()

@@ -378,14 +378,24 @@ class DetailPage(QWidget):
         if not path:
             QMessageBox.information(self, "打开原文档", note)
             return
-        QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+        self._open_local(QUrl.fromLocalFile(path), "打开原文档")
 
     def _open_source_dir(self) -> None:
         path, note = self._source_path()
         if not path:
             QMessageBox.information(self, "打开所在目录", note)
             return
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).parent)))
+        self._open_local(QUrl.fromLocalFile(str(Path(path).parent)), "打开所在目录")
+
+    def _open_local(self, url: QUrl, title: str) -> None:
+        """校验系统打开返回值；失败 / 抛异常给脱敏提示，不伪报成功。"""
+        try:
+            opened = QDesktopServices.openUrl(url)
+        except Exception:
+            QMessageBox.warning(self, title, "系统打开失败，未在外部程序中打开。")
+            return
+        if not opened:
+            QMessageBox.warning(self, title, "系统未能打开该位置（无可用默认程序或被拒绝）。")
 
     # ---- 版本历史 / 归档副本只读渲染（C-2）----
 

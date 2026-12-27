@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ...config import RUNTIME_TRIAL, RUNTIME_PRODUCTION
 from ...library.ingest.models import (
     STATE_ARCHIVE,
     STATE_CANDIDATE,
@@ -196,6 +197,7 @@ class ImportPage(QWidget):
         grant_tasks: Any = None,
         paths: Any = None,
         presentation: object | None = None,
+        runtime_mode: str = RUNTIME_PRODUCTION,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -204,6 +206,8 @@ class ImportPage(QWidget):
         self._grant_tasks = grant_tasks
         self._paths = paths
         self._pres = presentation
+        self._runtime_mode = runtime_mode
+        self._is_trial = runtime_mode == RUNTIME_TRIAL
         self._build_ui()
         self.refresh()
 
@@ -218,6 +222,10 @@ class ImportPage(QWidget):
         title = QLabel("导入中心")
         title.setObjectName("Title")
         top.addWidget(title)
+        if self._is_trial:
+            trial_tag = QLabel("隔离试用模式（非生产）")
+            trial_tag.setObjectName("Stat")
+            top.addWidget(trial_tag)
         top.addStretch(1)
 
         self.btn_files = QPushButton("导入文件…")
@@ -290,15 +298,21 @@ class ImportPage(QWidget):
         if not resolved:
             return
 
-        # 生产可信绑定未接通（挂账①：新入库对象授权快照模型未定型）：
-        # 不在无授权绑定下创建入库任务；与既有 handler fail-closed 口径一致。
-        if self._grant_tasks is not None:
-            QMessageBox.warning(
-                self, "入库授权绑定未接通",
-                "本地入库生产授权绑定尚未接通（挂账①：新入库对象授权快照模型未定型），"
-                "本批不在无授权绑定下创建入库任务。",
-            )
+        # 允许提交的链路：显式隔离试用形态，或既有隔离测试夹具（grant_tasks 未注入，
+        # 与 handler ``grant_tasks=None`` 豁免链一一对应；真实生产装配必然注入 grant_tasks）。
+        if self._is_trial or self._grant_tasks is None:
+            self._submit_trial(resolved)
             return
+
+        # 生产形态且已注入生产可信绑定槽位：挂账①（新入库对象授权快照模型未定型）
+        # 未接通，不在无有效授权绑定下创建入库任务；与 handler fail-closed 一致。
+        QMessageBox.warning(
+            self, "入库授权绑定未接通",
+            "生产形态本地入库授权绑定尚未接通（挂账①：新入库对象授权快照模型未定型），"
+            "不在无授权绑定下创建入库任务。隔离试用请以试用模式启动。",
+        )
+
+    def _submit_trial(self, resolved: list[str]) -> None:
         if self._scheduler is None:
             QMessageBox.warning(self, "任务中心未就绪", "本地导入需要任务中心支持。")
             return

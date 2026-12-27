@@ -1,0 +1,5 @@
+1687 passed, 2 skipped, 107 warnings in 305.09s (0:05:05)
+
+- 0 failed；2 skipped 为既有 Windows 专用用例（Linux 按设计跳过）；107 warnings 为既有 SQLAlchemy / zipfile 告警。
+- 全量在 Linux（Python 3.12.11，pytest 9.2.0，QT_QPA_PLATFORM=offscreen，SQLAlchemy 2.1.9）执行。
+- 基线 B1-R1 收口全量为 1687 passed / 2 skipped；本批为最新基线复核，未新增/修改用例，用例数不变。

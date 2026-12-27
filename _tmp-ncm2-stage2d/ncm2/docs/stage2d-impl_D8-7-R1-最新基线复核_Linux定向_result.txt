@@ -1,0 +1,6 @@
+125 passed, 1 warning in 26.41s
+
+- 0 failed；1 warning 为既有 ZIP 重复条目名 UserWarning（`test_ingest_archive.py::test_duplicate_exact_name_rejected`）。
+- 定向套件：贯通用例 `test_ui_import_meta_edit_loop.py` + 既有元数据/编辑闭环 + Writer 批量/作用域/预览一致性 + 导入归档/忽略规则/流水线 + D83 导入链路 + D7 F1 本地导入链路 + F2 权限任务链 + F4 并发幂等。
+- 全量在 Linux（Python 3.12.11，pytest 9.2.0，QT_QPA_PLATFORM=offscreen，SQLAlchemy 2.1.9）执行。
+- 本批为最新基线复核，未新增/修改用例；贯通用例 `test_import_then_metadata_edit_loop` 在本批定向内复跑通过。

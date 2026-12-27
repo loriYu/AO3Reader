@@ -1,0 +1,5 @@
+151 passed, 1 warning in 27.24s
+
+- 0 failed；1 warning 为既有 ZIP 重复条目名 UserWarning（`test_ingest_archive.py::test_duplicate_exact_name_rejected`）。
+- 定向套件：贯通用例 + 既有元数据/编辑闭环 + Writer 批量/作用域 + 导入归档/忽略规则/流水线 + D83 导入链路。
+- 全量在 Linux（Python 3.12.11，pytest 9.2.0，QT_QPA_PLATFORM=offscreen，SQLAlchemy 2.1.9）执行。

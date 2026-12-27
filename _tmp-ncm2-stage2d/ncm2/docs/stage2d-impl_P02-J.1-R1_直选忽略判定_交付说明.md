@@ -73,7 +73,8 @@ if is_ignored_path(resolved):
 ## 五、交付链记录
 
 - 基线 HEAD：`1ad27bc33e125ce7958f1749cd89387e32676454`（= `origin/main`）。
-- 源码 / 测试 / 台账提交：（提交后回填）。
-- Raw 指纹核验记录提交：（提交后回填）。
-- 最终 HEAD 以 `git rev-parse HEAD` / `git rev-parse origin/main` 为准。
+- 源码 / 测试 / 台账提交：`2d2cdcec712fadb7cb3a9cf993964dcdf57a5275`（父 = 基线 `1ad27bc3`）。
+- Raw 指纹核验记录提交：`34778e37e009a9638b419ea0eecba218d80bf16a`（父 = 台账提交 `2d2cdce`）。
+- 收口笔：本说明回填交付链 SHA，无业务改动；最终 HEAD 以 `git rev-parse HEAD` / `git rev-parse origin/main` 为准。
 - Raw 核验见 `stage2d-impl_P02-J.1-R1_直选忽略判定_Raw指纹核验记录.md`。
+- 父子关系：`1ad27bc3（基线）→ 2d2cdce（源码/测试/台账）→ 34778e3（Raw 记录）→ 收口笔（本说明回填）`。

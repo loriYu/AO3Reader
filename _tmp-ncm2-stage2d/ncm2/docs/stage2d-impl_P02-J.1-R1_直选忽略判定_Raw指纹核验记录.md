@@ -5,7 +5,7 @@
 - 任务书基线：`1ad27bc33e125ce7958f1749cd89387e32676454`（= `origin/main`，开工前工作区干净）。
 - NCM1 固定审计基线：`eaa3665830a91b8944e3c68ff9f96152f7ec4eb4`（v0.4.207）。
 - 源码 / 测试 / 台账提交：`2d2cdcec712fadb7cb3a9cf993964dcdf57a5275`（父 = 基线 `1ad27bc3`）。
-- 本轮 Raw 核验记录提交：（提交后回填）。
+- 本轮 Raw 核验记录提交：`34778e37e009a9638b419ea0eecba218d80bf16a`（父 = 台账提交 `2d2cdce`）。
 - 收口笔：（回填交付链 SHA 与说明终版指纹，无业务改动）；最终 HEAD 以 `git rev-parse HEAD` / `git rev-parse origin/main` 为准。
 - 核验环境：vm Linux（Python 3.12.11，pytest 9.2.0，QT_QPA_PLATFORM=offscreen，SQLAlchemy 2.1.9）；网络直连 `raw.githubusercontent.com`。
 - 核验方法：按固定提交 `2d2cdce` 下载 Raw；记录 HTTP 状态码、`Content-Length`、实际下载字节；下载内容与 `git show 2d2cdce:<文件>` 的 Git blob 逐字节比对并计算 SHA-256；不一致项单独报告，不改写预期值。

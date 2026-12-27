@@ -286,3 +286,60 @@ def test_zip_traversal_still_rejected_after_ignore(env, tmp_path: Path):
     # 正常条目仍入库。
     assert report.ingested == 1
     assert not (tmp_path / "escape.txt").exists()
+
+
+# ---- 直选入口（import_paths 单条直接输入）忽略判定 ----
+
+def test_direct_ignored_files_skipped(env):
+    """六项忽略名作为直接输入：三个忽略文件直接跳过，不进任一分类。"""
+    db, svc, paths = env
+    for name in FILE_NAMES:
+        _write(paths, name, b"junk")
+        report = svc.import_paths([str(paths.library / name)])
+        # 不进入 imported / unsupported / failed 任一分类，也不产生占位条目。
+        assert report.total == 0, name
+        assert report.ingested == 0 and report.unsupported == 0 and report.failed == 0
+        assert _count(db, BookRow) == 0
+        assert _count(db, BookFileRow) == 0
+
+
+def test_direct_file_inside_ignored_dir_skipped(env):
+    """位于忽略目录内的文件作为直接输入，按路径组件命中并跳过，不入库。"""
+    db, svc, paths = env
+    inner = ".git/objects/pack.txt"
+    _write(paths, inner, b"junk")
+    report = svc.import_paths([str(paths.library / inner)])
+    assert report.total == 0
+    assert report.ingested == 0 and report.unsupported == 0 and report.failed == 0
+    assert _count(db, BookRow) == 0
+
+
+def test_direct_ignored_dir_not_scanned(env):
+    """忽略目录本身作为直接输入，整棵目录不扫描，内部文件不入库。"""
+    db, svc, paths = env
+    _write(paths, ".svn/props.txt", b"junk")
+    _write(paths, ".svn/entries", b"junk")
+    report = svc.import_paths([str(paths.library / ".svn")])
+    assert report.total == 0
+    assert report.ingested == 0 and report.unsupported == 0 and report.failed == 0
+    assert _count(db, BookRow) == 0
+
+
+def test_direct_normal_txt_still_imported(env):
+    """普通 TXT 作为直接输入仍正常导入。"""
+    db, svc, paths = env
+    target = _write(paths, "沈既明-北岸来信.txt", _body("甲"))
+    report = svc.import_paths([str(target)])
+    assert report.ingested == 1
+    assert _count(db, BookRow) == 1
+
+
+def test_direct_normal_zip_still_imported(env, tmp_path: Path):
+    """普通 ZIP 作为直接输入仍走 ZIP 导入流程。"""
+    db, svc, paths = env
+    archive = paths.library / "合集.zip"
+    _make_zip(archive, {"第一辑/番外-旧梦.txt": _body("乙").encode("utf-8")})
+    report = svc.import_paths([str(archive)])
+    assert report.ingested == 1
+    assert _count(db, BookRow) == 1
+

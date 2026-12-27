@@ -1,0 +1,6 @@
+1658 passed, 2 skipped, 107 warnings in 303.39s (0:05:03)
+
+- 0 failed；2 skipped 为既有 Windows 专用用例（Linux 按设计跳过）；107 warnings 为既有告警（SQLAlchemy deprecation / zipfile duplicate name 等），非本批新增。
+- 全量在 Linux（Python 3.12.11，pytest 9.2.0，QT_QPA_PLATFORM=offscreen，SQLAlchemy 2.1.9）执行。
+- R1 基线 1ad27bc3 全量 1653 passed / 2 skipped；本批新增隔离测试 5 例，合计 1658 passed / 2 skipped，用例数增量与新增测试一致。
+- 首次全量曾出现 test_scheduler.py 并发时序用例偶发失败（先后为 test_same_type_mutex、test_concurrent_limit_one）；定位过程：本轮 diff 仅触碰 ingest/service.py 与 test_ingest_ignore_j1.py，未触碰 scheduler/task 模块；基线独立 worktree 连跑调度器 3 次全通过；删除全部 __pycache__ 后工作树调度器连跑 3 次全通过；复跑全量 1658 passed / 0 failed。判定为既有调度器并发时序 / 陈旧缓存偶发 flaky，非本批代码回归；首次失败记录如实保留，未抹除。

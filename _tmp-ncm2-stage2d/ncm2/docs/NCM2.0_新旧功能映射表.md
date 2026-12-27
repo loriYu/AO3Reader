@@ -196,7 +196,7 @@
 | 停放原因码 + 详情（固定枚举，可筛选/统计/批量恢复） | `modules/reasons.py` 9 类固定枚举（作者缺失/书名待定/版本差异/状态冲突/文件名编码/疑似番外/残缺截断/疑似重复/其他），一条可命中多类，供汇总与筛选 | 待整理服务已有 5 类基础标记（`models.PENDING_REASON_*`：候选/作者待补/完结待核/书名待定/其他），由既有标记推导；NCM1 的细分枚举（版本差异/状态冲突/文件名编码/疑似番外/残缺截断/疑似重复）未迁 | **NCM1 既有功能待迁缺口**（基础标记已备，细分归类未迁） | S2 | P1 | 落点 `pending_service.py` 原因枚举与待整理列表列；枚举一次定稳、固定约束；一条可命中多类；与既有 5 类标记合并而非另造一套 |
 | 入库前预检顺序固定（目标→库接受→重复→权限→路径冲突），先出"会被什么挡住"清单再确认 | 确认动作在 `ConfirmBookDialog` 内现场判定 | 确认/决议服务已落地；无前置预检结果清单结构 | **借鉴增量·纳入待迁移**（A2） | S4 | P1 | 落点确认前校验链 + 预览；预览与执行必须同源，不得两套逻辑 |
 | 全局暂停/恢复持久化（重启仍暂停） | 任务中心有暂停/取消语义 | 任务中心无持久化暂停态 | **借鉴增量·纳入待迁移**（B4） | S4 | P2 | 状态落配置/任务表，启动读取；不影响九态合法转换 |
-| 忽略目录/文件名清单 | **NCM1 已有**：`constants.py` `IGNORED_DIR_NAMES={__macosx,.git,.svn}`、`IGNORED_FILE_NAMES={thumbs.db,desktop.ini,.ds_store}`；`importer.py:_ignored()` 复用 | **已迁（P02-J.1）**：`ingest/ignore.py` 统一常量与谓词；文件夹枚举剪枝忽略子树，ZIP 条目提取前过滤；证据 `test_ingest_ignore_j1.py` | **已有对应·已迁入**：NCM1 六项清单逐项对齐，未加 BookOrbit 扩展项 | S1 | — | 目录按路径组件、文件名按文件名本身判定，大小写不敏感；空值/异常输入安全返回不忽略；BookOrbit 回收站/AppleDouble 等扩展项未纳入 |
+| 忽略目录/文件名清单 | **NCM1 已有**：`constants.py` `IGNORED_DIR_NAMES={__macosx,.git,.svn}`、`IGNORED_FILE_NAMES={thumbs.db,desktop.ini,.ds_store}`；`importer.py:_ignored()` 复用 | **已迁（P02-J.1 + R1）**：`ingest/ignore.py` 统一常量与谓词；文件夹枚举剪枝忽略子树，ZIP 条目提取前过滤，直选文件/目录入口统一 `is_ignored_path` 跳过；证据 `test_ingest_ignore_j1.py`（16 例） | **已有对应·已迁入**：NCM1 六项清单逐项对齐，未加 BookOrbit 扩展项 | S1 | — | 目录按路径组件、文件名按文件名本身判定，大小写不敏感；空值/异常输入安全返回不忽略；直选入口在 `_safe_resolve` 之后判定，守卫顺序未绕过；BookOrbit 回收站/AppleDouble 等扩展项未纳入 |
 | 失败隔离（处理失败留暂存，不半截进正式库）+ 重扫/重取/重试 | 失败条目留导入/待处理队列 | 任务终态 `FAILED/INTERRUPTED`；失败条目不自动入库 | **已有对应·部分缺口**：隔离原则已具备；重扫/重试入口见 §2.2 | S2 | P2 | 续跑与重试语义见 J.2 |
 
 ### J.2 后台任务中心（对照 BookOrbit Jobs）

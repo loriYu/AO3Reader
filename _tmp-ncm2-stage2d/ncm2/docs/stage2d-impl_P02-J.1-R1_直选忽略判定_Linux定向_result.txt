@@ -1,0 +1,8 @@
+134 passed, 1 warning in 20.22s
+
+- 定向套件：test_ingest_ignore_j1.py（本批 R1 新增 5 例，文件累计 16 例）、test_ingest_archive.py、test_ingest_pipeline.py、test_ingest_innext_a.py、test_d7_f1_local_ingest_chain.py。
+- R1 新增 5 例：直选三个忽略文件逐项跳过（不进 imported/unsupported/failed）、忽略目录内文件直选跳过、忽略目录本身直选不扫描、普通 TXT 直选正常导入、普通 ZIP 直选走 ZIP 导入流程；全部使用隔离 SQLite + 临时目录 + 真实 IngestService，未 mock _classify 或导入服务。
+- 环境：vm Linux（Python 3.12.11，pytest 9.2.0，QT_QPA_PLATFORM=offscreen，SQLAlchemy 2.1.9）。
+- 0 failed；1 warning 为既有 zipfile 重复名用例（test_duplicate_exact_name_rejected）既有告警，与本批无关。
+- 修复口径：import_paths() 在既有 _safe_resolve（守卫 + 符号链接检查）通过之后、文件/目录分支之前，统一执行 is_ignored_path(resolved)；命中直接 continue，不进 _classify、不进 imported/unsupported/failed。守卫顺序未提前绕过。
+- 规则未改：仍为 NCM1 固定六项（目录 __macosx/.git/.svn，文件 thumbs.db/desktop.ini/.ds_store），未新增任何忽略名称。

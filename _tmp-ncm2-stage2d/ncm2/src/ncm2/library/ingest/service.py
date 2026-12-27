@@ -151,6 +151,10 @@ class IngestService:
             if resolved is None:
                 unsupported.append((Path(str(raw)), reason))
                 continue
+            # 直选入口统一忽略判定：守卫 / 软链检查通过后再判忽略，命中则不进入
+            # 文件 / 目录分支，不进 imported、unsupported、failed 任一分类。
+            if is_ignored_path(resolved):
+                continue
             if resolved.is_dir():
                 # 递归枚举的每个子项都重新过守卫 / 来源根；软链条目在此被拒绝，
                 # 不凭 is_file() 跟随读取。忽略目录整棵子树剪枝，不继续向下扫描。

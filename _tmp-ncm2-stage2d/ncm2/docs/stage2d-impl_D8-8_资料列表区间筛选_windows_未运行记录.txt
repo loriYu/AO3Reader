@@ -1,0 +1,17 @@
+# D8-8 资料列表区间筛选 · Windows / NTFS 未运行记录
+
+## 环境与口径
+
+- 本批测试在 vm Linux（Python 3.12.11，pytest 9.2.0，QT_QPA_PLATFORM=offscreen，SQLAlchemy 2.1.9）隔离 SQLite + 临时目录下完成。
+- Windows / NTFS 本轮**未运行**：未在 Windows 真机或 Windows 容器内执行本批新增或既有用例；Linux offscreen 结果不替代 Windows 验证。
+- 本批为资料列表只读筛选（纯查询条件组装 + 界面输入控件），不写文件、不做覆盖 rename、不涉及路径大小写 / 长路径 / NTFS 独占锁等平台相关写行为；即便如此，Windows/NTFS 相关行为仍按既有口径标“待实测”，不以 Linux 结果冒充 Windows 通过。
+
+## 待 Windows 复测项
+
+- 四个区间输入控件（字数 / 大小 / 章节 / 版本）在 Windows 字体与布局下的显示形态；
+- 区间解析、单位换算与筛选结果在 Windows 本机路径 / 台账下复核；
+- 后续若涉及文件替换 / 归档回写 / 云端删除，再按 Windows 覆盖 rename 语义与 NTFS 独占锁单独实测。
+
+## 结论
+
+Windows/NTFS：未运行，待实测；本回执不宣称 Windows 已验证通过。

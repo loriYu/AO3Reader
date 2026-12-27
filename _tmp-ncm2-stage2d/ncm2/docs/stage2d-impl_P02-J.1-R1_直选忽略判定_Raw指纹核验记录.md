@@ -6,7 +6,7 @@
 - NCM1 固定审计基线：`eaa3665830a91b8944e3c68ff9f96152f7ec4eb4`（v0.4.207）。
 - 源码 / 测试 / 台账提交：`2d2cdcec712fadb7cb3a9cf993964dcdf57a5275`（父 = 基线 `1ad27bc3`）。
 - 本轮 Raw 核验记录提交：`34778e37e009a9638b419ea0eecba218d80bf16a`（父 = 台账提交 `2d2cdce`）。
-- 收口笔：（回填交付链 SHA 与说明终版指纹，无业务改动）；最终 HEAD 以 `git rev-parse HEAD` / `git rev-parse origin/main` 为准。
+- 收口笔：`9df291d0a3e22fb783b5d0b0b5fc1bc86235eccc`（父 = Raw 记录 `34778e3`，交付说明回填交付链 SHA，无业务改动）；最终 HEAD 以 `git rev-parse HEAD` / `git rev-parse origin/main` 为准。
 - 核验环境：vm Linux（Python 3.12.11，pytest 9.2.0，QT_QPA_PLATFORM=offscreen，SQLAlchemy 2.1.9）；网络直连 `raw.githubusercontent.com`。
 - 核验方法：按固定提交 `2d2cdce` 下载 Raw；记录 HTTP 状态码、`Content-Length`、实际下载字节；下载内容与 `git show 2d2cdce:<文件>` 的 Git blob 逐字节比对并计算 SHA-256；不一致项单独报告，不改写预期值。
 - 约束遵守：未改 ZIP 安全逻辑 / Writer/ORM/Gateway/DB/Cloud；未连正式库、正式资料目录或真实云盘；缤纷 S3 暂停；未启动其他批次或下一批；未削弱授权、审计、锁、路径守卫、ZIP 安全校验与 fail-closed。
@@ -25,7 +25,7 @@
 | 1 | `src/ncm2/library/ingest/service.py` | 200 | 41616 | 41616 | 41616 | 逐字节一致 | PASS |
 | 2 | `tests/test_ingest_ignore_j1.py` | 200 | 12584 | 12584 | 12584 | 逐字节一致 | PASS |
 | 3 | `docs/NCM2.0_新旧功能映射表.md` | 200 | 67855 | 67855 | 67855 | 逐字节一致 | PASS |
-| 4 | `docs/…P02-J.1-R1…交付说明.md` | 200 | 4595 | 4595 | 4595 | 逐字节一致（收口笔回填前版本） | PASS |
+| 4 | `docs/…P02-J.1-R1…交付说明.md` | 200 | 4902 | 4902 | 4902 | 逐字节一致（收口笔终版，提交 `9df291d`） | PASS |
 | 5 | `docs/…P02-J.1-R1…Linux定向_result.txt` | 200 | 1252 | 1252 | 1252 | 逐字节一致 | PASS |
 | 6 | `docs/…P02-J.1-R1…full_regression.txt` | 200 | 1076 | 1076 | 1076 | 逐字节一致 | PASS |
 | 7 | `docs/…P02-J.1-R1…windows_未运行记录.txt` | 200 | 894 | 894 | 894 | 逐字节一致 | PASS |
@@ -37,7 +37,7 @@
 | `src/ncm2/library/ingest/service.py` | 41616 | `5004c9b2de3241205cadc407f94c98d1dc879d046ae95bf9e60b229ef5def292` |
 | `tests/test_ingest_ignore_j1.py` | 12584 | `5616091c6da672e2a68cd2eb2d6b37dd808b7933a50e420d5a366531e4a35388` |
 | `docs/NCM2.0_新旧功能映射表.md` | 67855 | `2bade8301ec7143a951892a74f0c19de0c14596c12c25255978663094d760d06` |
-| `docs/…P02-J.1-R1…交付说明.md`（回填前版本） | 4595 | `eacdfded1adf395fccdc334b8739ed081a86bfe2329e86473f55c90b12113aae` |
+| `docs/…P02-J.1-R1…交付说明.md`（收口笔终版 `9df291d`） | 4902 | `6d37a93ecdf239a79dab24f419942fe6f02397f5df6d7b44ac51c03b69952bc6` |
 | `docs/…P02-J.1-R1…Linux定向_result.txt` | 1252 | `d3e7a95049a4c18668f29ebfb76545c5fa5262a438fce11f9c1aecd78c4c45d2` |
 | `docs/…P02-J.1-R1…full_regression.txt` | 1076 | `ac822e7725499835ab22b579154ef56ba0380c87511f813544f40d288568c82e` |
 | `docs/…P02-J.1-R1…windows_未运行记录.txt` | 894 | `e2d59b6a2468c1d3195833b5eea7185b7e92482a6d909d1dea2b869d6b72a628` |

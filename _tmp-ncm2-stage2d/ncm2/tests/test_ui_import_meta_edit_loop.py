@@ -11,7 +11,8 @@
    ``MainWindow._on_edit_detail`` 真实创建编辑对话框；
 4. 在模态对话框内通过实际「预览」「保存」按钮的 Qt 信号完成预览与写回；
 5. 经既有 ``MainWindow._submit_meta_edit`` 回调 + ``LibraryWriter`` 落库；
-6. 重新从隔离 SQLite 读取，核对六字段与列表 / 详情一致。
+6. 先退出详情回列表，再重新进入详情，核对界面控件与隔离 SQLite 重读、列表行
+   六字段一致；再次退出重进，修改仍存在。
 
 边界：隔离临时目录 + 隔离 SQLite；不连正式库、正式资料目录或云端。断言原始导入
 文件字节 / 大小 / 指纹未变，且未触发归档、清洗、版本覆盖或云端任务。
@@ -216,8 +217,17 @@ def test_import_then_metadata_edit_loop(qapp, tmp_path, monkeypatch):
         assert not errors, f"对话框交互失败: {errors!r}"
         assert dialog.result() == QDialog.DialogCode.Accepted
 
-        # 对齐保存成功后的刷新：重开详情 + 列表刷新。
+        # 9. 先退出详情回列表，再重新进入详情，核验界面与重读一致。
+        window._back_to_library()
         window._open_detail(book_id)
+        detail_reopened = window._current_detail
+        detail_view = window.detail_page
+        assert detail_reopened.base.book_id == book_id
+        # 详情页界面控件已加载保存后的新值。
+        assert detail_view.title_label.text() == "贯通闭环书名"
+        assert detail_view.author_label.text() == "贯通闭环作者"
+        assert "日常" in detail_view.tags_label.text() and "古风" in detail_view.tags_label.text()
+        assert detail_view.summary_label.text() == "贯通闭环简介。"
         window.library_page.refresh()
 
         # 7. 重新从隔离 SQLite 读取，六字段均正确。
@@ -232,10 +242,15 @@ def test_import_then_metadata_edit_loop(qapp, tmp_path, monkeypatch):
         assert row.tag_text == "日常、古风"
         assert reopened.summary == "贯通闭环简介。"
 
-        # 退出详情后再读一次，修改仍存在。
+        # 再次退出详情后重新进入，修改仍然存在。
+        window._back_to_library()
+        window._open_detail(book_id)
         reopened_again = reader.get_detail(book_id)
         assert reopened_again.base.title == "贯通闭环书名"
         assert reopened_again.base.author == "贯通闭环作者"
+        assert reopened_again.base.completion == "未完结"
+        assert reopened_again.base.rating == 3
+        assert reopened_again.summary == "贯通闭环简介。"
 
         # 8. 原始导入文件仍存在且字节未变，指纹 / 大小与导入留痕一致。
         assert txt_path.exists()

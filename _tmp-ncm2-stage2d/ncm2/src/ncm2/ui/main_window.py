@@ -33,6 +33,7 @@ from .pages import (
     LibraryPage,
     PendingPage,
     RecordsPage,
+    RulesCatalogPage,
     RulesDiagnosisPage,
     RulesLibraryPage,
     TagRecoveryPage,
@@ -52,6 +53,7 @@ _NAV_ITEMS = (
     ("待整理", "pending_page"),
     ("归档", "archive_page"),
     ("规则诊断", "rules_diagnosis_page"),
+    ("内置规则", "rules_catalog_page"),
     ("规则词库", "rules_library_page"),
     ("标签恢复", "tag_recovery_page"),
     ("任务中心", "tasks_page"),
@@ -190,6 +192,7 @@ class MainWindow(QMainWindow):
         self.rules_diagnosis_page = RulesDiagnosisPage(
             self._diagnosis_service, presentation=self._pres,
         )
+        self.rules_catalog_page = RulesCatalogPage(presentation=self._pres)
         self.rules_library_page = (
             RulesLibraryPage(rule_store, presentation=self._pres)
             if rule_store is not None else None
@@ -212,6 +215,7 @@ class MainWindow(QMainWindow):
             self.stack.addWidget(self.archive_page)
         self.stack.addWidget(self.import_page)
         self.stack.addWidget(self.rules_diagnosis_page)
+        self.stack.addWidget(self.rules_catalog_page)
         if self.rules_library_page is not None:
             self.stack.addWidget(self.rules_library_page)
         if self.tag_recovery_page is not None:
@@ -247,7 +251,8 @@ class MainWindow(QMainWindow):
         for page in (self.library_page, self.detail_page, self.tasks_page,
                      self.records_page, self.pending_page, self.archive_page,
                      self.import_page, self.rules_diagnosis_page,
-                     self.rules_library_page, self.tag_recovery_page):
+                     self.rules_catalog_page, self.rules_library_page,
+                     self.tag_recovery_page):
             if page is not None:
                 refresh = getattr(page, "refresh_presentation", None)
                 if callable(refresh):

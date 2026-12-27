@@ -148,7 +148,7 @@ NCM1 固定排序（`ORDER`，版本差异在书名待定之前）：作者缺�
 
 - R1 基线：`a59f850d1dd7a879135c1563a4792643e207ccbe`（= `origin/main`，B1 收口笔）。
 - R1 修正：通用候选标记不再映射版本差异 / 疑似重复，无其他可靠证据时落其他原因；详见 §2.2 映射表与 `stage2d-impl_B1-R1_候选标记归类修正_*` 台账。
-- R1 提交：`<TBD-r1>`（父 = `a59f850`）；最终 HEAD 以 `git rev-parse HEAD` / `git rev-parse origin/main` 为准。
+- R1 提交：`581c44c2d522b00ae953c375c30fbf846b51440b`（父 = `a59f850`）；最终 HEAD 以 `git rev-parse HEAD` / `git rev-parse origin/main` 为准。
 - R1 测试：Linux 定向 56 passed；全量 1687 passed / 2 skipped / 0 failed；Windows / NTFS 未运行。
 
 ## 七、未迁入 / 留档 2 项（如实挂账）

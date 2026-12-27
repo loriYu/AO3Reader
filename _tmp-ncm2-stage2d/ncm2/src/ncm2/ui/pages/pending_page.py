@@ -158,9 +158,13 @@ class PendingPage(QWidget):
             self._items = self._svc.list_pending(reason=reason, completion=completion)
         except Exception as exc:  # noqa: BLE001 - 界面兜底
             self._items = []
+            self._selected_book_id = ""
             self.list_widget.clear()
             self.version_widget.clear()
-            self.status_label.setText(f"读取待整理失败：{exc}")
+            self.scan_widget.clear()
+            detail = str(exc)
+            self.status_label.setText(f"读取待整理失败：{self._pres_error_text(detail)}")
+            self._render_preview_failure(detail)
             return
 
         prior = self._selected_book_id
@@ -284,6 +288,20 @@ class PendingPage(QWidget):
             lines.append("—— 结尾 ——")
             lines.append(result.tail)
         self.preview_view.setPlainText("\n".join(lines))
+
+    def _render_preview_failure(self, note: str) -> None:
+        """读取待整理失败时清空旧正文预览，不留存上一次选择的正文 / 路径。
+
+        隐私模式：统一显示隐藏提示，不带正文、文件名、路径或原始异常详情；
+        非隐私模式：显示明确读取失败状态，旧预览内容不保留。
+        """
+        if self._preview_service is None:
+            self.preview_view.setPlainText("正文预览未接入")
+            return
+        if self._pres is not None and self._pres.privacy_enabled:
+            self.preview_view.setPlainText(self._pres.preview_hidden())
+            return
+        self.preview_view.setPlainText(self._pres_error_text(note))
 
     def _pres_error_text(self, detail: str) -> str:
         if self._pres is not None:

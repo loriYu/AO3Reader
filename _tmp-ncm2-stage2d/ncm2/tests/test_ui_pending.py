@@ -325,6 +325,82 @@ def test_pending_preview_privacy_hides_sample(qapp, tmp_path: Path):
     db.close()
 
 
+def _boom_factory(secret: str):
+    def _boom(**_kwargs):
+        raise RuntimeError(secret)
+    return _boom
+
+
+def test_pending_privacy_refresh_failure_clears_body(qapp, tmp_path: Path):
+    """隐私模式下刷新读取失败：经真实 refresh_presentation→refresh 路径清除旧正文。"""
+    db = Database(tmp_path / "priv-fail.db")
+    db.create_all()
+    paths = _preview_paths(tmp_path)
+    fixture = paths.library / "priv-fail.txt"
+    fixture.parent.mkdir(parents=True, exist_ok=True)
+    fixture.write_text("第一章 开头标题\n正文样例行，供预览展示。\n最后一章 全书终\n", encoding="utf-8")
+    with db.session() as s:
+        _seed_preview_book(s, "pf1", str(fixture))
+
+    pres = PresentationController(privacy=False)
+    svc = PreviewService(db, paths)
+    page = PendingPage(
+        PendingService(db, audit=AuditService(db)),
+        presentation=pres, preview_service=svc,
+    )
+    row = _pending_row_by_id(page, "pf1")
+    page.list_widget.setCurrentRow(page.list_widget.row(row))
+    page._on_item_clicked(row)
+    assert "开头标题" in page.preview_view.toPlainText()
+    assert fixture.name in page.preview_view.toPlainText()
+
+    pres.set_privacy_mode(True)
+    secret = "机密路径 secret-book.txt"
+    page._svc.list_pending = _boom_factory(secret)
+    page.refresh_presentation()  # 真实隐私刷新路径：refresh_presentation → refresh
+
+    text = page.preview_view.toPlainText()
+    assert text == PRIVACY_PREVIEW
+    assert "开头标题" not in text and "全书终" not in text
+    assert fixture.name not in text and str(fixture) not in text and secret not in text
+    assert secret not in page.status_label.text()
+    db.close()
+
+
+def test_pending_nonprivacy_refresh_failure_clears_old_preview(qapp, tmp_path: Path):
+    """非隐私刷新失败：旧正文 / 路径被清除，预览与状态栏显示明确失败状态。"""
+    db = Database(tmp_path / "nonpriv-fail.db")
+    db.create_all()
+    paths = _preview_paths(tmp_path)
+    fixture = paths.library / "nonpriv-fail.txt"
+    fixture.parent.mkdir(parents=True, exist_ok=True)
+    fixture.write_text("第一章 开头标题\n正文样例行，供预览展示。\n最后一章 全书终\n", encoding="utf-8")
+    with db.session() as s:
+        _seed_preview_book(s, "nf1", str(fixture))
+
+    pres = PresentationController(privacy=False)
+    svc = PreviewService(db, paths)
+    page = PendingPage(
+        PendingService(db, audit=AuditService(db)),
+        presentation=pres, preview_service=svc,
+    )
+    row = _pending_row_by_id(page, "nf1")
+    page.list_widget.setCurrentRow(page.list_widget.row(row))
+    page._on_item_clicked(row)
+    assert "开头标题" in page.preview_view.toPlainText()
+
+    secret = "读取失败 secret-path/absent.txt"
+    page._svc.list_pending = _boom_factory(secret)
+    page.refresh_presentation()  # 真实刷新路径
+
+    text = page.preview_view.toPlainText()
+    assert "开头标题" not in text and "全书终" not in text
+    assert fixture.name not in text and str(fixture) not in text
+    assert secret in text  # 非隐私保留诊断信息
+    assert "读取待整理失败" in page.status_label.text()
+    db.close()
+
+
 def test_pending_preview_privacy_toggle_clears_body(qapp, tmp_path: Path):
     db = Database(tmp_path / "pending-preview-toggle.db")
     db.create_all()

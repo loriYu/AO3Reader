@@ -5,8 +5,8 @@
 - 任务书基线：`d80cd82db29c489c3c7585c8e7dafe4a2bb2109e`（= `origin/main`，开工前工作区干净）。
 - NCM1 固定审计基线：`eaa3665830a91b8944e3c68ff9f96152f7ec4eb4`（v0.4.207）。
 - 源码 / 测试 / 台账提交：`2d944e93519287449c479108bb86cf8d0717bbb2`（父 = 基线 `d80cd82`）。
-- Raw 核验记录提交：`<TBD-commit2>`（父 = 台账提交 `2d944e9`）。
-- 收口笔：`<TBD-closure>`（父 = Raw 记录 `<TBD-commit2>`，交付说明回填交付链 SHA，无业务改动）；最终 HEAD 以 `git rev-parse HEAD` / `git rev-parse origin/main` 为准。
+- Raw 核验记录提交：`5819a03ba11d3adc2010f1e0938504227c71c516`（父 = 台账提交 `2d944e9`）。
+- 收口笔：交付说明回填交付链 SHA 与终版指纹，无业务改动；最终 HEAD 以 `git rev-parse HEAD` / `git rev-parse origin/main` 为准。
 - 核验环境：vm Linux（Python 3.12.11，pytest 9.2.0，QT_QPA_PLATFORM=offscreen，SQLAlchemy 2.1.9）；网络直连 `raw.githubusercontent.com`。
 - 核验方法：按固定提交 `2d944e9` 下载 Raw；记录 HTTP 状态码、`Content-Length`、实际下载字节；下载内容与 `git show 2d944e9:<文件>` 的 Git blob 逐字节比对并计算 SHA-256；不一致项单独报告，不改写预期值。
 - 约束遵守：未改 Writer / ORM / Gateway / DB Schema / Cloud；未连正式库、正式资料目录或真实云盘；缤纷 S3 暂停；未启动其他批次或下一批；未削弱授权、审计、锁、路径守卫、fail-closed；RAR/7z/EPUB/PDF 继续 unsupported。
@@ -16,7 +16,7 @@
 | 提交 SHA | 角色 | 文件 |
 |---|---|---|
 | `2d944e93519287449c479108bb86cf8d0717bbb2` | 源码 / 测试 / 台账落地 | 4 新增源码、5 只读接线源码、3 新增测试、2 份映射矩阵、3 份结果记录、交付说明（TBD 占位版） |
-| （本记录提交） | Raw 核验记录 | 本记录；核验 17 个交付文件（交付说明终版在收口笔提交后补核） |
+| （本记录提交） | Raw 核验记录 | 本记录；核验 18 个交付文件（含交付说明收口笔终版） |
 
 ## 三、逐文件核验结果（17/17 通过，提交 `2d944e9`）
 
@@ -39,6 +39,7 @@
 | 15 | `docs/…B1…Linux定向_result.txt` | 200 | 1656 | 1656 | 1656 | 逐字节一致 | PASS |
 | 16 | `docs/…B1…full_regression.txt` | 200 | 1006 | 1006 | 1006 | 逐字节一致 | PASS |
 | 17 | `docs/…B1…windows_未运行记录.txt` | 200 | 915 | 915 | 915 | 逐字节一致 | PASS |
+| 18 | `docs/…B1…交付说明.md`（收口笔终版） | 200 | 12328 | 12328 | 12328 | 逐字节一致 | PASS |
 
 ## 四、Git blob SHA-256（下载内容 == Git blob，逐字节一致）
 
@@ -61,12 +62,13 @@
 | `docs/…B1…Linux定向_result.txt` | 1656 | `a5260f021a7ebb7c9925017d821e0e5015f0d1d78f987f5059871d7463931c29` |
 | `docs/…B1…full_regression.txt` | 1006 | `133db4af7f2b5cf1633784a4949a287a5fdf26296c052de6936b405dc4139928` |
 | `docs/…B1…windows_未运行记录.txt` | 915 | `38752934ce6c600370f29c0d7cc258e4d2f009d395f8eb6414a2d34419609e50` |
+| `docs/…B1…交付说明.md`（收口笔终版） | 12328 | `941fa2d91f293497f91eed1e7c5b14f75cb9866c03084d46c7277b3ef4043b6a` |
 
 Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；ASCII 路径段不编码，中文路径段按百分号编码。本记录自身 blob 指纹按口径不回填本记录。
 
 ## 五、结论
 
-- 17 个文件：HTTP 200，`Content-Length` 与实际下载字节、Git blob 字节三者一致；下载 SHA-256 与 Git blob SHA-256 一致；逐字节一致。
+- 18 个文件：HTTP 200，`Content-Length` 与实际下载字节、Git blob 字节三者一致；下载 SHA-256 与 Git blob SHA-256 一致；逐字节一致。
 - 无不一致项，未发现截断、替换或篡改；预期值未被改写。
-- 交付说明终版（收口笔回填 SHA 后）在收口提交补核，记录于本节末行。
+- 交付说明终版（收口笔回填 SHA 后）已按收口提交 Git blob 核验，指纹见上节第 18 行。
 - 状态：停在待 ChatGPT 独立复核；本回执通过只代表 B1 档 1 只读识别建议能力迁入复核关闭，不代表分类回填 / 完结自动写回完成，不代表 NCM 2.0 整体可用；不自行启动下一批。

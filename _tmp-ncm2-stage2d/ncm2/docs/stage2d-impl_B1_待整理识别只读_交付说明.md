@@ -137,11 +137,11 @@ NCM1 固定排序（`ORDER`，版本差异在书名待定之前）：作者缺�
 ## 六、交付链记录
 
 - 基线 HEAD：`d80cd82db29c489c3c7585c8e7dafe4a2bb2109e`（= `origin/main`）。
-- 源码 / 测试 / 台账提交：`<TBD-commit1>`（父 = 基线 `d80cd82`）。
-- Raw 指纹核验记录提交：`<TBD-commit2>`（父 = 台账提交 `<TBD-commit1>`）。
+- 源码 / 测试 / 台账提交：`2d944e93519287449c479108bb86cf8d0717bbb2`（父 = 基线 `d80cd82`）。
+- Raw 指纹核验记录提交：`5819a03ba11d3adc2010f1e0938504227c71c516`（父 = 台账提交 `2d944e9`）。
 - 收口笔：本说明回填交付链 SHA，无业务改动；最终 HEAD 以 `git rev-parse HEAD` / `git rev-parse origin/main` 为准。
 - Raw 核验见 `stage2d-impl_B1_待整理识别只读_Raw指纹核验记录.md`。
-- 父子关系：`d80cd82（基线）→ <TBD-commit1>（源码/测试/台账）→ <TBD-commit2>（Raw 记录）→ 收口笔（本说明回填）`。
+- 父子关系：`d80cd82（基线）→ 2d944e9（源码/测试/台账）→ 5819a03（Raw 记录）→ 收口笔（本说明回填）`。
 
 ## 七、未迁入 / 留档 2 项（如实挂账）
 

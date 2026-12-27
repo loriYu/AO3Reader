@@ -207,6 +207,8 @@ class ImportPage(QWidget):
         self._paths = paths
         self._pres = presentation
         self._runtime_mode = runtime_mode
+        # 只有显式 trial 形态才走试用提交；production 与非法值一律拒绝。
+        # 不以 grant_tasks 是否注入作为试用 / 生产判据。
         self._is_trial = runtime_mode == RUNTIME_TRIAL
         self._build_ui()
         self.refresh()
@@ -298,18 +300,16 @@ class ImportPage(QWidget):
         if not resolved:
             return
 
-        # 允许提交的链路：显式隔离试用形态，或既有隔离测试夹具（grant_tasks 未注入，
-        # 与 handler ``grant_tasks=None`` 豁免链一一对应；真实生产装配必然注入 grant_tasks）。
-        if self._is_trial or self._grant_tasks is None:
+        # 只有显式隔离试用形态才进入试用提交链路。生产形态（无论 grant_tasks 是否注入）
+        # 与非法 runtime_mode 一律拒绝入库；生产正式授权入口尚未接通，不在此放行。
+        if self._is_trial:
             self._submit_trial(resolved)
             return
 
-        # 生产形态且已注入生产可信绑定槽位：挂账①（新入库对象授权快照模型未定型）
-        # 未接通，不在无有效授权绑定下创建入库任务；与 handler fail-closed 一致。
         QMessageBox.warning(
             self, "入库授权绑定未接通",
-            "生产形态本地入库授权绑定尚未接通（挂账①：新入库对象授权快照模型未定型），"
-            "不在无授权绑定下创建入库任务。隔离试用请以试用模式启动。",
+            "当前非隔离试用形态：本地入库生产授权绑定尚未接通（挂账①：新入库对象授权"
+            "快照模型未定型），不在无授权绑定下创建入库任务。隔离试用请以试用模式启动。",
         )
 
     def _submit_trial(self, resolved: list[str]) -> None:

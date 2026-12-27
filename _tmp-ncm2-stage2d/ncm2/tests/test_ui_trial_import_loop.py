@@ -46,7 +46,8 @@ def qapp():
 
 
 def _assemble_trial(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path / "prod"))
+    monkeypatch.setenv("NCM2_TRIAL_DATA_DIR", str(tmp_path / "trial"))
     monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: None)
     monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
     monkeypatch.setattr(

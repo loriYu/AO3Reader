@@ -23,7 +23,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication, QLabel  # noqa: E402
 
-from ncm2.config import Ncm2Paths  # noqa: E402
+from ncm2.config import Ncm2Paths, RUNTIME_PRODUCTION, RUNTIME_TRIAL  # noqa: E402
 from ncm2.core.hash_service import HashService  # noqa: E402
 from ncm2.core.path_guard import PathGuard  # noqa: E402
 from ncm2.db.database import Database  # noqa: E402
@@ -102,10 +102,11 @@ def _wait(repo: TaskRepository, timeout: float = 3.0) -> object:
     raise AssertionError("导入任务未进入终态")
 
 
-def _make_page(reader: TaskReader, scheduler, paths, grant_tasks=None, pres=None) -> ImportPage:
+def _make_page(reader: TaskReader, scheduler, paths, grant_tasks=None, pres=None,
+               runtime_mode: str = RUNTIME_TRIAL) -> ImportPage:
     return ImportPage(
         reader, scheduler=scheduler, grant_tasks=grant_tasks,
-        paths=paths, presentation=pres,
+        paths=paths, presentation=pres, runtime_mode=runtime_mode,
     )
 
 
@@ -283,7 +284,8 @@ def test_production_binding_missing_fails_closed(env, qapp):
 
     reader = TaskReader(db)
     # 生产形态注入 grant_tasks（非 None）：挂账①未接通，不在无授权绑定下创建入库任务。
-    page = _make_page(reader, scheduler, paths, grant_tasks=object())
+    page = _make_page(reader, scheduler, paths, grant_tasks=object(),
+                      runtime_mode=RUNTIME_PRODUCTION)
     page._submit_import([str(paths.library / "待绑定-一本.txt")])
 
     # 未入队：无导入任务、无落库记录。

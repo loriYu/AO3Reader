@@ -22,7 +22,7 @@ from typing import Any, Sequence
 
 from PySide6.QtWidgets import QApplication
 
-from ..config import Ncm2Paths, RUNTIME_TRIAL, load_paths
+from ..config import Ncm2Paths, RUNTIME_TRIAL, load_paths, validate_trial_paths
 from ..context import AppContext
 from ..core.hash_service import HashService
 from ..core.path_guard import PathGuard
@@ -69,6 +69,9 @@ def build_trial_application(
 
     ctx = context or AppContext(paths=load_paths(RUNTIME_TRIAL))
     paths = ctx.paths
+    # 装配前强制校验外部注入 context 的路径：不信任调用方承诺其为隔离试用。
+    # 库名 / 各可写目录必须落在试用根内，且与生产根不相交；越界 / 重叠 / 解析失败即拒绝。
+    validate_trial_paths(paths)
     db = ctx.attach_database()
     # 隔离试用执行入口：沿用既有 isolated_test 兼容豁免链；不装配生产可信绑定 /
     # 注册表 / 生产审计链，也不向本形态暴露云端写入口。

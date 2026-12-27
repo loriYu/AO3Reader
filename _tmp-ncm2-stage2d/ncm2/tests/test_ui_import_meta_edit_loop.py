@@ -32,7 +32,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QMessageBox  # noqa: E402
 
 from sqlalchemy import select  # noqa: E402
 
-from ncm2.config import Ncm2Paths  # noqa: E402
+from ncm2.config import Ncm2Paths, RUNTIME_TRIAL  # noqa: E402
 from ncm2.context import AppContext  # noqa: E402
 from ncm2.core.hash_service import HashService  # noqa: E402
 from ncm2.core.path_guard import PathGuard  # noqa: E402
@@ -99,7 +99,7 @@ def _assemble(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     window = MainWindow(
         reader, task_reader, writer=writer, repo=repo,
-        scheduler=scheduler, paths=paths,
+        scheduler=scheduler, paths=paths, runtime_mode=RUNTIME_TRIAL,
     )
     return ctx, db, reader, task_reader, writer, repo, scheduler, paths, window
 

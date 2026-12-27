@@ -19,8 +19,15 @@ _DEFAULT_DATA_ROOT = Path(r"F:\NCM\data_ncm2")
 RUNTIME_PRODUCTION = "production"
 RUNTIME_TRIAL = "trial"
 _RUNTIME_MODES = frozenset({RUNTIME_PRODUCTION, RUNTIME_TRIAL})
-#: 隔离试用独立根目录默认名（与生产默认根分开；可由 NCM2_DATA_DIR 覆盖）。
+#: 隔离试用独立根目录默认名（与生产默认根分开；由 NCM2_TRIAL_DATA_DIR 覆盖，不读 NCM2_DATA_DIR）。
 _TRIAL_ROOT_NAME = "data_ncm2_trial"
+#: 试用数据库文件名（不得与生产库名相同）。
+_TRIAL_DB_NAME = "ncm2_trial.db"
+_PROD_DB_NAME = "ncm2.db"
+
+
+class TrialPathConflictError(RuntimeError):
+    """试用根目录与生产根目录重叠 / 越界：fail-closed，不回退生产目录。"""
 
 
 @dataclass(frozen=True)
@@ -43,6 +50,7 @@ class Ncm2Paths:
 
 
 def _resolve_root() -> Path:
+    """生产根目录：沿用既有 ``NCM2_DATA_DIR`` 覆盖，缺省默认根；行为不变。"""
     raw = os.environ.get("NCM2_DATA_DIR")
     return Path(raw).resolve() if raw else _DEFAULT_DATA_ROOT.resolve()
 
@@ -53,20 +61,37 @@ def resolve_runtime_mode() -> str:
     return raw if raw in _RUNTIME_MODES else RUNTIME_PRODUCTION
 
 
-def _trial_default_root() -> Path:
-    raw = os.environ.get("NCM2_DATA_DIR")
+def _trial_root() -> Path:
+    """试用根目录：只读 ``NCM2_TRIAL_DATA_DIR``，**不读 ``NCM2_DATA_DIR``**；缺省独立默认目录。"""
+    raw = os.environ.get("NCM2_TRIAL_DATA_DIR")
     return Path(raw).resolve() if raw else (Path.home() / _TRIAL_ROOT_NAME).resolve()
 
 
-def load_paths(mode: str = RUNTIME_PRODUCTION) -> Ncm2Paths:
-    """构造隔离路径对象；默认与旧版正式数据根隔离。
+def _norm(p: Path) -> Path:
+    return Path(p).resolve(strict=False)
 
-    隔离试用（``mode=``RUNTIME_TRIAL``）使用独立根目录与独立库文件名，
-    与生产形态目录分开；路径仍只落在该根内。
-    """
-    root = _trial_default_root() if mode == RUNTIME_TRIAL else _resolve_root()
-    db_name = "ncm2_trial.db" if mode == RUNTIME_TRIAL else "ncm2.db"
-    paths = Ncm2Paths(
+
+def _within(child: Path, root: Path) -> bool:
+    child_n, root_n = _norm(child), _norm(root)
+    return child_n == root_n or root_n in child_n.parents
+
+
+def _overlap(a: Path, b: Path) -> bool:
+    a_n, b_n = _norm(a), _norm(b)
+    return a_n == b_n or a_n in b_n.parents or b_n in a_n.parents
+
+
+def _check_trial_disjoint(trial_root: Path, prod_root: Path) -> None:
+    """试用根与生产根规范化后必须不相交；相同 / 互为父子 / 软链解析后重叠一律拒绝。"""
+    if _overlap(trial_root, prod_root):
+        raise TrialPathConflictError(
+            "试用根目录与生产根目录重叠（相同、互为父子或软链解析后相交），"
+            "拒绝以试用形态启动；不得回退生产目录。"
+        )
+
+
+def _build_paths(root: Path, db_name: str) -> Ncm2Paths:
+    return Ncm2Paths(
         root=root,
         library=root / "Library",
         archive=root / "Archive",
@@ -75,4 +100,41 @@ def load_paths(mode: str = RUNTIME_PRODUCTION) -> Ncm2Paths:
         db_path=root / "Database" / db_name,
         logs=root / "logs",
     )
-    return paths
+
+
+def validate_trial_paths(paths: Ncm2Paths, *, prod_root: Path | None = None) -> None:
+    """校验外部注入的试用路径全部落在试用根内，且不与生产根重叠。
+
+    - 数据库必须是试用库名（不得指向生产库）；
+    - root / Library / Archive / Temp / Database / logs / db_path 均须在试用根内；
+    - 与生产根规范化后不相交；任一越界 / 重叠 / 解析失败抛 :class:`TrialPathConflictError`。
+    不信任调用方对 context 隔离性的承诺。
+    """
+    trial_root = _norm(paths.root)
+    if paths.db_path.name != _TRIAL_DB_NAME:
+        raise TrialPathConflictError(
+            f"试用数据库必须为 {_TRIAL_DB_NAME}，实际为 {paths.db_path.name!r}（不得指向生产数据库）。"
+        )
+    for label, child in (
+        ("library", paths.library), ("archive", paths.archive),
+        ("temp", paths.temp), ("db_dir", paths.db_dir), ("logs", paths.logs),
+        ("db_path", paths.db_path),
+    ):
+        if not _within(child, trial_root):
+            raise TrialPathConflictError(f"试用路径 {label} 越出试用根目录: {child}")
+    prod = _norm(prod_root) if prod_root is not None else _resolve_root()
+    _check_trial_disjoint(trial_root, prod)
+
+
+def load_paths(mode: str = RUNTIME_PRODUCTION) -> Ncm2Paths:
+    """构造隔离路径对象；默认与旧版正式数据根隔离。
+
+    隔离试用（``mode=``RUNTIME_TRIAL``）使用独立环境变量根目录与独立库文件名，
+    与生产形态目录不相交；路径仍只落在该根内。生产形态解析行为保持不变。
+    """
+    if mode == RUNTIME_TRIAL:
+        trial_root = _trial_root()
+        prod_root = _resolve_root()
+        _check_trial_disjoint(trial_root, prod_root)
+        return _build_paths(trial_root, _TRIAL_DB_NAME)
+    return _build_paths(_resolve_root(), _PROD_DB_NAME)

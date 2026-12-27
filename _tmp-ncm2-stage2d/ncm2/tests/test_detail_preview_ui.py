@@ -199,3 +199,95 @@ def test_privacy_on_failure_hides_without_raw_error(tmp_path: Path, qapp: QAppli
     assert "missing-body.txt" not in text
     assert "本地文件缺失" not in text
     assert str(missing) not in text
+
+
+# ---- S-1 本地资料定位与打开（只读定位）----
+
+def test_local_path_guarded_existing_missing_and_outside(tmp_path: Path, qapp: QApplication) -> None:
+    db = Database(tmp_path / "open-path.db")
+    db.create_all()
+    paths = _paths(tmp_path)
+    fixture = paths.library / "open-sample.txt"
+    fixture.parent.mkdir(parents=True, exist_ok=True)
+    fixture.write_text("第一章 开头\n", encoding="utf-8")
+    _seed(db, "op1", str(fixture))
+    svc = PreviewService(db, paths)
+
+    assert svc.local_path("op1") == str(fixture)
+
+    absent = paths.library / "absent-open.txt"
+    _seed(db, "op2", str(absent))
+    assert svc.local_path("op2") is None
+
+    outside = tmp_path / "outside" / "leak.txt"
+    outside.parent.mkdir(parents=True, exist_ok=True)
+    outside.write_text("x", encoding="utf-8")
+    _seed(db, "op3", str(outside))
+    assert svc.local_path("op3") is None
+
+
+def test_open_source_file_and_dir_opens_local(tmp_path: Path, qapp: QApplication, monkeypatch) -> None:
+    db = Database(tmp_path / "open-ui.db")
+    db.create_all()
+    paths = _paths(tmp_path)
+    fixture = paths.library / "open-ui.txt"
+    fixture.parent.mkdir(parents=True, exist_ok=True)
+    fixture.write_text("第一章 开头\n", encoding="utf-8")
+    _seed(db, "op-ui", str(fixture))
+
+    svc = PreviewService(db, paths)
+    page = DetailPage(presentation=None, preview_service=svc)
+    page.load_detail(_detail("op-ui"))
+
+    opened: list[str] = []
+    monkeypatch.setattr(
+        "ncm2.ui.pages.detail_page.QDesktopServices.openUrl",
+        lambda url: opened.append(url.toString()),
+    )
+
+    page._open_source_file()
+    assert opened == [f"file://{fixture}"]
+
+    page._open_source_dir()
+    assert opened[-1] == f"file://{fixture.parent}"
+
+
+def test_privacy_on_disables_open_buttons(tmp_path: Path, qapp: QApplication) -> None:
+    page, _, _ = _build_privacy_page(tmp_path, "p-open", privacy=True)
+    assert not page.open_file_btn.isEnabled()
+    assert not page.open_dir_btn.isEnabled()
+
+    page._pres.set_privacy_mode(False)
+    page.refresh_presentation()
+    assert page.open_file_btn.isEnabled()
+    assert page.open_dir_btn.isEnabled()
+
+
+def test_open_missing_file_does_not_open(tmp_path: Path, qapp: QApplication, monkeypatch) -> None:
+    db = Database(tmp_path / "open-missing.db")
+    db.create_all()
+    paths = _paths(tmp_path)
+    absent = paths.library / "absent-open-ui.txt"
+    _seed(db, "op-miss", str(absent))
+
+    svc = PreviewService(db, paths)
+    page = DetailPage(presentation=None, preview_service=svc)
+    page.load_detail(_detail("op-miss"))
+
+    opened: list[str] = []
+    monkeypatch.setattr(
+        "ncm2.ui.pages.detail_page.QDesktopServices.openUrl",
+        lambda url: opened.append(url.toString()),
+    )
+    notified: list[str] = []
+    monkeypatch.setattr(
+        "ncm2.ui.pages.detail_page.QMessageBox.information",
+        lambda *a, **k: notified.append(a[1] if len(a) > 1 else ""),
+    )
+
+    page._open_source_file()
+    assert opened == []
+    assert notified
+
+    page._open_source_dir()
+    assert opened == []

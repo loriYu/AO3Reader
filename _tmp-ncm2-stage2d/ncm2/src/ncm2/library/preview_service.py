@@ -105,7 +105,29 @@ class PreviewService:
             reliable=decoded.reliable,
         )
 
+    def local_path(self, book_id: str) -> str | None:
+        """返回可安全打开的本地当前版本文件路径；不可用情形返回 ``None``。
+
+        仅做路径守卫复核与存在性校验，不读取正文、不写库、不改动文件；
+        归档包内条目、云端副本不在本地打开范围。
+        """
+        p = self._guarded_file(book_id)
+        return str(p) if p is not None else None
+
     # ---- 内部 ----
+
+    def _guarded_file(self, book_id: str) -> Path | None:
+        """守卫复核后存在的本地文件；越界 / 缺失 / 目录返回 ``None``。"""
+        source_path = self._resolve_local_path(book_id)
+        if not source_path:
+            return None
+        try:
+            p = self._guard.resolve(source_path)
+        except PathGuardError:
+            return None
+        if not p.exists() or p.is_dir():
+            return None
+        return p
 
     def _resolve_local_path(self, book_id: str) -> str:
         """优先取当前版本登记的本地路径；回退到文件记录路径。"""

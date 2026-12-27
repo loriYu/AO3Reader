@@ -6,13 +6,17 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from pathlib import Path
+
+from PySide6.QtCore import Qt, Signal, QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QFormLayout,
     QHBoxLayout,
     QLabel,
     QListWidget,
     QListWidgetItem,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QTextEdit,
@@ -168,6 +172,14 @@ class DetailPage(QWidget):
         self.edit_btn = QPushButton("编辑信息")
         self.edit_btn.clicked.connect(self.edit_requested.emit)
         top.addWidget(self.edit_btn)
+        self.open_file_btn = QPushButton("打开原文档")
+        self.open_file_btn.setToolTip("在系统默认程序中打开本地当前版本文件（只读定位）")
+        self.open_file_btn.clicked.connect(self._open_source_file)
+        top.addWidget(self.open_file_btn)
+        self.open_dir_btn = QPushButton("打开所在目录")
+        self.open_dir_btn.setToolTip("在系统文件管理器中打开本地文件所在目录")
+        self.open_dir_btn.clicked.connect(self._open_source_dir)
+        top.addWidget(self.open_dir_btn)
         top.addStretch(1)
         root.addLayout(top)
 
@@ -264,9 +276,16 @@ class DetailPage(QWidget):
                           self.tags_label, self.summary_label, self.created_label,
                           self.updated_label):
                 label.setText("—")
+            self.open_file_btn.setEnabled(False)
+            self.open_dir_btn.setEnabled(False)
             self._render_history()
             self._render_preview(None)
             return
+        can_open = self._preview_service is not None and not (
+            self._pres is not None and self._pres.privacy_enabled
+        )
+        self.open_file_btn.setEnabled(can_open)
+        self.open_dir_btn.setEnabled(can_open)
 
         b = detail.base
         if self._pres is not None:
@@ -342,6 +361,31 @@ class DetailPage(QWidget):
             lines.append("—— 结尾 ——")
             lines.append(result.tail)
         self.preview_view.setPlainText("\n".join(lines))
+
+    # ---- 本地资料定位与打开（只读定位，不写库、不触云端）----
+
+    def _source_path(self) -> tuple[str, str]:
+        """返回 (本地路径, 失败提示)；不可用情形路径为空串。"""
+        if self._preview_service is None or self._detail is None:
+            return "", "正文预览未接入"
+        path = self._preview_service.local_path(self._detail.base.book_id)
+        if not path:
+            return "", "取不到本地原文档（本地缺失或已归档 / 清理）"
+        return path, ""
+
+    def _open_source_file(self) -> None:
+        path, note = self._source_path()
+        if not path:
+            QMessageBox.information(self, "打开原文档", note)
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+
+    def _open_source_dir(self) -> None:
+        path, note = self._source_path()
+        if not path:
+            QMessageBox.information(self, "打开所在目录", note)
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).parent)))
 
     # ---- 版本历史 / 归档副本只读渲染（C-2）----
 

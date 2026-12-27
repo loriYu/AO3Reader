@@ -45,6 +45,7 @@ from ...library.reader import (
     BookQuery,
     LibraryReader,
 )
+from ...library.range_filter import parse_range
 from ...security import Action, Category, Scope
 from ...core.ui_state import UiStateStore
 from ..presentation import (
@@ -134,6 +135,7 @@ class LibraryPage(QWidget):
         self._page: int = 0
         self._page_size: int = 20
         self._suppress_persist: bool = False
+        self._invalid_ranges: list[str] = []
         self._build_ui()
         self._restore_column_layout()
         self._apply_search_echo()
@@ -152,6 +154,13 @@ class LibraryPage(QWidget):
         self.search_edit.setEchoMode(
             QLineEdit.Password if privacy else QLineEdit.Normal
         )
+
+    def _build_range_edit(self, placeholder: str) -> QLineEdit:
+        edit = QLineEdit()
+        edit.setPlaceholderText(placeholder)
+        edit.setMaximumWidth(130)
+        edit.textChanged.connect(self._on_filter_changed)
+        return edit
 
     # ---- 界面搭建 ----
 
@@ -233,6 +242,22 @@ class LibraryPage(QWidget):
         bar.addWidget(self.dir_combo)
 
         root.addLayout(bar)
+
+        # 数值列区间筛选（对齐 NCM1 列区间口径）：单值 / 闭区间 / >= / <= / > / <。
+        # 仅文件大小接受 KB/MB/GB 单位；解析失败的条件不套用，fail-closed 不伪造结果。
+        range_bar = QHBoxLayout()
+        range_bar.setSpacing(8)
+        range_bar.addWidget(QLabel("区间"))
+        self.chars_edit = self._build_range_edit("字数 1000-5000")
+        self.size_edit = self._build_range_edit("大小 >=1.5MB")
+        self.chapters_edit = self._build_range_edit("章节 >=10")
+        self.seq_edit = self._build_range_edit("版本 >=2")
+        range_bar.addWidget(self.chars_edit)
+        range_bar.addWidget(self.size_edit)
+        range_bar.addWidget(self.chapters_edit)
+        range_bar.addWidget(self.seq_edit)
+        range_bar.addStretch(1)
+        root.addLayout(range_bar)
 
         action_bar = QHBoxLayout()
         self.edit_btn = QPushButton("编辑选中")
@@ -469,7 +494,25 @@ class LibraryPage(QWidget):
                     break
         self.platform_combo.blockSignals(False)
 
+    def _range_bounds(
+        self, edit: QLineEdit, *, size_unit: bool, label: str, strip_prefix: bool = False
+    ) -> tuple[Optional[int], Optional[int]]:
+        """解析单个区间输入；不可识别时登记到 ``_invalid_ranges`` 并返回不限制。"""
+        raw = edit.text()
+        if strip_prefix:
+            # 对齐 NCM1 版本列输入：允许带 v/V 前缀，解析前剥离。
+            raw = raw.replace("v", "").replace("V", "")
+        low, high = parse_range(raw, size_unit=size_unit)
+        if edit.text().strip() and low is None and high is None:
+            self._invalid_ranges.append(label)
+        return low, high
+
     def _build_query(self) -> BookQuery:
+        self._invalid_ranges = []
+        chars_min, chars_max = self._range_bounds(self.chars_edit, size_unit=False, label="字数")
+        size_min, size_max = self._range_bounds(self.size_edit, size_unit=True, label="大小")
+        chapters_min, chapters_max = self._range_bounds(self.chapters_edit, size_unit=False, label="章节")
+        seq_min, seq_max = self._range_bounds(self.seq_edit, size_unit=False, label="版本", strip_prefix=True)
         return BookQuery(
             keyword=self.search_edit.text(),
             completion=self.completion_combo.currentData(),
@@ -479,6 +522,14 @@ class LibraryPage(QWidget):
             file_format=self.format_edit.text().strip() or None,
             sync_status=self.status_combo.currentData(),
             body_cleaned=self.cleaned_combo.currentData(),
+            chars_min=chars_min,
+            chars_max=chars_max,
+            size_min=size_min,
+            size_max=size_max,
+            chapters_min=chapters_min,
+            chapters_max=chapters_max,
+            seq_min=seq_min,
+            seq_max=seq_max,
             sort_key=self.sort_combo.currentData(),
             sort_desc=bool(self.dir_combo.currentData()),
             limit=self._page_size,
@@ -538,6 +589,10 @@ class LibraryPage(QWidget):
         else:
             self.stat_label.setText(
                 f"共 {self._total} 条，本页 {len(self._books)} 条"
+            )
+        if self._invalid_ranges:
+            self.stat_label.setText(
+                self.stat_label.text() + "；区间格式未识别：" + "、".join(self._invalid_ranges)
             )
         self._apply_entry_states()
 

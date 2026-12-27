@@ -21,6 +21,8 @@ from ..core.path_guard import PathGuard
 from ..core.ui_state import UiStateStore
 from ..library.archive_probe import ArchiveProbe
 from ..library.archive_service import ArchiveService, build_archive_handler
+from ..library.completion_scan_handler import build_completion_scan_handler
+from ..library.completion_scan_service import CompletionScanService
 from ..library.ingest import IngestService, build_import_handler
 from ..library.pending_service import PendingService
 from ..library.preview_service import PreviewService
@@ -130,6 +132,14 @@ class Ncm2Application:
             build_import_handler(self.ingest_service, self.repo, grant_tasks=self.grant_tasks),
         )
 
+        # B1：完结扫描只读建议（不写回元数据、不动文件）；经既有任务调度器注册，
+        # 不另造后台线程或定时任务。
+        self.completion_scan_service = CompletionScanService(db, self.context.paths)
+        self.scheduler.register(
+            "completion-scan",
+            build_completion_scan_handler(self.completion_scan_service, self.repo),
+        )
+
         # 先创建主窗口并注册各类任务 handler，再启动调度器；避免启动后入队的
         # 任务找不到处理器。
         self.theme = ThemeController(self.app)
@@ -142,6 +152,7 @@ class Ncm2Application:
             archive_probe=self.archive_probe,
             archive_service=self.archive_service,
             pending_service=self.pending_service,
+            scan_service=self.completion_scan_service,
             policy_gate=self.context.get("policy_gate"),
             mode_switch=self.mode_switch,
             state_store=self.state_store,

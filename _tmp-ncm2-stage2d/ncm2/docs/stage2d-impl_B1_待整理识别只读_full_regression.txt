@@ -1,0 +1,7 @@
+1686 passed, 2 skipped, 107 warnings in 303.74s (0:05:03)
+
+- 0 failed；2 skipped 为既有 Windows 专用用例（Linux 按设计跳过）；107 warnings 为既有告警（SQLAlchemy deprecation / zipfile duplicate name 等），非本批新增。
+- 全量在 Linux（Python 3.12.11，pytest 9.2.0，QT_QPA_PLATFORM=offscreen，SQLAlchemy 2.1.9）执行；跑前已删除全部 __pycache__。
+- 基线 d80cd82db29c489c3c7585c8e7dafe4a2bb2109e 全量 1658 passed / 2 skipped；本批新增隔离测试 28 例，合计 1686 passed / 2 skipped，用例数增量与新增测试一致。
+- 本批改动面：library/reasons.py、library/ingest/completion_signals.py、library/completion_scan_service.py、library/completion_scan_handler.py（新增）；library/models.py、library/pending_service.py、ui/app.py、ui/main_window.py、ui/pages/pending_page.py（只读接线）；未触碰 Writer/ORM/Gateway/Cloud/DB Schema/调度器状态机。
+- 全量一次通过，无首次偶发失败需复跑记录。

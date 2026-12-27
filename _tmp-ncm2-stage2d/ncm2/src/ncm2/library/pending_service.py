@@ -23,7 +23,7 @@ from typing import Any, Optional
 from sqlalchemy import select
 
 from ..security.result import Outcome
-from . import models
+from . import models, reasons
 from .orm import (
     BookFileRow,
     BookRow,
@@ -342,6 +342,8 @@ class PendingService:
             title_flagged=bool(row.title_flagged),
             author_pending=bool(row.author_pending),
             reasons=self._reasons(row, pending_candidate),
+            reason_categories=reasons.categories_for_markers(
+                self._reasons(row, pending_candidate)),
             candidate=self._candidate_summary(candidate_row) if candidate_row is not None else None,
             files=tuple(self._file_entry(f) for f in files),
             versions=tuple(self._version_entry(v) for v in versions),

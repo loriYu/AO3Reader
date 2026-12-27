@@ -53,11 +53,13 @@ class PendingPage(QWidget):
     def __init__(
         self,
         service: PendingService,
+        scan_service: object | None = None,
         parent: QWidget | None = None,
         presentation: object | None = None,
     ) -> None:
         super().__init__(parent)
         self._svc = service
+        self._scan_service = scan_service
         self._pres = presentation
         self._items: list[models.PendingItem] = []
         self._build_ui()
@@ -106,6 +108,10 @@ class PendingPage(QWidget):
         action_bar.addWidget(self.confirm_btn)
         action_bar.addWidget(self.same_btn)
         action_bar.addWidget(self.different_btn)
+        if self._scan_service is not None:
+            self.scan_btn = QPushButton("完结扫描建议（只读）")
+            self.scan_btn.clicked.connect(self._on_scan_suggestions)
+            action_bar.addWidget(self.scan_btn)
         action_bar.addStretch(1)
         root.addLayout(action_bar)
 
@@ -121,8 +127,13 @@ class PendingPage(QWidget):
         self.version_widget = QListWidget()
         self.version_widget.setObjectName("PendingVersionList")
         splitter.addWidget(self.version_widget)
+
+        self.scan_widget = QListWidget()
+        self.scan_widget.setObjectName("PendingScanList")
+        splitter.addWidget(self.scan_widget)
         splitter.setStretchFactor(0, 3)
         splitter.setStretchFactor(1, 2)
+        splitter.setStretchFactor(2, 2)
         root.addWidget(splitter, stretch=1)
 
     # ---- 数据刷新 ----
@@ -146,6 +157,7 @@ class PendingPage(QWidget):
     def _render(self) -> None:
         self.list_widget.clear()
         self.version_widget.clear()
+        self.scan_widget.clear()
         if not self._items:
             self.status_label.setText("暂无待整理资料")
             self._set_resolve_enabled(False)
@@ -154,6 +166,8 @@ class PendingPage(QWidget):
         for item in self._items:
             line = f"{item.title or '（无名）'}　｜　作者：{item.author or '待补'}　｜　" \
                    f"完结：{item.completion}　｜　原因：{'、'.join(item.reasons)}"
+            if item.reason_categories:
+                line += f"　｜　归类：{'、'.join(item.reason_categories)}"
             row = QListWidgetItem(line)
             row.setData(_ROLE_BOOK_ID, item.book_id)
             row.setData(_ROLE_CANDIDATE_ID, item.candidate.candidate_id if item.candidate else "")
@@ -234,6 +248,27 @@ class PendingPage(QWidget):
             self.status_label.setText(f"已确认 {len(results)} 条；未消除原因的条目仍保留待整理")
         self.pending_changed.emit()
         self.refresh()
+
+    def _on_scan_suggestions(self) -> None:
+        """只读完结扫描建议：展示建议、命中信号、证据位置与未知原因，不写回元数据。"""
+        self.scan_widget.clear()
+        if self._scan_service is None:
+            return
+        try:
+            results = self._scan_service.scan()
+        except Exception as exc:  # noqa: BLE001 - 界面兜底
+            self.scan_widget.addItem(f"扫描失败：{exc}")
+            return
+        if not results:
+            self.scan_widget.addItem("暂无待扫描资料")
+            return
+        for r in results:
+            line = f"[{r.suggestion}] {r.title or '（无名）'}　｜　信号：{r.matched_signal or '—'}"
+            if r.evidence_location:
+                line += f"　｜　位置：{r.evidence_location}"
+            if r.reason:
+                line += f"　｜　原因：{r.reason}"
+            self.scan_widget.addItem(line)
 
     def _on_resolve(self, decision: str) -> None:
         row = self._selected_row()

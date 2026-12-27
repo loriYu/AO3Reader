@@ -55,7 +55,7 @@
 | D13 | EditBookDialog `dialogs.py:2127` | 元数据/完结/版本/分类/简介表单；本地/云端状态；服务端改名选项 | Writer `library/writer.py`（title/author/completion/tags/summary/rating）；编辑入口在资料/记录页按准入门禁呈现 | **S1（本地元数据写回闭环）**；服务端改名/MOVE **S4**；`update_seq` 更号 / 来源平台 / 系统派生字段 **S4（未开放编辑）** | 证据 `test_writer_metadata.py`、`test_writer_metadata_edit_loop.py`（D8-7 服务层隔离库 E2E：六字段逐字段回读、多字段同改、系统/派生字段保留、非法越界拒绝、列表详情一致、连续与并发、非白名单剥离）、`test_ui_meta_edit_loop.py`（D8-7 UI 端到端：详情→主窗口回调→落库→重进一致）、`test_ui_import_meta_edit_loop.py`（D8-7-R1 贯通：真实隔离 TXT 经导入链路落库取真实 book_id → 详情入口 → 对话框 → 回调保存六字段 → 重读/列表一致，原文件字节与指纹未变，未触发归档/清洗/版本覆盖/云端；D8-7-R1-R1 补强：走详情页「编辑信息」按钮触发 `edit_requested` 信号 → `_on_edit_detail` 真实建对话框，预览/保存由按钮 clicked 信号触发，不直接构造对话框或直调处理器）；D8-7-R1 复核补强：保存后先退出详情回列表再经 UI 重新进入，详情页界面控件与隔离 SQLite 重读、列表行六字段一致，二次退出重进修改仍在）、`test_writer_batch_scope.py`、`test_writer_batch_task.py`。遗留：`update_seq` 更号（NCM2 `BookRow` 无对应列，未扩 schema）、来源平台表单字段、云端改名选项未接；字符数/章节/大小/版本数/同步状态为文件/版本/云端派生展示，不人工编辑 |
 | D14 | SplitBookDialog `dialogs.py:2293` | 同记录两版本拆成两本独立记录 | 无 | **S4** | 分组重建属破坏性写操作，需授权/审计/回滚保护 |
 | D15 | SerialUpdateDialog `dialogs.py:2552` | 新旧版本对比与保留策略（留新/留旧/两版都留） | 版本区只读展示；无留版决策对话框与版本更新链路 | **S4** | 留新/留旧对旧副本处置范围待确认；不静默丢失旧版本 |
-| D16 | CompletionScanDialog `dialogs.py:2715` | 结尾判定对照；勾选写入完结/送待处理 | `ingest/completion.py` 入库期完结探测；无独立扫描对话框 | **S2（入库探测）/ S4（后台扫描任务/回写确认 UI）** | 证据 `test_ingest_innext_a.py`。遗留：整库扫描、判定依据对照、勾选回写、不确定送待处理未做 |
+| D16 | CompletionScanDialog `dialogs.py:2715` | 结尾判定对照；勾选写入完结/送待处理 | 入库期探测 `ingest/completion.py`；**B1 档 1 只读扫描已迁**：`library/completion_scan_service.py` 经既有任务调度器注册 `completion-scan` handler，三值建议复用 `detect_completion` 口径，NCM1 三类结尾信号（收束语/作者收尾语/末章标题）留痕；结果含建议/信号/证据位置/未知原因，只读不写回；待整理页只读结果列表展示 | **S2（入库探测 + 只读扫描建议）/ S4（勾选回写/送待处理 UI）** | 证据 `test_completion_scan_b1.py`、`test_ui_pending_scan_b1.py`。遗留：勾选后写入已完结、不确定/残缺截断送待处理（`apply_results`/`send_to_pending`）未迁，归档 2 |
 | D17 | AccountDialog `pages.py:8263` | 按类型录入 WebDAV/Cloudreve/S3 凭据与角色 | Vault 条目服务；无账户类型切换表单 | **S2（服务）/ S4（表单·后端）** | 类型字段联动未接 |
 | D18 | BaiduAccountDialog `pages.py:2800` | 百度 Cookie 凭据录入 | 无 | **S6** | 独立历史例外通道，办公默认禁止；授权态与连通性未联网核实 |
 
@@ -66,7 +66,7 @@
 | A01 | rename 批量重命名 | 正则批量改名/来源，预览后应用 | 无（Writer 仅字段写回） | **S4** | 预览先行、可回退的批量正则改名链路未迁 |
 | A02 | dedupe 重复检查 | 扫同名主体列疑似重复；只读不合并 | `ingest/dedupe.py` 仅入库期候选标记；无独立扫描入口/分组对照 | **S4**（D11，未授权） | 本地查重办公侧；结果进 D11 分组对照 |
 | A03 | complete 标记完成 | 一起改完结状态，只改本地记录 | Writer `completion` 字段写回 | **S1** | 只改隔离库记录；证据 `test_writer_metadata.py`。不排云端上传/MOVE |
-| A04 | tail_complete 扫结尾判完结 | 读结尾段判完结，清单勾选写入 | `ingest/completion.py` 入库探测；无后台扫描任务 | **S2** | 扫描后台化、勾选回写未做 |
+| A04 | tail_complete 扫结尾判完结 | 读结尾段判完结，清单勾选写入 | 入库探测 `ingest/completion.py`；B1 档 1 只读后台扫描已接任务中心（`completion_scan_service.py` + `completion-scan` handler） | **S2** | 勾选回写、不确定/残缺截断送待处理未做，归档 2 |
 | A05 | archive 本地 ZIP 归档 | 正文压入归档字母包；本地副本到期清理 | `library/archive_service.py`；`core/archive_storage.py` | **S2** | 归档写入/校验/替换已备；压包编排、条目索引、到期清理规则未完整落地；归档成功≠可删原始正文 |
 | A06 | clean_sync 自动清洗并同步 | 取回→清洗→重传→替换归档→旧版处置闭环 | `library/clean_service.py` 编排（注入内存 Mock，默认本地事务） | **S2（编排 Mock）** | 证据 `test_d7_e4_clean_service.py`。遗留：真实清洗规则、云端重传/替换归档/旧版处置未接通；触发条件、LocalMode 例外、授权动作范围待拍板，不得擅自确定 |
 | A07 | body_review 精洗复核 | 人工对照勾选后写回正本；备份盘写入；旧本记清单 | `library/review_service.py` | **S2（服务持久化）/ S4（复核 UI）** | 证据 `test_d7_e4r1_1_review_persist_redact.py`、`test_d7_e4r1_review_service.py`。遗留：人工复核界面、备份盘写入、旧本自动删除未接 |
@@ -193,7 +193,7 @@
 | 借鉴点 | NCM 1.0 现状 | NCM 2.0 现状 | 判定 | 档 | 优先级 | 依赖 / 备注 |
 |---|---|---|---|---|---|---|
 | 暂存区状态链（文件落暂存→人工确认→正式入库，默认不自动放行） | `ImportPage` 导入队列 + `ConfirmPage` 待整理；候选未决议前不自动合并/覆盖/定版 | `library/pending_service.py` + `candidates`/`book_versions`/`needs_confirm`；同一人工确认口径 | **已有对应·不重复规划**：不新建"暂存区"概念，复用 Pending | S1 | — | 与 D8-1 已验收口径一致；不得改成默认自动入库 |
-| 停放原因码 + 详情（固定枚举，可筛选/统计/批量恢复） | `modules/reasons.py` 9 类固定枚举（作者缺失/书名待定/版本差异/状态冲突/文件名编码/疑似番外/残缺截断/疑似重复/其他），一条可命中多类，供汇总与筛选 | 待整理服务已有 5 类基础标记（`models.PENDING_REASON_*`：候选/作者待补/完结待核/书名待定/其他），由既有标记推导；NCM1 的细分枚举（版本差异/状态冲突/文件名编码/疑似番外/残缺截断/疑似重复）未迁 | **NCM1 既有功能待迁缺口**（基础标记已备，细分归类未迁） | S2 | P1 | 落点 `pending_service.py` 原因枚举与待整理列表列；枚举一次定稳、固定约束；一条可命中多类；与既有 5 类标记合并而非另造一套 |
+| 停放原因码 + 详情（固定枚举，可筛选/统计/批量恢复） | `modules/reasons.py` 9 类固定枚举（作者缺失/书名待定/版本差异/状态冲突/文件名编码/疑似番外/残缺截断/疑似重复/其他），一条可命中多类，供汇总与筛选 | **B1 档 1 只读归类已迁**：`library/reasons.py` 九类枚举/固定排序/切分归类/汇总/简写/扫尾档位对齐 NCM1 固定快照；`categories_for_markers` 把既有 5 类结构化标记映射到九类（候选→版本差异+疑似重复，作者待补→作者缺失，完结待核→状态冲突，书名待定→书名待定，其他→其他原因）；归类结果只读派生、不落库、不改原始标记；待整理列表行只读展示归类。文件名/编码、疑似番外、残缺/截断三类在 NCM2 五类标记中无直接结构化来源，本批不据关键词反推 | **已迁入·只读档 1**；写回 / 批量恢复未迁 | S2 | P1 | 证据 `test_reasons_b1.py`、`test_ui_pending_scan_b1.py`。档 2 待准入：A08 分类回填、A17/D9 重识别对照、勾选后写回 |
 | 入库前预检顺序固定（目标→库接受→重复→权限→路径冲突），先出"会被什么挡住"清单再确认 | 确认动作在 `ConfirmBookDialog` 内现场判定 | 确认/决议服务已落地；无前置预检结果清单结构 | **借鉴增量·纳入待迁移**（A2） | S4 | P1 | 落点确认前校验链 + 预览；预览与执行必须同源，不得两套逻辑 |
 | 全局暂停/恢复持久化（重启仍暂停） | 任务中心有暂停/取消语义 | 任务中心无持久化暂停态 | **借鉴增量·纳入待迁移**（B4） | S4 | P2 | 状态落配置/任务表，启动读取；不影响九态合法转换 |
 | 忽略目录/文件名清单 | **NCM1 已有**：`constants.py` `IGNORED_DIR_NAMES={__macosx,.git,.svn}`、`IGNORED_FILE_NAMES={thumbs.db,desktop.ini,.ds_store}`；`importer.py:_ignored()` 复用 | **已迁（P02-J.1 + R1）**：`ingest/ignore.py` 统一常量与谓词；文件夹枚举剪枝忽略子树，ZIP 条目提取前过滤，直选文件/目录入口统一 `is_ignored_path` 跳过；证据 `test_ingest_ignore_j1.py`（16 例） | **已有对应·已迁入**：NCM1 六项清单逐项对齐，未加 BookOrbit 扩展项 | S1 | — | 目录按路径组件、文件名按文件名本身判定，大小写不敏感；空值/异常输入安全返回不忽略；直选入口在 `_safe_resolve` 之后判定，守卫顺序未绕过；BookOrbit 回收站/AppleDouble 等扩展项未纳入 |

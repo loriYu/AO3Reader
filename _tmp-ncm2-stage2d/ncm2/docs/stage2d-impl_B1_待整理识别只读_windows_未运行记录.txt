@@ -1,0 +1,8 @@
+# B1 待整理识别只读 · Windows 未运行记录
+
+> 本轮隔离测试均在 Linux（Python 3.12.11，pytest 9.2.0，QT_QPA_PLATFORM=offscreen，SQLAlchemy 2.1.9）执行。
+> 本轮未在 Windows / NTFS 环境运行任何用例；以下 Linux 结果不替代 Windows 验证。
+
+- Linux 定向：`stage2d-impl_B1_待整理识别只读_Linux定向_result.txt`（55 passed，本批新增 28 例）。
+- Linux 全量：`stage2d-impl_B1_待整理识别只读_full_regression.txt`（1686 passed, 2 skipped, 0 failed）。
+- Windows / NTFS：**未运行**。本批改动为只读原因归类与只读完结扫描建议（规则归类 + 本地路径守卫 + 既有任务调度器），不依赖平台特有 API；但 Windows 路径分隔符、NTFS 大小写与保留名、长路径/编码（GBK 回退）的实际表现仍待后续接入 Windows 环境后单独实测；不得以 Linux 结果冒充 Windows 验证。

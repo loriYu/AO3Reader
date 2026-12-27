@@ -449,11 +449,44 @@ class PendingItem:
     title_flagged: bool
     author_pending: bool
     reasons: tuple[str, ...]
+    # 由 ``reasons`` 结构化标记派生的 NCM1 九类归类（只读，不落库、不改原始标记）。
+    reason_categories: tuple[str, ...]
     candidate: CandidateSummary | None
     files: tuple[PendingFileEntry, ...]
     versions: tuple[PendingVersionEntry, ...]
     updated_at: datetime | None
 
+
+# ---- B1 完结扫描只读建议（不写回 books.completion）----
+
+# 三值建议口径（复用 ingest/completion.py 的 detect_completion）；未知之外的细粒度
+# NCM1 档位只留痕，不据此自动改完结状态。
+SCAN_SUGGEST_FINISHED = "已完结"
+SCAN_SUGGEST_UNFINISHED = "未完结"
+SCAN_SUGGEST_UNKNOWN = "未知"
+
+
+@dataclass(frozen=True)
+class CompletionScanResult:
+    """单本完结扫描只读建议：证据位置、命中信号与未知原因留痕；不写回任何元数据。"""
+
+    book_id: str
+    title: str
+    author: str
+    current_completion: str
+    # 三值建议：已完结 / 未完结 / 未知（判定口径复用 detect_completion，不另造冲突判断）。
+    suggestion: str
+    # NCM1 classify 细粒度档位原文（疑似已完结 / 疑似残缺 / 疑似截断 …），仅作线索留痕。
+    ncm1_suggestion: str
+    matched_signal: str
+    evidence_location: str
+    reason: str
+    chars: int
+    chapter_count: int
+    last_chapter: str
+    tail_excerpt: str
+    tail_source: str
+    readable: bool
 
 # ---- A26-R1 历史标题标签恢复：只读候选提取与预览 ----
 

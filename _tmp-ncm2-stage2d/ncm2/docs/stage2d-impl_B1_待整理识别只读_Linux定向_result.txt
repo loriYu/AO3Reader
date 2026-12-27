@@ -1,0 +1,11 @@
+55 passed in 10.44s
+
+- 定向套件：本批新增 test_reasons_b1.py、test_completion_scan_b1.py、test_ui_pending_scan_b1.py（合计 28 例），既有回归 test_ui_pending.py、test_pending_service.py。
+- 本批 28 例覆盖：
+  - 原因归类（test_reasons_b1.py）：九类枚举与固定排序、split_reasons 切分、单类归类、一条原因命中多类去重、顺序对齐 NCM1、空原因/异常 None、NCM2 五类结构化标记单项映射、候选标记→版本差异+疑似重复、多标记去重、未知标记落其他原因、空输入、汇总计数、scan_kind 档位。
+  - 完结扫描（test_completion_scan_b1.py）：明确完结、明确未完结、无标记未知、空文件、文件缺失、不支持格式、路径守卫拒绝、已完结不进候选、扫描前后 DB 与文件不变、取消检查停扫、调度器真实跑通到 SUCCEEDED 并核验 detail_json counts。
+  - UI（test_ui_pending_scan_b1.py）：offscreen 真实 CompletionScanService 注入 PendingPage，列表行展示归类，按钮触发只读扫描，结果含「已完结」与位置，扫描后 completion 仍为未知。
+- 全部使用隔离 SQLite + pytest 临时目录 + 真实导入/扫描服务与真实 TaskScheduler，未 mock 服务、未 mock _classify、未伪造进度。
+- 环境：vm Linux（Python 3.12.11，pytest 9.2.0，QT_QPA_PLATFORM=offscreen，SQLAlchemy 2.1.9）。
+- 0 failed。
+- 只读口径：扫描服务不调用 Writer、不改 books.completion/标题/标签/简介/其他元数据，不触发归档/清洗/覆盖/删除；用例核验扫描前后数据库完结字段一致、文件字节与数量不变。

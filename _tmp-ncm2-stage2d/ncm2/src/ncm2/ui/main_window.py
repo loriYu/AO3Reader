@@ -78,6 +78,7 @@ class MainWindow(QMainWindow):
         mode_switch=None,
         presentation: PresentationController | None = None,
         pending_service=None,
+        scan_service=None,
         state_store=None,
         paths=None,
         rule_store=None,
@@ -101,6 +102,7 @@ class MainWindow(QMainWindow):
         self._archive_probe = archive_probe
         self._archive_service = archive_service
         self._pending_service = pending_service
+        self._scan_service = scan_service
         self._rule_store = rule_store
         self._tag_recovery_service = tag_recovery_service
         self._tag_recovery_writer = tag_recovery_writer
@@ -167,7 +169,10 @@ class MainWindow(QMainWindow):
             if writer is not None else None
         )
         self.pending_page = (
-            PendingPage(pending_service, presentation=self._pres)
+            PendingPage(
+                pending_service, scan_service=self._scan_service,
+                presentation=self._pres,
+            )
             if pending_service is not None else None
         )
         self.import_page = ImportPage(

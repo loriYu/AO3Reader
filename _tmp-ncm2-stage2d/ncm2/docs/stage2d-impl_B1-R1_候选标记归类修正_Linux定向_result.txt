@@ -1,0 +1,12 @@
+56 passed in 9.78s
+
+- 定向套件：test_reasons_b1.py（R1 修正后 17 例）、test_completion_scan_b1.py、test_ui_pending_scan_b1.py、test_ui_pending.py、test_pending_service.py。
+- R1 修正点：通用 PENDING_REASON_CANDIDATE 不再映射「版本差异 / 疑似重复」；候选单独出现只归「其他原因」；候选与其他已知标记同时出现时只按可靠证据归类，不凭候选额外增加版本差异 / 疑似重复。
+- 新增/修改用例：
+  - 候选标记单独输入 → 仅「其他原因」；
+  - 候选 + 作者待补 + 书名待定 → 仅「作者缺失」「书名待定」，断言不含版本差异 / 疑似重复；
+  - 版本差异 / 疑似重复当前无标记来源，列入 CATEGORIES_WITHOUT_MARKER；
+  - 汇总计数中版本差异 / 疑似重复为 0；
+  - 既有九类枚举、顺序、多命中、去重、空值、None、未知标记、扫尾档位用例继续通过。
+- 环境：vm Linux（Python 3.12.11，pytest 9.2.0，QT_QPA_PLATFORM=offscreen，SQLAlchemy 2.1.9）。
+- 0 failed；未改完结扫描服务、任务调度器、UI 扫描链路、Writer/ORM/Schema/Gateway/Cloud。

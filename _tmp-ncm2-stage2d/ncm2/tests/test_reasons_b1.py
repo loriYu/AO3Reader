@@ -83,23 +83,33 @@ def test_marker_mapping_single(marker: str, expected: tuple[str, ...]):
     assert reasons.categories_for_markers([marker]) == expected
 
 
-def test_candidate_maps_to_same_and_version():
-    cats = reasons.categories_for_markers([models.PENDING_REASON_CANDIDATE])
-    # 固定顺序：版本差异在疑似重复之前。
-    assert cats == (reasons.CATEGORY_VERSION, reasons.CATEGORY_SAME)
+def test_candidate_alone_falls_to_other():
+    # 通用候选标记只说明处于候选待决议状态，不单独证明版本差异或疑似重复；
+    # 单独出现时只能归入「其他原因」，不得额外增加版本差异 / 疑似重复。
+    assert reasons.categories_for_markers([models.PENDING_REASON_CANDIDATE]) == (
+        reasons.CATEGORY_OTHER,
+    )
 
 
-def test_marker_mapping_multi_dedup():
+def test_candidate_with_known_markers_does_not_add_version_or_same():
+    # 候选标记与其他已知标记同时出现时，只按其他可靠证据归类；
+    # 候选本身不凭状态额外推出版本差异 / 疑似重复。
     cats = reasons.categories_for_markers([
         models.PENDING_REASON_AUTHOR,
         models.PENDING_REASON_CANDIDATE,
         models.PENDING_REASON_TITLE,
         models.PENDING_REASON_CANDIDATE,
     ])
-    assert cats == (
-        reasons.CATEGORY_AUTHOR, reasons.CATEGORY_VERSION,
-        reasons.CATEGORY_TITLE, reasons.CATEGORY_SAME,
-    )
+    assert cats == (reasons.CATEGORY_AUTHOR, reasons.CATEGORY_TITLE)
+    assert reasons.CATEGORY_VERSION not in cats
+    assert reasons.CATEGORY_SAME not in cats
+
+
+def test_version_and_same_have_no_marker_source():
+    # 当前五类结构化标记中没有能区分版本差异 / 疑似重复的独立字段；
+    # 这两类归入无标记来源集合，不得由候选状态反推。
+    assert reasons.CATEGORY_VERSION in reasons.CATEGORIES_WITHOUT_MARKER
+    assert reasons.CATEGORY_SAME in reasons.CATEGORIES_WITHOUT_MARKER
 
 
 def test_unknown_marker_falls_back_to_other_keeps_marker():
@@ -120,8 +130,8 @@ def test_summarize_marker_groups():
     ]
     counts = reasons.summarize_marker_groups(groups)
     assert counts[reasons.CATEGORY_AUTHOR] == 2
-    assert counts[reasons.CATEGORY_VERSION] == 1
-    assert counts[reasons.CATEGORY_SAME] == 1
+    assert counts.get(reasons.CATEGORY_VERSION, 0) == 0
+    assert counts.get(reasons.CATEGORY_SAME, 0) == 0
     assert counts[reasons.CATEGORY_TITLE] == 1
 
 

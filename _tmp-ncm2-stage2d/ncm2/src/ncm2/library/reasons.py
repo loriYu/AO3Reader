@@ -160,8 +160,12 @@ def scan_kind(reason: str) -> str | None:
 
 # ---- NCM2 结构化标记 → NCM1 九类只读映射 ----
 
+# 注意：通用「重复/版本候选」标记只说明资料处于候选待决议状态，不单独证明
+# 「版本差异」或「疑似重复」；在没有其他可靠结构化证据时归入「其他原因」，
+# 不得仅凭候选状态推导这两类。版本 / 疑似重复的独立结构化字段（如候选匹配依据、
+# 版本关系）当前不在本函数的标记输入范围内，不在此处据自由文本或候选状态反推。
 _MARKER_TO_CATEGORIES: dict[str, tuple[str, ...]] = {
-    models.PENDING_REASON_CANDIDATE: (CATEGORY_SAME, CATEGORY_VERSION),
+    models.PENDING_REASON_CANDIDATE: (),
     models.PENDING_REASON_AUTHOR: (CATEGORY_AUTHOR,),
     models.PENDING_REASON_COMPLETION: (CATEGORY_STATUS,),
     models.PENDING_REASON_TITLE: (CATEGORY_TITLE,),
@@ -170,6 +174,7 @@ _MARKER_TO_CATEGORIES: dict[str, tuple[str, ...]] = {
 
 # 无结构化来源的 NCM1 类别（保留供文档 / 调试核对，不参与自动归类）。
 CATEGORIES_WITHOUT_MARKER: tuple[str, ...] = (
+    CATEGORY_VERSION, CATEGORY_SAME,
     CATEGORY_NAME, CATEGORY_EXTRA, CATEGORY_INCOMPLETE,
 )
 
@@ -177,21 +182,24 @@ CATEGORIES_WITHOUT_MARKER: tuple[str, ...] = (
 def categories_for_markers(markers: tuple[str, ...] | list[str]) -> tuple[str, ...]:
     """把 NCM2 结构化标记映射到 NCM1 九类（去重，按 NCM1 固定顺序）。
 
-    - 已知标记按映射表归类；未知标记不猜类别，归入「其他原因」；
-    - 原始标记在调用方保留，本函数不回写、不改标记；
+    - 已知标记按映射表归类；通用候选标记不含具体原因证据，不映射到版本差异 /
+      疑似重复，仅在无其他可靠证据时随空口径落「其他原因」；
+    - 未知标记不猜类别，归入「其他原因」；原始标记由调用方保留，本函数不回写、
+      不改标记；
     - 空输入返回 [其他原因]，与 NCM1 空原因口径一致。
     """
     found: set[str] = set()
     unknown: bool = False
     for marker in markers or ():
-        mapped = _MARKER_TO_CATEGORIES.get(marker)
-        if mapped:
-            found.update(mapped)
+        if marker in _MARKER_TO_CATEGORIES:
+            found.update(_MARKER_TO_CATEGORIES[marker])
         else:
             unknown = True
     if not markers and not unknown:
         return (CATEGORY_OTHER,)
     if unknown:
+        found.add(CATEGORY_OTHER)
+    if not found:
         found.add(CATEGORY_OTHER)
     return tuple(name for name in ORDER if name in found)
 

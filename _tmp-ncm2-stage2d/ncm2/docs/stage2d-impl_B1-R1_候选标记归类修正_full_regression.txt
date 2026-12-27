@@ -1,0 +1,6 @@
+1687 passed, 2 skipped, 107 warnings in 292.90s (0:04:52)
+
+- 0 failed；2 skipped 为既有 Windows 专用用例（Linux 按设计跳过）；107 warnings 为既有告警（SQLAlchemy deprecation / zipfile duplicate name 等），非本批新增。
+- 全量在 Linux（Python 3.12.11，pytest 9.2.0，QT_QPA_PLATFORM=offscreen，SQLAlchemy 2.1.9）执行；跑前已删除全部 __pycache__。
+- B1 基线 a59f850 全量 1686 passed / 2 skipped；R1 原因归类测试净增 1 例（新增「版本/疑似重复无标记来源」用例），合计 1687 passed / 2 skipped。
+- R1 改动面：library/reasons.py（候选标记映射收紧）、tests/test_reasons_b1.py（映射用例修正/新增）、映射表与 B1 交付说明表述；未触碰完结扫描服务、调度器、UI 扫描链路、Writer/ORM/Gateway/DB Schema/Cloud。

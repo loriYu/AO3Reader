@@ -38,6 +38,6 @@ Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2
 
 - 7 个文件：HTTP 200，`Content-Length` 与实际下载字节、Git blob 字节三者一致；下载 SHA-256 与 Git blob SHA-256 一致；逐字节一致。
 - 贯通用例 `test_ui_import_meta_edit_loop.py` 在复核基线 `d7a5ba5` 与文档提交 `bd70560` 内容未变（12450 字节，`d77d20ef…`）；本批未改动生产源码与用例。
-- 交付说明回填本批提交 SHA 后的终版（收口笔）已按收口提交 Git blob 另行核验，见交付说明「七、历史交付链」回填记录。
+- 交付说明回填本批提交 SHA 后的终版（收口笔 `6cbc640`）已按收口提交 Git blob 核验：7297 字节，SHA-256 `a86b37b12a7b956af25574d2001c3fd640e4236a01153eb4d9d87069f63405e0`，逐字节一致。
 - 无不一致项，未发现截断、替换或篡改；预期值未被改写。
 - 状态：停在待 ChatGPT 独立复核；本回执只代表既有贯通证据在最新基线上复跑通过，不代表分类回填 / 完结自动写回完成，不自行启动下一批。

@@ -11,9 +11,13 @@ NCM1 列表页对「字符数 / 文件大小 / 条目数 / 版本」四类数值
 仅文件大小维度（``size_unit=True``）接受字节单位后缀 ``B / KB / MB / GB``
 （``K / M / G`` 同义），按 1024 进制换算；计数维度（字数 / 章节 / 版本）不接受单位。
 
-解析失败（空串以外的不可识别写法、计数维度误带单位、下界大于上界且无法交换等）
-返回 ``(None, None)``；调用方不得套用任何区间条件，不伪造结果。本模块为纯函数，
-不接触数据库、文件或云端。
+解析失败（空串以外的不可识别写法、计数维度误带单位、闭区间任一端解析失败、
+下界大于上界且无法交换等）返回 ``(None, None)``；调用方不得套用任何区间条件，
+不伪造结果。本模块为纯函数，不接触数据库、文件或云端。
+
+闭区间（``左-右``）两端必须都成功解析；任一端不可识别（如 ``10-abc``、
+``abc-10``、``10-``、``-10``、``10-20-30``）整体判为无效，不把任意一端
+作为单边边界传入。
 """
 
 from __future__ import annotations
@@ -78,7 +82,11 @@ def parse_range(
             high -= 1
     elif "-" in token:
         left, right = token.split("-", 1)
-        low, high = _number(left, size_unit), _number(right, size_unit)
+        low = _number(left, size_unit)
+        high = _number(right, size_unit)
+        # 闭区间两端必须都成功解析；任一端失败则整体无效，不出单边边界。
+        if low is None or high is None:
+            return None, None
     else:
         low = high = _number(token, size_unit)
 

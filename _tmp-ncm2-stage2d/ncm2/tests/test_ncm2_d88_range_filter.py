@@ -60,6 +60,22 @@ def test_parse_invalid_and_empty():
     assert parse_range("1,000") == (1000, 1000)
 
 
+def test_parse_partial_closed_range_invalid():
+    # 闭区间两端必须都成功解析；任一端失败整体无效，不出单边边界。
+    for bad in ("10-abc", "abc-10", "10-", "-10", "10-20-30"):
+        assert parse_range(bad) == (None, None), bad
+        assert parse_range(bad, size_unit=True) == (None, None), bad
+
+
+def test_parse_size_strict_inequality_no_offset():
+    # 对照 NCM1：大小维度（unit=True）严格不等号不做 ±1，仅计数维度偏移。
+    assert parse_range(">1KB", size_unit=True) == (1024, None)
+    assert parse_range("<1KB", size_unit=True) == (None, 1024)
+    # 计数维度保持 NCM1 口径 ±1。
+    assert parse_range(">100") == (101, None)
+    assert parse_range("<100") == (None, 99)
+
+
 # ---- 界面装配与命中 ----
 
 
@@ -171,6 +187,39 @@ def test_invalid_range_is_failing_closed(assembled):
     assert "字数" in page._invalid_ranges
     q = page._build_query()
     assert q.chars_min is None and q.chars_max is None
+
+
+def test_invalid_closed_range_no_single_side_bound(assembled):
+    _, _, _, page = assembled
+    cases = [
+        ("chars_edit", "10-abc", "字数", "chars_min", "chars_max"),
+        ("size_edit", "abc-10", "大小", "size_min", "size_max"),
+        ("chapters_edit", "10-", "章节", "chapters_min", "chapters_max"),
+        ("seq_edit", "-10", "版本", "seq_min", "seq_max"),
+    ]
+    for edit_name, text, label, low_field, high_field in cases:
+        getattr(page, edit_name).setText(text)
+        page.refresh()
+        q = page._build_query()
+        assert getattr(q, low_field) is None, (edit_name, low_field)
+        assert getattr(q, high_field) is None, (edit_name, high_field)
+        assert label in page._invalid_ranges, edit_name
+        # 不残留上一个用例的输入：逐条清空后再进下一条。
+        getattr(page, edit_name).setText("")
+
+
+def test_invalid_range_keeps_legal_filter(assembled):
+    _, _, _, page = assembled
+    # 非法闭区间不套用；其余合法筛选条件照常生效。
+    page.chars_edit.setText("10-abc")
+    page.chapters_edit.setText(">=10")
+    page.refresh()
+    q = page._build_query()
+    assert q.chars_min is None and q.chars_max is None
+    assert q.chapters_min == 10 and q.chapters_max is None
+    assert set(_titles(page)) == {"河上月色", "孤本三版"}
+    assert "字数" in page._invalid_ranges
+    assert "章节" not in page._invalid_ranges
 
 
 def test_query_bounds_wired(assembled):

@@ -1,0 +1,8 @@
+# D8-9-R1 刷新失败预览残留修正 · Windows 未运行记录
+
+> 本轮隔离测试均在 Linux（Python 3.12.11，pytest 9.2.0，QT_QPA_PLATFORM=offscreen，SQLAlchemy 2.1.9）执行。
+> 本轮未在 Windows / NTFS 环境运行任何用例；以下 Linux 结果不替代 Windows 验证。
+
+- Linux 定向：`stage2d-impl_D8-9-R1_刷新失败预览残留_Linux定向_result.txt`（53 passed）。
+- Linux 全量：`stage2d-impl_D8-9-R1_刷新失败预览残留_full_regression.txt`（1719 passed, 2 skipped, 0 failed）。
+- Windows / NTFS：**未运行**。路径守卫、文件读取、编码识别、行尾（CRLF）等行为在 Windows 上的实际表现待后续接入 Windows 环境后单独实测；不得以 Linux 结果冒充 Windows 验证。

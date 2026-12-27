@@ -64,5 +64,9 @@ D8-7 既有 `test_ui_meta_edit_loop.py` 用 `seed_sample(db)` 预置资料，未
 ## 七、交付链记录
 
 - 基线 HEAD：`49179d5184545ac6e4c537dffbf25e1ca50dd39f`（= origin/main）。
-- 业务提交：见 Raw 核验记录与收口回填；父子关系：`49179d5 → 业务（测试补强）→ 文档 / 结果 → Raw 记录 → 收口笔 → 说明回填`。
+- 业务提交：`31c0764e19d9783d3a5b4848188211b0db2172fd`（贯通用例退出/重进断言补强；父 = 基线 `49179d5`）。
+- 文档 / 结果提交：`7c499cbcfcaf51daa73798173db353b4694c831b`（映射表 / 矩阵 / 结果记录 / 交付说明首版；父 = 业务提交 `31c0764`）。
+- Raw 核验记录：`8f356ec5e18bb5500717f5b49ad626726bd6d1fd`（7/7 PASS；父 = 文档提交 `7c499cb`）。
+- 收口笔：本提交（交付说明回填交付链 SHA；无业务改动；父 = Raw 记录 `8f356ec`）。
+- 父子关系：`49179d5 → 31c0764（业务）→ 7c499cb（文档/结果）→ 8f356ec（Raw 记录）→ 收口笔（说明回填）`。
 - 最终 HEAD 以 `git rev-parse HEAD` / `git rev-parse origin/main` 为准；Raw 核验见 `stage2d-impl_D8-7-R1-贯通复核_Raw指纹核验记录.md`。

@@ -16,7 +16,7 @@
 from __future__ import annotations
 
 import re
-from typing import Sequence
+from typing import Any, Sequence
 
 from . import adlexicon, engine
 
@@ -589,9 +589,25 @@ def _strip_inline_ad(line: str) -> tuple[str, int]:
     return value, spans
 
 
+def _normalize_decisions(
+    decisions: dict[int, Any] | None,
+) -> dict[int, dict[str, str]]:
+    """归一化裁决记录：兼容 ``{line_no: "动作"}`` 旧字符串形状与 ``{line_no: {"action": ..., "text": ...}}`` 新形状。"""
+    normalized: dict[int, dict[str, str]] = {}
+    for line_no, decision in (decisions or {}).items():
+        if isinstance(decision, dict):
+            normalized[int(line_no)] = {
+                "action": str(decision.get("action") or ""),
+                "text": str(decision.get("text") or ""),
+            }
+        else:
+            normalized[int(line_no)] = {"action": str(decision or ""), "text": ""}
+    return normalized
+
+
 def clean_body_by_diagnosis(
     text: str,
-    decisions: dict[int, str] | None = None,
+    decisions: dict[int, Any] | None = None,
     extra_ad_keywords: Sequence[object] = (),
     extra_ad_patterns: Sequence[object] = (),
     max_dropped: int = 200,
@@ -603,15 +619,18 @@ def clean_body_by_diagnosis(
     - 命中正文规则的行，按人工裁决处理；未给裁决时，``DEFAULT_DROP_RULES`` 内的
       高置信族整行删除，其余低置信族只抠夹缝广告片段、保留残留正文；
     - 未命中规则的行原样保留，不做片段抠除；
-    - ``decisions`` 为 ``{line_no: "drop" | "keep" | "edit"}``：``drop`` 整行删除、
-      ``keep`` 抠片段后保留、``edit`` 以裁决文本替换（裁决文本由调用方在决策记录中
-      另附，本函数只接受动作）；``line_no`` 与 :func:`diagnose_body` 一致（1 基）。
+    - ``decisions`` 形状：
+      - ``{line_no: "drop" | "keep" | "edit"}``（旧字符串形状，兼容）；
+      - ``{line_no: {"action": "drop" | "keep" | "edit", "text": "裁决文本"}}``；
+      ``drop`` 整行删除、``keep`` 抠夹缝片段后保留残留、``edit`` 以裁决文本替换；
+      ``edit`` 裁决文本为空时保留原行，不擅自删除；``line_no`` 与
+      :func:`diagnose_body` 一致（1 基）。
 
     返回 ``(清洗后正文, 整行删除数, 抠除片段数, 被删行文本样本)``。
     """
     keywords = adlexicon.clean_extra_keywords(extra_ad_keywords)
     patterns = adlexicon.compile_extra_patterns(extra_ad_patterns)
-    decisions = decisions or {}
+    decisions = _normalize_decisions(decisions)
     lines = (text or "").replace("\r", "").split("\n")
     kept: list[str] = []
     removed = 0
@@ -623,8 +642,11 @@ def clean_body_by_diagnosis(
             kept.append(raw)
             continue
         rule = match_body_rule(raw, keywords, patterns)
-        action = decisions.get(idx)
+        entry = decisions.get(idx)
+        action = entry["action"] if entry else None
+        edit_text = entry["text"] if entry else ""
         if rule is None:
+            # 未命中规则的正常正文原样保留，不做片段抠除。
             kept.append(raw)
             continue
         if action == "drop":
@@ -639,8 +661,9 @@ def clean_body_by_diagnosis(
                 kept.append(residual)
             continue
         if action == "edit":
-            # 裁决文本由上层经 decisions 附带；本纯函数只执行替换动作，空编辑视为保留原行。
-            kept.append(raw)
+            # 以用户裁决文本替换；裁决文本为空时保留原行，不擅自清洗。
+            replacement = edit_text.strip()
+            kept.append(replacement if replacement else raw)
             continue
         # 无裁决：默认高置信族整行删，低置信族抠片段保留。
         if rule in DEFAULT_DROP_RULES:

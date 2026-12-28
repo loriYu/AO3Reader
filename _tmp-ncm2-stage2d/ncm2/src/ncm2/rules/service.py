@@ -184,6 +184,26 @@ class RuleDiagnosisService:
             "completion": suggestion_result.get("completion", {}),
         }
 
+    def current_rule_signature(self) -> tuple[str, str]:
+        """返回当前规则集 ``(版本, 完整摘要)``；与正文内容无关，供旧扫描记录一致性核验。
+
+        摘要口径与 :meth:`diagnose_text` 落库的 ``rule_digest`` 一致：纳入内建
+        规则 / 词典与持久化词库按部位分组的规则。旧扫描记录的版本或摘要与当前不一致
+        时，必须拒绝套用新规则，要求重新扫描。
+        """
+        if self._rule_store is not None:
+            target_ctxs = self._rule_store.diagnosis_target_contexts()
+            store_rules = {
+                part: {"keywords": ctx.keywords, "patterns": ctx.patterns}
+                for part, ctx in target_ctxs.items()
+            }
+        else:
+            store_rules = {}
+        return (
+            constants.RULE_SET_VERSION,
+            constants.compute_rule_digest(store_rules=store_rules),
+        )
+
 
 def _first_summary(body: str) -> str:
     """从正文首段粗略取简介候选（仅线索，不覆盖入库简介）。"""

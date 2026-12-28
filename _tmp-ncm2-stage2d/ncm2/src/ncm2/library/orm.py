@@ -1009,6 +1009,11 @@ class AdScanRow(Base):
     original_summary: Mapped[str] = mapped_column(Text, default="")
     cleaned_summary: Mapped[str] = mapped_column(Text, default="")
     summary_changed: Mapped[bool] = mapped_column(Boolean, default=False)
+    # 扫描时刻的简介 ``updated_at`` 快照：确认时用它做乐观并发核验，不得在确认时
+    # 重读当前 ``updated_at`` 冒充预览快照；扫描后简介被其他操作修改即拒绝覆盖。
+    summary_updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # 扫描时刻的 ``body_cleaned`` 快照：恢复原件后按此还原，不得无条件置 True。
+    original_body_cleaned: Mapped[bool] = mapped_column(Boolean, default=False)
 
     original_sha256: Mapped[str] = mapped_column(String(64), default="")
     original_size: Mapped[int] = mapped_column(Integer, default=0)

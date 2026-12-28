@@ -62,3 +62,53 @@
 
 - 复用既有诊断上下文、规则摘要、元数据写回、审计意图 / 事件、路径守卫、指纹哈希与隔离库事务；未另造平行写回体系。
 - 未改 Writer、ORM 既有表结构（仅新增表）、Schema 既有列、Gateway、Cloud、调度器、生产授权模型；未重开已通过的 D8 / S-1 / S-2 / B1 批次。
+
+---
+
+# C2–C5-R1 服务层缺陷集中整改（基线 `edeb12e57398a1f44f9eeda875a6531e7824a74d`）
+
+> 状态：**10 项复核缺陷已在隔离服务层整改并补故障注入回归；本批不宣告 ChatGPT 独立复核通过，等待复核。** 未接正式库 / 正式资料目录 / 真实云端，缤纷 S3 继续暂停，生产授权挂账①未解除。
+
+## 7. 缺陷与修复位置
+
+| # | 复核缺陷 | 修复位置（相对 `src/ncm2/`） | 回归测试 |
+| --- | --- | --- | --- |
+| 1 | 取消状态不可逆；REJECTED 不得再 confirm，其他入口不得让已取消记录重新写回 | `library/ad_clean_service.py` `confirm()` 状态白名单仅 `AD_SCAN_PREVIEWED`；`restore()` 仅放行 WRITTEN / FAILED / RESTORED | `test_rejected_cannot_confirm` |
+| 2 | 锁定扫描时规则集；preview / confirm 核对当前规则集版本与摘要，不一致拒绝并要求重扫，不得用新规则处理旧记录 | `rules/service.py::RuleDiagnosisService.current_rule_signature()`；`library/ad_clean_service.py::_rules_stale()`；`preview()` / `confirm()` 接入一致性闸门 | `test_stale_rules_reject_preview_and_confirm` |
+| 3 | 简介并发保护：扫描存简介 `updated_at` 快照；confirm 用该快照做乐观并发，不重读当前 `updated_at` 冒充快照 | `library/orm.py` `AdScanRow.summary_updated_at`；`ad_clean_service.py::_scan_one` 落快照；`confirm()` 以快照作 `expected_updated_at` | `test_summary_concurrent_change_rejected` |
+| 4 | 正文 / 简介写回一致性：简介已提交而正文 / 回读 / 指纹 / 状态任一失败，补偿恢复简介原值；补偿也失败返回不确定并留痕，不伪报成功 | `ad_clean_service.py::_compensate_summary()`；confirm 各失败分支先还原正文、再补偿简介，按还原 / 补偿结果区分 FAILED / UNCERTAIN | `test_summary_rolled_back_when_body_write_fails`、`test_summary_compensation_failure_reports_uncertain` |
+| 5 | 指纹与状态更新原子一致：状态更新失败并还原正文时，同步恢复库内文件指纹 / 大小 / `body_cleaned` | `ad_clean_service.py::_refresh_fingerprints(..., body_cleaned=...)`；留痕失败分支指纹回滚到原件快照 | `test_mark_written_failure_restores_body_and_fingerprints` |
+| 6 | 自动还原必须上报真实结果：备份读取失败 / 指纹不符 / 写入异常不得吞掉，恢复失败不标记已恢复 | `ad_clean_service.py::DiagnosisRestoreError`；`_restore_from_backup()` 抛错；`_attempt_restore()` 返回可追踪原因 | `test_auto_restore_reports_backup_read_failure` |
+| 7 | 手动 restore 完整核验：写入后回读正本字节，SHA-256 / 大小与备份一致才标 RESTORED；库内指纹与实际正本一致；`body_cleaned` 按快照还原，不无条件 True | `ad_clean_service.py::restore()` 回读核验 + 指纹以实际回读字节为准；`original_body_cleaned` 快照列 | `test_restore_readback_verifies_fingerprints`、`test_restore_write_failure_not_marked_restored`、`test_manual_restore_missing_backup_failed` |
+| 8 | 非 UTF-8 指纹一致：清洗后指纹按实际写入 `cleaned_bytes` 计算，不用 UTF-8 重编码估算；覆盖 UTF-8 / UTF-8-SIG / GB18030；UTF-16 继续保守拒绝 | `ad_clean_service.py::_mark_written(..., cleaned_bytes=...)`；`_refresh_fingerprints` 以实际字节为准 | `test_gb18030_fingerprint_matches_disk`、`test_utf8sig_fingerprint_matches_disk`、`test_utf16_body_rejected` |
+| 9 | 空列表语义：`scan_books([])` 返回空结果，`None` 才全库，单 ID 只扫指定资料 | `ad_clean_service.py::scan_books()` 三分支 | `test_scan_empty_list_none_and_single_id` |
+| 10 | 修复裁决动作：edit 真正应用裁决文本；keep 对命中规则做片段清理；未命中规则的正常正文不擅自清洗 | `rules/ad_diagnosis.py::_normalize_decisions()` + `clean_body_by_diagnosis()` edit / keep 分支；兼容旧字符串裁决形状 | `test_decisions_drop_keep_edit_outputs` |
+
+## 8. R1 改动清单
+
+| 文件 | 改动 |
+| --- | --- |
+| `src/ncm2/library/orm.py` | `AdScanRow` 新增 `summary_updated_at`（简介 updated_at 快照，可空）、`original_body_cleaned`（扫描时刻清洗标记快照，默认 0）。 |
+| `src/ncm2/db/database.py` | `SCHEMA_VERSION` 16 → 17；`_COLUMN_ADDITIONS["ad_scan_results"]` 补上述两列；缺列才 ADD COLUMN，幂等。 |
+| `src/ncm2/rules/service.py` | 新增 `current_rule_signature()`：返回与正文无关的当前规则集版本 / 摘要，口径与 `diagnose_text` 落库 digest 一致。 |
+| `src/ncm2/rules/ad_diagnosis.py` | 新增 `_normalize_decisions()`；`clean_body_by_diagnosis()` 兼容 `{line_no: 动作}` 与 `{line_no: {"action", "text"}}` 两种形状；edit 以裁决文本替换（空文本保留原行）。 |
+| `src/ncm2/library/ad_clean_service.py` | 状态 / 快照 / 规则集闸门；简介补偿与失败定级；还原结果上报；指纹回滚；实际字节指纹；空列表语义；restore 回读核验。 |
+| `tests/test_c2c5_ad_clean_service.py` | 新增 15 例故障注入 / 一致性回归（见上表）。 |
+
+## 9. R1 测试结果
+
+### Linux（Python 3.12 / pytest 9.2.0 / SQLAlchemy 2.1.x / PySide6 6.12.x，offscreen，隔离 tmp_path）
+
+- 定向：`tests/test_c2c5_ad_clean_service.py` **23 passed**（既有 8 例 + R1 新增 15 例）。
+- 关联套件：writer 元数据 / 预览一致性、gateway、path guard、试用隔离、schema 迁移、database 共 **86 passed**。
+- 全量：**1789 passed, 2 skipped, 0 failed**；未为过测试放宽软链 / 审计 fail-closed / 路径守卫。
+
+### Windows / NTFS
+
+- 本轮 **未运行** Windows 定向 / 全量实测（本批在 Linux 云主机施工，未同步 Windows 检出）；Linux 结果不冒充 Windows 验证。上一轮既有 14 例 Windows 平台遗留分类（软链非提权 8、审计 journal 5、QUrl 归一化 1）仍待 Windows 环境复测确认，本批未改动相关闸门。
+
+## 10. R1 未接通 / 未解决项（如实标注）
+
+- `AdCleanService` 尚未在 `app.py` / 主窗口装配；生产写入放行仍挂账①；隔离测试夹具未接通 grant / audit 持久化链。
+- 复核 Qt 页面、导入落库后自动诊断钩子、UI E2E、隐私脱敏 UI 复核归下一阶段切片（#1148）。
+- 规则误判反馈回流、词典 / 规则导入导出、测试实验室不在本批范围。

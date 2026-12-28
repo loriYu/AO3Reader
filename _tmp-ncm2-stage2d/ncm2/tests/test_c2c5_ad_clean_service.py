@@ -27,21 +27,28 @@ os_environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from ncm2.core.hash_service import HashService  # noqa: E402
 from ncm2.core.path_guard import PathGuard  # noqa: E402
 from ncm2.db.database import Database  # noqa: E402
-from ncm2.library.ad_clean_service import AdCleanService  # noqa: E402
+from ncm2.library.ad_clean_service import (  # noqa: E402
+    AdCleanService,
+    DiagnosisScanError,
+)
 from ncm2.library.orm import (  # noqa: E402
+    AD_SCAN_FAILED,
     AD_SCAN_PREVIEWED,
     AD_SCAN_REJECTED,
+    AD_SCAN_RESTORED,
     AD_SCAN_WRITTEN,
     AdScanRow,
     BookFileRow,
     BookRow,
 )
 from ncm2.library.writer import LibraryWriter  # noqa: E402
+from ncm2.rules.ad_diagnosis import clean_body_by_diagnosis  # noqa: E402
 from ncm2.rules.rule_store import AdRuleStore  # noqa: E402
 from ncm2.rules.service import RuleDiagnosisService  # noqa: E402
 from ncm2.security.entry_point import ProtectedOperationEntry  # noqa: E402
 from ncm2.security.issuer import PermitIssuer  # noqa: E402
 from ncm2.security.sec_context import SecurityContext  # noqa: E402
+from ncm2.security.result import ExecutionResult  # noqa: E402
 
 BODY = "\n".join([
     "第一章 正常开场",
@@ -252,3 +259,384 @@ def test_batch_independent_results(env):
     # 缺少白名单时整批拒绝。
     blocked = svc.confirm_batch({v1["scan_id"]: None})
     assert all(not r["ok"] for r in blocked)
+
+
+# --------------------------------------------------------------- C2-C5-R1 回归
+
+
+def _seed_raw(db: Database, paths, raw: bytes, *, book_id: str = "b1",
+              body: str = BODY, summary: str = SUMMARY) -> str:
+    """按给定原始字节入库（用于非 UTF-8 指纹一致性测试）。"""
+    lib = Paths_library(paths)
+    fpath = lib / f"{book_id}.txt"
+    fpath.write_bytes(raw)
+    sha = HashService.hash_bytes(raw)
+    now = datetime.now()
+    with db.session() as s:
+        s.add(BookRow(
+            book_id=book_id, title="测试书", author="佚名", sort_title="测试书",
+            sort_author="佚名", summary=summary, tags="", series="",
+            completion="未知", rating=0, confirmed=True, needs_confirm=False,
+            source_platform="测试", body_cleaned=False, title_flagged=False,
+            author_pending=False, created_at=now, updated_at=now,
+        ))
+        s.add(BookFileRow(
+            file_id=f"{book_id}-f1", book_id=book_id,
+            source_path=str(fpath), sha256=sha, size=len(raw),
+            original_name=f"{book_id}.txt", chars=len(body), chapter_count=1,
+            last_chapter="第一章", created_at=now, updated_at=now,
+        ))
+    return str(fpath)
+
+
+def test_rejected_cannot_confirm(env):
+    """缺陷 1：取消 / 拒绝记录不可逆，不得再经 confirm 重新写回。"""
+    db, svc, rule_store, paths = env
+    path = _seed_book(db, paths)
+    view = _scan(svc, "b1")
+    before = Path(path).read_bytes()
+    cancel = svc.cancel(view["scan_id"], actor="tester")
+    assert cancel.ok
+
+    res = svc.confirm(view["scan_id"], actor="tester")
+    assert not res.ok
+    # 正本与简介均未被写入。
+    assert Path(path).read_bytes() == before
+    with db.session() as s:
+        row = s.get(AdScanRow, view["scan_id"])
+        assert row.status == AD_SCAN_REJECTED
+        assert row.cleaned_sha256 == ""
+
+
+def test_stale_rules_reject_preview_and_confirm(env):
+    """缺陷 2：规则集变更后旧扫描记录拒绝套用新规则，预览 / 确认均被拦下。"""
+    db, svc, rule_store, paths = env
+    path = _seed_book(db, paths)
+    view = _scan(svc, "b1")
+    old_digest = view["rule_digest"]
+    before = Path(path).read_bytes()
+
+    # 启用一条新 body 关键词规则，规则摘要随之变化。
+    rule_store.upsert_rule(
+        name="R1 失效复核词", rule_type="keyword", pattern="神秘资源站",
+        target="body", enabled=True, priority=5, source="manual",
+    )
+
+    preview = svc.preview(view["scan_id"])
+    assert preview is not None
+    assert "preview_error" in preview
+    assert "重新扫描" in preview["preview_error"]
+
+    res = svc.confirm(view["scan_id"], actor="tester")
+    assert not res.ok
+    # 旧摘要留痕不被新规则冒充替换；正本未变。
+    assert Path(path).read_bytes() == before
+    with db.session() as s:
+        row = s.get(AdScanRow, view["scan_id"])
+        assert row.rule_digest == old_digest
+        assert row.status == AD_SCAN_PREVIEWED
+
+
+def test_summary_concurrent_change_rejected(env):
+    """缺陷 3：扫描后简介被其他操作修改，确认必须拒绝覆盖（扫描快照乐观并发）。"""
+    db, svc, rule_store, paths = env
+    path = _seed_book(db, paths)
+    view = _scan(svc, "b1")
+
+    # 模拟其他操作在扫描后改写简介并推进 updated_at。
+    external = "外部操作改写后的简介内容"
+    later = datetime.now()
+    with db.session() as s:
+        book = s.get(BookRow, "b1")
+        book.summary = external
+        book.updated_at = later
+
+    res = svc.confirm(view["scan_id"], actor="tester")
+    assert not res.ok
+    with db.session() as s:
+        book = s.get(BookRow, "b1")
+        scan = s.get(AdScanRow, view["scan_id"])
+        assert book.summary == external  # 未被旧预览结果覆盖
+        assert scan.status != AD_SCAN_WRITTEN
+
+
+def test_summary_rolled_back_when_body_write_fails(env):
+    """缺陷 4：简介已提交而正文写入失败，简介必须恢复原值，不留半完成状态。"""
+    db, svc, rule_store, paths = env
+    path = _seed_book(db, paths)
+    view = _scan(svc, "b1")
+    original = Path(path).read_bytes()
+
+    # 故障注入：正文写入 seam 直接失败（备份 / 还原 seam 同样失败，故结果走不确定）。
+    def _failed_write(target, data, *, binding, task_id):
+        return ExecutionResult.failed("write", target, "注入：正文写入失败")
+
+    svc._write_body = _failed_write  # type: ignore[method-assign]
+    res = svc.confirm(view["scan_id"], actor="tester")
+    assert not res.ok
+
+    # 正文未被替换；简介已补偿回扫描前原值。
+    assert Path(path).read_bytes() == original
+    with db.session() as s:
+        book = s.get(BookRow, "b1")
+        f = s.get(BookFileRow, "b1-f1")
+        scan = s.get(AdScanRow, view["scan_id"])
+        assert book.summary == SUMMARY
+        assert f.sha256 == HashService.hash_bytes(original)
+        assert f.size == len(original)
+        assert scan.status == AD_SCAN_FAILED
+
+
+def test_mark_written_failure_restores_body_and_fingerprints(env):
+    """缺陷 5：状态落库失败并还原正文后，库内指纹 / 大小 / body_cleaned 同步回滚。"""
+    db, svc, rule_store, paths = env
+    path = _seed_book(db, paths)
+    view = _scan(svc, "b1")
+    original = Path(path).read_bytes()
+
+    def _raise_mark_written(*args, **kwargs):
+        raise RuntimeError("注入：状态落库失败")
+
+    svc._mark_written = _raise_mark_written  # type: ignore[method-assign]
+    res = svc.confirm(view["scan_id"], actor="tester")
+    assert not res.ok
+
+    # 正文已还原原件；库内指纹 / 大小 / 清洗标记与原件一致。
+    assert Path(path).read_bytes() == original
+    with db.session() as s:
+        book = s.get(BookRow, "b1")
+        f = s.get(BookFileRow, "b1-f1")
+        scan = s.get(AdScanRow, view["scan_id"])
+        assert f.sha256 == HashService.hash_bytes(original)
+        assert f.size == len(original)
+        assert book.body_cleaned is False
+        assert scan.status == AD_SCAN_FAILED
+
+
+def test_auto_restore_reports_backup_read_failure(env):
+    """缺陷 6：自动还原备份读取失败不得吞掉，须留可追踪记录并返回不确定。"""
+    db, svc, rule_store, paths = env
+    path = _seed_book(db, paths)
+    view = _scan(svc, "b1")
+    original = Path(path).read_bytes()
+
+    def _failed_write(target, data, *, binding, task_id):
+        return ExecutionResult.failed("write", target, "注入：正文写入失败")
+
+    def _unread_backup(backup_path):
+        raise DiagnosisScanError("注入：备份不可读")
+
+    svc._write_body = _failed_write  # type: ignore[method-assign]
+    svc._read_backup = _unread_backup  # type: ignore[method-assign]
+    res = svc.confirm(view["scan_id"], actor="tester")
+    assert not res.ok
+
+    assert Path(path).read_bytes() == original
+    with db.session() as s:
+        book = s.get(BookRow, "b1")
+        scan = s.get(AdScanRow, view["scan_id"])
+        assert book.summary == SUMMARY  # 简介已补偿
+        assert "备份" in scan.note
+        assert scan.status == AD_SCAN_FAILED
+
+
+def test_manual_restore_missing_backup_failed(env):
+    """缺陷 6/7：备份不可读时手动还原不得标记已还原。"""
+    db, svc, rule_store, paths = env
+    path = _seed_book(db, paths)
+    view = _scan(svc, "b1")
+    res = svc.confirm(view["scan_id"], actor="tester")
+    assert res.ok, res.reason
+
+    with db.session() as s:
+        scan = s.get(AdScanRow, view["scan_id"])
+        Path(scan.backup_path).unlink(missing_ok=True)
+
+    restore = svc.restore(view["scan_id"], actor="tester")
+    assert not restore.ok
+    with db.session() as s:
+        scan = s.get(AdScanRow, view["scan_id"])
+        assert scan.status != AD_SCAN_RESTORED
+
+
+def test_restore_write_failure_not_marked_restored(env):
+    """缺陷 7：还原写入失败不得标记 RESTORED，状态留痕失败。"""
+    db, svc, rule_store, paths = env
+    path = _seed_book(db, paths)
+    view = _scan(svc, "b1")
+    res = svc.confirm(view["scan_id"], actor="tester")
+    assert res.ok, res.reason
+
+    def _failed_write(target, data, *, binding, task_id):
+        return ExecutionResult.failed("write", target, "注入：还原写入失败")
+
+    svc._write_body = _failed_write  # type: ignore[method-assign]
+    restore = svc.restore(view["scan_id"], actor="tester")
+    assert not restore.ok
+    with db.session() as s:
+        scan = s.get(AdScanRow, view["scan_id"])
+        assert scan.status == AD_SCAN_FAILED
+
+
+def test_restore_readback_verifies_fingerprints(env):
+    """缺陷 7：还原后回读核验正本字节与备份一致，指纹 / body_cleaned 按原件还原。"""
+    db, svc, rule_store, paths = env
+    path = _seed_book(db, paths)
+    view = _scan(svc, "b1")
+    original = Path(path).read_bytes()
+    res = svc.confirm(view["scan_id"], actor="tester")
+    assert res.ok, res.reason
+    assert Path(path).read_bytes() != original
+
+    restore = svc.restore(view["scan_id"], actor="tester")
+    assert restore.ok
+    # 回读：盘上字节、库内文件指纹 / 大小、body_cleaned 均与原件一致。
+    assert Path(path).read_bytes() == original
+    with db.session() as s:
+        book = s.get(BookRow, "b1")
+        f = s.get(BookFileRow, "b1-f1")
+        scan = s.get(AdScanRow, view["scan_id"])
+        assert f.sha256 == HashService.hash_bytes(original)
+        assert f.size == len(original)
+        assert book.body_cleaned is False
+        assert scan.status == AD_SCAN_RESTORED
+
+
+def test_gb18030_fingerprint_matches_disk(env):
+    """缺陷 8：GB18030 正文清洗后，盘上字节 / 文件指纹 / 扫描清洗后指纹三者一致。"""
+    db, svc, rule_store, paths = env
+    body = "\n".join([
+        "第一章 正常开场剧情",
+        "加微信 vx: abcdefgh 加群领资源",
+        "第二段继续推进剧情，人物对话自然推进故事。",
+    ])
+    raw = body.encode("gb18030")
+    path = _seed_raw(db, paths, raw, body=body)
+    view = _scan(svc, "b1")
+    res = svc.confirm(view["scan_id"], actor="tester")
+    assert res.ok, res.reason
+
+    disk = Path(path).read_bytes()
+    with db.session() as s:
+        f = s.get(BookFileRow, "b1-f1")
+        scan = s.get(AdScanRow, view["scan_id"])
+        disk_sha = HashService.hash_bytes(disk)
+        assert f.sha256 == disk_sha
+        assert f.size == len(disk)
+        assert scan.cleaned_sha256 == disk_sha
+        assert scan.cleaned_size == len(disk)
+
+
+def test_utf16_body_rejected(env):
+    """缺陷 8：UTF-16 编码继续按现有安全策略保守拒绝，不写回。"""
+    db, svc, rule_store, paths = env
+    body = "\n".join(["第一章 正常开场", "加微信 vx: abcdefgh 加群领资源"])
+    raw = body.encode("utf-16")
+    path = _seed_raw(db, paths, raw, body=body)
+    view = _scan(svc, "b1")
+    res = svc.confirm(view["scan_id"], actor="tester")
+    assert not res.ok
+    assert "UTF-16" in res.reason
+    assert Path(path).read_bytes() == raw
+
+
+def test_utf8sig_fingerprint_matches_disk(env):
+    """缺陷 8：带 BOM 的 UTF-8-SIG 正文清洗后，盘上 / 文件 / 扫描指纹三者一致。"""
+    db, svc, rule_store, paths = env
+    body = "\n".join([
+        "第一章 正常开场剧情",
+        "加微信 vx: abcdefgh 加群领资源",
+        "第二段继续推进剧情。",
+    ])
+    raw = b"\xef\xbb\xbf" + body.encode("utf-8")
+    path = _seed_raw(db, paths, raw, body=body)
+    view = _scan(svc, "b1")
+    res = svc.confirm(view["scan_id"], actor="tester")
+    assert res.ok, res.reason
+
+    disk = Path(path).read_bytes()
+    with db.session() as s:
+        f = s.get(BookFileRow, "b1-f1")
+        scan = s.get(AdScanRow, view["scan_id"])
+        disk_sha = HashService.hash_bytes(disk)
+        assert f.sha256 == disk_sha
+        assert f.size == len(disk)
+        assert scan.cleaned_sha256 == disk_sha
+        assert scan.cleaned_size == len(disk)
+
+
+def test_summary_compensation_failure_reports_uncertain(env):
+    """缺陷 4：简介补偿也失败时，返回状态不确定并留可追踪记录，不伪报成功。"""
+    db, svc, rule_store, paths = env
+    path = _seed_book(db, paths)
+    view = _scan(svc, "b1")
+    original = Path(path).read_bytes()
+
+    orig_apply = svc._writer.apply_edit
+    calls = {"n": 0}
+
+    def _apply(book_id, draft, *, op_type, task_id, expected_updated_at=None, binding=None):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return orig_apply(
+                book_id, draft, op_type=op_type, task_id=task_id,
+                expected_updated_at=expected_updated_at, binding=binding,
+            )
+        return ExecutionResult.denied("metadata", book_id, "注入：简介补偿失败")
+
+    def _failed_write(target, data, *, binding, task_id):
+        return ExecutionResult.failed("write", target, "注入：正文写入失败")
+
+    svc._writer.apply_edit = _apply  # type: ignore[method-assign]
+    svc._write_body = _failed_write  # type: ignore[method-assign]
+    res = svc.confirm(view["scan_id"], actor="tester")
+    assert not res.ok
+    assert res.outcome.value == "uncertain"
+    assert Path(path).read_bytes() == original
+    with db.session() as s:
+        scan = s.get(AdScanRow, view["scan_id"])
+        assert "简介补偿失败" in scan.note
+        assert scan.status == AD_SCAN_FAILED
+
+
+def test_scan_empty_list_none_and_single_id(env):
+    """缺陷 9：空列表返回空结果；None 全库；单 ID 只扫指定资料。"""
+    db, svc, rule_store, paths = env
+    _seed_book(db, paths, book_id="b1")
+    _seed_book(db, paths, book_id="b2")
+
+    assert svc.scan_books([]) == []
+    all_results = svc.scan_books(None)
+    assert len(all_results) == 2
+    single = svc.scan_books(["b1"])
+    assert len(single) == 1
+    assert single[0]["book_id"] == "b1"
+
+
+def test_decisions_drop_keep_edit_outputs():
+    """缺陷 10：drop / keep / edit 三种裁决按裁决文本实际输出，未命中正文不清洗。"""
+    body = "\n".join([
+        "第一章 正常开场",
+        "加微信 vx: abcdefgh 加群领资源",
+        "资源群 扣扣 123456789 书友群",
+        "加群进群交流群领资源",
+        "第二段继续推进剧情，人物对话自然推进故事。",
+    ])
+    decisions = {
+        2: "drop",
+        3: {"action": "keep"},
+        4: {"action": "edit", "text": "（广告已移除）"},
+    }
+    cleaned, removed, spans, dropped = clean_body_by_diagnosis(body, decisions=decisions)
+    lines = cleaned.split("\n")
+    # drop：命中行整行删除。
+    assert "加微信 vx: abcdefgh 加群领资源" not in cleaned
+    assert removed == 1
+    # keep：夹缝广告片段被抠除，残留正文保留。
+    kept_line = next(line for line in lines if "书友群" in line)
+    assert "扣扣" not in kept_line and "123456789" not in kept_line
+    # edit：以裁决文本替换。
+    assert "（广告已移除）" in lines
+    # 未命中规则的正常正文原样保留。
+    assert "第二段继续推进剧情，人物对话自然推进故事。" in cleaned
+    assert "第一章 正常开场" in cleaned

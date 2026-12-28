@@ -21,9 +21,9 @@ from sqlalchemy.pool import NullPool
 
 from .base import Base, SchemaMeta
 
-SCHEMA_VERSION = "16"  # C2-C5：新增广告扫描 / 受控清洗留痕表 ad_scan_results（create_all 建表，无补列）
+SCHEMA_VERSION = "17"  # C2-C5-R1：ad_scan_results 补简介/清洗状态快照列（补列迁移）
 
-# Schema 13 → 14：对既有表补齐版本比较线索列。
+# 既有表版本比较线索列，以及 C2-C5-R1 广告扫描留痕表的快照列。
 # 结构：{表名: {列名: ADD COLUMN DDL 定义}}。ADD COLUMN 的 NOT NULL 列必须带非空
 # 默认值，与 ORM 定义兼容：chars/chapter_count 默认 0，last_chapter 默认空串。
 _COLUMN_ADDITIONS: dict[str, dict[str, str]] = {
@@ -36,6 +36,11 @@ _COLUMN_ADDITIONS: dict[str, dict[str, str]] = {
         "chars": "INTEGER DEFAULT 0 NOT NULL",
         "chapter_count": "INTEGER DEFAULT 0 NOT NULL",
         "last_chapter": "VARCHAR(400) DEFAULT '' NOT NULL",
+    },
+    "ad_scan_results": {
+        # 扫描时刻简介 updated_at 快照可空（历史留痕无快照）；body_cleaned 快照非空默认 0。
+        "summary_updated_at": "DATETIME",
+        "original_body_cleaned": "BOOLEAN DEFAULT 0 NOT NULL",
     },
 }
 
@@ -103,8 +108,8 @@ class Database:
         - ``Base.metadata.create_all`` 只补建尚不存在的新表，不会给既有表加列；
           既有表的缺列由 :meth:`_migrate_column_additions` 按实际列结构逐条 ALTER；
         - 缺列才加，已存在的列跳过，重复执行幂等；
-        - 六列全部确认存在后才把 ``schema_version`` 推进到当前版本；中途失败保持
-          旧版本号，不得谎报为 Schema 14，再次启动可安全重试；
+        - 全部补列确认存在后才把 ``schema_version`` 推进到当前版本；中途失败保持
+          旧版本号，不得谎报为当前版本，再次启动可安全重试；
         - 迁移只补列、不改写既有行，不重建表、不清空数据、不覆盖旧记录。
         """
         # 显式加载 ORM 模型模块，保证全部业务表注册到 Base.metadata，
@@ -142,7 +147,7 @@ class Database:
                     conn.execute(
                         text(f"ALTER TABLE {table} ADD COLUMN {name} {columns[name]}")
                     )
-        # 二次校验：六列全部确认存在，才允许上层把版本号推进到 14。
+        # 二次校验：补列全部确认存在，才允许上层把版本号推进到当前版本。
         inspector = inspect(self.engine)
         existing_tables = set(inspector.get_table_names())
         for table, columns in _COLUMN_ADDITIONS.items():

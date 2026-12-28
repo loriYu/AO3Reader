@@ -74,6 +74,8 @@
 - 基线 HEAD：`919debbb31a47da3fe0f475aa9103d6fa645fbd8`（= `origin/main`）。
 - 源码 / 测试 / 台账提交：`c4ccfe6e9641f6d1243cc6701e02b4c5fef240d2`（父 = 基线 `919debb`）。
 - E2E 夹具二进制写入提交：`27ba53ca97315c9a4776e999a20e7c9d47d5a71c`（父 = `c4ccfe6`）。
-- 文档 / 结果记录提交：见本节末回填（无业务改动）。
+- 文档 / 结果记录提交：`003c9a860fe90fe41b8a062336b06ee1a43e837c`（父 = `27ba53c`，无业务改动）。
+- Raw 指纹核验记录提交：`cfc0b9dda5e736f6771a5581683da9998269ce65`（父 = `003c9a8`）。
 - Raw 指纹核验记录：`stage2d-impl_B1档2-R1_审计误报修复_Raw指纹核验记录.md`。
+- 父子关系：`919debb（基线）→ c4ccfe6（源码/测试/台账）→ 27ba53c（E2E 夹具适配）→ 003c9a8（文档/记录）→ cfc0b9d（Raw 记录）→ 收口笔（本说明回填，无业务改动）`。
 - 最终 HEAD 以 `git rev-parse HEAD` / `git rev-parse origin/main` 为准；本说明通过只代表 R1 审计误报整改完成，不代表 B1 档 2 整体或 NCM 2.0 可用版放行。

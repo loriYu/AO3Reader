@@ -70,6 +70,9 @@ class SummarySuggestion:
     updated_at: str | None = None
     readable: bool = True
     note: str = ""
+    # 预览时的来源身份留痕（源文件指纹 / 大小），用于回填前复核正文是否已变化。
+    source_sha256: str = ""
+    source_size: int = 0
 
 
 def _iso(value: Any) -> str | None:
@@ -177,16 +180,112 @@ class IdentifyService:
         self,
         choices: dict[str, dict[str, Any]],
         *,
-        scope: dict[str, str] | None = None,
+        scope: dict[str, Any] | None = None,
         binding: AuthorizationBinding | None = None,
         task_id: str | None = None,
     ) -> list[dict[str, Any]]:
-        """逐本受控回填简介；空 / 相同 / 仍含广告的候选不得进入选择。"""
-        return self._apply(
-            {bid: {"summary": d.get("summary", "")} for bid, d in choices.items()},
-            scope=scope, binding=binding, task_id=task_id,
-            op_type=models.OP_SUMMARY_REEXTRACT,
-        )
+        """逐本受控回填简介；服务层强制复核候选可回填状态，不依赖 UI 隐藏按钮。
+
+        独立拒绝条件（任一不满足即拒绝，不产生成功记录 / 不写库）：
+        - 已确认预览白名单缺失或对象不在白名单；
+        - 重新从当前来源复核，候选状态必须为 ``changed``（empty / same / still_ad 一律拒绝）；
+        - 待回填简介必须与重新复核出的候选一致，不得直接篡改 choices 绕过判定；
+        - 预览后旧简介已变（``updated_at`` 不一致）→ 要求重新预览；
+        - 预览后正文来源身份（指纹 / 大小）已变 → 拒绝使用旧候选；
+        - 复核全程只读，不修改原始正文或简介。
+        """
+        results: list[dict[str, Any]] = []
+        scope_missing = scope is None or not scope
+        for book_id, draft in choices.items():
+            chosen = str(draft.get("summary", ""))
+            if scope_missing:
+                results.append(self._result(book_id, False, "denied", "缺少已确认预览范围白名单"))
+                continue
+            raw_snap = scope.get(book_id)
+            if raw_snap is None:
+                results.append(self._result(book_id, False, "denied", "对象不在已确认预览范围内"))
+                continue
+            snap = self._normalize_snapshot(raw_snap)
+
+            with self._db.session() as s:
+                row = s.get(BookRow, book_id)
+                if row is None:
+                    results.append(self._result(book_id, False, "denied", "资料不存在"))
+                    continue
+                current_updated = _iso(row.updated_at)
+                current_old_summary = row.summary or ""
+                current_identity = self._source_identity(s, book_id)
+
+            # 重新从当前来源复核候选状态与内容（只读）。
+            fresh = self._fresh_summary_check(book_id)
+
+            if fresh.status != intro_clean.JUDGE_CHANGED:
+                results.append(self._result(
+                    book_id, False, "denied",
+                    f"候选状态为 {fresh.status}，未通过重提取覆盖判定（empty/same/still_ad 不得覆盖）",
+                ))
+                continue
+            if chosen != fresh.new_summary:
+                results.append(self._result(
+                    book_id, False, "denied", "待回填简介与重新复核出的候选不一致，拒绝写入",
+                ))
+                continue
+            if snap.get("old_summary") is not None and snap["old_summary"] != current_old_summary:
+                results.append(self._result(
+                    book_id, False, "denied", "预览后旧简介已变更，请重新预览后再确认",
+                ))
+                continue
+            if snap.get("updated_at") is not None and snap["updated_at"] != current_updated:
+                results.append(self._result(
+                    book_id, False, "denied", "预览后旧简介已变更，请重新预览后再确认",
+                ))
+                continue
+            if snap.get("source_sha256") or snap.get("source_size"):
+                if (snap["source_sha256"] != current_identity["sha256"]
+                        or snap["source_size"] != current_identity["size"]):
+                    results.append(self._result(
+                        book_id, False, "denied", "预览后正文来源已变化，拒绝使用旧候选",
+                    ))
+                    continue
+
+            res = self._writer.apply_edit(
+                book_id, {"summary": chosen}, op_type=models.OP_SUMMARY_REEXTRACT,
+                task_id=task_id, expected_updated_at=current_updated, binding=binding,
+            )
+            results.append({
+                "book_id": book_id,
+                "ok": res.ok,
+                "outcome": res.outcome.value,
+                "reason": res.reason,
+                "changed": bool(res.payload and res.payload.get("changed")),
+            })
+        return results
+
+    @staticmethod
+    def _normalize_snapshot(raw: Any) -> dict[str, Any]:
+        """兼容旧格式：scope 值为更新时间字符串时只保留 updated_at 字段。"""
+        if isinstance(raw, str):
+            return {"updated_at": raw, "source_sha256": "", "source_size": 0,
+                    "new_summary": "", "old_summary": None}
+        if isinstance(raw, dict):
+            return {
+                "updated_at": raw.get("updated_at"),
+                "source_sha256": raw.get("source_sha256", ""),
+                "source_size": raw.get("source_size", 0),
+                "new_summary": raw.get("new_summary", ""),
+                "old_summary": raw.get("old_summary"),
+            }
+        return {}
+
+    def _fresh_summary_check(self, book_id: str) -> SummarySuggestion:
+        with self._db.session() as s:
+            row = s.get(BookRow, book_id)
+            if row is None:
+                return SummarySuggestion(
+                    book_id=book_id, old_summary="", new_summary="",
+                    status=intro_clean.JUDGE_EMPTY, reasons=("资料不存在",),
+                )
+            return self._suggest_summary(row)
 
     def undo(self, op_id: str, *, task_id: str | None = None,
              binding: AuthorizationBinding | None = None) -> Any:
@@ -204,15 +303,33 @@ class IdentifyService:
         if wanted:
             rows = [r for r in rows if r.book_id in wanted]
         if package_path:
-            prefix = str(Path(package_path).resolve())
             kept: list[BookRow] = []
             for r in rows:
                 with self._db.session() as s:
                     path = self._resolve_local_path(s, r.book_id)
-                if path and str(Path(path).resolve()).startswith(prefix):
+                if self._is_within_package(path, package_path):
                     kept.append(r)
             rows = kept
         return rows
+
+    @staticmethod
+    def _is_within_package(child: str | None, root: str | None) -> bool:
+        """严格祖先 / 同包判断：规范化后用 ``relative_to``，不做字符串前缀包含。
+
+        - 根目录本身及其真正子目录匹配；
+        - 仅有相同字符串前缀、实际不在该目录下的路径（如 ``/A`` 与相邻目录 ``/AB``）
+          不匹配；
+        - 路径解析异常 / 符号链接越出根目录时一律判为不匹配，不扩大单包范围。
+        """
+        if not child or not root:
+            return False
+        try:
+            root_p = Path(root).resolve(strict=False)
+            child_p = Path(child).resolve(strict=False)
+            child_p.relative_to(root_p)
+            return True
+        except (ValueError, OSError, TypeError):
+            return False
 
     def _suggest_one(self, row: BookRow) -> IdentifySuggestion:
         with self._db.session() as s:
@@ -269,11 +386,14 @@ class IdentifyService:
     def _suggest_summary(self, row: BookRow) -> SummarySuggestion:
         old_summary = row.summary or ""
         updated_at = _iso(row.updated_at)
+        with self._db.session() as s:
+            identity = self._source_identity(s, row.book_id)
         if self._preview is None:
             return SummarySuggestion(
                 book_id=row.book_id, old_summary=old_summary, new_summary="",
                 status=intro_clean.JUDGE_EMPTY, reasons=("预览服务未装配，无法重提取简介",),
                 updated_at=updated_at, readable=False,
+                source_sha256=identity["sha256"], source_size=identity["size"],
             )
         preview = self._preview.preview(row.book_id)
         if not getattr(preview, "ok", False):
@@ -282,6 +402,7 @@ class IdentifyService:
                 status=intro_clean.JUDGE_EMPTY,
                 reasons=(getattr(preview, "note", "正文样例读取失败") or "正文样例读取失败",),
                 updated_at=updated_at, readable=False,
+                source_sha256=identity["sha256"], source_size=identity["size"],
             )
         head = getattr(preview, "head", "") or ""
         if not head.strip():
@@ -289,6 +410,7 @@ class IdentifyService:
                 book_id=row.book_id, old_summary=old_summary, new_summary="",
                 status=intro_clean.JUDGE_EMPTY, reasons=("正文开头为空，无法提取简介",),
                 updated_at=updated_at, readable=True,
+                source_sha256=identity["sha256"], source_size=identity["size"],
             )
         from ..rules import ad_diagnosis
 
@@ -303,7 +425,22 @@ class IdentifyService:
         return SummarySuggestion(
             book_id=row.book_id, old_summary=old_summary, new_summary=new_summary,
             status=status, reasons=tuple(reasons), updated_at=updated_at, readable=True,
+            source_sha256=identity["sha256"], source_size=identity["size"],
         )
+
+    def summary_scope(self, suggestions: Sequence[SummarySuggestion]) -> dict[str, dict[str, Any]]:
+        """把已确认预览的候选整理成回填白名单快照（旧简介更新时间 + 来源身份）。"""
+        return {
+            s.book_id: {
+                "updated_at": s.updated_at,
+                "source_sha256": s.source_sha256,
+                "source_size": s.source_size,
+                "new_summary": s.new_summary,
+                "old_summary": s.old_summary,
+            }
+            for s in suggestions
+            if s.status == intro_clean.JUDGE_CHANGED
+        }
 
     def _apply(
         self,
@@ -354,6 +491,17 @@ class IdentifyService:
         if not versions:
             return None
         return next((v for v in versions if v.status == VERSION_STATUS_CURRENT), versions[0])
+
+    def _source_identity(self, s: Any, book_id: str) -> dict[str, Any]:
+        version = self._current_version(s, book_id)
+        if version is not None:
+            return {"sha256": version.sha256 or "", "size": version.size or 0}
+        file_row = s.scalars(
+            select(BookFileRow).where(BookFileRow.book_id == book_id)
+        ).first()
+        if file_row is not None:
+            return {"sha256": file_row.sha256 or "", "size": file_row.size or 0}
+        return {"sha256": "", "size": 0}
 
     def _stats_for(self, s: Any, book_id: str) -> dict[str, Any]:
         version = self._current_version(s, book_id)

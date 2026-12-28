@@ -19,6 +19,7 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
+from sqlalchemy import select
 
 os_environ = __import__("os").environ
 os_environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -216,8 +217,8 @@ def test_summary_reextract_changed_and_apply(env):
     assert sug.new_summary
     # 空旧简介 → 可回填候选
     choices = {B1: {"summary": sug.new_summary}}
-    preview = identify.preview_summaries(choices)
-    scope = _scope(preview)
+    identify.preview_summaries(choices)
+    scope = identify.summary_scope(sugs)
     results = identify.apply_summaries(choices, scope=scope)
     assert results[0]["ok"] is True
     assert _row(db, B1).summary == sug.new_summary
@@ -246,6 +247,162 @@ def test_summary_ad_head_not_covered(env):
     assert sug.status in ("still_ad", "empty", "same")
     if sug.status == "still_ad":
         assert "广告" in " ".join(sug.reasons)
+
+
+def _manual_scope(db, identify, book_id):
+    """从当前行构造回填白名单快照（不带来源身份时跳过正文比对）。"""
+    row = _row(db, book_id)
+    return {book_id: {
+        "updated_at": _iso_dt(row.updated_at),
+        "source_sha256": "",
+        "source_size": 0,
+        "new_summary": row.summary or "",
+    }}
+
+
+def _iso_dt(value):
+    return value.isoformat() if value is not None else None
+
+
+def test_summary_empty_rejected_on_apply(env):
+    """无可读来源 → empty 候选直接回填，服务层拒绝且数据库不变。"""
+    db, paths, identify, *_ = env
+    now = datetime.now()
+    with db.session() as s:
+        s.add(BookRow(
+            book_id=B1, title="书一", author="甲", sort_title="书一", sort_author="甲",
+            summary="旧简介", tags="", series="", completion="未知", rating=0,
+            confirmed=True, needs_confirm=False, source_platform="测试", body_cleaned=False,
+            title_flagged=False, author_pending=False, created_at=now, updated_at=now,
+        ))
+    sug = identify.suggest_summaries([B1])[0]
+    assert sug.status == "empty"
+    choices = {B1: {"summary": "伪造的新简介"}}
+    results = identify.apply_summaries(choices, scope=_manual_scope(db, identify, B1))
+    assert results[0]["ok"] is False
+    assert _row(db, B1).summary == "旧简介"
+    assert identify._writer.list_records(B1) == []
+
+
+def test_summary_same_rejected_on_apply(env):
+    """旧简介与候选相同 → same 候选直接回填被拒绝。"""
+    db, paths, identify, *_ = env
+    body = "第一章 开场\n这是一段独立完整的剧情梗概，描写人物命运与故事走向，不含引流。"
+    _seed_book(db, paths, book_id=B1, original_name="a.txt", title="书一", author="甲",
+               summary="", body=body)
+    first = identify.suggest_summaries([B1])[0]
+    assert first.status == "changed"
+    # 把旧简介改成与候选相同，再复核应为 same
+    with db.session() as s:
+        row = s.get(BookRow, B1)
+        row.summary = first.new_summary
+    sug = identify.suggest_summaries([B1])[0]
+    assert sug.status == "same"
+    choices = {B1: {"summary": "伪造的新简介"}}
+    results = identify.apply_summaries(choices, scope=_manual_scope(db, identify, B1))
+    assert results[0]["ok"] is False
+    assert _row(db, B1).summary == first.new_summary
+    assert identify._writer.list_records(B1) == []
+
+
+def test_summary_still_ad_rejected_on_apply(env):
+    """仍含广告的非 changed 候选直接回填被拒绝（服务层按 status != changed 统一拒绝）。"""
+    db, paths, identify, *_ = env
+    body = "加微信 vx: abcdefgh 加群领资源\nQQ群：123456789 扫码进群"
+    _seed_book(db, paths, book_id=B1, original_name="a.txt", title="书一", author="甲",
+               summary="旧简介", body=body)
+    sug = identify.suggest_summaries([B1])[0]
+    assert sug.status in ("still_ad", "empty")
+    choices = {B1: {"summary": "伪造的新简介"}}
+    results = identify.apply_summaries(choices, scope=_manual_scope(db, identify, B1))
+    assert results[0]["ok"] is False
+    assert _row(db, B1).summary == "旧简介"
+    assert identify._writer.list_records(B1) == []
+
+
+def test_summary_tampered_choice_rejected(env):
+    """候选 changed 但回填文本与重新复核不一致 → 拒绝（防绕过 suggest 判定）。"""
+    db, paths, identify, *_ = env
+    body = "第一章 开场\n这是一段独立完整的剧情梗概，描写人物命运与故事走向，不含引流。"
+    _seed_book(db, paths, book_id=B1, original_name="a.txt", title="书一", author="甲",
+               summary="", body=body)
+    sug = identify.suggest_summaries([B1])[0]
+    assert sug.status == "changed"
+    choices = {B1: {"summary": "与候选不一致的伪造文本"}}
+    results = identify.apply_summaries(choices, scope=identify.summary_scope([sug]))
+    assert results[0]["ok"] is False
+    assert _row(db, B1).summary == ""
+    assert identify._writer.list_records(B1) == []
+
+
+def test_summary_stale_old_summary_rejected(env):
+    """预览后旧简介被修改 → 应用拒绝，要求重新预览。"""
+    db, paths, identify, *_ = env
+    body = "第一章 开场\n这是一段独立完整的剧情梗概，描写人物命运与故事走向，不含引流。"
+    _seed_book(db, paths, book_id=B1, original_name="a.txt", title="书一", author="甲",
+               summary="", body=body)
+    sug = identify.suggest_summaries([B1])[0]
+    assert sug.status == "changed"
+    # 预览后旧简介被改动
+    with db.session() as s:
+        row = s.get(BookRow, B1)
+        row.summary = "被其他操作改过的简介"
+    choices = {B1: {"summary": sug.new_summary}}
+    results = identify.apply_summaries(choices, scope=identify.summary_scope([sug]))
+    assert results[0]["ok"] is False
+    assert _row(db, B1).summary == "被其他操作改过的简介"
+    assert identify._writer.list_records(B1) == []
+
+
+def test_summary_source_changed_rejected(env):
+    """预览后正文来源身份变化 → 拒绝使用旧候选。"""
+    db, paths, identify, *_ = env
+    body = "第一章 开场\n这是一段独立完整的剧情梗概，描写人物命运与故事走向，不含引流。"
+    _seed_book(db, paths, book_id=B1, original_name="a.txt", title="书一", author="甲",
+               summary="", body=body)
+    sug = identify.suggest_summaries([B1])[0]
+    assert sug.status == "changed"
+    # 预览后正文被替换：重写文件并更新文件指纹 / 大小
+    new_body = "第二章 完全不同的正文内容，另一本书的开头情节，人物与场景都变了。"
+    fpath = paths.library / f"{B1}.txt"
+    fpath.write_bytes(new_body.encode("utf-8"))
+    new_sha = HashService.hash_bytes(new_body.encode("utf-8"))
+    with db.session() as s:
+        f = s.scalars(select(BookFileRow).where(BookFileRow.book_id == B1)).first()
+        f.sha256 = new_sha
+        f.size = len(new_body)
+    choices = {B1: {"summary": sug.new_summary}}
+    results = identify.apply_summaries(choices, scope=identify.summary_scope([sug]))
+    assert results[0]["ok"] is False
+    assert _row(db, B1).summary == ""
+    assert identify._writer.list_records(B1) == []
+
+
+# ---- 单包路径严格匹配 ----
+
+def test_package_path_strict_ancestor(env, tmp_path: Path):
+    db, paths, identify, *_ = env
+    root = tmp_path / "seriesA"
+    sub = root / "sub"
+    other = tmp_path / "seriesAB"
+    root.mkdir(parents=True)
+    sub.mkdir(parents=True)
+    other.mkdir(parents=True)
+    within = sub / "甲.txt"
+    outside = other / "乙.txt"
+    within.touch()
+    outside.touch()
+    assert identify._is_within_package(str(within), str(root)) is True
+    assert identify._is_within_package(str(root), str(root)) is True
+    assert identify._is_within_package(str(outside), str(root)) is False
+    assert identify._is_within_package(None, str(root)) is False
+    assert identify._is_within_package(str(outside), None) is False
+    # 类型异常 / 解析异常一律安全拒绝，不扩大单包范围
+    assert identify._is_within_package(123, str(root)) is False  # type: ignore[arg-type]
+    link = root / "escape"
+    link.symlink_to(other, target_is_directory=True)
+    assert identify._is_within_package(str(link), str(root)) is False
+
 
 
 # ---- 完结批量回写 ----

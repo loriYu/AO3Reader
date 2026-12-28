@@ -371,11 +371,11 @@ class IdentifyService:
         )
         ident = identify(filename or old_title, parse)
 
-        # 文件名未认出作者时，复用只读预览通道取正文首段样例做作者兜底
-        # （对齐 NCM1 library.py 入库 / 识别兜底：文件名无作者 → 扫正文首段
-        # 「作者：xxx」）。预览服务未装配、来源不可读或读取失败时保守保留原作者，
-        # 不猜测、不绕过 PathGuard；文件名作者优先级高于正文首段，不得覆盖。
-        if not ident.author and self._preview is not None:
+        # 文件名未认出作者、且数据库原有作者也为空时，才复用只读预览通道取正文
+        # 首段样例做作者兜底（对齐 NCM1 library.py 入库 / 识别兜底）。数据库已有
+        # 作者时保留原值，正文首段不得覆盖；预览服务未装配、来源不可读或读取失败
+        # 时同样保守保留原作者，不猜测、不绕过 PathGuard。文件名作者优先级最高。
+        if not ident.author and not old_author and self._preview is not None:
             preview = self._preview.preview(row.book_id)
             if getattr(preview, "ok", False) and getattr(preview, "head", ""):
                 body_author = author_from_body(preview.head)

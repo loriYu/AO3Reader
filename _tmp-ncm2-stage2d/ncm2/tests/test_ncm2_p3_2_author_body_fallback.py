@@ -23,6 +23,7 @@ from ncm2.core.path_guard import PathGuard  # noqa: E402
 from ncm2.db.database import Database  # noqa: E402
 from ncm2.library.identify_service import IdentifyService  # noqa: E402
 from ncm2.library.models import CHANGE_OK  # noqa: E402
+import ncm2.library.identify_service as identify_service  # noqa: E402
 from ncm2.library.orm import BookFileRow, BookRow  # noqa: E402
 from ncm2.library.preview_service import PreviewService  # noqa: E402
 from ncm2.library.writer import LibraryWriter  # noqa: E402
@@ -122,6 +123,48 @@ def test_filename_author_not_overridden_by_body(env):
     sug = identify.suggest(book_ids=[B1])[0]
     assert sug.proposed_author == "刘慈欣"
     assert sug.author_source != "正文首段"
+
+
+def test_db_author_not_overridden_by_body(env):
+    # 文件名无作者、数据库已有作者：正文首段不同作者不得覆盖库内原值
+    db, paths, identify, _ = env
+    body = "作者：另一个路人\n第一章 开场\n正文推进情节。"
+    _seed(db, paths, book_id=B1, original_name="三体.txt", title="",
+          author="已有作者", body=body)
+
+    sug = identify.suggest(book_ids=[B1])[0]
+    assert sug.proposed_author == "已有作者"
+    assert sug.author_source != "正文首段"
+
+
+def test_preview_failure_keeps_db_author(env):
+    # 数据库已有作者、正文预览失败：安全降级，保留库内作者，不产生虚假作者
+    db, paths, identify, _ = env
+    _seed(db, paths, book_id=B1, original_name="三体.txt", title="",
+          author="已有作者", body="作者：不该被读到的人\n正文。", missing_file=True)
+
+    sug = identify.suggest(book_ids=[B1])[0]
+    assert sug.proposed_author == "已有作者"
+
+
+def test_body_fallback_not_called_when_db_author_present(env, monkeypatch):
+    # 数据库已有作者时，正文兜底分支不得被调用（间谍记录调用次数）
+    db, paths, identify, _ = env
+    body = "作者：另一个路人\n第一章 开场\n正文推进情节。"
+    _seed(db, paths, book_id=B1, original_name="三体.txt", title="",
+          author="已有作者", body=body)
+
+    calls: list[str] = []
+
+    def spy(text: str) -> str:
+        calls.append(text)
+        return "间谍作者"
+
+    monkeypatch.setattr(identify_service, "author_from_body", spy)
+    sug = identify.suggest(book_ids=[B1])[0]
+
+    assert sug.proposed_author == "已有作者"
+    assert calls == []
 
 
 def test_body_without_author_keeps_original(env):

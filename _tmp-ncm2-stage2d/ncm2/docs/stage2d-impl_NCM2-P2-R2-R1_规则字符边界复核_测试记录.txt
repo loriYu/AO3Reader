@@ -1,0 +1,62 @@
+NCM2-P2-R2-R1 · JUNK_STRONG 规则字符差异复核与对照加固 · 测试记录
+================================================================================
+
+开工基线：代码 23edd9610af75617a1b7709aace5de2276959df0；本批功能提交 b76debd7e6714e0cb43ab720173fb1612122412a
+NCM1 对照：eaa3665830a91b8944e3c68ff9f96152f7ec4eb4
+本批测试加固提交：ecfcb447d95d65b589d8bb6efc02c46f7c3f347b
+环境：vm Linux；Python 3.12.11 / pytest 9.2.0 / SQLAlchemy 2.1.9 / PySide6 6.12.1；QT_QPA_PLATFORM=offscreen
+命令：cd _tmp-ncm2-stage2d/ncm2 && PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q
+
+一、复核结论（字节 / token 级）
+--------------------------------------------------------------------------------
+- JUNK_STRONG：N1 快照 97 个候选 token，N2 97 个，逐 token 相等；.pattern 与 .flags 一致。
+- 字节扫描：源码 【(U+3010) 2 次，〖(U+3016) 0 次；N1 快照同样无 〖。
+- 独立下载 HEAD Raw 复扫一致；源码字节零改动。
+
+二、定向测试
+--------------------------------------------------------------------------------
+1) 书尾垃圾行识别套件 tests/test_ncm2_p2_r2_junk_line.py
+   命令：pytest tests/test_ncm2_p2_r2_junk_line.py -q
+   结果：116 passed（0 failed）
+   其中快照对照用例（真实 N1 快照加载，未 skip）：
+   - test_junk_constants_match_ncm1_snapshot_when_present PASSED
+   - test_is_junk_line_matches_ncm1_corpus_when_present PASSED
+   - test_junk_bracket_character_boundary_n1_parity PASSED
+   独立边界用例：
+   - test_junk_bracket_strong_branch_boundary PASSED
+
+2) 相邻完结扫描 / 简介诊断 / 隐私脱敏 / 归组与 E2E 套件
+   命令：pytest tests/test_completion_scan_b1.py tests/test_ncm2_p1b_ad_diagnosis.py
+         tests/test_b2_r1_detail_privacy.py tests/test_pending_completion_grouping_b1.py
+         tests/test_ui_pending_completion_e2e_b1.py -q
+   结果：109 passed（0 failed）
+
+三、全量回归
+--------------------------------------------------------------------------------
+命令：pytest -q（先清除陈旧 __pycache__）
+结果：2062 passed, 2 skipped, 0 failed（107 warnings，408.62s）
+- 2062 = R2 基线 2060 + 本批新增 2 个边界用例；无既有用例被改坏。
+- 2 skipped 为既有环境专用用例（符号链接创建受限等），与本批无关。
+- 107 warnings 为既有告警（SQLAlchemy SADeprecationWarning、zipfile duplicate name UserWarning 等），非本批引入。
+
+四、覆盖矩阵（对照任务书）
+--------------------------------------------------------------------------------
+| 要求 | 对应用例 | 结果 |
+|---|---|---|
+| 完整比较 JUNK_STRONG.pattern | test_junk_constants_match_ncm1_snapshot_when_present（全量 pattern 相等） | 通过 |
+| 完整比较 JUNK_STRONG.flags | 同上（flags 相等） | 通过 |
+| 同时比较 JUNK_WEAK、DECOR | 同上（两者 pattern/flags 相等） | 通过 |
+| 比较 is_junk_line 的 N1/N2 输出 | test_is_junk_line_matches_ncm1_corpus_when_present（104 条语料 n1==n2） | 通过 |
+| 从固定 SHA 真实快照加载规则 | _load_ncm1_snapshot() 从 completion_scan.py / adclean.py 快照 exec/AST 提取，未手写复制 N1 预期 | 通过 |
+| 专门命中「整理【」 | 整理【正文 / 整理【 强特征命中 | 通过 |
+| 不应由「整理〖」替代的边界 | 整理〖正文 / 整理〖 不命中该强特征，N1 一致 | 通过 |
+| 不改 strip_tail_junk/classify 编排 | 源码 diff：completion_signals.py 零改动 | 通过 |
+
+五、既有 flaky 说明
+--------------------------------------------------------------------------------
+tests/test_scheduler.py::test_concurrent_limit_one 为既有已知时序 flaky；本批全量回归未复现失败。
+若单独复跑偶发失败，先排除陈旧 __pycache__ 再判定，不作为本批引入的回归。
+
+六、Windows 实机
+--------------------------------------------------------------------------------
+本批未在 Windows 实机运行；当前仅 vm Linux 在线，offscreen 结果不代表 Windows 端到端结论。

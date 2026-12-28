@@ -969,3 +969,67 @@ class AdRuleRow(Base):
         DateTime, default=lambda: datetime.now(timezone.utc),
         onupdate=lambda: datetime.now(timezone.utc),
     )
+
+
+# ---- C2-C5 广告扫描 / 人工确认清洗留痕状态（隔离库）----
+# 扫描阶段只读：不修改原文与数据库正文；只有人工确认后才允许受控写回。
+AD_SCAN_PREVIEWED = "previewed"      # 扫描 / 诊断完成，待人工确认
+AD_SCAN_REJECTED = "rejected"        # 已取消 / 拒绝，不写入任何清洗结果
+AD_SCAN_WRITTEN = "written"          # 已确认清洗并持久化
+AD_SCAN_FAILED = "failed"             # 写回尝试失败（未成功，正本未被替换或已还原）
+AD_SCAN_RESTORED = "restored"         # 已按备份原件还原
+
+
+class AdScanRow(Base):
+    """``ad_scan_results`` 广告扫描诊断与受控清洗留痕（C2-C5，隔离库）。
+
+    一行对应一本资料在某一规则集版本下的一次扫描 / 确认闭环：
+
+    - 扫描（C2）：只读诊断正文 / 简介疑点，落本留痕；不写正文、不回写简介；
+    - 预览（C3）：本留痕的原始摘要、清洗候选、命中片段与规则供差异预览；
+    - 确认清洗（C4）：人工确认后受控写回，备份 / 指纹 / 裁决落本留痕；
+    - 保护恢复（C5）：原件备份在盘上核验，失败按备份还原；本记状态与备份引用可追溯。
+
+    正文原件不进库（避免长文本在库内冗余膨胀）：原件字节以盘上备份为准，本记只存
+    原件 / 清洗后 / 备份的 SHA-256 与大小、备份路径。
+    """
+
+    __tablename__ = "ad_scan_results"
+
+    scan_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    book_id: Mapped[str] = mapped_column(String(32), index=True)
+    file_id: Mapped[str] = mapped_column(String(32), default="")
+    source_path: Mapped[str] = mapped_column(Text, default="")
+    rule_set_version: Mapped[str] = mapped_column(String(64), default="")
+    rule_digest: Mapped[str] = mapped_column(String(64), index=True, default="")
+    status: Mapped[str] = mapped_column(String(16), index=True, default=AD_SCAN_PREVIEWED)
+
+    body_issues_json: Mapped[str] = mapped_column(Text, default="[]")
+    summary_diagnosis_json: Mapped[str] = mapped_column(Text, default="{}")
+    original_summary: Mapped[str] = mapped_column(Text, default="")
+    cleaned_summary: Mapped[str] = mapped_column(Text, default="")
+    summary_changed: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    original_sha256: Mapped[str] = mapped_column(String(64), default="")
+    original_size: Mapped[int] = mapped_column(Integer, default=0)
+    cleaned_sha256: Mapped[str] = mapped_column(String(64), default="")
+    cleaned_size: Mapped[int] = mapped_column(Integer, default=0)
+
+    removed_lines: Mapped[int] = mapped_column(Integer, default=0)
+    spans: Mapped[int] = mapped_column(Integer, default=0)
+    dropped_json: Mapped[str] = mapped_column(Text, default="[]")
+    decision_json: Mapped[str] = mapped_column(Text, default="{}")
+
+    backup_path: Mapped[str] = mapped_column(Text, default="")
+    backup_sha256: Mapped[str] = mapped_column(String(64), default="")
+    backup_size: Mapped[int] = mapped_column(Integer, default=0)
+
+    note: Mapped[str] = mapped_column(Text, default="")
+    actor: Mapped[str] = mapped_column(String(32), default="")
+
+    scanned_at: Mapped[datetime] = mapped_column(
+        DateTime, default=lambda: datetime.now(timezone.utc),
+    )
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    written_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    restored_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

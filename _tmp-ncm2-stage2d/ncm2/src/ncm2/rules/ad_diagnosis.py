@@ -574,3 +574,86 @@ def diagnose_summary(
         "cleaned_suggestion": cleaned_suggestion,
         "changed": changed,
     }
+
+
+def _strip_inline_ad(line: str) -> tuple[str, int]:
+    """抠掉一行里夹着的广告片段，保留其余正文；返回 ``(残留文本, 抠除片段数)``。"""
+    value = line
+    spans = 0
+    for pattern in (INLINE_AD, HOMOPHONE_AD, CODE_SPAN, LABEL_SPAN):
+        new_value, count = pattern.subn(" ", value)
+        if count:
+            spans += count
+            value = new_value
+    value = re.sub(r"[ \t]{2,}", " ", value).strip()
+    return value, spans
+
+
+def clean_body_by_diagnosis(
+    text: str,
+    decisions: dict[int, str] | None = None,
+    extra_ad_keywords: Sequence[object] = (),
+    extra_ad_patterns: Sequence[object] = (),
+    max_dropped: int = 200,
+) -> tuple[str, int, int, list[str]]:
+    """按诊断裁决重建正文（纯计算，不落地、不落库）。
+
+    对齐 NCM1 ``adclean.clean_body`` 的清洗口径：
+
+    - 命中正文规则的行，按人工裁决处理；未给裁决时，``DEFAULT_DROP_RULES`` 内的
+      高置信族整行删除，其余低置信族只抠夹缝广告片段、保留残留正文；
+    - 未命中规则的行原样保留，不做片段抠除；
+    - ``decisions`` 为 ``{line_no: "drop" | "keep" | "edit"}``：``drop`` 整行删除、
+      ``keep`` 抠片段后保留、``edit`` 以裁决文本替换（裁决文本由调用方在决策记录中
+      另附，本函数只接受动作）；``line_no`` 与 :func:`diagnose_body` 一致（1 基）。
+
+    返回 ``(清洗后正文, 整行删除数, 抠除片段数, 被删行文本样本)``。
+    """
+    keywords = adlexicon.clean_extra_keywords(extra_ad_keywords)
+    patterns = adlexicon.compile_extra_patterns(extra_ad_patterns)
+    decisions = decisions or {}
+    lines = (text or "").replace("\r", "").split("\n")
+    kept: list[str] = []
+    removed = 0
+    spans = 0
+    dropped: list[str] = []
+    for idx, raw in enumerate(lines, start=1):
+        value = raw.strip()
+        if not value:
+            kept.append(raw)
+            continue
+        rule = match_body_rule(raw, keywords, patterns)
+        action = decisions.get(idx)
+        if rule is None:
+            kept.append(raw)
+            continue
+        if action == "drop":
+            removed += 1
+            if len(dropped) < max_dropped:
+                dropped.append(value)
+            continue
+        if action == "keep":
+            residual, span = _strip_inline_ad(raw)
+            spans += span
+            if residual:
+                kept.append(residual)
+            continue
+        if action == "edit":
+            # 裁决文本由上层经 decisions 附带；本纯函数只执行替换动作，空编辑视为保留原行。
+            kept.append(raw)
+            continue
+        # 无裁决：默认高置信族整行删，低置信族抠片段保留。
+        if rule in DEFAULT_DROP_RULES:
+            removed += 1
+            if len(dropped) < max_dropped:
+                dropped.append(value)
+            continue
+        residual, span = _strip_inline_ad(raw)
+        spans += span
+        if residual:
+            kept.append(residual)
+
+    cleaned = "\n".join(kept)
+    # 压扁连续空行（对齐 NCM1 空白压缩），不删除正文换行结构。
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned, removed, spans, dropped

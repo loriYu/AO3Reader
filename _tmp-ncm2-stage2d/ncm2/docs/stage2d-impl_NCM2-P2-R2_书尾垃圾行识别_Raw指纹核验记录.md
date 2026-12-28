@@ -12,9 +12,9 @@
 | `src/ncm2/library/ingest/completion_signals.py`（本批改动） | 200 | 10541 | 10541 | 10541 | `b81d3b053cd7` | OK |
 | `tests/test_ncm2_p2_r2_junk_line.py`（本批新增） | 200 | 10657 | 10657 | 10657 | `0c5d9185e1f3` | OK |
 
-## 台账文档（台账提交后核验；本记录自身 blob 不回填）
+## 台账文档（提交 `6777a54646cf0bfbcda61e7726f96b994277790b` 核验；本记录自身 blob 不回填）
 
 | 文件 | HTTP | Content-Length | blob 字节 | Raw 字节 | SHA256(前12) | 比对 |
 |---|---|---|---|---|---|---|
-| `docs/stage2d-impl_NCM2-P2-R2_书尾垃圾行识别_交付说明.md` | — | — | — | — | — | 待回填 |
-| `docs/stage2d-impl_NCM2-P2-R2_书尾垃圾行识别_测试记录.txt` | — | — | — | — | — | 待回填 |
+| `docs/stage2d-impl_NCM2-P2-R2_书尾垃圾行识别_交付说明.md` | 200 | 5281 | 5281 | 5281 | `695fb11179e4` | OK |
+| `docs/stage2d-impl_NCM2-P2-R2_书尾垃圾行识别_测试记录.txt` | 200 | 4430 | 4430 | 4430 | `782107c182c0` | OK |

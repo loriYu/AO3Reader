@@ -317,6 +317,24 @@ def test_confirm_completion_transaction_failure_not_faked(tmp_path: Path):
         row = s.get(BookRow, ids["completion"])
         assert row.completion == models.COMPLETION_UNKNOWN
         assert row.confirmed is False
+
+    # 事务中断闭环必须记 FAILED，不得伪报 SUCCESS；无成功事件，有一条失败事件。
+    with audit_db.session() as s:
+        intents = _completion_intents(s)
+        assert len(intents) == 1
+        assert intents[0].outcome == Outcome.FAILED.value
+        success = list(s.scalars(
+            select(SecurityAuditEventRow).where(
+                SecurityAuditEventRow.event_type == EVENT_EXEC_SUCCESS,
+            )
+        ).all())
+        assert success == []
+        failure = list(s.scalars(
+            select(SecurityAuditEventRow).where(
+                SecurityAuditEventRow.event_type == EVENT_EXEC_FAILURE,
+            )
+        ).all())
+        assert len(failure) == 1
     db.close()
     audit_db.close()
 

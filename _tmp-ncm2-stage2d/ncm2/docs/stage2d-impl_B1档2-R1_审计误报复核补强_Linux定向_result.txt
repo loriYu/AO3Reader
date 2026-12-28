@@ -1,0 +1,15 @@
+# B1 档 2-R1 · 审计误报复核补强 · Linux 定向回归
+# 环境: vm Linux（Python 3.12.11 / pytest 9.2.0 / SQLAlchemy 2.1.9 / PySide6 6.12.1 / cryptography 51.0.1）
+# 运行口径: PYTHONPATH=src QT_QPA_PLATFORM=offscreen，cwd=_tmp-ncm2-stage2d/ncm2，隔离临时目录
+# 定向范围: tests/test_pending_service.py + test_pending_completion_grouping_b1.py
+#           + test_ui_pending_completion_e2e_b1.py + test_ui_pending.py + test_ui_pending_scan_b1.py
+# 说明: 本轮仅测试断言补强（事务中断用例补审计终态 FAILED / 无 SUCCESS 事件 / 一条 FAILURE 事件），产品写回与闸门逻辑未改。
+# 提交基线: ec9d47420637c093047a75fc9d9f165c3f096124（= origin/main）
+
+19 passed (test_pending_service.py)
+15 passed (test_pending_completion_grouping_b1.py)
+ 1 passed (test_ui_pending_completion_e2e_b1.py)
+15 passed (test_ui_pending.py)
+ 1 passed (test_ui_pending_scan_b1.py)
+51 passed in 17.04s
+EXIT=0

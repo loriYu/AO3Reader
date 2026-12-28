@@ -11,3 +11,10 @@
 | `src/ncm2/library/identify_service.py` | 200 | 16580 | 16580 | 16580 | `373fcbafa5bf` | OK |
 | `src/ncm2/library/completion_batch_service.py` | 200 | 3726 | 3726 | 3726 | `47edc0074205` | OK |
 | `tests/test_b2b2_identify_service.py` | 200 | 11342 | 11342 | 11342 | `7ada3fae5894` | OK |
+
+台账文档（按台账提交 `b478de3e5ea87221adf2c01a0f1adf20b9f6b578` 核验；本记录自身 blob 不回填）：
+
+| 文件 | HTTP | Content-Length | blob 字节 | Raw 字节 | SHA256(前12) | 比对 |
+|---|---|---|---|---|---|---|
+| `docs/..._交付说明.md` | 200 | 5694 | 5694 | 5694 | `c312ac628831` | OK |
+| `docs/..._测试记录.txt` | 200 | 1530 | 1530 | 1530 | `9a659db78355` | OK |

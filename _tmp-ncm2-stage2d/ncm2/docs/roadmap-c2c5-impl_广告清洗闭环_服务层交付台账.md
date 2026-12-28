@@ -33,10 +33,22 @@
 - 取消 / 拒绝不落清洗结果；已写回记录不可取消，恢复走 `restore`。
 - 未连接正式库、正式资料目录或真实云端；缤纷 S3 保持暂停；未解除生产授权挂账①。
 
-## 4. 测试结果（Linux，本阶段）
+## 4. 测试结果
+
+### Linux（Python 3.12.11 / pytest 9.2.0 / SQLAlchemy 2.1.9 / PySide6 6.12.1，offscreen）
 
 - 定向：`tests/test_c2c5_ad_clean_service.py` **8 passed**（隔离库 + 真实 entry / writer / gateway / 审计骨架）。
 - 全量：清 `__pycache__` 后全量回归 **1774 passed, 2 skipped, 0 持续性失败**；其中 `test_archive_service.py::test_concurrent_archive_same_target_at_most_one_wins` 全量并跑时出现 1 例并发时序偶发失败，单跑与整文件（35 passed）均通过，归档服务不在本批改动范围，判为已知并发 flaky、非本批回归；未为过测试放宽任何闸门或路径守卫。
+
+### Windows / NTFS（Win11 22H2，Python 3.13.16 / pytest 9.2.0 / SQLAlchemy 2.1.10 / PySide6 6.12.1，非提权用户态，offscreen）
+
+- 检出同步到本批 HEAD `68cc826d066f85752fbb45d280c3ead0d05774df` 后实测。
+- 定向：`tests/test_c2c5_ad_clean_service.py` **8 passed**（NTFS，本批新增用例无失败）。
+- 全量：**1760 passed, 2 skipped, 14 failed**；14 例全部为既有平台遗留分类，本批未新增 Windows 回归：
+  - A 软链 / 隔离边界非提权 8 例（`test_config_trial_isolation` 4、`test_d7_f5_backup_restore_rollback::test_restore_rejects_symlink_escape` 1、`test_ingest_pipeline` 软链 2、`test_ui_trial_import_loop::test_trial_isolation_guards` OSError 1）——非提权用户无法创建符号链接所致。
+  - B 审计 journal 目录项持久化 5 例（`test_d6_audit_service`）。
+  - C QUrl 归一化夹具期望值 1 例（`test_detail_preview_ui::test_open_source_file_and_dir_opens_local`）。
+- 上述遗留失败不隐瞒，也未为过测试削弱 fail-closed 闸门、路径守卫或审计机制；Linux 结果不冒充 Windows 验证。
 - 覆盖：扫描只读留痕；新规则参与下一次诊断；取消不写入；确认后正文 + 简介持久化、重启重读一致；身份指纹冲突拒绝；备份还原；重复确认幂等；批量逐本独立结果、缺白名单整批拒绝。
 
 ## 5. 尚未落地（下一阶段切片，不冒充已完成）
@@ -44,7 +56,6 @@
 - 复核预览 / 确认 / 取消 / 还原的 Qt 页面与主窗口接线（服务层已备，UI 未接入）。
 - 导入流水线在落库后自动触发诊断留痕（当前由 `scan_books` 对已入库资料按需重扫）。
 - 经真实导入链路 + 实际 UI 操作的端到端贯通测试；隐私模式正文片段脱敏在 UI 层的复核。
-- Windows / NTFS 实测（本阶段仅 Linux 回归；不以 Linux 结果冒充 Windows 验证）。
 - 规则误判反馈回流、词典增删、规则导入导出、测试实验室（沿用 C1 遗留口径，不在本批）。
 
 ## 6. 复用与未改动

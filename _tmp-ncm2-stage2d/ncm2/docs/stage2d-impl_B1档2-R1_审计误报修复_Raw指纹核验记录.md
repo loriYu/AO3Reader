@@ -17,10 +17,11 @@
 |---|---|---|
 | `c4ccfe6` | 源码 / 测试 / 台账落地 | `pending_service.py`、`test_pending_completion_grouping_b1.py`、两份映射矩阵 |
 | `27ba53c` | E2E 夹具可移植性适配（仅测试） | `test_ui_pending_completion_e2e_b1.py` |
-| `003c9a8` | 文档 / 结果记录 | 4 份 Linux/Windows 结果记录、本批交付说明 |
+| `003c9a8` | 文档 / 结果记录 | 4 份 Linux/Windows 结果记录、本批交付说明（收口笔前版本） |
+| `8e3f6e5` | 交付说明收口笔（无业务改动） | 交付链 SHA 回填，交付说明终版 |
 | （本记录提交） | Raw 核验记录 | 本记录 |
 
-## 三、逐文件核验结果（10/10 通过，提交 `003c9a8`）
+## 三、逐文件核验结果（10/10 通过；源码/测试/台账/记录提交 `003c9a8`，交付说明收口笔终版 `8e3f6e5`）
 
 | # | 文件 | HTTP | Content-Length | 下载字节 | Git blob 字节 | 下载 == Git blob | 结果 |
 |---:|---|---:|---:|---:|---:|---|---|
@@ -33,7 +34,7 @@
 | 7 | `docs/…R1…full_regression.txt` | 200 | 593 | 593 | 593 | 逐字节一致 | PASS |
 | 8 | `docs/…R1…windows_定向_result.txt` | 200 | 657 | 657 | 657 | 逐字节一致 | PASS |
 | 9 | `docs/…R1…windows_full_regression.txt` | 200 | 4661 | 4661 | 4661 | 逐字节一致 | PASS |
-| 10 | `docs/…R1…交付说明.md`（收口笔前版本，提交 `003c9a8`） | 200 | 7003 | 7003 | 7003 | 逐字节一致 | PASS |
+| 10 | `docs/…R1…交付说明.md`（收口笔终版，提交 `8e3f6e5`） | 200 | 7366 | 7366 | 7366 | 逐字节一致 | PASS |
 
 ## 四、Git blob SHA-256（下载内容 == Git blob，逐字节一致）
 
@@ -48,7 +49,7 @@
 | `docs/…R1…full_regression.txt` | 593 | `76992a592796ee5ae5edfadc35ec80c43efeb9fa9976f254b3706221705515c8` |
 | `docs/…R1…windows_定向_result.txt` | 657 | `cb33cc70afbd6a9218ee577e21a0fb528fcc3d95852f01b2c80bb6e5b2e09a10` |
 | `docs/…R1…windows_full_regression.txt` | 4661 | `94b3021b2837a05115ff8747c6918279ff91755c2d334d074ed085e70bb2b6de` |
-| `docs/…R1…交付说明.md`（收口笔前版本，提交 `003c9a8`） | 7003 | `e77809756afb723014fa1e4ed3cff1be1a27d9bd5514d325663100ae3f9a7b1f` |
+| `docs/…R1…交付说明.md`（收口笔终版，提交 `8e3f6e5`） | 7366 | `2e15fdcc8e8aec3de2384924d0afa06e17781bf459b20987f1f652ece49c7ae2` |
 
 Raw 基址：`https://raw.githubusercontent.com/loriYu/AO3Reader/<sha>/_tmp-ncm2-stage2d/ncm2/<rel>`；ASCII 路径段不编码，中文路径段按百分号编码。本记录自身 blob 指纹按口径不回填本记录；交付说明收口笔终版指纹见文末补记。
 

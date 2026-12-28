@@ -1,0 +1,87 @@
+NCM2-P3-3 正文头部五组识别规则迁移与 TXT 导入 / 待整理链路接线 · 测试记录
+======================================================
+
+基线
+----
+- NCM2 开工功能提交: 1bd14cac8ccfd6768b159dde6b00da4b929246f3（P3-2-R1 修复）
+- 盘点台账: 6bd4e7eba6400e57bc7ea0accb6d1a41b7850953
+- NCM1 固定对照: eaa3665830a91b8944e3c68ff9f96152f7ec4eb4（v0.4.207 快照 parsers/txt.py）
+
+环境
+----
+- vm Linux；Python 3.12.11；pytest 9.2.0；PySide6 6.12.1；SQLAlchemy 2.1.9
+- QT_QPA_PLATFORM=offscreen；无 Windows 实机
+
+一、本批新增快照对照用例（test_ncm2_p3_3_txt_meta.py）
+------------------------------------------------------
+- test_rule_snapshot_parity：HEAD_CHARS / TAIL_CHARS 常量；TITLE_PATTERNS /
+  AUTHOR_PATTERNS 逐条 pattern + flags + 顺序；SUSPECT_AUTHOR_RE / NOT_A_NAME_RE /
+  EXTRA_RE pattern + flags；N1 规则对象从固定快照文件 exec 加载，不手写复制预期值。
+- test_extract_title_author_parity：12 条固定语料（书名 / 书名号 / 作者冒号 / 著者行 /
+  某某著 / 章标题作者 / 书名号作者 / 纯数字作者 / 超长作者 / 无作者 / 空白 / 空串），
+  N1 规则对象按 parse_txt L301-312 口径提取，与 N2 extract_title_author 输出逐项一致。
+- test_detect_extra_parity：6 条番外 / 外传 / 后传 / 小剧场 / 无番外 / 空输入用例，
+  N1 EXTRA_RE 末 20 章标题 + 尾部 2000 字口径与 N2 detect_extra 一致。
+- test_extract_empty_and_whitespace：空串 / 纯空白返回 ("", "")。
+- test_detect_extra_empty_inputs：空章节列表 + 空尾部 / 普通正文尾部均为 False。
+
+二、本批新增链路隔离用例（test_ncm2_p3_3_import_wiring.py）
+----------------------------------------------------------
+导入期 IngestService（隔离 SQLite + PathGuard + HashService + 安全上下文）：
+- test_import_body_author_adopted：文件名无作者、正文有作者 → 采纳正文作者；文件名
+  stem 标题优先于正文规则标题（对齐 N1 identify 优先级）。
+- test_import_filename_author_not_overridden：文件名已有作者 → 正文作者不覆盖。
+- test_import_sidecar_title_not_overridden：sidecar 标题 / 作者 → 正文候选不覆盖。
+- test_import_invalid_body_author_rejected：章标题 / 书名号 / 小标题 / 超长作者一律
+  拒绝留空；纯数字作者属 N2 引擎 _valid_author 闸门范围，由待整理链路覆盖，不在
+  ingest 口径内。
+- test_import_zhu_line_author_adopted：「某某 著」行作者被采纳。
+
+待整理 IdentifyService（LibraryWriter + PreviewService + 准入 / 审计链路）：
+- test_suggest_body_rule_author_adopted：库内标题 / 作者为空、正文规则抽出作者 →
+  建议采纳，来源「正文首段」；只读验证库内原始作者未被改动。
+- test_suggest_db_author_protected：库内已有作者、正文为不同作者 → 保留库内作者，
+  不建议覆盖，来源不归一为「正文首段」。
+
+三、定向回归（本批套件 + 既有识别 / 命名 / 服务 / 导入套件）
+----------------------------------------------------------
+命令:
+  PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q \
+    tests/test_ncm2_p3_3_txt_meta.py \
+    tests/test_ncm2_p3_3_import_wiring.py \
+    tests/test_ncm2_p3_2_author_body_fallback.py \
+    tests/test_ncm2_p3_2_snapshot_parity.py \
+    tests/test_b2b2_identify_service.py \
+    tests/test_b2b_identify_engine.py \
+    tests/test_b2b_recognition_engine.py \
+    tests/test_b2b_intro_clean.py \
+    tests/test_ingest_pipeline.py \
+    tests/test_ingest_innext_a.py
+结果: 158 passed in 19.24s（0 failed）
+
+四、全量回归
+------------
+命令:
+  PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q
+结果: 2088 passed, 2 skipped, 107 warnings in 338.03s（0 failed）
+（P3-2-R1 基线全量 2076 passed / 2 skipped；本批新增 12 项用例：快照 5 + 链路 7）
+
+五、口径核对
+----------
+- 五组规则 pattern / flags / 顺序 / 分组 / 匹配边界与 N1 固定快照一致，未凭经验改写。
+- 文件名 / sidecar / 库内已有值受保护，正文规则候选只补空值；不覆盖已有作者 / 标题。
+- 纯函数层不读数据库 / 文件系统 / Qt / 网络；链路用隔离夹具，不接触正式库 / 正式资料目录。
+- 写回链路沿用既有 preview / apply / undo、LibraryWriter、准入、乐观并发、来源指纹与审计；
+  本批未新增独立写回通道。
+- 编码探测、章节识别、导入既有回归未改动。
+
+边界
+----
+- 未迁入五组规则之外的正文头部规则；未做物理落盘改名 / 目录重命名 / 远端稳定名。
+- 未接云端，缤纷 S3 暂停；未解除授权 / 审计 / PolicyGate / PathGuard / fail-closed。
+- 未接触 N1 正式库、正式资料目录或真实备份。
+- 停在待 ChatGPT 独立复核；复核通过前不启动下一批。
+
+Windows 未测项
+--------------
+- 仅 vm Linux / offscreen 回归；Windows 实机、打包侧载、真机阅读链路未在本批验证。

@@ -728,7 +728,9 @@ def identify(filename: str, parse: FileParse, rules: Any = None, fmt: str = "",
 
     if parse.meta_author:
         source = "内部元数据" if parse.meta_title else "正文"
-        if not ident.author:
+        # 复用既有作者合法性闸门：纯数字 / 括号标签 / 违禁词 / 超长等无效候选不入库建议，
+        # 与文件名 / 正文首段等其他作者来源同一口径。
+        if not ident.author and _valid_author(parse.meta_author):
             ident.author = clean_author(parse.meta_author)
             ident.author_source = source
         ident.candidates.append(

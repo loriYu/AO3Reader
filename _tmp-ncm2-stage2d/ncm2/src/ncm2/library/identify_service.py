@@ -30,7 +30,7 @@ from sqlalchemy import select
 
 from ..security.grant_binding import AuthorizationBinding
 from . import models
-from .ingest import intro_clean, title_clean
+from .ingest import intro_clean, title_clean, txt_meta
 from .ingest.identify import FileParse, author_from_body, identify
 from .orm import BookFileRow, BookRow, BookVersionRow, VERSION_STATUS_CURRENT
 from .writer import LibraryWriter
@@ -362,23 +362,46 @@ class IdentifyService:
             old_summary = row.summary or ""
             updated_at = _iso(row.updated_at)
 
+        # 只读预览通道取正文首尾样例：NCM1 五组头部规则据此补充标题 / 作者候选与
+        # 番外线索；预览服务未装配 / 不可读时保守留空，不猜测、不绕过 PathGuard。
+        preview = None
+        if self._preview is not None:
+            preview = self._preview.preview(row.book_id)
+        preview_head = getattr(preview, "head", "") if preview is not None else ""
+        preview_tail = getattr(preview, "tail", "") if preview is not None else ""
+
+        meta_title, meta_author = "", ""
+        if getattr(preview, "ok", False) and preview_head:
+            body_title, body_author = txt_meta.extract_title_author(preview_head)
+            # 库内已有标题 / 作者受保护：正文规则候选只补空值，不覆盖已有值。
+            meta_title = body_title if not old_title else ""
+            meta_author = body_author if not old_author else ""
+        has_extra = txt_meta.detect_extra([stats["last_chapter"]], preview_tail)
+
         parse = FileParse(
             ok=bool(filename),
             chars=stats["chars"],
             chapter_count=stats["chapter_count"],
             last_chapter=stats["last_chapter"],
-            head_sample="",
+            head_sample=preview_head,
+            meta_title=meta_title,
+            meta_author=meta_author,
+            has_extra=has_extra,
         )
         ident = identify(filename or old_title, parse)
 
-        # 文件名未认出作者、且数据库原有作者也为空时，才复用只读预览通道取正文
-        # 首段样例做作者兜底（对齐 NCM1 library.py 入库 / 识别兜底）。数据库已有
-        # 作者时保留原值，正文首段不得覆盖；预览服务未装配、来源不可读或读取失败
+        # 服务层对齐 N1 reidentify 的正文兜底口径：正文规则抽出的作者在本服务统一
+        # 标记为「正文首段」，与既有作者兜底展示口径一致。
+        if ident.author_source == "正文":
+            ident.author_source = "正文首段"
+
+        # 文件名 / 正文规则都没认出作者、且数据库原有作者也为空时，才复用只读预览
+        # 通道取正文首段样例做作者兜底（对齐 NCM1 library.py 入库 / 识别兜底）。数据库
+        # 已有作者时保留原值，正文首段不得覆盖；预览服务未装配、来源不可读或读取失败
         # 时同样保守保留原作者，不猜测、不绕过 PathGuard。文件名作者优先级最高。
-        if not ident.author and not old_author and self._preview is not None:
-            preview = self._preview.preview(row.book_id)
-            if getattr(preview, "ok", False) and getattr(preview, "head", ""):
-                body_author = author_from_body(preview.head)
+        if not ident.author and not old_author and preview is not None:
+            if getattr(preview, "ok", False) and preview_head:
+                body_author = author_from_body(preview_head)
                 if body_author:
                     ident.author = body_author
                     ident.author_source = "正文首段"

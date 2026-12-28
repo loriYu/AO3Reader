@@ -44,7 +44,7 @@ from ..library.tasks_reader import TaskReader
 from ..library.writer import LibraryWriter
 from ..rules.service import RuleDiagnosisService
 from ..security import LocalModeProvider, PolicyGate
-from ..tasks import TaskRepository, TaskScheduler
+from ..tasks import TaskActionService, TaskRepository, TaskScheduler
 from .main_window import MainWindow
 
 
@@ -58,6 +58,7 @@ class TrialApplication:
     paths: Ncm2Paths
     repo: TaskRepository
     scheduler: TaskScheduler
+    task_action: TaskActionService
     reader: LibraryReader
     task_reader: TaskReader
     writer: LibraryWriter
@@ -132,6 +133,7 @@ def build_trial_application(
 
     repo = TaskRepository(db)
     scheduler = TaskScheduler(repo, entry=entry)
+    task_action = TaskActionService(repo, scheduler, audit=audit)
 
     def _post_ad_diagnosis(book_ids: list[str]) -> None:
         # 导入收尾只读诊断：仅扫描留痕，不调用 confirm / restore 等写回接口。
@@ -147,7 +149,7 @@ def build_trial_application(
 
     window = MainWindow(
         reader, task_reader,
-        writer=writer, repo=repo, scheduler=scheduler,
+        writer=writer, repo=repo, scheduler=scheduler, task_action=task_action,
         history_reader=history_reader, archive_probe=probe,
         pending_service=pending, paths=paths,
         diagnosis_service=diagnosis_service,
@@ -166,7 +168,7 @@ def build_trial_application(
         writer=writer, preview_service=preview_service,
         ingest_service=ingest_service, pending=pending,
         ad_clean_service=ad_clean_service,
-        policy_gate=trial_gate,
+        policy_gate=trial_gate, task_action=task_action,
     )
 
 

@@ -54,6 +54,8 @@ class TaskRecord(Base):
     result_summary: Mapped[str] = mapped_column(Text, default="")
     # 恢复口径：fresh / interrupted / succeeded / unverified（M6-4 落地）。
     recovery_state: Mapped[str] = mapped_column(String(32), default="fresh")
+    # 执行尝试次数：每次进入 RUNNING 执行前 +1（对齐 NCM1 core/tasks.py 口径）。
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
 
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
     started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

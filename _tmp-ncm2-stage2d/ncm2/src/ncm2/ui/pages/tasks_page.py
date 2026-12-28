@@ -1,25 +1,39 @@
-"""任务中心只读页（批次 A5）。
+"""任务中心页（B2-a）。
 
-直接复用 M6 ``TaskReader``（底层 ``TaskRepository``）展示任务数据；本页不提供
-启动 / 取消 / 重试等任何可能触发文件副作用的操作，也不重写任务调度器。
+展示复用 M6 ``TaskReader``（底层 ``TaskRepository``）；本地动作（取消 / 失败重试 /
+查看详情 / 清理已结束记录）经注入的 ``TaskActionService`` 编排，所有写侧动作在
+服务层过审计门禁。未装配动作服务时，动作按钮禁用，页面退化为只读。
+
+边界：不提供云端任务重试 / 取消、压缩包密码续跑；清理记录只删任务记录，不删书籍
+与磁盘文件。
 """
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from typing import Any
+
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QMessageBox,
+    QPushButton,
     QTableWidget,
     QTableWidgetItem,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
 from ...library.tasks_reader import TaskReader
 from ...tasks.status import TaskStatus
+
+_CANCELABLE = {TaskStatus.PENDING.value, TaskStatus.QUEUED.value, TaskStatus.RUNNING.value}
+_RETRYABLE = {TaskStatus.FAILED.value}
 
 
 def _fmt_time(value) -> str:
@@ -33,18 +47,93 @@ def _fmt_time(value) -> str:
 
 _COLUMNS = (
     "任务名称", "类型", "状态", "阶段", "进度", "结果摘要", "错误信息",
-    "创建时间", "开始时间", "结束时间",
+    "创建时间", "开始时间", "结束时间", "尝试",
 )
 
 
-class TasksPage(QWidget):
-    """任务中心只读展示页。"""
+class TaskDetailDialog(QDialog):
+    """只读任务详情对话框：结果 / 错误 / 事件 / 日志，消息经服务层脱敏。"""
 
-    def __init__(self, reader: TaskReader, parent: QWidget | None = None,
-                 presentation: object | None = None) -> None:
+    def __init__(self, detail: dict[str, Any], parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("任务详情")
+        self.resize(640, 520)
+        layout = QVBoxLayout(self)
+
+        head = QLabel(
+            f"{detail.get('name') or ''}　[{detail.get('status') or ''}]"
+            f"　{detail.get('task_type') or ''}"
+        )
+        head.setObjectName("Title")
+        layout.addWidget(head)
+
+        body = QTextEdit()
+        body.setReadOnly(True)
+        body.setPlainText(self._render(detail))
+        layout.addWidget(body, stretch=1)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.Close)
+        buttons.rejected.connect(self.reject)
+        buttons.accepted.connect(self.accept)
+        layout.addWidget(buttons)
+
+    @staticmethod
+    def _render(detail: dict[str, Any]) -> str:
+        lines: list[str] = []
+        lines.append(f"标识：{detail.get('task_id', '')}")
+        lines.append(f"阶段：{detail.get('stage') or '—'}")
+        lines.append(
+            f"进度：{detail.get('progress_done', 0)}/{detail.get('progress_total', 0)}"
+        )
+        lines.append(f"尝试次数：{detail.get('attempts', 0)}")
+        if detail.get("message"):
+            lines.append(f"说明：{detail['message']}")
+        if detail.get("error_message"):
+            lines.append(f"错误：{detail.get('error_code') or ''} {detail['error_message']}".strip())
+        result = detail.get("result") or {}
+        if result:
+            lines.append(f"终态：{result.get('outcome') or '—'}")
+            if result.get("summary"):
+                lines.append(f"结果摘要：{result['summary']}")
+        lines.append("")
+
+        events = detail.get("events") or []
+        if events:
+            lines.append("—— 事件 ——")
+            for ev in events:
+                lines.append(
+                    f"{_fmt_time(ev.get('created_at'))}　"
+                    f"{ev.get('from_status') or '—'} → {ev.get('to_status')}　{ev.get('message') or ''}"
+                )
+        logs = detail.get("logs") or []
+        if logs:
+            lines.append("")
+            lines.append("—— 日志 ——")
+            for log in logs:
+                lines.append(
+                    f"{_fmt_time(log.get('created_at'))}　[{log.get('level') or 'info'}] "
+                    f"{log.get('stage') or ''}　{log.get('message') or ''}"
+                )
+        return "\n".join(lines)
+
+
+class TasksPage(QWidget):
+    """任务中心展示 + 本地动作页。"""
+
+    # 跳转待整理（待确认）页面；由主窗口连接到栈切换。
+    goto_confirm = Signal()
+
+    def __init__(
+        self,
+        reader: TaskReader,
+        parent: QWidget | None = None,
+        presentation: object | None = None,
+        action: object | None = None,
+    ) -> None:
         super().__init__(parent)
         self._reader = reader
         self._pres = presentation
+        self._action = action
         self._build_ui()
         self.refresh()
 
@@ -69,6 +158,23 @@ class TasksPage(QWidget):
             self.status_combo.addItem(status.value, status.value)
         self.status_combo.currentIndexChanged.connect(self.refresh)
         top.addWidget(self.status_combo)
+
+        self.detail_btn = QPushButton("详情")
+        self.cancel_btn = QPushButton("取消")
+        self.retry_btn = QPushButton("重试")
+        self.clear_btn = QPushButton("清理已结束")
+        for button in (self.detail_btn, self.cancel_btn, self.retry_btn, self.clear_btn):
+            button.setEnabled(self._action is not None)
+            top.addWidget(button)
+        self.detail_btn.clicked.connect(self._show_detail)
+        self.cancel_btn.clicked.connect(self._cancel_selected)
+        self.retry_btn.clicked.connect(self._retry_selected)
+        self.clear_btn.clicked.connect(self._clear_finished)
+
+        self.confirm_btn = QPushButton("去待确认")
+        self.confirm_btn.clicked.connect(self.goto_confirm.emit)
+        top.addWidget(self.confirm_btn)
+
         root.addLayout(top)
 
         self.table = QTableWidget(0, len(_COLUMNS))
@@ -79,6 +185,7 @@ class TasksPage(QWidget):
         self.table.setAlternatingRowColors(True)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setStretchLastSection(False)
+        self.table.itemSelectionChanged.connect(self._refresh_actions)
         root.addWidget(self.table, stretch=1)
 
         self.stat_label = QLabel("")
@@ -114,16 +221,107 @@ class TasksPage(QWidget):
                 name, task.task_type, task.status, task.stage or "—", progress,
                 summary or "—", error,
                 _fmt_time(task.created_at), _fmt_time(task.started_at),
-                _fmt_time(task.finished_at),
+                _fmt_time(task.finished_at), str(int(task.attempts or 0)),
             )
             for col, value in enumerate(values):
                 item = QTableWidgetItem(str(value))
                 item.setFlags(item.flags() & ~Qt.ItemIsEditable)
                 self.table.setItem(row, col, item)
+            self.table.item(row, 0).setData(Qt.UserRole, task.task_id)
         if self._pres is not None:
             self.stat_label.setText(self._pres.stat_line(len(tasks)))
         else:
             self.stat_label.setText(f"共 {len(tasks)} 个任务")
+        self._refresh_actions()
+
+    # ---- 动作 ----
+
+    def _selected_task_id(self) -> str | None:
+        row = self.table.currentRow()
+        if row < 0:
+            return None
+        item = self.table.item(row, 0)
+        return item.data(Qt.UserRole) if item is not None else None
+
+    def _selected_status(self) -> str:
+        row = self.table.currentRow()
+        if row < 0:
+            return ""
+        item = self.table.item(row, 2)
+        return item.text() if item is not None else ""
+
+    def _refresh_actions(self) -> None:
+        if self._action is None:
+            self.cancel_btn.setEnabled(False)
+            self.retry_btn.setEnabled(False)
+            self.detail_btn.setEnabled(False)
+            self.clear_btn.setEnabled(False)
+            return
+        status = self._selected_status()
+        has_selection = self._selected_task_id() is not None
+        self.detail_btn.setEnabled(has_selection)
+        self.cancel_btn.setEnabled(has_selection and status in _CANCELABLE)
+        self.retry_btn.setEnabled(has_selection and status in _RETRYABLE)
+        self.clear_btn.setEnabled(True)
+
+    def _show_detail(self) -> None:
+        if self._action is None:
+            return
+        task_id = self._selected_task_id()
+        if not task_id:
+            return
+        try:
+            detail = self._action.detail(task_id)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, "读取详情失败", str(exc))
+            return
+        TaskDetailDialog(detail, self).exec()
+
+    def _cancel_selected(self) -> None:
+        if self._action is None:
+            return
+        task_id = self._selected_task_id()
+        if not task_id:
+            return
+        try:
+            self._action.cancel(task_id)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, "取消失败", str(exc))
+            return
+        self.refresh()
+
+    def _retry_selected(self) -> None:
+        if self._action is None:
+            return
+        task_id = self._selected_task_id()
+        if not task_id:
+            return
+        try:
+            result = self._action.retry_failed(task_id)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, "重试失败", str(exc))
+            return
+        QMessageBox.information(
+            self, "已重试", f"已登记新任务 {result.get('new_task_id', '')}。"
+        )
+        self.refresh()
+
+    def _clear_finished(self) -> None:
+        if self._action is None:
+            return
+        confirm = QMessageBox.question(
+            self, "清理已结束任务",
+            "仅清理已结束任务的记录（事件 / 日志 / 结果），不删除书籍与磁盘文件。是否继续？",
+        )
+        if confirm != QMessageBox.Yes:
+            return
+        try:
+            result = self._action.clear_finished()
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, "清理失败", str(exc))
+            return
+        QMessageBox.information(self, "清理完成", f"已清理 {result.get('removed', 0)} 条记录。")
+        self.refresh()
 
     @staticmethod
     def _progress(done: int, total: int) -> str:

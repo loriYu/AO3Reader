@@ -75,6 +75,7 @@ class MainWindow(QMainWindow):
         writer=None,
         repo=None,
         scheduler=None,
+        task_action=None,
         grant_tasks=None,
         history_reader=None,
         archive_probe=None,
@@ -104,6 +105,7 @@ class MainWindow(QMainWindow):
         self._writer = writer
         self._repo = repo
         self._scheduler = scheduler
+        self._task_action = task_action
         self._grant_tasks = grant_tasks
         self._history_reader = history_reader
         self._archive_probe = archive_probe
@@ -178,7 +180,9 @@ class MainWindow(QMainWindow):
         self.detail_page = DetailPage(
             presentation=self._pres, preview_service=self._preview_service,
         )
-        self.tasks_page = TasksPage(task_reader, presentation=self._pres)
+        self.tasks_page = TasksPage(
+            task_reader, presentation=self._pres, action=self._task_action,
+        )
         self.records_page = (
             RecordsPage(writer, on_undo=self._submit_undo, presentation=self._pres)
             if writer is not None else None
@@ -245,6 +249,7 @@ class MainWindow(QMainWindow):
         self.library_page.book_selected.connect(self._open_detail)
         self.library_page.batch_requested.connect(self._on_batch)
         self.library_page.ad_clean_requested.connect(self._open_ad_clean)
+        self.tasks_page.goto_confirm.connect(self._goto_pending)
         self.detail_page.back_requested.connect(self._back_to_library)
         self.detail_page.edit_requested.connect(self._on_edit_detail)
         self.detail_page.ad_clean_requested.connect(self._open_ad_clean_from_detail)
@@ -279,6 +284,12 @@ class MainWindow(QMainWindow):
                 refresh = getattr(page, "refresh_presentation", None)
                 if callable(refresh):
                     refresh()
+
+    def _goto_pending(self) -> None:
+        """任务中心跳转待整理（待确认）页面；未装配待整理页时忽略。"""
+        if self.pending_page is not None:
+            self.stack.setCurrentIndex(self.stack.indexOf(self.pending_page))
+            self.pending_page.refresh()
 
     def _on_nav_changed(self, row: int) -> None:
         item = self.nav.item(row)

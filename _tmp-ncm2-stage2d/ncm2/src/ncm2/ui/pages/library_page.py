@@ -291,7 +291,7 @@ class LibraryPage(QWidget):
         self.table.setHorizontalHeaderLabels([_COLUMN_LABELS[k] for k in _COLUMN_KEYS])
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
-        self.table.setSelectionMode(QTableWidget.SingleSelection)
+        self.table.setSelectionMode(QTableWidget.ExtendedSelection)
         self.table.setAlternatingRowColors(True)
         self.table.setSortingEnabled(False)
         header = self.table.horizontalHeader()
@@ -579,6 +579,8 @@ class LibraryPage(QWidget):
                 item.setFlags(item.flags() & ~Qt.ItemIsEditable)
                 item.setData(_ROLE_BOOK_ID, book.book_id)
                 if logical == 0:
+                    # 首列作为批量勾选列：可勾选、默认未勾选；多选结果走既有批量写回链路。
+                    item.setCheckState(Qt.Unchecked)
                     tooltip = " · ".join(
                         part for part in (values["title"], values["author"], values["platform"]) if part
                     )

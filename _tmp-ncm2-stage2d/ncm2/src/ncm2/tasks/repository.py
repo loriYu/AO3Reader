@@ -459,6 +459,15 @@ class TaskRepository:
     def context(record: TaskRecord) -> dict[str, Any]:
         return _load(record.context_json)
 
+    def bump_attempts(self, task_id: str) -> int:
+        """进入执行前把该任务尝试次数 +1，返回更新后的次数；记录不存在抛 ``TaskNotFoundError``。"""
+        with self._db.session() as s:
+            record = s.get(TaskRecord, task_id)
+            if record is None:
+                raise TaskNotFoundError(task_id)
+            record.attempts = int(record.attempts or 0) + 1
+            return record.attempts
+
     def events(self, task_id: str) -> list[TaskEvent]:
         with self._db.session() as s:
             return list(
@@ -484,6 +493,54 @@ class TaskRepository:
             return s.scalars(
                 select(TaskResult).where(TaskResult.task_id == task_id)
             ).first()
+
+    # ---- 记录清理（B2-a：仅删除任务记录，不动书库 / 磁盘文件）----
+
+    @staticmethod
+    def is_active_record(record: TaskRecord) -> bool:
+        """是否处于未完成 / 待恢复状态（这类记录不允许被清理删除）。"""
+        try:
+            status = TaskStatus(record.status)
+        except ValueError:
+            return True
+        return status in ACTIVE_STATUSES
+
+    def delete_record(self, task_id: str) -> None:
+        """删除一条已结束任务的记录及其事件 / 日志 / 结果（不触碰任何书库文件）。
+
+        正在未完成 / 待恢复状态的任务拒绝删除；记录不存在抛 ``TaskNotFoundError``。
+        """
+        with self._db.session() as s:
+            record = s.get(TaskRecord, task_id)
+            if record is None:
+                raise TaskNotFoundError(task_id)
+            if self.is_active_record(record):
+                raise InvalidTransitionError(
+                    TaskStatus(record.status), TaskStatus(record.status),
+                    f"任务 {task_id} 尚未结束，不得清理记录",
+                )
+            self._delete_children(s, task_id)
+            s.delete(record)
+
+    def clear_finished(self) -> int:
+        """清理全部已结束任务记录；返回清理条数。未完成 / 待恢复记录保留。"""
+        with self._db.session() as s:
+            records = list(s.scalars(select(TaskRecord)).all())
+            finished = [r for r in records if not self.is_active_record(r)]
+            for record in finished:
+                self._delete_children(s, record.task_id)
+                s.delete(record)
+            return len(finished)
+
+    # ---- 内部 ----
+
+    @staticmethod
+    def _delete_children(s: Session, task_id: str) -> None:
+        for child in (TaskEvent, TaskLog, TaskResult):
+            for row in s.scalars(select(child).where(child.task_id == task_id)).all():
+                s.delete(row)
+        # 先把子表删除落盘，再删主表，避免外键约束在主表 DELETE 时仍命中子行。
+        s.flush()
 
     def session(self) -> Iterator[Session]:
         """暴露底层会话上下文（供调度层在同一事务内复合操作；M6-2 使用）。"""

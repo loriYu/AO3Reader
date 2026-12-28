@@ -259,6 +259,34 @@ def test_fresh_init_table_set_matches_upgraded(tmp_path: Path):
     assert fresh_tables == upgraded_tables
 
 
+def test_tasks_attempts_column_added_on_upgrade(tmp_path: Path):
+    """B2-a：旧库缺少 ``tasks.attempts`` 列时，create_all 补列且旧行保留、默认 0。"""
+    path = tmp_path / "legacy_tasks.db"
+    db = Database(path)
+    db.create_all()
+    with db.session() as s:
+        s.add(task_models.TaskRecord(
+            task_id="t-old-1", task_type="echo", name="旧任务",
+            status="failed", params_json="{}", context_json="{}",
+        ))
+    # 模拟历史旧库：删掉补列迁移要补的列，版本回退。
+    with db.engine.begin() as conn:
+        conn.execute(text("ALTER TABLE tasks DROP COLUMN attempts"))
+        conn.execute(text("UPDATE schema_meta SET value='17' WHERE key='schema_version'"))
+    db.close()
+
+    upgraded = Database(path)
+    upgraded.create_all()
+    cols = {c["name"] for c in inspect(upgraded.engine).get_columns("tasks")}
+    assert "attempts" in cols
+    with upgraded.session() as s:
+        row = s.get(task_models.TaskRecord, "t-old-1")
+        assert row is not None
+        assert int(row.attempts or 0) == 0
+        assert s.get(SchemaMeta, "schema_version").value == SCHEMA_VERSION
+    upgraded.close()
+
+
 def test_pending_version_compare_columns_present(tmp_path: Path):
     """第一批：book_files / book_versions 落字数 / 章节数 / 末章展示线索列。"""
     db = Database(tmp_path / "cols.db")

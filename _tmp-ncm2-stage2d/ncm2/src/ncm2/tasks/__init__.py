@@ -44,10 +44,13 @@ from .recovery_recheck import (
 from .repository import TaskRepository, ACTIVE_STATUSES
 from .scheduler import TaskScheduler
 from .status import TaskStatus
+from .action_service import TaskActionService, TaskActionDeniedError
 
 __all__ = [
     "TaskRepository",
     "TaskScheduler",
+    "TaskActionService",
+    "TaskActionDeniedError",
     "TaskRecovery",
     "TaskStatus",
     "ACTIVE_STATUSES",

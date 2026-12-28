@@ -90,6 +90,7 @@ class TaskReader:
             error_code=record.error_code or "",
             error_message=record.error_message or "",
             result_summary=record.result_summary or "",
+            attempts=int(record.attempts or 0),
             created_at=record.created_at,
             started_at=record.started_at,
             finished_at=record.finished_at,

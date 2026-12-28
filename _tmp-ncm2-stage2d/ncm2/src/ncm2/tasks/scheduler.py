@@ -242,6 +242,8 @@ class TaskScheduler:
                 return
 
             self._repo.transition(task_id, TaskStatus.RUNNING, message="开始执行")
+            # 进入执行前累计尝试次数（对齐 NCM1 口径），仅计数，不改变状态与副作用。
+            self._repo.bump_attempts(task_id)
             handler = self._registry.get(record.task_type)
             if handler is None:
                 raise KeyError(f"未登记任务类型处理器: {record.task_type}")

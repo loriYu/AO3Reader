@@ -83,6 +83,21 @@ class CompletionBatchService:
             })
         return results
 
+    def send_to_pending(
+        self,
+        book_ids: Sequence[str],
+        *,
+        actor: str = "ui-local",
+        task_id: str | None = None,
+        note: str = "",
+    ) -> list[dict[str, Any]]:
+        """把扫描后仍需进一步处理的资料送入既有待整理流程（委派 PendingService 审计链路）。"""
+        if not book_ids:
+            return []
+        return self._pending.mark_pending(
+            list(book_ids), actor=actor, task_id=task_id, note=note,
+        )
+
     def _current_completion(self, book_id: str) -> str:
         with self._db.session() as s:
             row = s.get(BookRow, book_id)

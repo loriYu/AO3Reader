@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ...library import models
+from ...library import models, reasons
 from ...library.pending_service import PendingDeniedError, PendingService
 
 _ROLE_BOOK_ID = Qt.UserRole + 1
@@ -43,6 +43,12 @@ _REASON_OPTIONS = (
     (models.PENDING_REASON_COMPLETION, models.PENDING_REASON_COMPLETION),
     (models.PENDING_REASON_TITLE, models.PENDING_REASON_TITLE),
     (models.PENDING_REASON_OTHER, models.PENDING_REASON_OTHER),
+)
+
+#: 九类归类只读筛选（由结构化标记派生，不落库；与服务层 reason_categories 同源）。
+_CATEGORY_OPTIONS: tuple[tuple[str, str | None], ...] = (
+    ("全部归类", None),
+    *[(cat, cat) for cat in reasons.ORDER],
 )
 
 
@@ -88,6 +94,12 @@ class PendingPage(QWidget):
             self.reason_combo.addItem(label, value)
         self.reason_combo.currentIndexChanged.connect(self.refresh)
         bar.addWidget(self.reason_combo)
+
+        self.category_combo = QComboBox()
+        for label, value in _CATEGORY_OPTIONS:
+            self.category_combo.addItem(label, value)
+        self.category_combo.currentIndexChanged.connect(self.refresh)
+        bar.addWidget(self.category_combo)
 
         self.completion_combo = QComboBox()
         self.completion_combo.addItem("完结：全部", None)
@@ -162,6 +174,7 @@ class PendingPage(QWidget):
         """按筛选条件重读隔离库；读取失败展示错误状态，不伪造空成功。"""
         reason = self.reason_combo.currentData()
         completion = self.completion_combo.currentData()
+        category = self.category_combo.currentData()
         try:
             self._items = self._svc.list_pending(reason=reason, completion=completion)
         except Exception as exc:  # noqa: BLE001 - 界面兜底
@@ -174,6 +187,9 @@ class PendingPage(QWidget):
             self.status_label.setText(f"读取待整理失败：{self._pres_error_text(detail)}")
             self._render_preview_failure(detail)
             return
+
+        if category is not None:
+            self._items = [i for i in self._items if category in i.reason_categories]
 
         prior = self._selected_book_id
         self._render()

@@ -3,6 +3,7 @@
 from .ad_clean_page import AdCleanPage
 from .archive_page import ArchivePage
 from .detail_page import DetailPage
+from .identify_page import IdentifyPage
 from .import_page import ImportPage
 from .library_page import LibraryPage
 from .pending_page import PendingPage
@@ -16,5 +17,5 @@ from .tasks_page import TasksPage
 __all__ = [
     "ArchivePage", "LibraryPage", "DetailPage", "TasksPage", "RecordsPage",
     "PendingPage", "ImportPage", "RulesCatalogPage", "RulesDiagnosisPage",
-    "RulesLibraryPage", "TagRecoveryPage", "AdCleanPage",
+    "RulesLibraryPage", "TagRecoveryPage", "AdCleanPage", "IdentifyPage",
 ]

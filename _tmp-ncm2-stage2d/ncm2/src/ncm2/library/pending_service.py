@@ -195,6 +195,75 @@ class PendingService:
         return results
 
     # ==================================================================
+    # 受控动作：送入待整理（B2-b/2 UI 闭环）
+    # ==================================================================
+
+    def mark_pending(
+        self,
+        book_ids: list[str],
+        *,
+        actor: str,
+        task_id: Optional[str] = None,
+        note: str = "",
+    ) -> list[dict[str, Any]]:
+        """把选中资料重新置为待整理（``needs_confirm=True``），经受控审计链路。
+
+        - 仅翻转待整理标记；不改书名 / 作者 / 简介 / 完结状态，不删除正文或候选留痕；
+        - 审计前置与逐本兜底口径与 :meth:`confirm_books` 一致；单本失败不伪装整批成功；
+        - 不新造自由文本原因写回：归类仍由既有结构化标记经 ``reasons`` 派生。
+        """
+        if not book_ids:
+            raise ValueError("待整理条目为空")
+        if not actor:
+            raise ValueError("操作者不得为空")
+        deduped: list[str] = []
+        seen: set[str] = set()
+        for bid in book_ids:
+            if bid not in seen:
+                seen.add(bid)
+                deduped.append(bid)
+
+        intent_id = self._open_intent(
+            action="mark_pending",
+            category="LOCAL",
+            subject=",".join(deduped),
+            detail={"count": len(deduped), "op": "mark_pending", "note": note},
+            task_id=task_id,
+        )
+        results: list[dict[str, Any]] = []
+        try:
+            with self._db.session() as s:
+                for bid in deduped:
+                    row = s.get(BookRow, bid)
+                    if row is None:
+                        results.append({
+                            "book_id": bid, "ok": False, "reason": "资料不存在",
+                            "needs_confirm": False, "audit_state": "",
+                        })
+                        continue
+                    row.needs_confirm = True
+                    reasons = self._reasons(row, self._has_pending_candidate(s, bid))
+                    results.append({
+                        "book_id": bid, "ok": True, "reason": "",
+                        "needs_confirm": True, "reasons_after": reasons,
+                    })
+        except Exception:
+            self._close_intent(intent_id, Outcome.FAILED, reason="送入待整理事务失败")
+            raise
+
+        failed = [r["book_id"] for r in results if not r["ok"]]
+        if failed:
+            outcome = Outcome.FAILED
+            reason = "部分资料未送入待整理" if len(failed) < len(results) else "全部资料不存在，未写入"
+        else:
+            outcome = Outcome.SUCCESS
+            reason = "已送入待整理"
+        audit_state = self._close_intent(intent_id, outcome, reason=reason)
+        for result in results:
+            result["audit_state"] = audit_state
+        return results
+
+    # ==================================================================
     # 受控动作：完结状态确认回写
     # ==================================================================
 

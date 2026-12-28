@@ -31,6 +31,7 @@ from .pages import (
     AdCleanPage,
     ArchivePage,
     DetailPage,
+    IdentifyPage,
     ImportPage,
     LibraryPage,
     PendingPage,
@@ -59,6 +60,7 @@ _NAV_ITEMS = (
     ("规则词库", "rules_library_page"),
     ("标签恢复", "tag_recovery_page"),
     ("广告清洗", "ad_clean_page"),
+    ("识别整理", "identify_page"),
     ("任务中心", "tasks_page"),
     ("操作记录", "records_page"),
 )
@@ -93,6 +95,8 @@ class MainWindow(QMainWindow):
         tag_recovery_writer=None,
         preview_service=None,
         ad_clean_service=None,
+        identify_service=None,
+        completion_batch=None,
         runtime_mode: str = RUNTIME_PRODUCTION,
         parent: QWidget | None = None,
     ) -> None:
@@ -116,6 +120,8 @@ class MainWindow(QMainWindow):
         self._tag_recovery_service = tag_recovery_service
         self._tag_recovery_writer = tag_recovery_writer
         self._ad_clean_service = ad_clean_service
+        self._identify_service = identify_service
+        self._completion_batch = completion_batch
         self._preview_service = preview_service
         # 诊断服务复用注入的同一词库仓储；未显式传入时由主窗口按 rule_store 构造，
         # 保证诊断预览页与词库管理页读写同一个持久化词库实例。
@@ -155,6 +161,7 @@ class MainWindow(QMainWindow):
             and not (attr == "rules_library_page" and rule_store is None)
             and not (attr == "tag_recovery_page" and tag_recovery_service is None)
             and not (attr == "ad_clean_page" and ad_clean_service is None)
+            and not (attr == "identify_page" and identify_service is None and completion_batch is None)
         )
         for label, attr in nav_items:
             item = QListWidgetItem(label)
@@ -226,6 +233,15 @@ class MainWindow(QMainWindow):
             AdCleanPage(ad_clean_service, presentation=self._pres)
             if ad_clean_service is not None else None
         )
+        self.identify_page = (
+            IdentifyPage(
+                identify_service=identify_service,
+                completion_batch=completion_batch,
+                pending_service=pending_service,
+                presentation=self._pres,
+            )
+            if identify_service is not None or completion_batch is not None else None
+        )
         self.stack.addWidget(self.library_page)
         self.stack.addWidget(self.detail_page)
         self.stack.addWidget(self.tasks_page)
@@ -244,6 +260,8 @@ class MainWindow(QMainWindow):
             self.stack.addWidget(self.tag_recovery_page)
         if self.ad_clean_page is not None:
             self.stack.addWidget(self.ad_clean_page)
+        if self.identify_page is not None:
+            self.stack.addWidget(self.identify_page)
         layout.addWidget(self.stack, stretch=1)
 
         self.library_page.book_selected.connect(self._open_detail)
@@ -279,7 +297,7 @@ class MainWindow(QMainWindow):
                      self.records_page, self.pending_page, self.archive_page,
                      self.import_page, self.rules_diagnosis_page,
                      self.rules_catalog_page, self.rules_library_page,
-                     self.tag_recovery_page, self.ad_clean_page):
+                     self.tag_recovery_page, self.ad_clean_page, self.identify_page):
             if page is not None:
                 refresh = getattr(page, "refresh_presentation", None)
                 if callable(refresh):
@@ -310,6 +328,8 @@ class MainWindow(QMainWindow):
             self.archive_page.refresh()
         elif attr == "ad_clean_page" and self.ad_clean_page is not None:
             self.ad_clean_page.refresh()
+        elif attr == "identify_page" and self.identify_page is not None:
+            self.identify_page.refresh()
 
     def _open_detail(self, book_id: str) -> None:
         detail = self._library_reader.get_detail(book_id)

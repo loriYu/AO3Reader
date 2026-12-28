@@ -24,6 +24,8 @@ from ..library.archive_probe import ArchiveProbe
 from ..library.archive_service import ArchiveService, build_archive_handler
 from ..library.completion_scan_handler import build_completion_scan_handler
 from ..library.completion_scan_service import CompletionScanService
+from ..library.completion_batch_service import CompletionBatchService
+from ..library.identify_service import IdentifyService
 from ..library.ingest import IngestService, build_import_handler
 from ..library.pending_service import PendingService
 from ..library.preview_service import PreviewService
@@ -153,6 +155,12 @@ class Ncm2Application:
         # B1：完结扫描只读建议（不写回元数据、不动文件）；经既有任务调度器注册，
         # 不另造后台线程或定时任务。
         self.completion_scan_service = CompletionScanService(db, self.context.paths)
+        # B2-b/2：识别命名 / 简介重提取服务复用既有 writer / 预览 / 准入审计链路；
+        # 完结批量回写编排复用 pending 受控链路与只读扫描服务。
+        self.identify_service = IdentifyService(
+            db, self.writer, preview_service=self.preview_service)
+        self.completion_batch_service = CompletionBatchService(
+            db, self.pending_service, scan_service=self.completion_scan_service)
         self.scheduler.register(
             "completion-scan",
             build_completion_scan_handler(self.completion_scan_service, self.repo),
@@ -181,6 +189,8 @@ class Ncm2Application:
             preview_service=self.preview_service,
             diagnosis_service=self.diagnosis_service,
             ad_clean_service=self.ad_clean_service,
+            identify_service=self.identify_service,
+            completion_batch=self.completion_batch_service,
         )
 
         # 启动恢复：归位未完成任务（PENDING→QUEUED；RUNNING/CANCEL_REQUESTED→

@@ -1,0 +1,26 @@
+B2-b/2 识别命名 / 简介重提取 / 完结批量回写服务层 · 测试记录
+==============================================================
+
+环境：vm Linux，Python 3.12.11，pytest 9.2.0，SQLAlchemy 2.1.9，PySide6 6.12.1
+运行命令：cd _tmp-ncm2-stage2d/ncm2 && PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q
+
+一、定向（新增隔离测试）
+- 文件：tests/test_b2b2_identify_service.py
+- 结果：12 passed, 0 failed（2.33s）
+
+二、全量回归
+- 结果：1906 passed, 2 skipped, 0 failed（240.62s）
+- 对比基线：B2-b/1 全量 1894 passed / 2 skipped / 0 failed；本切片新增 12 例，全量通过。
+
+三、既有 flaky 用例说明
+- tests/test_scheduler.py::test_concurrent_limit_one（max_concurrent=1 + Event 门控计数 peak 时序抖动）
+- 本轮全量通过；隔离单跑连续 3 次均通过（1.11s / 0.97s / 1.31s），未复现失败。
+- 判定：既有并发时序问题，非本切片改动引入（本切片未改 scheduler 互斥 / 队列逻辑）。
+- 未把历史偶发失败记成本轮稳定通过；若后续隔离复现，按既有 flaky 流程单独排查，不并入本切片回归结论。
+
+四、隔离边界
+- 全部用例使用 tmp_path 隔离 SQLite + 虚构夹具；未连接 NCM1 正式数据库、正式资料目录或真实云端。
+- 未触发真实归档 / 清洗 / 覆盖 / 云端操作；缤纷 S3 保持暂停。
+
+五、Windows 未测项
+- 无 Windows 实机挂载；以上 offscreen / Linux 结果不代表 Windows 端到端验收。

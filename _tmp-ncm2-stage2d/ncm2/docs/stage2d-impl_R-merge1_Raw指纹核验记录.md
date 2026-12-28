@@ -1,6 +1,6 @@
 # R-merge1 Windows 实机验收与可分发构建 · Raw 指纹核验记录
 
-- 核验 HEAD：`be60fe61e6555be35cd1af93e5b5a2ea27b589e8`（父 `ccd3a354b0be04bed1c2bcdcd3d68a395943d430`）；origin/main 同 HEAD。
+- 核验 HEAD：`638281ee24c995ec9b16e6cd65ae33255279f4d1`（父 `1b15cc0e640b0271f93df436565b018e670ddda4`）；origin/main 同 HEAD。本记录文件自身 blob 在提交后复核（见备注）。
 - 核验方式：`git show <HEAD>:<path>` 取本地 blob，与 `https://raw.githubusercontent.com/loriYu/AO3Reader/<HEAD>/<path>` 远端 Raw 逐字节比对；HTTP 状态、Content-Length、字节数、SHA-256 一致。
 
 ## 1. 本轮入库源码 / 文档 blob 核验（HEAD `ccd3a35`）
@@ -11,7 +11,7 @@
 | `_tmp-ncm2-stage2d/ncm2/README.md` | 2198 | `3df02a4de976204e5d8f1e68723adcf5169c14e3d7f0e402a5803c65b321e476` | 200 / 逐字节一致 |
 | `_tmp-ncm2-stage2d/ncm2/packaging/trial_launcher.py` | 563 | `f10c8b864a7a099ca92482270fed763d26d47af958ae52f26cae2a1d8f20ee25` | 200 / 逐字节一致 |
 | `_tmp-ncm2-stage2d/ncm2/packaging/ncm2_trial.spec` | 1350 | `56319563682dfcc56bcdde1e91c2386128d711c1e29e816af0c8429f6280bf52` | 200 / 逐字节一致 |
-| `_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_R-merge1_第一版隔离试用交付说明.md` | 16818 | `4cadf90f510c9ae8482362d872f1e5b722ca2acb04b64fe270a2250d24ab8ee2` | 200 / 逐字节一致 |
+| `_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_R-merge1_第一版隔离试用交付说明.md` | 16824 | `c7188a4834710fe93d60e4d6357377a494c11d360aee922145e17349e526db59` | 200 / 逐字节一致 |
 | `_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_R-merge1_测试记录.txt` | 6356 | `281396e21e8d3ff34631b5d315a034e2734a2310319c7d12e60295fc35c04f2d` | 200 / 逐字节一致 |
 
 ## 2. Windows 分发包产物指纹（不入版本库，Win11 实机打包）
@@ -26,7 +26,7 @@
 
 ## 3. 提交链
 
-`26fab4e35a2c6286b5ee06f50efeffeb6ccb0a29` → `4e0c06c05204864e540e662aba81778f8ade3363`（confirm_books 分流）→ `5f1608d65f6cc28df94a3c84598a26ad9ce0f960`（R-merge1 盘点）→ `3a4c162ed3ff0f14da9233251061638933398bf4` → `47beaef9531f6304e549b3451ddef4dbd6e27ea0` → `5e79d3b20af84d61951e203dff1eb4ed3f534fb0` → `cd9fea9452a40d12610e0d67624d37c24837f7f1` → `a77d0d1243e06ba01d3a081be19b55afcbecccf7`（ps1 加固）→ `ccd3a354b0be04bed1c2bcdcd3d68a395943d430`（打包入口 / 规格）→ `be60fe61e6555be35cd1af93e5b5a2ea27b589e8` → `1b15cc0e640b0271f93df436565b018e670ddda4`（指纹回填 / 核验记录链）。
+`26fab4e35a2c6286b5ee06f50efeffeb6ccb0a29` → `4e0c06c05204864e540e662aba81778f8ade3363`（confirm_books 分流）→ `5f1608d65f6cc28df94a3c84598a26ad9ce0f960`（R-merge1 盘点）→ `3a4c162ed3ff0f14da9233251061638933398bf4` → `47beaef9531f6304e549b3451ddef4dbd6e27ea0` → `5e79d3b20af84d61951e203dff1eb4ed3f534fb0` → `cd9fea9452a40d12610e0d67624d37c24837f7f1` → `a77d0d1243e06ba01d3a081be19b55afcbecccf7`（ps1 加固）→ `ccd3a354b0be04bed1c2bcdcd3d68a395943d430`（打包入口 / 规格）→ `be60fe61e6555be35cd1af93e5b5a2ea27b589e8` → `1b15cc0e640b0271f93df436565b018e670ddda4` → `638281ee24c995ec9b16e6cd65ae33255279f4d1`（指纹回填 / 核验记录链）。
 
 ## 备注
 

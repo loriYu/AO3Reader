@@ -22,9 +22,17 @@ from ncm2.library.orm import (
     BookRow,
     BookVersionRow,
     CandidateRow,
+    AuditIntentRow,
+    SecurityAuditEventRow,
 )
 from ncm2.library.pending_service import PendingDeniedError, PendingService
-from ncm2.security.audit_service import AuditService
+from ncm2.security.audit_service import (
+    AuditService,
+    EVENT_EXEC_SUCCESS,
+    EVENT_EXEC_FAILURE,
+    STATE_PENDING_REPAIR,
+)
+from ncm2.security.result import Outcome
 
 
 def _make_db(tmp_path: Path) -> Database:
@@ -259,11 +267,145 @@ def test_confirm_does_not_touch_body_files(tmp_path: Path):
     db.close()
 
 
+def _confirm_intents(s) -> list[AuditIntentRow]:
+    return list(s.scalars(
+        select(AuditIntentRow).where(AuditIntentRow.action == "confirm_books")
+    ).all())
+
+
+def _events(s, event_type: str) -> list[SecurityAuditEventRow]:
+    return list(s.scalars(
+        select(SecurityAuditEventRow).where(
+            SecurityAuditEventRow.event_type == event_type,
+        )
+    ).all())
+
+
 def test_confirm_missing_book_reports_not_found(tmp_path: Path):
     db = _make_db(tmp_path)
     svc = PendingService(db, audit=AuditService(db))
     results = svc.confirm_books(["no-such"], actor="tester")
     assert results[0]["ok"] is False and "不存在" in results[0]["reason"]
+
+    # 全部缺失、零写入：整体审计必须 FAILED，不得记 SUCCESS / 成功事件。
+    with db.session() as s:
+        intents = _confirm_intents(s)
+        assert len(intents) == 1
+        assert intents[0].outcome == Outcome.FAILED.value
+        assert _events(s, EVENT_EXEC_SUCCESS) == []
+        assert len(_events(s, EVENT_EXEC_FAILURE)) == 1
+    db.close()
+
+
+def test_confirm_batch_all_success_records_success(tmp_path: Path):
+    """全部成功：整体审计记 SUCCESS。"""
+    db = _make_db(tmp_path)
+    ids = _seed(db)
+    svc = PendingService(db, audit=AuditService(db))
+
+    results = svc.confirm_books([ids["clean"], ids["completion"]], actor="tester")
+    assert all(r["ok"] for r in results)
+
+    with db.session() as s:
+        intents = _confirm_intents(s)
+        assert len(intents) == 1
+        assert intents[0].outcome == Outcome.SUCCESS.value
+        assert len(_events(s, EVENT_EXEC_SUCCESS)) == 1
+        assert _events(s, EVENT_EXEC_FAILURE) == []
+        clean = s.get(BookRow, ids["clean"])
+        assert clean.confirmed is True
+    db.close()
+
+
+def test_confirm_batch_partial_failure_records_failed(tmp_path: Path):
+    """部分成功、部分缺失：整体审计记 FAILED，不伪装全部成功；已存在资料仍确认。"""
+    db = _make_db(tmp_path)
+    ids = _seed(db)
+    svc = PendingService(db, audit=AuditService(db))
+
+    results = svc.confirm_books([ids["clean"], "no-such"], actor="tester")
+    by_id = {r["book_id"]: r for r in results}
+    assert by_id[ids["clean"]]["ok"] is True
+    assert by_id["no-such"]["ok"] is False
+
+    with db.session() as s:
+        intents = _confirm_intents(s)
+        assert len(intents) == 1
+        assert intents[0].outcome == Outcome.FAILED.value
+        # 不得出现成功事件。
+        assert _events(s, EVENT_EXEC_SUCCESS) == []
+        assert len(_events(s, EVENT_EXEC_FAILURE)) == 1
+        # 已存在资料的确认写入保留；缺失资料仍不存在。
+        assert s.get(BookRow, ids["clean"]).confirmed is True
+        assert s.get(BookRow, "no-such") is None
+    db.close()
+
+
+def test_confirm_batch_transaction_failure_not_faked(tmp_path: Path):
+    """事务中断：闭环记 FAILED、上抛、正本无部分写入。"""
+    db = _make_db(tmp_path)
+    audit_db = Database(tmp_path / "audit-tx.db")
+    audit_db.create_all()
+    ids = _seed(db)
+    svc = PendingService(db, audit=AuditService(audit_db))
+
+    class _BoomSession:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def get(self, *a, **k):
+            raise RuntimeError("事务中断 secret-batch")
+
+    orig = db.session
+    db.session = lambda: _BoomSession()  # type: ignore[assignment]
+    try:
+        with pytest.raises(RuntimeError, match="secret-batch"):
+            svc.confirm_books([ids["clean"], ids["completion"]], actor="tester")
+    finally:
+        db.session = orig  # type: ignore[assignment]
+
+    with db.session() as s:
+        row = s.get(BookRow, ids["clean"])
+        assert row.confirmed is False
+        assert row.needs_confirm is True
+    with audit_db.session() as s:
+        intents = _confirm_intents(s)
+        assert len(intents) == 1
+        assert intents[0].outcome == Outcome.FAILED.value
+        assert _events(s, EVENT_EXEC_SUCCESS) == []
+        assert len(_events(s, EVENT_EXEC_FAILURE)) == 1
+    db.close()
+    audit_db.close()
+
+
+def test_confirm_batch_audit_close_exception_not_faked(tmp_path: Path):
+    """审计闭环抛异常：业务写入落地，审计维度 pending_repair，不伪报 SUCCESS。"""
+    db = _make_db(tmp_path)
+    ids = _seed(db)
+    audit = AuditService(db)
+    svc = PendingService(db, audit=audit)
+
+    def _boom(*_a, **_k):
+        raise RuntimeError("审计闭环中断 secret-close")
+
+    orig_close = audit.complete_intent
+    audit.complete_intent = _boom  # type: ignore[assignment]
+    try:
+        results = svc.confirm_books([ids["clean"]], actor="tester")
+    finally:
+        audit.complete_intent = orig_close  # type: ignore[assignment]
+
+    assert results[0]["ok"] is True
+    assert results[0]["audit_state"] == STATE_PENDING_REPAIR
+    with db.session() as s:
+        row = s.get(BookRow, ids["clean"])
+        assert row.confirmed is True
+        intents = _confirm_intents(s)
+        assert len(intents) == 1
+        assert intents[0].outcome != Outcome.SUCCESS.value
     db.close()
 
 

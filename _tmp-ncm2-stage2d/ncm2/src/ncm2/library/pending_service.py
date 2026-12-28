@@ -180,9 +180,16 @@ class PendingService:
             self._close_intent(intent_id, Outcome.FAILED, reason="确认事务失败")
             raise
 
-        audit_state = self._close_intent(
-            intent_id, Outcome.SUCCESS, reason="批量确认完成",
-        )
+        # 整体审计 outcome 按逐本真实结果分流：全部成功才记 SUCCESS；
+        # 全部缺失 / 部分失败记 FAILED，不得把部分失败伪装成全部成功。
+        failed = [r["book_id"] for r in results if not r["ok"]]
+        if failed:
+            outcome = Outcome.FAILED
+            reason = "部分资料确认失败" if len(failed) < len(results) else "全部资料不存在，未写入"
+        else:
+            outcome = Outcome.SUCCESS
+            reason = "批量确认完成"
+        audit_state = self._close_intent(intent_id, outcome, reason=reason)
         for result in results:
             result["audit_state"] = audit_state
         return results

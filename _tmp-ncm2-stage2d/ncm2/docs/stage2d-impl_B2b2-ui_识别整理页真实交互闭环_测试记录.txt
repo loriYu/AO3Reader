@@ -1,0 +1,57 @@
+B2-b/2 UI 切片（识别整理页真实交互闭环）测试记录
+==================================================
+
+开工基线代码：b34e47854486799fd1845d8153fb33b9a9819ee8
+NCM1 对照基线：eaa3665830a91b8944e3c68ff9f96152f7ec4eb4
+本切片代码提交：d3bcc48048d2388228823e1eba708793de70df10
+
+环境
+----
+- OS：Linux（vm 在线环境，无 Windows 实机挂载）
+- Python 3.12.11 / pytest 9.2.0 / SQLAlchemy 2.1.9 / PySide6 6.12.1
+- 运行方式：QT_QPA_PLATFORM=offscreen，PYTHONPATH=src
+- 测试命令：
+  cd _tmp-ncm2-stage2d/ncm2 && PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q
+
+新增隔离交互测试
+----------------
+文件：tests/test_b2b2_identify_ui.py（13 例）
+
+1. test_read_suggestions_readonly            只读建议，原始书名/作者不被改动
+2. test_identify_preview_then_apply_persisted 勾选→预览→应用落库，页面重读后保持
+3. test_apply_without_preview_denied         未预览直接应用被拒，数据库不变、无成功记录
+4. test_summary_changed_apply_persisted     changed 简介候选受控回填，重读保持
+5. test_summary_non_changed_not_checkable   same/empty/still_ad 候选勾选框禁用
+6. test_completion_scan_apply_and_send_pending 完结受控回写 + 送入待整理翻转 needs_confirm
+7. test_scope_selected_reads_only_checked   当前勾选作用域只纳入勾选条目
+8. test_scope_package_matches_real_subdir   单包作用域只匹配真实子目录成员
+9. test_manual_edit_and_multi_select_applied 人工改写建议书名 + 多选两本同时受控应用
+10. test_privacy_mode_masks_and_locks_edit  隐私模式脱敏展示，候选编辑框锁定
+11. test_completion_conflict_override_marked 建议与人工目标不一致记人工覆盖标记
+12. test_pending_category_filter_wired       待整理九类归类下拉与 reason_categories 同源过滤
+13. test_main_window_wires_identify_page    主窗口装配识别整理页与导航项
+
+定向结果
+--------
+命令：pytest tests/test_b2b2_identify_ui.py tests/test_b2b2_identify_service.py tests/test_ui_pending.py -q
+结果：50 passed（含本切片 13 例 + 既有 identify 服务层 / 待整理套件）
+
+全量回归
+--------
+命令：pytest -q
+结果：1929 passed, 2 skipped, 0 failed（268.51s，107 warnings 为既有 SQLAlchemy 弃用告警与 ZIP 重名告警，非本批引入）
+
+既有 flaky 说明
+--------------
+- tests/test_scheduler.py::test_concurrent_limit_one：既有时序抖动用例（max_concurrent=1 + Event 门控计数 peak）。
+  本切片单独复跑 tests/test_scheduler.py：9 passed，未复现抖动；全量回归中亦未失败。
+
+安全 / 边界核对
+--------------
+- 预览 / 扫描全程只读，未落库、未改原始正文或简介；测试断言应用前后原始行与写回结果一致。
+- 未预览 / 无白名单 / 候选状态不合格 / 候选与重复核不一致 / 旧简介或来源变化路径均由服务层拒绝，不产生成功记录。
+- 未连接 NCM1 正式库、正式资料目录或云端；未执行缤纷 S3 操作；未恢复来源读取放宽批次。
+
+Windows 未测项
+--------------
+仅 Linux offscreen 验证；Windows 实机端到端交互（勾选 / 预览 / 应用 / 撤销 / 重启重读）待实机验收，offscreen 结果不替代 Windows 结论。

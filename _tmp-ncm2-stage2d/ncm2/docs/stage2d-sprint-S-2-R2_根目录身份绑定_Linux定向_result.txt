@@ -1,0 +1,14 @@
+S-2-R2 根目录身份绑定 · 定向回归（Linux offscreen）
+
+命令：PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest
+  tests/test_config_trial_isolation.py
+  tests/test_ui_import_d83.py
+  tests/test_ui_import_meta_edit_loop.py
+  tests/test_ui_trial_import_loop.py
+  tests/test_ui_app.py
+
+环境：Python 3.12.11，pytest 9.2.0，QT_QPA_PLATFORM=offscreen，SQLAlchemy 2.1.9；
+工作目录 _tmp-ncm2-stage2d/ncm2。
+
+49 passed in 11.39s
+0 failed

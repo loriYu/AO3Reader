@@ -1,0 +1,9 @@
+# S-2-R2 根目录身份绑定 · Windows 未运行记录
+
+> 本轮隔离测试均在 Linux（Python 3.12.11，pytest 9.2.0，QT_QPA_PLATFORM=offscreen，SQLAlchemy 2.1.9）执行。
+> 本轮未在 Windows / NTFS 环境运行任何用例；以下 Linux 结果不替代 Windows 验证。
+
+- Linux 定向：`stage2d-sprint-S-2-R2_根目录身份绑定_Linux定向_result.txt`（49 passed）。
+- Linux 全量：`stage2d-sprint-S-2-R2_根目录身份绑定_full_regression.txt`（1750 passed, 2 skipped, 0 failed）。
+- Windows / NTFS：**未运行**。根目录规范化、软链 / 重解析点解析后同一性判定在 Windows 盘符、路径分隔符、
+  文件锁定与中文目录名下的表现，待后续接入 Windows 环境后单独实测；不得以 Linux offscreen 结果冒充 Windows 验证。

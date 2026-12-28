@@ -1,0 +1,67 @@
+NCM2-P3-1 命名清理与 byline / titleclean 迁移完成度只读盘点 · 记录
+==============================================================
+
+基线
+----
+- NCM2 HEAD: 9c40690c91e8ed57f4c58f0acd947789e7ef1bd9
+- 远端 main: 9c40690c91e8ed57f4c58f0acd947789e7ef1bd9（git ls-remote origin main 一致）
+- 远端: https://github.com/loriYu/AO3Reader.git
+- NCM1 固定对照 SHA: eaa3665830a91b8944e3c68ff9f96152f7ec4eb4（v0.4.207）
+- 快照路径: _tmp-ncm1-source-audit/source/novelcloud/
+- N2 源码根: _tmp-ncm2-stage2d/ncm2/src/ncm2/
+
+环境（本轮实测）
+--------------
+- vm Linux；Python 3.12.11；pytest 9.2.0；PySide6 6.12.1；SQLAlchemy 2.1.9
+- QT_QPA_PLATFORM=offscreen；无 Windows 实机，offscreen 结果不冒充 Windows 验收
+
+测试读数（只读回归，未改源码 / 测试）
+----------------------------------
+1) 定向（识别 / 命名 / 服务 / UI 四套件）
+   命令:
+     PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q \
+       tests/test_b2b_recognition_engine.py \
+       tests/test_b2b_identify_engine.py \
+       tests/test_b2b2_identify_service.py \
+       tests/test_b2b2_identify_ui.py
+   结果: 76 passed in 7.57s
+
+2) 全量回归
+   命令:
+     PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q
+   结果: 2062 passed, 2 skipped in 229.73s（0 failed）
+
+parity 抽查（本轮手工脚本，未留存临时脚本）
+------------------------------------------
+- byline extract_author_byline: 8 组样例 N1↔N2 输出全等
+- naming: INVALID_CHARS_RE / SPACE_RE / VERSION_TAG_RE pattern 全等；
+  sanitize / authors_to_text / strip_version_tags / build_name / versioned_name 输出全等
+- titleclean: KEEP_TAGS / TAG_WORDS(114) / _PREFIX_RE / _BY_RE / _TAIL_RE / _BOOK_MARK
+  pattern 全等；12 组样例建议书名 / 改动说明 / 风险等级全等
+- identify 引擎: AST 符号 N1 60 / N2 60（N2 另加 FileParse）；大写常量名零差异；
+  正则 pattern 逐项零差异；Identity 字段逐字段一致
+
+证据定位（N2 相对 _tmp-ncm2-stage2d/ncm2/）
+--------------------------------------------
+- ingest/recognition.py L155-198: byline 文内署名（纯函数，无调用方）
+- ingest/identify.py L238-262: author_from_body（纯函数，无调用方）
+- ingest/naming_rules.py L11-96: 规范命名（build_name 仅被 identify.py L764 展示方案调用）
+- ingest/title_clean.py L15-110: 书名清理建议；identify_service.py L378 接通
+- library/identify_service.py L106-125 suggest；L140-156 preview；L162-261 apply；
+  L312-315 undo；L460-472 summary_scope
+- ui/pages/identify_page.py L143-145 作用域下拉；L214-216 完结扫描范围；
+  L440 简介候选固定全量读取（观察项）
+
+缺口（详见盘点报告 §5，本轮不开工）
+----------------------------------
+- 缺口 A: 正文首段作者兜底 author_from_body 未接通服务层（纯函数就绪）
+- 缺口 B: N1 parsers/txt.py 正文头部标题/作者正则族未迁入（纯函数 + 导入期接线）
+- 缺口 C: 物理落盘名 / 云端稳定名（L2/L3 暂缓，本轮不排期）
+- 缺口 D: 识别/命名/byline/titleclean 缺 N1 快照级对照测试（纯测试加固）
+- 观察项 E: 简介页范围选择、撤销按钮 UI 透出，后续评估
+
+边界
+----
+- 本轮未改源码、未改测试、未写业务数据；未连 N1 正式库 / 正式资料目录 / 云端
+- 未解除授权、审计、PolicyGate、PathGuard、fail-closed；缤纷 S3 暂停
+- 停在待 ChatGPT 独立复核；复核通过前不启动 A / B / D 任一施工批次

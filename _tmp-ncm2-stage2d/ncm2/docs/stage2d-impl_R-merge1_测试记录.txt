@@ -9,17 +9,21 @@ R-merge-1 第一版隔离试用集成盘点 · 测试记录（Linux offscreen）
    命令：python -m pytest tests/test_pending_completion_grouping_b1.py tests/test_ui_pending.py tests/test_ui_pending_completion_e2e_b1.py tests/test_ui_pending_scan_b1.py tests/test_completion_scan_b1.py -q
    结果：43 passed in 15.50s（归组 15 + 待整理 UI 15 + E2E 1 + 扫描 1 + 完结扫描 11）
 
-3. 全量
+3. 发布级功能子集（导入 / 列表 / 详情 / 编辑 / 待整理 / 预览 / 归档历史 / 广告清洗 / 隐私）
+   命令：python -m pytest tests/test_ui_trial_import_loop.py tests/test_ui_library_d82.py tests/test_library_reader_d82.py tests/test_detail_preview_ui.py tests/test_ui_meta_edit_loop.py tests/test_writer_metadata_edit_loop.py tests/test_ui_import_meta_edit_loop.py tests/test_pending_service.py tests/test_ui_pending.py tests/test_pending_completion_grouping_b1.py tests/test_ui_pending_completion_e2e_b1.py tests/test_preview_service.py tests/test_ui_preview_consistency.py tests/test_ui_c2_history.py tests/test_history_reader_c2.py tests/test_ui_archive_d85.py tests/test_c2c5_ad_clean_service.py tests/test_c2c5_r3_ui_loop.py tests/test_d6_d_privacy_leak_closure.py tests/test_ui_c2_r2_privacy.py -q
+   结果：247 passed in 85.33s
+
+4. 全量（基线 5f1608d 发布准备复跑）
    命令：python -m pytest tests/ -q
-   结果：1822 passed, 2 skipped, 107 warnings in 443.98s（0 failed）
+   结果：1822 passed, 2 skipped, 107 warnings in 464.89s（0 failed）
    2 skipped 为既有 Windows 专用用例。
 
-4. 本轮新增 / 补强用例（tests/test_pending_service.py）
+5. 本轮新增 / 补强用例（tests/test_pending_service.py）
    - test_confirm_missing_book_reports_not_found（补强：全部缺失 → FAILED，无 SUCCESS 事件，1 条 FAILURE）
    - test_confirm_batch_all_success_records_success（全成功 → SUCCESS，1 条 SUCCESS 事件）
    - test_confirm_batch_partial_failure_records_failed（部分缺失 → FAILED，无 SUCCESS 事件，已存在资料写入保留）
    - test_confirm_batch_transaction_failure_not_faked（事务中断 → FAILED 上抛，正本无部分写入，无 SUCCESS 事件）
    - test_confirm_batch_audit_close_exception_not_faked（审计闭环异常 → pending_repair，outcome ≠ SUCCESS）
 
-5. Windows / NTFS：本轮未在 Windows 运行，14 例既有遗留（软链非提权 8、审计 journal 5、QUrl 归一化 1）未复测，不以 Linux 结果替代。
-6. 隔离边界：未连接正式库 / 正式资料目录 / 真实云端；缤纷 S3 暂停；未执行上传 / 下载 / 删除 / 覆盖 / 迁移 / 对账 / 修复。
+6. Windows / NTFS：本轮未在 Windows 运行，14 例既有遗留（软链非提权 8、审计 journal 5、QUrl 归一化 1）未复测，不以 Linux 结果替代。
+7. 隔离边界：未连接正式库 / 正式资料目录 / 真实云端；缤纷 S3 暂停；未执行上传 / 下载 / 删除 / 覆盖 / 迁移 / 对账 / 修复。

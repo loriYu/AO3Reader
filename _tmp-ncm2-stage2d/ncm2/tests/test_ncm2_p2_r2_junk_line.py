@@ -156,6 +156,12 @@ def test_junk_constants_match_ncm1_snapshot_when_present():
         assert a.pattern == b.pattern, name
         assert a.flags == b.flags, name
 
+    # 规则字符锁定：「整理」后必须是全角左方括号 【(U+3010)，不得被白色方括号 〖(U+3016) 替代。
+    assert "【" in signals.JUNK_STRONG.pattern
+    assert "〖" not in signals.JUNK_STRONG.pattern
+    assert "【" in ns["JUNK_STRONG"].pattern
+    assert "〖" not in ns["JUNK_STRONG"].pattern
+
     # adclean 复用件与 N1 快照逐项一致。
     n1_adclean = {
         "INLINE_AD": ns["INLINE_AD"],
@@ -179,6 +185,26 @@ def test_is_junk_line_matches_ncm1_corpus_when_present():
 
     for line in _POSITIVE_CASES + _NEGATIVE_CASES + _MIXED_LINES:
         assert n1_is(line) == signals.is_junk_line(line), repr(line)
+
+
+def test_junk_bracket_character_boundary_n1_parity():
+    """「整理【」强特征命中；白色方括号「整理〖」不得被当成同一强特征。
+
+    直接断言 JUNK_STRONG.search 以隔离强特征分支（弱特征「整理」可能仍单独命中，
+    不在本边界内）。N1 快照判定器与 N2 输出逐字一致。
+    """
+    ns = _load_ncm1_snapshot()
+    strong_ok, strong_wrong = "整理【正文", "整理〖正文"
+
+    assert signals.JUNK_STRONG.search(strong_ok) is not None
+    assert signals.JUNK_STRONG.search(strong_wrong) is None
+
+    if ns is None:
+        pytest.skip("NCM1 固定 SHA 快照未随包分发")
+    assert ns["JUNK_STRONG"].search(strong_ok) is not None
+    assert ns["JUNK_STRONG"].search(strong_wrong) is None
+    assert ns["is_junk_line"](strong_ok) == signals.is_junk_line(strong_ok)
+    assert ns["is_junk_line"](strong_wrong) == signals.is_junk_line(strong_wrong)
 
 
 # ---- N2 独立判定（不依赖快照）----
@@ -215,6 +241,12 @@ def test_weak_word_long_line_not_junk():
     long_line = "全本故事的主角在这条街上住了很多年，每日清晨都去巷口那家茶馆坐一会儿，听听说书人讲古。"
     assert len(long_line) > 40
     assert signals.is_junk_line(long_line) is False
+
+
+def test_junk_bracket_strong_branch_boundary():
+    # 强特征分支只认全角左方括号 【，白色方括号 〖 不构成该强特征。
+    assert signals.JUNK_STRONG.search("整理【") is not None
+    assert signals.JUNK_STRONG.search("整理〖") is None
 
 
 # ---- 只读性 ----

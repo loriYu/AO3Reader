@@ -815,7 +815,13 @@ class AdCleanService:
 
     def _restore_from_backup(self, target: str, backup_path: Path,
                              expected_sha: str, expected_size: int) -> None:
-        """按备份还原正本；任何环节失败都抛 :class:`DiagnosisRestoreError`，不吞掉。"""
+        """按备份还原正本；任何环节失败都抛 :class:`DiagnosisRestoreError`，不吞掉。
+
+        链路：备份读取 → 备份指纹 / 大小核验 → 受控写入 → **回读正本核验**。写入接口
+        返回成功不代表正本真的恢复成备份内容；必须重新经受控读取链路读回目标正本，
+        实际字节的 SHA-256 与大小同时与备份预期一致，才认定自动恢复成功。回读异常、
+        指纹不符、大小不符、写入异常均上抛可追踪原因。
+        """
         try:
             back = self._read_backup(backup_path)
         except DiagnosisScanError as exc:
@@ -825,6 +831,16 @@ class AdCleanService:
         result = self._write_body(target, back, binding=None, task_id=None)
         if not result.ok:
             raise DiagnosisRestoreError(f"还原写入失败: {result.reason}")
+        # 回读核验：以实际正本字节为准，不凭写入接口返回值认定恢复成功。
+        try:
+            actual, _ = self._read_current_bytes(target)
+        except DiagnosisScanError as exc:
+            raise DiagnosisRestoreError(f"还原后正本回读失败: {exc}") from exc
+        actual_sha = self._hash.hash_bytes(actual)
+        if actual_sha != expected_sha or len(actual) != expected_size:
+            raise DiagnosisRestoreError(
+                "还原后正本与备份核验不一致（SHA-256 / 大小不符），未认定恢复成功",
+            )
 
     def _attempt_restore(self, target: str, backup_path: Path, original: bytes) -> str | None:
         """尝试自动还原；返回 ``None`` 表示成功，否则返回可追踪的失败原因。"""

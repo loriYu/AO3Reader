@@ -112,3 +112,38 @@
 - `AdCleanService` 尚未在 `app.py` / 主窗口装配；生产写入放行仍挂账①；隔离测试夹具未接通 grant / audit 持久化链。
 - 复核 Qt 页面、导入落库后自动诊断钩子、UI E2E、隐私脱敏 UI 复核归下一阶段切片（#1148）。
 - 规则误判反馈回流、词典 / 规则导入导出、测试实验室不在本批范围。
+
+---
+
+# C2–C5-R2 自动恢复正本回读核验（基线 `f4c9cf850a6c732a24ac9e75bbc1a443e813ea90`）
+
+> 状态：**自动恢复后的正本回读核验已补齐并补回归测试；本批不宣告通过，等待独立复核。** 范围仅限自动恢复核验与必要回归测试，未重写 C2-C5 服务，未改生产授权模型，未接正式库 / 正式目录 / 云端。
+
+## 11. R2 问题与修复
+
+- **问题**：R1 的自动恢复 `_restore_from_backup()` 在受控写入成功后，只凭 `_write_body()` 返回值认定恢复成功，缺少正本回读核验；写入接口即使伪报成功，也不能证明原文件真的恢复成备份内容。
+- **修复**（`src/ncm2/library/ad_clean_service.py::_restore_from_backup()`）：保留既有备份读取、备份指纹 / 大小核验、受控写入逻辑；写入成功后重新经受控读取链路 `_read_current_bytes()` 读回目标正本，实际字节 SHA-256 与大小同时与备份预期一致才认定恢复成功。回读异常、指纹不符、大小不符、写入异常均抛 `DiagnosisRestoreError`；`_attempt_restore()` 不把任何失败转成 `None`。`confirm()` 各失败分支继续按真实恢复结果区分 FAILED / UNCERTAIN。
+- **未改动**：手动 `restore()` 既有回读核验、正文 / 简介补偿、指纹回滚、规则集锁定、PathGuard / ProtectedOperationEntry / 授权 / 审计闸门均保留。
+
+## 12. R2 回归测试（`tests/test_c2c5_ad_clean_service.py`，新增 4 例）
+
+| 测试名 | 覆盖场景 | 断言要点 |
+| --- | --- | --- |
+| `test_auto_restore_success_verified_by_readback` | A 自动恢复正常：备份正确、写入成功、回读字节一致 | 恢复核验通过 + 简介补偿通过 → outcome `failed`（已安全恢复），非 UNCERTAIN；正本字节=原件；note 无核验不一致 / 回读失败痕迹 |
+| `test_auto_restore_fake_success_detected` | B 写入接口假成功：返回成功但正本未恢复成备份内容 | 回读核验判失败 → outcome `uncertain`；note 含「核验不一致」；正本≠原件；状态 FAILED |
+| `test_auto_restore_readback_error_recorded` | C 写入成功后正本回读异常 | 回读异常上抛 → outcome `uncertain`；note 含「回读失败」；状态 FAILED |
+| `test_auto_restore_size_mismatch_detected` | D 写入成功但正本字节大小与备份不符 | 回读短字节判指纹 / 大小不符 → outcome `uncertain`；note 含「核验不一致」；状态 FAILED |
+
+E（确认失败状态）由 B / C / D 共同覆盖：恢复未通过核验时 `confirm()` 不返回已安全恢复的 FAILED，一律 UNCERTAIN 并保留可追踪原因。
+
+## 13. R2 测试结果
+
+### Linux（Python 3.12 / pytest 9.2.0 / SQLAlchemy 2.1.x / PySide6 6.12.x，offscreen，隔离 tmp_path）
+
+- 定向：`tests/test_c2c5_ad_clean_service.py` **27 passed**（R1 23 + R2 新增 4）。
+- 关联套件：writer / gateway / path guard / 试用隔离 / schema 迁移 / database / 诊断规则共 **175 passed**。
+- 全量：**1793 passed, 2 skipped, 0 failed**（R1 基线 1789 + R2 新增 4）；未为过测试放宽软链 / 审计 fail-closed / 路径守卫。
+
+### Windows / NTFS
+
+- 本轮 **未运行** Windows 定向 / 全量实测；Linux 结果不冒充 Windows 验证。既有 14 例平台遗留分类待 Windows 环境复测。

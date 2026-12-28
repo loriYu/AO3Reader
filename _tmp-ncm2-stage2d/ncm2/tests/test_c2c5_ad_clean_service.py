@@ -440,6 +440,140 @@ def test_auto_restore_reports_backup_read_failure(env):
         assert scan.status == AD_SCAN_FAILED
 
 
+def test_auto_restore_success_verified_by_readback(env):
+    """R2-A：备份正确、写入成功、回读字节一致，自动恢复成功（原件已安全还原）。"""
+    db, svc, rule_store, paths = env
+    path = _seed_book(db, paths)
+    view = _scan(svc, "b1")
+    original = Path(path).read_bytes()
+
+    orig_write = svc._write_body
+    calls = {"n": 0}
+
+    def _fake_write(target, data, *, binding, task_id):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return ExecutionResult.failed("write", target, "注入：正文写入失败")
+        # 第二次（自动还原）走真实受控写入，回读核验应通过。
+        return orig_write(target, data, binding=binding, task_id=task_id)
+
+    svc._write_body = _fake_write  # type: ignore[method-assign]
+    res = svc.confirm(view["scan_id"], actor="tester")
+    assert not res.ok
+    # 还原核验通过 + 简介补偿通过：按 FAILED（已安全恢复）返回，不是 UNCERTAIN。
+    assert res.outcome.value == "failed"
+    assert Path(path).read_bytes() == original
+    with db.session() as s:
+        scan = s.get(AdScanRow, view["scan_id"])
+        assert scan.status == AD_SCAN_FAILED
+        assert "核验不一致" not in scan.note
+        assert "回读失败" not in scan.note
+
+
+def test_auto_restore_fake_success_detected(env):
+    """R2-B/E：写入接口伪报成功但正本未恢复成备份内容，回读核验必须判失败并返回 UNCERTAIN。"""
+    db, svc, rule_store, paths = env
+    path = _seed_book(db, paths)
+    view = _scan(svc, "b1")
+    original = Path(path).read_bytes()
+
+    calls = {"n": 0}
+
+    def _fake_write(target, data, *, binding, task_id):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return ExecutionResult.failed("write", target, "注入：正文写入失败")
+        # 第二次（还原）伪报成功，但写入的是与备份不一致的内容。
+        Path(target).write_bytes("伪写成其他内容，与备份不一致".encode("utf-8"))
+        return ExecutionResult.success("write", target)
+
+    svc._write_body = _fake_write  # type: ignore[method-assign]
+    res = svc.confirm(view["scan_id"], actor="tester")
+    assert not res.ok
+    # 恢复未通过核验：不得当作已安全恢复的 FAILED，必须 UNCERTAIN 并留可追踪原因。
+    assert res.outcome.value == "uncertain"
+    with db.session() as s:
+        scan = s.get(AdScanRow, view["scan_id"])
+        assert scan.status == AD_SCAN_FAILED
+        assert "核验不一致" in scan.note
+    assert Path(path).read_bytes() != original
+
+
+def test_auto_restore_readback_error_recorded(env):
+    """R2-C：写入成功后正本回读异常，必须记录恢复失败，不认定恢复成功。"""
+    db, svc, rule_store, paths = env
+    path = _seed_book(db, paths)
+    view = _scan(svc, "b1")
+    original = Path(path).read_bytes()
+
+    orig_write = svc._write_body
+    write_calls = {"n": 0}
+
+    def _fake_write(target, data, *, binding, task_id):
+        write_calls["n"] += 1
+        if write_calls["n"] == 1:
+            return ExecutionResult.failed("write", target, "注入：正文写入失败")
+        return orig_write(target, data, binding=binding, task_id=task_id)
+
+    orig_read = svc._read_current_bytes
+    read_calls = {"n": 0}
+
+    def _fake_read(source_path):
+        read_calls["n"] += 1
+        # 读取次序：确认时读原件(1) → 备份回读核验(2) → 还原后正本回读(3)。
+        if read_calls["n"] >= 3:  # 还原后的正本回读
+            raise DiagnosisScanError("注入：正本回读异常")
+        return orig_read(source_path)
+
+    svc._write_body = _fake_write  # type: ignore[method-assign]
+    svc._read_current_bytes = _fake_read  # type: ignore[method-assign]
+    res = svc.confirm(view["scan_id"], actor="tester")
+    assert not res.ok
+    assert res.outcome.value == "uncertain"
+    with db.session() as s:
+        scan = s.get(AdScanRow, view["scan_id"])
+        assert "回读失败" in scan.note
+        assert scan.status == AD_SCAN_FAILED
+
+
+def test_auto_restore_size_mismatch_detected(env):
+    """R2-D：写入成功但正本字节大小与备份不符，回读核验必须判失败。"""
+    db, svc, rule_store, paths = env
+    path = _seed_book(db, paths)
+    view = _scan(svc, "b1")
+    original = Path(path).read_bytes()
+
+    orig_write = svc._write_body
+    write_calls = {"n": 0}
+
+    def _fake_write(target, data, *, binding, task_id):
+        write_calls["n"] += 1
+        if write_calls["n"] == 1:
+            return ExecutionResult.failed("write", target, "注入：正文写入失败")
+        return orig_write(target, data, binding=binding, task_id=task_id)
+
+    orig_read = svc._read_current_bytes
+    read_calls = {"n": 0}
+
+    def _fake_read(source_path):
+        read_calls["n"] += 1
+        # 读取次序：确认时读原件(1) → 备份回读核验(2) → 还原后正本回读(3)。
+        if read_calls["n"] >= 3:  # 还原后回读返回长度不符的短字节
+            return b"short", source_path
+        return orig_read(source_path)
+
+    svc._write_body = _fake_write  # type: ignore[method-assign]
+    svc._read_current_bytes = _fake_read  # type: ignore[method-assign]
+    res = svc.confirm(view["scan_id"], actor="tester")
+    assert not res.ok
+    assert res.outcome.value == "uncertain"
+    with db.session() as s:
+        scan = s.get(AdScanRow, view["scan_id"])
+        assert "核验不一致" in scan.note
+        assert scan.status == AD_SCAN_FAILED
+    assert Path(path).read_bytes() == original
+
+
 def test_manual_restore_missing_backup_failed(env):
     """缺陷 6/7：备份不可读时手动还原不得标记已还原。"""
     db, svc, rule_store, paths = env

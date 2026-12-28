@@ -21,6 +21,7 @@ from sqlalchemy import select
 from ..core.path_guard import PathGuard, PathGuardError
 from . import models
 from .ingest.completion import analyze_chapters, detect_completion
+from .ingest.source_policy import SourcePolicyError
 from .ingest.completion_signals import (
     ONGOING_TAG_RE,
     WRITABLE,
@@ -37,9 +38,19 @@ _TXT_SUFFIX = ".txt"
 class CompletionScanService:
     """完结扫描只读编排：取候选 → 读本地正文 → 三值建议 + 信号留痕。"""
 
-    def __init__(self, db: Any, paths: Any) -> None:
+    def __init__(self, db: Any, paths: Any, *, read_policy: Any = None) -> None:
         self._db = db
         self._guard = PathGuard([paths.library, paths.archive, paths.temp])
+        # 试用 wide 口径下，已登记来源路径可回读；strict 口径仍走既有守卫根。
+        self._read_policy = read_policy
+
+    def _resolve_path(self, source_path: str) -> Path:
+        if self._read_policy is not None:
+            try:
+                return self._read_policy.resolve_read(source_path)
+            except SourcePolicyError as exc:
+                raise PathGuardError(str(exc)) from exc
+        return self._guard.resolve(source_path)
 
     # ------------------------------------------------------------------
     # 只读入口
@@ -89,7 +100,7 @@ class CompletionScanService:
             )
 
         try:
-            p = self._guard.resolve(source_path)
+            p = self._resolve_path(source_path)
         except PathGuardError as exc:
             return self._unknown(
                 book_id, title, author, current_completion, stats,

@@ -22,6 +22,7 @@ from sqlalchemy import select
 from ..core.path_guard import PathGuard, PathGuardError
 from ..db.database import Database
 from .ingest.encoding import DecodedText, decode_bytes
+from .ingest.source_policy import SourcePolicyError
 from .models import BookPreview
 from .orm import BookFileRow, BookVersionRow, VERSION_STATUS_CURRENT
 
@@ -46,9 +47,19 @@ def _read_bounded(p: Path) -> tuple[bytes, bytes]:
 class PreviewService:
     """本地资料正文只读预览服务：只读取回样例，不回写库、不动文件。"""
 
-    def __init__(self, db: Database, paths: Any) -> None:
+    def __init__(self, db: Database, paths: Any, *, read_policy: Any = None) -> None:
         self._db = db
         self._guard = PathGuard([paths.library, paths.archive, paths.temp])
+        # 试用 wide 口径下，已登记来源路径可回读；strict 口径仍走既有守卫根。
+        self._read_policy = read_policy
+
+    def _resolve_path(self, source_path: str) -> Path:
+        if self._read_policy is not None:
+            try:
+                return self._read_policy.resolve_read(source_path)
+            except SourcePolicyError as exc:
+                raise PathGuardError(str(exc)) from exc
+        return self._guard.resolve(source_path)
 
     def preview(self, book_id: str) -> BookPreview:
         """返回某书本地当前版本的正文首尾样例；不可用情形一律 ``ok=False`` 并给原因。"""
@@ -67,7 +78,7 @@ class PreviewService:
             )
 
         try:
-            p = self._guard.resolve(source_path)
+            p = self._resolve_path(source_path)
         except PathGuardError as exc:
             return BookPreview(
                 ok=False, book_id=book_id, path=source_path, encoding="", size=0,
@@ -122,7 +133,7 @@ class PreviewService:
         if not source_path:
             return None
         try:
-            p = self._guard.resolve(source_path)
+            p = self._resolve_path(source_path)
         except PathGuardError:
             return None
         if not p.exists() or p.is_dir():

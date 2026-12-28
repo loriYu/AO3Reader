@@ -12,7 +12,9 @@ from pathlib import Path
 
 # 旧版正式数据根目录（只读常量，2.0 骨架不得作为读写目标）。
 LEGACY_DATA_ROOT = Path(r"F:\NCM\data")
-_DEFAULT_DATA_ROOT = Path(r"F:\NCM\data_ncm2")
+#: 生产正式数据根目录（只读常量；来源读取放宽时作为排除根，不得读写）。
+PROD_DATA_ROOT = Path(r"F:\NCM\data_ncm2")
+_DEFAULT_DATA_ROOT = PROD_DATA_ROOT
 
 #: 运行形态：生产（默认，既有 fail-closed 闸门链）/ 隔离试用（独立库与独立根目录，
 #: 仅用于导入用户自己的测试资料做隔离试用，不是生产形态，不解除任何生产闸门）。

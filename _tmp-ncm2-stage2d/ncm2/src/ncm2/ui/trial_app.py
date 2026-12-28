@@ -22,13 +22,21 @@ from typing import Any, Sequence
 
 from PySide6.QtWidgets import QApplication
 
-from ..config import Ncm2Paths, RUNTIME_TRIAL, load_paths, validate_trial_paths
+from ..config import (
+    LEGACY_DATA_ROOT,
+    Ncm2Paths,
+    PROD_DATA_ROOT,
+    RUNTIME_TRIAL,
+    load_paths,
+    validate_trial_paths,
+)
 from ..context import AppContext
 from ..core.hash_service import HashService
 from ..core.path_guard import PathGuard
 from ..library.ad_clean_service import AdCleanService
 from ..library.archive_probe import ArchiveProbe
 from ..library.ingest import IngestService, build_import_handler
+from ..library.ingest.source_policy import SourcePolicy
 from ..library.pending_service import PendingService
 from ..library.preview_service import PreviewService
 from ..library.reader import HistoryReader, LibraryReader
@@ -91,13 +99,19 @@ def build_trial_application(
     history_reader = HistoryReader(db)
     task_reader = TaskReader(db)
     writer = LibraryWriter(db, entry)
-    preview_service = PreviewService(db, paths)
+    # 试用 wide 来源策略：允许用户自选本机普通目录作为只读来源；正式 / 生产目录、
+    # 重解析点仍排除；写侧守卫与归档副本作用域不变。
+    source_policy = SourcePolicy(
+        "wide", excluded_roots=(LEGACY_DATA_ROOT, PROD_DATA_ROOT),
+    )
+    preview_service = PreviewService(db, paths, read_policy=source_policy)
     probe = ArchiveProbe(db, paths)
     pending = PendingService(db, audit=audit)
 
     guard = PathGuard([paths.library, paths.archive, paths.temp])
     ingest_service = IngestService(
         db, guard, paths, hash_service=HashService(),
+        source_read_mode="wide",
     )
 
     # C2-C5：试用形态装配广告诊断 / 受控清洗服务，复用既有 writer / entry / 审计骨架；

@@ -38,6 +38,10 @@ from PySide6.QtWidgets import (
 
 from ...config import RUNTIME_TRIAL, RUNTIME_PRODUCTION
 from ...library.ingest.models import (
+    REJECT_ACCESS_DENIED,
+    REJECT_CORRUPT,
+    REJECT_FORMAT_UNSUPPORTED,
+    REJECT_PATH_BLOCKED,
     STATE_ARCHIVE,
     STATE_CANDIDATE,
     STATE_DUPLICATE,
@@ -66,6 +70,14 @@ _GROUP_ORDER: tuple[tuple[str, str], ...] = (
     (STATE_FAILED, "失败"),
     (STATE_ARCHIVE, "归档容器（汇总）"),
 )
+
+#: 拒绝 / 失败原因二级分组标签（reject_kind，不改变既有状态与计数口径）。
+_KIND_LABELS: dict[str, str] = {
+    REJECT_PATH_BLOCKED: "路径 / 访问被拒",
+    REJECT_FORMAT_UNSUPPORTED: "格式不支持",
+    REJECT_CORRUPT: "文件损坏",
+    REJECT_ACCESS_DENIED: "权限不足 / 读取失败",
+}
 
 
 def _fmt_time(value: Any) -> str:
@@ -131,8 +143,13 @@ class ImportResultDialog(QWidget):
         else:
             for state, label, rows in self._ordered_groups(grouped):
                 body_layout.addWidget(self._group_header(label, len(rows)))
-                for row in rows:
-                    body_layout.addWidget(self._item_line(row))
+                for kind, kind_rows in self._by_kind(rows):
+                    if kind:
+                        body_layout.addWidget(
+                            self._group_header(_KIND_LABELS[kind], len(kind_rows))
+                        )
+                    for row in kind_rows:
+                        body_layout.addWidget(self._item_line(row))
 
         scroll.setWidget(body)
         root.addWidget(scroll, stretch=1)
@@ -160,6 +177,19 @@ class ImportResultDialog(QWidget):
             if state not in known and rows:
                 ordered.append((state, state, rows))
         return ordered
+
+    @staticmethod
+    def _by_kind(rows: list[dict[str, Any]]) -> list[tuple[str, list[dict[str, Any]]]]:
+        """按 ``reject_kind`` 二级分组；未标注分类的条目排在末位、不插二级标题。"""
+        buckets: dict[str, list[dict[str, Any]]] = {}
+        order: list[str] = []
+        for row in rows:
+            kind = row.get("reject_kind") or ""
+            if kind not in buckets:
+                buckets[kind] = []
+                order.append(kind)
+            buckets[kind].append(row)
+        return [(kind, buckets[kind]) for kind in order]
 
     def _group_header(self, label: str, count: int) -> QLabel:
         title = QLabel(f"{label}（{count}）")

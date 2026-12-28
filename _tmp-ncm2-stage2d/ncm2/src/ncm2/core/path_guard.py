@@ -52,6 +52,11 @@ def _is_reparse_point(p: Path) -> bool:
     return False
 
 
+def is_reparse_point(p: str | Path) -> bool:
+    """公开口径：路径分量是否为符号链接 / junction / 其他重解析点。"""
+    return _is_reparse_point(Path(p))
+
+
 class PathGuard:
     """按允许根目录集合校验路径。"""
 

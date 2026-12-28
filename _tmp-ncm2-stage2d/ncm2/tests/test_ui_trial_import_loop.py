@@ -26,7 +26,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QMessageBox  # noqa: E402
 
 from ncm2.config import RUNTIME_TRIAL, load_paths  # noqa: E402
 from ncm2.context import AppContext  # noqa: E402
-from ncm2.library.ingest.models import STATE_INGESTED, STATE_SKIPPED, STATE_UNSUPPORTED  # noqa: E402
+from ncm2.library.ingest.models import STATE_FAILED, STATE_INGESTED, STATE_SKIPPED, STATE_UNSUPPORTED  # noqa: E402
 from ncm2.library.orm import BookRow  # noqa: E402
 from ncm2.library.reader import LibraryReader  # noqa: E402
 from ncm2.library.tasks_reader import TaskReader  # noqa: E402
@@ -180,17 +180,17 @@ def test_trial_isolation_guards(qapp, tmp_path, monkeypatch):
         paths = app.paths
         paths.library.mkdir(parents=True, exist_ok=True)
 
-        # 3.1 试用根目录之外的路径必须被拒绝。
+        # 3.1 试用根目录之外的普通 TXT：wide 口径允许作为只读来源导入。
         outside = tmp_path / "outside"
         outside.mkdir(parents=True, exist_ok=True)
-        outside_file = outside / "越界.txt"
+        outside_file = outside / "外来-北山来信.txt"
         outside_file.write_text(BODY_A, encoding="utf-8")
 
-        # 3.2 软链逃逸：库内软链指向库外，必须拒绝不跟随。
+        # 3.2 软链逃逸：库内软链指向库外，必须拒绝不跟随（path_blocked）。
         link = paths.library / "逃逸软链"
         link.symlink_to(outside, target_is_directory=True)
 
-        # 3.3 非支持格式（EPUB / RAR）必须拒绝。
+        # 3.3 非支持格式（EPUB / RAR）必须拒绝（format_unsupported）。
         epub = paths.library / "电子书.epub"
         epub.write_text(BODY_A, encoding="utf-8")
         rar = paths.library / "压缩包.rar"
@@ -202,22 +202,27 @@ def test_trial_isolation_guards(qapp, tmp_path, monkeypatch):
         task = _wait_terminal(app.repo)
         items = _results(app.task_reader, task)
 
-        states = {(it["source_path"], it["state"]) for it in items}
+        ingested = [it for it in items if it["state"] == STATE_INGESTED]
+        assert len(ingested) == 1
+        assert ingested[0]["source_path"] == str(outside_file)
+
         rejected = [it for it in items if it["state"] == STATE_UNSUPPORTED]
-        assert len(rejected) == 4
-        for it in rejected:
-            assert it["state"] == STATE_UNSUPPORTED
-        # 越界 / 软链 / 不支持类型均有明确原因，不留空。
+        assert len(rejected) == 3
+        link_hit = next(it for it in rejected if "逃逸软链" in it["source_path"])
+        assert link_hit["reject_kind"] == "path_blocked"
         for it in rejected:
             assert it.get("reason")
+        for it in rejected:
+            if it["reject_kind"] == "format_unsupported":
+                assert it["original_name"].endswith((".epub", ".rar"))
 
-        # 试用根目录外不产生新写入：outside 内仍只有 planted 的越界文件。
+        # 试用根目录外不产生新写入：outside 内仍只有 planted 的外来文件。
         outside_after = sorted(p.name for p in outside.iterdir())
-        assert outside_after == ["越界.txt"]
+        assert outside_after == ["外来-北山来信.txt"]
 
         # 3.4 同路径同哈希幂等：同一 TXT 第二次导入应为 skipped。
         txt = paths.library / "幂等.txt"
-        txt.write_text(BODY_A, encoding="utf-8")
+        txt.write_text(BODY_B, encoding="utf-8")
         app.window.import_page._submit_import([str(txt)])
         t1 = _wait_terminal(app.repo)
         first = [it for it in _results(app.task_reader, t1) if it["source_path"] == str(txt)]
@@ -227,6 +232,40 @@ def test_trial_isolation_guards(qapp, tmp_path, monkeypatch):
         t2 = _wait_terminal(app.repo)
         second = [it for it in _results(app.task_reader, t2) if it["source_path"] == str(txt)]
         assert second and second[0]["state"] == STATE_SKIPPED
+    finally:
+        app.close()
+
+
+# --------------------------------------------------------------------------- #
+# 3b. wide 口径：外部目录 / 文件夹 / ZIP 正常读取
+# --------------------------------------------------------------------------- #
+
+def test_trial_wide_external_txt_folder_zip(qapp, tmp_path, monkeypatch):
+    app = _assemble_trial(tmp_path, monkeypatch)
+    try:
+        downloads = tmp_path / "downloads"
+        downloads.mkdir(parents=True, exist_ok=True)
+        ext_txt = downloads / "外来-北山来信.txt"
+        ext_txt.write_text(BODY_A, encoding="utf-8")
+
+        folder = downloads / "夹内资料"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "夹内正文.txt").write_text(BODY_B, encoding="utf-8")
+
+        zpath = downloads / "外来打包.zip"
+        with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("包内正文.txt", "包内独立正文。" * 30 + "全文完")
+
+        app.window.import_page._submit_import([str(ext_txt), str(folder), str(zpath)])
+        task = _wait_terminal(app.repo)
+        items = _results(app.task_reader, task)
+
+        ingested = [it for it in items if it["state"] == STATE_INGESTED]
+        assert len(ingested) >= 3
+        archive = [it for it in items if it["state"] == "archive"]
+        assert archive, "ZIP 容器应有归档记账条目"
+        failed = [it for it in items if it["state"] == STATE_FAILED]
+        assert failed == []
     finally:
         app.close()
 

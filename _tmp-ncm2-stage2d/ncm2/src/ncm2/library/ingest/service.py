@@ -43,13 +43,19 @@ from .archive import (
     extract_zip,
     rar_unsupported_reason,
 )
+from ...config import LEGACY_DATA_ROOT, PROD_DATA_ROOT
 from .clean import clean_body, clean_summary
 from .completion import analyze_chapters, detect_completion
 from .encoding import EncodingError, decode_bytes
 from .metadata import extract_meta
 from .ignore import is_ignored_path
 from . import versioning
+from .source_policy import SourcePolicy, SourcePolicyError
 from .models import (
+    REJECT_ACCESS_DENIED,
+    REJECT_CORRUPT,
+    REJECT_FORMAT_UNSUPPORTED,
+    REJECT_PATH_BLOCKED,
     STATE_CANDIDATE,
     STATE_DUPLICATE,
     STATE_FAILED,
@@ -80,6 +86,9 @@ class IngestService:
         paths: Any,
         hash_service: HashService | None = None,
         limits: ExtractLimits = DEFAULT_LIMITS,
+        *,
+        source_read_mode: str = "strict",
+        excluded_roots: Iterable[str | Path] | None = None,
     ) -> None:
         self._db = db
         self._guard = guard
@@ -89,36 +98,37 @@ class IngestService:
         # 解压临时目录清理失败记录（路径 / 异常 / 任务标识），供后续恢复处理；
         # 仅作留痕，不改变入库归类，也不把清理失败误报为入库成功。
         self.cleanup_failures: list[dict[str, str]] = []
-        # 入库受理根：只接受 Library 资料目录。守卫根集合虽同时含 archive / temp，
-        # 但这些目录不作为普通入库来源；来源根在此单独收窄。
+        # 入库受理根：只接受 Library 资料目录（strict 口径）。守卫根集合虽同时含
+        # archive / temp，但这些目录不作为普通入库来源；来源根在此单独收窄。
         self._source_root = Path(paths.library).resolve(strict=False)
+        # 来源读取策略：strict（默认 / 生产口径）保持既有收窄；wide（隔离试用）允许
+        # 用户自选本机普通目录作为只读来源，正式 / 生产目录与重解析点仍排除。
+        self._source_mode = source_read_mode
+        self._source_policy = SourcePolicy(
+            source_read_mode,
+            guard=guard,
+            source_root=self._source_root,
+            excluded_roots=excluded_roots or (LEGACY_DATA_ROOT, PROD_DATA_ROOT),
+        )
 
     # ---- 路径安全（R1）----
 
-    def _within_source_root(self, resolved: Path) -> bool:
-        return resolved == self._source_root or self._source_root in resolved.parents
+    def _safe_resolve(self, raw: Path) -> tuple[Path | None, str, str]:
+        """逐个候选路径过来源策略复核。
 
-    def _safe_resolve(self, raw: Path) -> tuple[Path | None, str]:
-        """逐个候选路径过守卫并收窄到来源根。
-
-        - 符号链接（文件 / 目录）一律拒绝、不跟随；
-        - 守卫越界 / 非法字符 / NUL 拒绝；
-        - 解析后必须落在 Library 来源根内；
-        返回 (resolved, "") 或 (None, 拒绝原因)。
+        返回 (resolved, reason, reject_kind)；成功时 reason / kind 为空。
+        符号链接 / junction、越界、非法字符、UNC / 设备名、排除根一律拒绝。
         """
-        p = Path(raw)
-        if p.is_symlink():
-            return None, "拒绝符号链接：不跟随软链文件 / 软链目录"
         try:
-            resolved = self._guard.resolve(p)
-        except Exception as exc:  # 路径越界 / 非法：留痕拒绝
-            return None, f"路径被守卫拒绝: {exc}"
-        if not self._within_source_root(resolved):
-            return None, "来源根目录之外：入库只受理 Library 资料目录"
-        return resolved, ""
+            resolved = self._source_policy.resolve_source(raw)
+        except SourcePolicyError as exc:
+            return None, str(exc), exc.kind
+        except Exception as exc:  # 其余守卫 / 解析异常：按路径安全策略拒绝留痕
+            return None, f"路径被守卫拒绝: {exc}", REJECT_PATH_BLOCKED
+        return resolved, "", ""
 
     def _resolve_in_scope(self, raw: Path, scope: Path) -> tuple[Path | None, str]:
-        """复核解压产物落在任务级临时目录 scope 内（不放宽到 Library 根之外）。"""
+        """复核解压产物落在任务级临时目录 scope 内（写侧守卫，不放宽到根外）。"""
         p = Path(raw)
         if p.is_symlink():
             return None, "拒绝符号链接：不跟随软链文件 / 软链目录"
@@ -140,23 +150,23 @@ class IngestService:
         cancel_check: Callable[[], bool] | None = None,
     ) -> IngestReport:
         """受理文件 / 文件夹路径集合，返回整批导入报告。"""
-        collected: list[Path] = []
-        archives: list[Path] = []
-        unsupported: list[tuple[Path, str]] = []
+        collected: list[tuple[Path, Any]] = []
+        archives: list[tuple[Path, Any]] = []
+        unsupported: list[tuple[Path, str, str]] = []
 
         for raw in raw_paths:
             if raw is None or str(raw).strip() == "":
                 continue
-            resolved, reason = self._safe_resolve(Path(str(raw)))
+            resolved, reason, kind = self._safe_resolve(Path(str(raw)))
             if resolved is None:
-                unsupported.append((Path(str(raw)), reason))
+                unsupported.append((Path(str(raw)), reason, kind))
                 continue
             # 直选入口统一忽略判定：守卫 / 软链检查通过后再判忽略，命中则不进入
             # 文件 / 目录分支，不进 imported、unsupported、failed 任一分类。
             if is_ignored_path(resolved):
                 continue
             if resolved.is_dir():
-                # 递归枚举的每个子项都重新过守卫 / 来源根；软链条目在此被拒绝，
+                # 递归枚举的每个子项都重新过来源策略；软链条目在此被拒绝，
                 # 不凭 is_file() 跟随读取。忽略目录整棵子树剪枝，不继续向下扫描。
                 pending: list[Path] = [resolved]
                 found_files: list[Path] = []
@@ -165,13 +175,15 @@ class IngestService:
                     try:
                         children = sorted(current.iterdir(), key=lambda p: p.name)
                     except OSError as exc:
-                        unsupported.append((current, f"目录枚举失败: {exc}"))
+                        unsupported.append((
+                            current, f"目录枚举失败: {exc}", REJECT_ACCESS_DENIED,
+                        ))
                         continue
                     dirs: list[Path] = []
                     for child in children:
-                        child_res, child_reason = self._safe_resolve(child)
+                        child_res, child_reason, child_kind = self._safe_resolve(child)
                         if child_res is None:
-                            unsupported.append((child, child_reason))
+                            unsupported.append((child, child_reason, child_kind))
                             continue
                         if is_ignored_path(child_res):
                             continue
@@ -187,23 +199,25 @@ class IngestService:
             elif resolved.is_file():
                 self._classify(resolved, collected, archives, unsupported)
             else:
-                unsupported.append((resolved, "路径不存在或不可访问"))
+                unsupported.append((
+                    resolved, "路径不存在或不可访问", REJECT_ACCESS_DENIED,
+                ))
 
         items: list[IngestItemResult] = []
-        for path in collected:
+        for path, snap in collected:
             if cancel_check is not None and cancel_check():
                 break
-            items.append(self._ingest_file(path, task_id))
+            items.append(self._ingest_file(path, task_id, snapshot=snap))
 
-        for path in archives:
+        for path, snap in archives:
             if cancel_check is not None and cancel_check():
                 break
-            items.extend(self._ingest_archive(path, task_id, cancel_check))
+            items.extend(self._ingest_archive(path, task_id, cancel_check, snapshot=snap))
 
-        for path, reason in unsupported:
+        for path, reason, kind in unsupported:
             items.append(IngestItemResult(
                 source_path=str(path), original_name=path.name,
-                state=STATE_UNSUPPORTED, reason=reason,
+                state=STATE_UNSUPPORTED, reason=reason, reject_kind=kind,
             ))
         return IngestReport(tuple(items))
 
@@ -212,23 +226,30 @@ class IngestService:
     def _classify(
         self,
         path: Path,
-        collected: list[Path],
-        archives: list[Path],
-        unsupported: list[tuple[Path, str]],
+        collected: list[tuple[Path, Any]],
+        archives: list[tuple[Path, Any]],
+        unsupported: list[tuple[Path, str, str]],
     ) -> None:
+        snap = self._source_policy.snapshot(path)
         suffix = path.suffix.lower()
         if suffix == _TXT_SUFFIX:
-            collected.append(path)
+            collected.append((path, snap))
         elif suffix == _SIDECAR_SUFFIX:
             return  # sidecar 随同名 TXT 配对，不单独入库
         elif suffix == _ZIP_SUFFIX:
-            archives.append(path)
+            archives.append((path, snap))
         elif suffix == _RAR_SUFFIX:
-            unsupported.append((path, rar_unsupported_reason()))
+            unsupported.append((path, rar_unsupported_reason(), REJECT_FORMAT_UNSUPPORTED))
         elif suffix in _UNSUPPORTED_ARCHIVE_SUFFIXES:
-            unsupported.append((path, "压缩包格式本批暂不受理，待后续批次"))
+            unsupported.append((
+                path, "压缩包格式本批暂不受理，待后续批次",
+                REJECT_FORMAT_UNSUPPORTED,
+            ))
         else:
-            unsupported.append((path, f"暂不支持的文件类型: {suffix or '无扩展名'}"))
+            unsupported.append((
+                path, f"暂不支持的文件类型: {suffix or '无扩展名'}",
+                REJECT_FORMAT_UNSUPPORTED,
+            ))
 
     # ---- 单条处理 ----
 
@@ -238,15 +259,20 @@ class IngestService:
         task_id: str | None,
         scope: Path | None = None,
         source_label: str = "",
+        snapshot: Any = None,
     ) -> IngestItemResult:
         try:
             return self._process_one(
                 path, task_id, scope=scope, source_label=source_label,
+                snapshot=snapshot,
             )
+        except SourcePolicyError as exc:
+            return self._failed(path, str(exc), kind=exc.kind)
         except Exception as exc:  # 未预期异常：留痕失败，不中断整批
             return IngestItemResult(
                 source_path=source_label or str(path), original_name=path.name,
                 state=STATE_FAILED, reason=f"未预期异常: {exc}",
+                reject_kind=REJECT_CORRUPT,
             )
 
     def _process_one(
@@ -255,23 +281,28 @@ class IngestService:
         task_id: str | None,
         scope: Path | None = None,
         source_label: str = "",
+        snapshot: Any = None,
     ) -> IngestItemResult:
-        # 读取前二次复核（TOCTOU）：收集阶段与读取阶段之间路径若被替换 / 越界，
-        # 在此重新过守卫与边界。剩余边界：未做 inode / mtime 快照比对，
-        # 该能力由执行入口 snapshot 复核覆盖，本轮 ingest 未接入，记为已知局限。
+        # 读取前二次复核：收集阶段与读取阶段之间路径若被替换 / 越界，
+        # 在此重新过守卫与边界；有快照时再复核身份（inode / mtime / size / 重解析），
+        # 不接受检查后被无检查替换的来源文件。
         if scope is not None:
             safe, guard_reason = self._resolve_in_scope(path, scope)
+            if safe is None:
+                return self._failed(path, guard_reason, kind=REJECT_PATH_BLOCKED)
         else:
-            safe, guard_reason = self._safe_resolve(path)
-        if safe is None:
-            return self._failed(path, guard_reason)
+            safe, guard_reason, guard_kind = self._safe_resolve(path)
+            if safe is None:
+                return self._failed(path, guard_reason, kind=guard_kind)
+        if snapshot is not None:
+            self._source_policy.verify(safe, snapshot)
         # 落库溯源标识：解压产物用「归档包::条目相对路径」，不依赖被清理的临时目录；
         # 普通文件用绝对路径。
         display = source_label or str(path)
         try:
             data = safe.read_bytes()
         except OSError as exc:
-            return self._failed(path, f"读取失败: {exc}")
+            return self._failed(path, f"读取失败: {exc}", kind=REJECT_ACCESS_DENIED)
 
         size = len(data)
         sha = self._hash.hash_bytes(data)
@@ -294,7 +325,7 @@ class IngestService:
         try:
             decoded = decode_bytes(data)
         except EncodingError as exc:
-            return self._failed(path, str(exc), sha=sha, size=size)
+            return self._failed(path, str(exc), sha=sha, size=size, kind=REJECT_CORRUPT)
 
         # R2：编码可信度不达标 → 不落正常入库记录，保留身份指纹与原因，待人工复核。
         if not decoded.reliable:
@@ -839,21 +870,39 @@ class IngestService:
         except ValueError:
             return path.name
 
+    #: 条目级路径安全策略关键词（归 path_blocked）；其余条目策略拒绝归 format_unsupported。
+    _MEMBER_PATH_BLOCKED_KEYWORDS = (
+        "符号链接条目", "条目名", "父目录穿越", "绝对路径", "盘符", "UNC",
+        "反斜杠", "非法字符", "越出解压目录", "重复目标路径",
+    )
+
+    def _member_skip_kind(self, reason: str) -> str:
+        if any(k in reason for k in self._MEMBER_PATH_BLOCKED_KEYWORDS):
+            return REJECT_PATH_BLOCKED
+        return REJECT_FORMAT_UNSUPPORTED
+
     def _ingest_archive(
         self,
         path: Path,
         task_id: str | None,
         cancel_check: Callable[[], bool] | None,
+        snapshot: Any = None,
     ) -> list[IngestItemResult]:
-        # 归档包本身仍按 Library 来源根复核；解压产物在任务级唯一临时目录内复核。
-        safe, reason = self._safe_resolve(path)
+        # 归档包本身仍走来源策略复核；解压产物在任务级唯一临时目录内复核。
+        safe, reason, kind = self._safe_resolve(path)
         if safe is None:
-            return [self._failed(path, reason)]
+            return [self._failed(path, reason, kind=kind)]
+        if snapshot is not None:
+            try:
+                self._source_policy.verify(safe, snapshot)
+            except SourcePolicyError as exc:
+                return [self._failed(path, str(exc), kind=exc.kind)]
 
         if safe.suffix.lower() != _ZIP_SUFFIX:
             return [IngestItemResult(
                 source_path=str(path), original_name=path.name,
                 state=STATE_UNSUPPORTED, reason=rar_unsupported_reason(),
+                reject_kind=REJECT_FORMAT_UNSUPPORTED,
             )]
 
         label = self._archive_label(safe)
@@ -867,6 +916,7 @@ class IngestService:
                 results.append(IngestItemResult(
                     source_path=str(path), original_name=path.name,
                     state=STATE_FAILED, reason=f"归档损坏或不可读: {exc}",
+                    reject_kind=REJECT_CORRUPT,
                 ))
                 return results
 
@@ -875,16 +925,19 @@ class IngestService:
                 results.append(IngestItemResult(
                     source_path=str(path), original_name=path.name, state=STATE_FAILED,
                     reason=f"解压限额中止，产物未入库: {archive.truncate_reason}",
+                    reject_kind=REJECT_CORRUPT,
                 ))
                 for name, why in archive.skipped:
                     results.append(IngestItemResult(
                         source_path=f"{label}::{name}", original_name=Path(name).name,
                         state=STATE_UNSUPPORTED, reason=why,
+                        reject_kind=self._member_skip_kind(why),
                     ))
                 for name, why in archive.failed:
                     results.append(IngestItemResult(
                         source_path=f"{label}::{name}", original_name=Path(name).name,
                         state=STATE_FAILED, reason=why,
+                        reject_kind=REJECT_CORRUPT,
                     ))
                 return results
 
@@ -893,12 +946,14 @@ class IngestService:
                 results.append(IngestItemResult(
                     source_path=f"{label}::{name}", original_name=Path(name).name,
                     state=STATE_UNSUPPORTED, reason=why,
+                    reject_kind=self._member_skip_kind(why),
                 ))
             # 条目级损坏失败留痕（CRC 不符 / 截断 / 不支持算法 / 解压流错误）。
             for name, why in archive.failed:
                 results.append(IngestItemResult(
                     source_path=f"{label}::{name}", original_name=Path(name).name,
                     state=STATE_FAILED, reason=why,
+                    reject_kind=REJECT_CORRUPT,
                 ))
 
             products: list[IngestItemResult] = []
@@ -916,6 +971,7 @@ class IngestService:
             results.append(IngestItemResult(
                 source_path=str(path), original_name=path.name,
                 state=STATE_FAILED, reason=f"归档处理未预期异常: {exc}",
+                reject_kind=REJECT_CORRUPT,
             ))
             return results
         finally:
@@ -936,6 +992,7 @@ class IngestService:
                     source_path=str(path), original_name=path.name, state=STATE_FAILED,
                     reason=f"临时目录清理失败（未误报入库成功）: 路径={extract_dir}; "
                            f"异常={error}; 任务={task_id or ''}",
+                    reject_kind=REJECT_ACCESS_DENIED,
                 ))
 
     def _archive_summary(
@@ -952,8 +1009,11 @@ class IngestService:
             reason=f"归档解压 {len(products)} 个产物：{detail}",
         )
 
-    def _failed(self, path: Path, reason: str, sha: str = "", size: int = 0) -> IngestItemResult:
+    def _failed(
+        self, path: Path, reason: str, sha: str = "", size: int = 0,
+        kind: str = REJECT_CORRUPT,
+    ) -> IngestItemResult:
         return IngestItemResult(
             source_path=str(path), original_name=path.name, state=STATE_FAILED,
-            sha256=sha, size=size, reason=reason,
+            sha256=sha, size=size, reason=reason, reject_kind=kind,
         )

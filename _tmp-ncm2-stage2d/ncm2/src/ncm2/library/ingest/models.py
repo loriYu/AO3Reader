@@ -29,6 +29,27 @@ STATE_FAILED = "failed"
 # 归档容器记账条目：压缩包本身不建书，仅记录本包解压汇总；不计入正文入库计数。
 STATE_ARCHIVE = "archive"
 
+# ---- 拒绝 / 失败原因分类（reject_kind，增量字段，不改既有状态机与计数口径）----
+
+#: 路径边界 / 安全策略拒绝：越界、软链 / junction、目录穿越、UNC、设备路径、
+#: 排除根（正式 / 生产目录）、条目级路径安全策略拒绝。
+REJECT_PATH_BLOCKED = "path_blocked"
+#: 格式不支持：未开放后缀 / 格式、RAR 等后端不可用、条目类型策略拒绝、
+#: 不支持的压缩算法。
+REJECT_FORMAT_UNSUPPORTED = "format_unsupported"
+#: 文件损坏：截断、CRC 错误、实际数据损坏、不可恢复的文本数据。
+REJECT_CORRUPT = "corrupt"
+#: 权限 / 读取失败：权限不足、文件占用、读取失败、目录枚举失败、文件消失。
+REJECT_ACCESS_DENIED = "access_denied"
+
+#: 全部已定义拒绝分类；空串表示成功 / 不适用。
+REJECT_KINDS = frozenset({
+    REJECT_PATH_BLOCKED,
+    REJECT_FORMAT_UNSUPPORTED,
+    REJECT_CORRUPT,
+    REJECT_ACCESS_DENIED,
+})
+
 
 @dataclass(frozen=True)
 class ExtractedMeta:
@@ -69,6 +90,8 @@ class IngestItemResult:
     reason: str = ""
     # 候选命中的既有 book_id（仅 candidate 状态非空）。
     candidate_of: str = ""
+    # 拒绝 / 失败原因分类（REJECT_*）；成功条目留空。增量字段，旧调用方不感知。
+    reject_kind: str = ""
     # 编码是否经过换码回收（乱码先换编码重试，救回即 True）。
     encoding_resolved: bool = False
     # 编码可信度是否达标；False 时不得作为正常正文入库。

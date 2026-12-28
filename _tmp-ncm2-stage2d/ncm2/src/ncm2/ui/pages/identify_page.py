@@ -211,8 +211,12 @@ class IdentifyPage(QWidget):
         page = QWidget()
         page.setLayout(QVBoxLayout(page))
         bar = QHBoxLayout()
+        self.compl_scope_combo = QComboBox()
+        self.compl_scope_combo.addItem("全部符合条件资料", "all")
+        self.compl_scope_combo.addItem("当前勾选资料", "selected")
         self.compl_read_btn = QPushButton("只读扫描")
         self.compl_read_btn.clicked.connect(self._on_read_completions)
+        bar.addWidget(self.compl_scope_combo)
         bar.addWidget(self.compl_read_btn)
         bar.addStretch(1)
         page.layout().addLayout(bar)
@@ -528,12 +532,32 @@ class IdentifyPage(QWidget):
 
     # ------------------------------------------------------------------ 完结扫描
 
+    def _checked_completion_ids(self) -> list[str]:
+        ids: list[str] = []
+        for row in range(self.compl_table.rowCount()):
+            box = self.compl_table.cellWidget(row, 0)
+            if box is not None and box.isChecked():
+                item = self.compl_table.item(row, 1)
+                if item is not None:
+                    ids.append(str(item.data(Qt.UserRole)))
+        return ids
+
     def _on_read_completions(self) -> None:
         if self._batch is None:
             self._set_results([], "完结扫描服务未装配。")
             return
+        book_ids: list[str] | None = None
+        if self.compl_scope_combo.currentData() == "selected":
+            book_ids = self._checked_completion_ids()
+            if not book_ids:
+                self._completions = {}
+                self._compl_state = {}
+                self._compl_selected = set()
+                self._render_completions()
+                self._set_results([], "当前勾选资料为空，请先勾选，或选择全部符合条件资料。")
+                return
         try:
-            results = self._batch.scan(None)
+            results = self._batch.scan(book_ids)
         except Exception as exc:  # noqa: BLE001
             self._set_results([], f"完结扫描失败：{self._mask(exc)}")
             return

@@ -163,7 +163,7 @@ def test_read_suggestions_readonly(env):
     db, paths, identify, pending, completion_batch, page = env
     _seed_book(db, paths, book_id=B1, original_name="三体 - 刘慈欣.txt", title="", author="")
     _seed_book(db, paths, book_id=B2, original_name="北岸来信.txt", title="Y", author="作者乙")
-    page._on_read_ident()
+    page.read_btn.click()
     assert page.identify_count() == 2
     # 只读：原始行未被改动
     assert _row(db, B1).title == "" and _row(db, B1).author == ""
@@ -172,11 +172,11 @@ def test_read_suggestions_readonly(env):
 def test_identify_preview_then_apply_persisted(env):
     db, paths, identify, pending, completion_batch, page = env
     _seed_book(db, paths, book_id=B1, original_name="三体 - 刘慈欣.txt", title="", author="")
-    page._on_read_ident()
+    page.read_btn.click()
     _check_ident(page, B1)
-    page._on_ident_preview()
+    page.ident_preview_btn.click()
     assert any(r["ok"] for r in page.batch_results())
-    page._on_ident_apply()
+    page.ident_apply_btn.click()
     row = _row(db, B1)
     assert row.title == "三体" and row.author == "刘慈欣"
     # 页面重读后保持
@@ -188,10 +188,10 @@ def test_identify_preview_then_apply_persisted(env):
 def test_apply_without_preview_denied(env):
     db, paths, identify, pending, completion_batch, page = env
     _seed_book(db, paths, book_id=B1, original_name="三体 - 刘慈欣.txt", title="", author="")
-    page._on_read_ident()
+    page.read_btn.click()
     _check_ident(page, B1)
     # 未先预览直接应用
-    page._on_ident_apply()
+    page.ident_apply_btn.click()
     row = _row(db, B1)
     assert row.title == "" and row.author == ""
     assert identify._writer.list_records(B1) == []
@@ -205,13 +205,13 @@ def test_summary_changed_apply_persisted(env):
     body = "第一章 开场\n这是一段独立完整的剧情梗概，描写人物命运与故事走向，不含引流。"
     _seed_book(db, paths, book_id=B1, original_name="a.txt", title="书一", author="甲",
                summary="", body=body)
-    page._on_read_summaries()
+    page.summary_read_btn.click()
     assert page.summary_count() == 1
     sug = identify.suggest_summaries([B1])[0]
     assert sug.status == "changed"
     _check_summary(page, B1)
-    page._on_summary_preview()
-    page._on_summary_apply()
+    page.summary_preview_btn.click()
+    page.summary_apply_btn.click()
     assert _row(db, B1).summary == sug.new_summary
     page.refresh()
     assert _row(db, B1).summary == sug.new_summary
@@ -222,11 +222,55 @@ def test_summary_non_changed_not_checkable(env):
     body = "加微信 vx: abcdefgh 加群领资源\nQQ群：123456789 扫码进群"
     _seed_book(db, paths, book_id=B1, original_name="a.txt", title="书一", author="甲",
                summary="旧简介", body=body)
-    page._on_read_summaries()
+    page.summary_read_btn.click()
     sug = identify.suggest_summaries([B1])[0]
     assert sug.status in ("still_ad", "empty", "same")
     # 非 changed 行勾选框禁用，不进入回填候选
     assert page.summary_table.cellWidget(0, 0).isEnabled() is False
+
+
+def _summary_row(page: IdentifyPage, book_id: str) -> int:
+    for row in range(page.summary_table.rowCount()):
+        item = page.summary_table.item(row, 1)
+        if item is not None and item.data(Qt.UserRole) == book_id:
+            return row
+    raise AssertionError(f"简介表未找到 {book_id}")
+
+
+def test_summary_human_edited_safe_accepted_ui(env):
+    """人工修改后的安全简介候选经勾选 → 预览 → 应用按钮链路落库。"""
+    db, paths, identify, pending, completion_batch, page = env
+    body = "第一章 开场\n这是一段独立完整的剧情梗概，描写人物命运与故事走向，不含引流。"
+    _seed_book(db, paths, book_id=B1, original_name="a.txt", title="书一", author="甲",
+               summary="旧简介", body=body)
+    page.summary_read_btn.click()
+    assert page.summary_count() == 1
+    row = _summary_row(page, B1)
+    _check_summary(page, B1)
+    edit = page.summary_table.cellWidget(row, 2)
+    edited_text = "人工整理后的干净简介，概括主线人物与结局走向。"
+    edit.setText(edited_text)
+    page.summary_preview_btn.click()
+    page.summary_apply_btn.click()
+    assert _row(db, B1).summary == edited_text
+    page.refresh()
+    assert _row(db, B1).summary == edited_text
+
+
+def test_summary_human_edited_ad_rejected_ui(env):
+    """人工修改候选仍含广告 → 应用拒绝，不改简介、不产生成功记录。"""
+    db, paths, identify, pending, completion_batch, page = env
+    body = "第一章 开场\n这是一段独立完整的剧情梗概，描写人物命运与故事走向，不含引流。"
+    _seed_book(db, paths, book_id=B1, original_name="a.txt", title="书一", author="甲",
+               summary="旧简介", body=body)
+    page.summary_read_btn.click()
+    row = _summary_row(page, B1)
+    _check_summary(page, B1)
+    page.summary_table.cellWidget(row, 2).setText("加微信 vx: abcdefgh 进群领资源 简介正文")
+    page.summary_preview_btn.click()
+    page.summary_apply_btn.click()
+    assert _row(db, B1).summary == "旧简介"
+    assert identify._writer.list_records(B1) == []
 
 
 # ---- 完结扫描 + 送入待整理 ----
@@ -235,18 +279,18 @@ def test_completion_scan_apply_and_send_pending(env):
     db, paths, identify, pending, completion_batch, page = env
     _seed_book(db, paths, book_id=B1, original_name="a.txt", title="书一", author="甲",
                completion="未知")
-    page._on_read_completions()
+    page.compl_read_btn.click()
     assert page.completion_count() == 1
     _check_compl(page, B1)
     # 目标状态改为已完结后受控回写
     combo = page.compl_table.cellWidget(0, 5)
     combo.setCurrentIndex(combo.findData("已完结"))
-    page._on_compl_apply()
+    page.compl_apply_btn.click()
     row = _row(db, B1)
     assert row.completion == "已完结" and row.confirmed is True
 
     # 送入待整理：翻转 needs_confirm，不改书名 / 简介
-    page._on_compl_pending()
+    page.compl_pending_btn.click()
     row = _row(db, B1)
     assert row.needs_confirm is True
     assert row.title == "书一" and row.author == "甲"
@@ -266,11 +310,11 @@ def test_scope_selected_reads_only_checked(env):
     db, paths, identify, pending, completion_batch, page = env
     _seed_book(db, paths, book_id=B1, original_name="三体 - 刘慈欣.txt", title="", author="")
     _seed_book(db, paths, book_id=B2, original_name="北岸来信.txt", title="Y", author="作者乙")
-    page._on_read_ident()
+    page.read_btn.click()
     assert page.identify_count() == 2
     _check_ident(page, B1)
     page.scope_combo.setCurrentIndex(1)  # 当前勾选资料
-    page._on_read_ident()
+    page.read_btn.click()
     assert page.identify_count() == 1
     assert B1 in page._ident and B2 not in page._ident
 
@@ -281,7 +325,7 @@ def test_scope_package_matches_real_subdir(env):
     _seed_book(db, paths, book_id=B2, original_name="root/北岸.txt", title="Y", author="作者乙")
     page.scope_combo.setCurrentIndex(2)  # 单个资料包
     page.package_edit.setText(str(paths.library / "pkg"))
-    page._on_read_ident()
+    page.read_btn.click()
     assert set(page._ident.keys()) == {B1}
 
 
@@ -289,16 +333,16 @@ def test_manual_edit_and_multi_select_applied(env):
     db, paths, identify, pending, completion_batch, page = env
     _seed_book(db, paths, book_id=B1, original_name="三体 - 刘慈欣.txt", title="", author="")
     _seed_book(db, paths, book_id=B2, original_name="北岸来信 - 作者乙.txt", title="", author="")
-    page._on_read_ident()
+    page.read_btn.click()
     row1 = _ident_row(page, B1)
     row2 = _ident_row(page, B2)
     page.ident_table.cellWidget(row1, 0).setChecked(True)
     page.ident_table.cellWidget(row2, 0).setChecked(True)
     # 人工改写 B1 建议书名
     page.ident_table.cellWidget(row1, 2).setText("自定义书名甲")
-    page._on_ident_preview()
+    page.ident_preview_btn.click()
     assert sum(1 for r in page.batch_results() if r["ok"]) == 2
-    page._on_ident_apply()
+    page.ident_apply_btn.click()
     assert _row(db, B1).title == "自定义书名甲"
     assert _row(db, B2).title == "北岸来信"
 
@@ -311,7 +355,7 @@ def test_privacy_mode_masks_and_locks_edit(env):
         pending_service=pending, presentation=pres,
     )
     _seed_book(db, paths, book_id=B1, original_name="三体 - 刘慈欣.txt", title="", author="")
-    page._on_read_ident()
+    page.read_btn.click()
     title_edit = page.ident_table.cellWidget(0, 2)
     assert title_edit.isEnabled() is False
     assert "三体" not in title_edit.text()
@@ -323,17 +367,80 @@ def test_completion_conflict_override_marked(env):
     ongoing = "剧情持续推进，人物关系不断发展，伏笔尚未收束，后续章节仍将展开。" * 12 + "未完待续"
     _seed_book(db, paths, book_id=B1, original_name="a.txt", title="书一", author="甲",
                completion="未知", body=ongoing)
-    page._on_read_completions()
+    page.compl_read_btn.click()
     sug = list(page._completions.values())[0]
     assert sug.suggestion == "未完结"
     _check_compl(page, B1)
     combo = page.compl_table.cellWidget(0, 5)
     combo.setCurrentIndex(combo.findData("已完结"))
-    page._on_compl_apply()
+    page.compl_apply_btn.click()
     res = page.batch_results()[0]
     assert res["ok"] is True
     assert res.get("override") is True
     assert _row(db, B1).completion == "已完结"
+
+
+def _long_body(tag: str) -> str:
+    return f"第{tag}章 开场\n" + "人物与场景持续推进情节，伏笔逐步铺陈，主线关系在发展中变化。" * 10
+
+
+def test_completion_scope_all_then_selected(env):
+    """全量扫描覆盖全部资料；切到勾选范围后只扫选中资料，不改库。"""
+    db, paths, identify, pending, completion_batch, page = env
+    _seed_book(db, paths, book_id=B1, original_name="a.txt", title="书一", author="甲",
+               completion="未知", body=_long_body("一"))
+    _seed_book(db, paths, book_id=B2, original_name="b.txt", title="书二", author="乙",
+               completion="未知", body=_long_body("二"))
+    # 全部符合条件资料
+    page.compl_scope_combo.setCurrentIndex(0)
+    page.compl_read_btn.click()
+    assert page.completion_count() == 2
+    # 勾选 B1，切到当前勾选范围
+    _check_compl(page, B1)
+    page.compl_scope_combo.setCurrentIndex(1)
+    page.compl_read_btn.click()
+    assert page.completion_count() == 1
+    assert B1 in page._completions and B2 not in page._completions
+    # 扫描只读：完结状态仍为未知
+    assert _row(db, B1).completion == "未知" and _row(db, B2).completion == "未知"
+
+
+def test_completion_scope_selected_multi(env):
+    """勾选多本时选中范围扫描覆盖全部勾选项。"""
+    db, paths, identify, pending, completion_batch, page = env
+    _seed_book(db, paths, book_id=B1, original_name="a.txt", title="书一", author="甲",
+               completion="未知", body=_long_body("一"))
+    _seed_book(db, paths, book_id=B2, original_name="b.txt", title="书二", author="乙",
+               completion="未知", body=_long_body("二"))
+    page.compl_scope_combo.setCurrentIndex(0)
+    page.compl_read_btn.click()
+    _check_compl(page, B1)
+    _check_compl(page, B2)
+    page.compl_scope_combo.setCurrentIndex(1)
+    page.compl_read_btn.click()
+    assert page.completion_count() == 2
+    assert B1 in page._completions and B2 in page._completions
+
+
+def test_completion_scope_selected_empty_rejected(env):
+    """选中范围但无勾选 → 提示用户，不得退化为扫描全部资料。"""
+    db, paths, identify, pending, completion_batch, page = env
+    _seed_book(db, paths, book_id=B1, original_name="a.txt", title="书一", author="甲",
+               completion="未知", body=_long_body("一"))
+    _seed_book(db, paths, book_id=B2, original_name="b.txt", title="书二", author="乙",
+               completion="未知", body=_long_body("二"))
+    page.compl_scope_combo.setCurrentIndex(0)
+    page.compl_read_btn.click()
+    assert page.completion_count() == 2
+    # 全部取消勾选，切到选中范围
+    for row in range(page.compl_table.rowCount()):
+        page.compl_table.cellWidget(row, 0).setChecked(False)
+    page.compl_scope_combo.setCurrentIndex(1)
+    page.compl_read_btn.click()
+    assert page.completion_count() == 0
+    assert "勾选" in page.notice.text()
+    # 未扫描任何资料，状态保持未知
+    assert _row(db, B1).completion == "未知" and _row(db, B2).completion == "未知"
 
 
 # ---- 待整理九类归类筛选接线 ----

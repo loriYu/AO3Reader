@@ -319,18 +319,55 @@ def test_summary_still_ad_rejected_on_apply(env):
     assert identify._writer.list_records(B1) == []
 
 
-def test_summary_tampered_choice_rejected(env):
-    """候选 changed 但回填文本与重新复核不一致 → 拒绝（防绕过 suggest 判定）。"""
+def test_summary_human_edited_safe_candidate_accepted(env):
+    """人工修改后的安全候选（非空、与旧简介不同、无广告）允许回填，并标记 edited。"""
     db, paths, identify, *_ = env
     body = "第一章 开场\n这是一段独立完整的剧情梗概，描写人物命运与故事走向，不含引流。"
     _seed_book(db, paths, book_id=B1, original_name="a.txt", title="书一", author="甲",
                summary="", body=body)
     sug = identify.suggest_summaries([B1])[0]
     assert sug.status == "changed"
-    choices = {B1: {"summary": "与候选不一致的伪造文本"}}
+    edited_text = "人工整理后的干净简介，概括主线人物与结局走向。"
+    choices = {B1: {"summary": edited_text}}
     results = identify.apply_summaries(choices, scope=identify.summary_scope([sug]))
+    assert results[0]["ok"] is True
+    assert results[0].get("edited") is True
+    assert _row(db, B1).summary == edited_text
+
+
+def test_summary_human_edited_ad_candidate_rejected(env):
+    """人工修改候选仍含广告残留 → 拒绝，不改简介、不产生成功记录。"""
+    db, paths, identify, *_ = env
+    body = "第一章 开场\n这是一段独立完整的剧情梗概，描写人物命运与故事走向，不含引流。"
+    _seed_book(db, paths, book_id=B1, original_name="a.txt", title="书一", author="甲",
+               summary="旧简介", body=body)
+    sug = identify.suggest_summaries([B1])[0]
+    assert sug.status == "changed"
+    choices = {B1: {"summary": "加微信 vx: abcdefgh 进群领资源 简介正文"}}
+    results = identify.apply_summaries(choices, scope=_manual_scope(db, identify, B1))
     assert results[0]["ok"] is False
-    assert _row(db, B1).summary == ""
+    assert results[0].get("edited") is True
+    assert _row(db, B1).summary == "旧简介"
+    assert identify._writer.list_records(B1) == []
+
+
+def test_summary_human_edited_empty_and_same_rejected(env):
+    """人工修改候选为空、或与旧简介相同 → 拒绝，不改简介、不产生成功记录。"""
+    db, paths, identify, *_ = env
+    body = "第一章 开场\n这是一段独立完整的剧情梗概，描写人物命运与故事走向，不含引流。"
+    _seed_book(db, paths, book_id=B1, original_name="a.txt", title="书一", author="甲",
+               summary="旧简介原文", body=body)
+    sug = identify.suggest_summaries([B1])[0]
+    assert sug.status == "changed"
+    # 空候选
+    empty = identify.apply_summaries({B1: {"summary": "   "}}, scope=_manual_scope(db, identify, B1))
+    assert empty[0]["ok"] is False
+    assert _row(db, B1).summary == "旧简介原文"
+    # 与旧简介相同
+    same = identify.apply_summaries({B1: {"summary": "旧简介原文"}},
+                                    scope=_manual_scope(db, identify, B1))
+    assert same[0]["ok"] is False
+    assert _row(db, B1).summary == "旧简介原文"
     assert identify._writer.list_records(B1) == []
 
 

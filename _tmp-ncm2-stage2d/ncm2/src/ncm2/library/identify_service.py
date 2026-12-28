@@ -189,8 +189,9 @@ class IdentifyService:
         独立拒绝条件（任一不满足即拒绝，不产生成功记录 / 不写库）：
         - 已确认预览白名单缺失或对象不在白名单；
         - 重新从当前来源复核，候选状态必须为 ``changed``（empty / same / still_ad 一律拒绝）；
-        - 待回填简介必须与重新复核出的候选一致，不得直接篡改 choices 绕过判定；
-        - 预览后旧简介已变（``updated_at`` 不一致）→ 要求重新预览；
+        - 自动提取候选原样回填；人工修改值必须重新通过 ``intro_clean.judge`` 复核
+          （非空、与旧简介不同、无广告残留），偏离安全口径即拒绝；
+        - 预览后旧简介已变（``updated_at`` / 旧简介快照不一致）→ 要求重新预览；
         - 预览后正文来源身份（指纹 / 大小）已变 → 拒绝使用旧候选；
         - 复核全程只读，不修改原始正文或简介。
         """
@@ -225,11 +226,19 @@ class IdentifyService:
                     f"候选状态为 {fresh.status}，未通过重提取覆盖判定（empty/same/still_ad 不得覆盖）",
                 ))
                 continue
-            if chosen != fresh.new_summary:
-                results.append(self._result(
-                    book_id, False, "denied", "待回填简介与重新复核出的候选不一致，拒绝写入",
-                ))
-                continue
+            # 区分自动提取候选与人工修改候选：人工修改值必须重新跑非空 / 与旧简介不同 /
+            # 广告残留复核；任一不通过即拒绝，不放宽广告安全判断。
+            edited = chosen.strip() != (fresh.new_summary or "").strip()
+            if edited:
+                rejudged = intro_clean.judge(current_old_summary, chosen)
+                if rejudged != intro_clean.JUDGE_CHANGED:
+                    results.append({
+                        "book_id": book_id, "ok": False, "outcome": "denied",
+                        "reason": (f"人工修改候选未通过复核（{rejudged}）：空内容 / 与旧简介相同 / "
+                                   "仍含广告均不得覆盖"),
+                        "changed": False, "edited": True,
+                    })
+                    continue
             if snap.get("old_summary") is not None and snap["old_summary"] != current_old_summary:
                 results.append(self._result(
                     book_id, False, "denied", "预览后旧简介已变更，请重新预览后再确认",
@@ -270,6 +279,7 @@ class IdentifyService:
                 "outcome": res.outcome.value,
                 "reason": res.reason,
                 "changed": bool(res.payload and res.payload.get("changed")),
+                "edited": edited,
             })
         return results
 

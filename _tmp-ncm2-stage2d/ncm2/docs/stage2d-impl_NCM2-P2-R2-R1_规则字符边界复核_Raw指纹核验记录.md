@@ -12,9 +12,9 @@
 | `tests/test_ncm2_p2_r2_junk_line.py`（本批加固） | 200 | 12183 | 12183 | 12183 | `c2baec5d5a89` | OK |
 | `src/ncm2/library/ingest/completion_signals.py`（本轮未改动，留存迹） | 200 | 10541 | 10541 | 10541 | `b81d3b053cd7` | OK |
 
-## 台账文档（台账提交后核验；本记录自身 blob 不回填）
+## 台账文档（提交 `426110fae14c8e5041a40382e14b2bce5c2d8286` 核验；本记录自身 blob 不回填）
 
 | 文件 | HTTP | Content-Length | blob 字节 | Raw 字节 | SHA256(前12) | 比对 |
 |---|---|---|---|---|---|---|
-| `docs/stage2d-impl_NCM2-P2-R2-R1_规则字符边界复核_交付说明.md` | — | — | — | — | — | 待回填 |
-| `docs/stage2d-impl_NCM2-P2-R2-R1_规则字符边界复核_测试记录.txt` | — | — | — | — | — | 待回填 |
+| `docs/stage2d-impl_NCM2-P2-R2-R1_规则字符边界复核_交付说明.md` | 200 | 3353 | 3353 | 3353 | `3dc507576d28` | OK |
+| `docs/stage2d-impl_NCM2-P2-R2-R1_规则字符边界复核_测试记录.txt` | 200 | 4093 | 4093 | 4093 | `8e251748640c` | OK |

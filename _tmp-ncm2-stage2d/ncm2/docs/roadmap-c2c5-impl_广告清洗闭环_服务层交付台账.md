@@ -147,3 +147,66 @@ E（确认失败状态）由 B / C / D 共同覆盖：恢复未通过核验时 `
 ### Windows / NTFS
 
 - 本轮 **未运行** Windows 定向 / 全量实测；Linux 结果不冒充 Windows 验证。既有 14 例平台遗留分类待 Windows 环境复测。
+
+---
+
+# C2–C5-R3 服务装配与使用闭环（基线 `91e9a3d9911f03dbe5fc645b8f330a3d2614241e`）
+
+> 状态：**AdCleanService 已装配进主程序 / 试用链，新增 AdCleanPage 真实接线闭环，导入后只读诊断钩子与资料库 / 详情页入口贯通，隔离 E2E 与全量回归通过；本批不宣告通过，等待独立复核。** R1/R2 服务层写回逻辑未重开、重写或顺手修改；未接正式库 / 正式目录 / 真实云端；缤纷 S3 继续暂停；生产授权挂账①保持未解除。
+
+## 14. R3 范围与装配
+
+- **应用装配**：生产 `ui/app.py` 与试用 `ui/trial_app.py` 分别复用既有 `db`、`RuleDiagnosisService`、`LibraryWriter`、`ProtectedOperationEntry`、`paths`、`HashService`、`grant_service` 装配 `AdCleanService`；诊断服务与规则词库仓储同源；不另造平行写入体系。服务未注入时 `MainWindow` 不挂载“广告清洗”导航、不构造页面，不显示不可用写入口。准入三态沿用 `PresentationController` 的 enabled / disabled / hidden / unavailable 约定；unavailable、审计不可用、授权不可用一律不被当作允许。
+- **只读服务补充**：`AdCleanService.latest_scan_for_book(book_id)` —— 只读取某本最新扫描记录（按 `scanned_at` / `scan_id` 降序），无则 `None`；不触发扫描、不写库、不改状态。除此外 R1/R2 服务逻辑零改动。
+- **导入收尾只读诊断**：`ingest/handler.py` 的 `build_import_handler(..., post_diagnosis=None)` 增加可选只读钩子；仅对本次 `ingested / duplicate / candidate` 且 `book_id` 非空的条目调用；钩子只跑 `scan_books` 留痕，不调用 confirm / confirm_batch / restore。诊断异常 try/except 隔离，不回滚已成功导入，只在任务结果留脱敏记录（异常类别 + 短信息，不带正文 / 路径）。`IngestService` 不反向依赖 AdCleanService，钩子在装配层 / 任务收尾注入。
+- **入口贯通**：`LibraryPage` 新增“广告清洗选中”按钮与 `ad_clean_requested(book_id)` 信号；`DetailPage` 新增“广告清洗”按钮与 `ad_clean_requested()` 信号；`MainWindow` 接线后 `open_book(book_id)` 定位该书最新扫描记录，无记录不自动扫描。
+
+## 15. R3 页面（AdCleanPage）行为
+
+- 单本扫描（按 book_id）、批量扫描（勾选重扫）、扫描全部资料；扫描记录列表与历史结果由 `list_scans()` 从服务重读，刷新 / 重启不依赖界面内存。
+- 命中规则、置信度、片段、上下文、正文 / 简介诊断与清洗前后差异对照；每项诊断提供 默认 / drop / keep / edit 裁决，edit 可填替换文本。
+- 确认本 / 批量确认 / 取消 / 按备份恢复，全部经服务层既有受控入口；批量 `scope` 严格取当前列表中已加载的 scan_id 集合，空 / 缺失由服务层整批拒绝；逐本独立结果，success / denied / failed / uncertain 分档展示，uncertain 不显示为成功，部分失败不伪装整批成功。
+- 隐私模式经 `PresentationController` / `redact_extended` 脱敏：正文、广告原文、本地路径、备份路径、指纹与敏感诊断一律占位；tooltip / 异常提示 / 状态栏不旁路原文；切换隐私、刷新、重开后脱敏持续有效。
+
+## 16. R3 隔离 E2E 测试（`tests/test_c2c5_r3_ui_loop.py`，共 17 例）
+
+| 测试名 | 覆盖场景 | 断言要点 |
+| --- | --- | --- |
+| `test_window_mounts_ad_clean_when_service_injected` | 服务注入后主窗口挂载清洗导航与页面 | 导航含“广告清洗”；`ad_clean_page` 非 None |
+| `test_window_hides_ad_clean_when_service_none` | 服务未注入不挂载入口 | 导航无“广告清洗”；`ad_clean_page` 为 None |
+| `test_trial_assembles_ad_clean_page` | 试用链装配真实服务与页面 | `app.ad_clean_service` 与窗口页面非 None；导航含入口 |
+| `test_import_post_diagnosis_leaves_readonly_record` | TXT 真实导入后自动诊断留痕 | 仅产生 1 条 `previewed` 扫描、无备份；正文字节未变、简介未被清洗建议覆盖 |
+| `test_import_diagnosis_failure_does_not_rollback` | 诊断失败不回滚导入 | 任务终态 `succeeded`；结果留脱敏 `ad_diagnosis.error`；库内仍有导入条目 |
+| `test_page_single_scan_preview_and_confirm_writes` | 单本扫描 → 预览 → drop 确认写回 | 结果 success 且 changed；磁盘正文变化；`BookFileRow` sha256/size 与磁盘字节一致；扫描行 `written`；简介=清洗后简介且≠原简介 |
+| `test_page_cancel_does_not_write` | 取消不写回 | 正文字节未变；扫描行 `rejected` |
+| `test_page_batch_independent_results` | 多本批量重扫 + 逐本结果 | 2 条独立结果、book_id 各自对应；2 条扫描行 `written` |
+| `test_page_batch_empty_scope_rejected` | 空 scope 整批拒绝 | 无勾选时批量确认不落库；全部记录仍 `previewed` |
+| `test_page_restore_readback_consistent` | 备份恢复回读核验 | 恢复后正本字节=原件；扫描行 `restored`；`BookFileRow` sha256/size 与原件一致 |
+| `test_page_privacy_masks_body_paths` | 隐私模式脱敏 | 正文视图为占位；备份路径 / 广告原文不出现在标签、简介、明细各列 |
+| `test_page_open_book_locates_latest` | 入口定位最新记录 | `open_book` 选中记录与 `latest_scan_for_book` 一致 |
+| `test_page_refresh_rereads_real_state` | 刷新重读真实状态 | 清空内存后 `refresh()` 从服务重读 1 条记录 |
+| `test_restart_reload_keeps_written_state` | 重启后重读真实清洗状态 | 同一隔离库重建服务后，最新记录仍 `written` |
+| `test_library_and_detail_entry_targets_book` | 资料库 / 详情页入口 book_id 正确 | 详情页按钮触发后页面定位到该书最新 scan_id |
+| `test_unavailable_admission_blocks_write` | 准入不可用拒绝危险写回 | 闸门未装配 => 写回按钮 disabled；`_action_allowed()` 为 False |
+| `test_decisions_drop_keep_edit_outputs` | drop / keep / edit 裁决收集与落库 | keep 收集为 `{action: keep, text: ""}`；edit 收集为 `{action: edit, text: ...}`；确认后 `decision_json` 落库含 edit 动作与文本 |
+
+> 裁决 keep 的正文清洗口径、批量部分成功 / 部分失败的逐本判定、UNCERTAIN 失败分类、备份不可读 / 指纹错误 / 恢复写入失败等故障注入，由 R1/R2 服务层用例覆盖；页面只按服务层返回的 outcome 独立渲染，不二次改写成功 / 失败结论。
+
+## 17. R3 测试结果
+
+### Linux（Python 3.12 / pytest 9.2.0 / SQLAlchemy 2.1.x / PySide6 6.12.x，offscreen，隔离 tmp_path）
+
+- 定向：`tests/test_c2c5_r3_ui_loop.py` **17 passed**。
+- 关联套件：`test_c2c5_ad_clean_service.py`（R1/R2 27 例）、`test_ui_app.py`、`test_ui_trial_import_loop.py` 共 **40 passed**。
+- 全量：**1810 passed, 2 skipped, 0 failed**（R2 末基线 1793 + R3 新增 17）；未为过测试放宽软链 / 审计 fail-closed / 路径守卫。
+
+### Windows / NTFS
+
+- 本轮 **未运行** Windows 定向 / 全量实测；Linux 结果不冒充 Windows 验证。既有 14 例平台遗留分类待 Windows 环境复测。
+
+## 18. R3 未接通 / 未解决项（如实标注）
+
+- 生产写入放行仍挂账①：ModeRegistry / 上下文提供者 / PolicyGate 未装配，新入库对象授权快照模型未定型；隔离试用夹具豁免不作为生产口径。
+- 规则词库 CRUD、规则导入导出、规则误判反馈回流、测试实验室不在本批范围。
+- 缤纷 S3 保持暂停；本轮未触发任何上传 / 下载 / 删除 / 覆盖 / 迁移 / 对账 / 修复。
+- Windows / NTFS 实测待后续环境复测。

@@ -118,6 +118,7 @@ class LibraryPage(QWidget):
 
     book_selected = Signal(str)
     batch_requested = Signal(list)
+    ad_clean_requested = Signal(str)
 
     def __init__(
         self,
@@ -264,8 +265,11 @@ class LibraryPage(QWidget):
         self.edit_btn.clicked.connect(self._on_edit_selected)
         self.batch_btn = QPushButton("批量整理")
         self.batch_btn.clicked.connect(self._on_batch)
+        self.ad_clean_btn = QPushButton("广告清洗选中")
+        self.ad_clean_btn.clicked.connect(self._on_ad_clean)
         action_bar.addWidget(self.edit_btn)
         action_bar.addWidget(self.batch_btn)
+        action_bar.addWidget(self.ad_clean_btn)
         action_bar.addStretch(1)
 
         self.prev_btn = QPushButton("上一页")
@@ -646,6 +650,11 @@ class LibraryPage(QWidget):
         if not ids:
             return
         self.batch_requested.emit(ids)
+
+    def _on_ad_clean(self) -> None:
+        book_id = self._selected_row_id()
+        if book_id:
+            self.ad_clean_requested.emit(book_id)
 
     def select_first(self) -> None:
         """无参进入时可由主窗口调用；批次 A 预留。"""

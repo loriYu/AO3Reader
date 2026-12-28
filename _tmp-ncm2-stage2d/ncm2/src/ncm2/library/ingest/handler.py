@@ -19,17 +19,29 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict
-from typing import Any
+from typing import Any, Callable
 
 from ...tasks.grant_task_service import GrantTaskError
 from ...tasks.status import TaskStatus
 
+#: 可纳入导入后只读诊断的入库状态（具备有效 book_id 的成功落库条目）。
+_DIAGNOSABLE_STATES = {"ingested", "duplicate", "candidate"}
 
-def build_import_handler(svc: Any, repo: Any, grant_tasks: Any = None):
+
+def build_import_handler(
+    svc: Any,
+    repo: Any,
+    grant_tasks: Any = None,
+    post_diagnosis: Callable[[list[str]], None] | None = None,
+):
     """构造 ``import-books`` 本地入库任务 handler。
 
     ``grant_tasks`` 为 :class:`GrantedTaskService` 注入点；生产形态下做可信绑定前置
     核验，隔离测试夹具传 ``None`` 走旧当场凭证链（豁免，非生产口径）。
+
+    ``post_diagnosis`` 为导入收尾只读诊断钩子（可选）：仅接收本次成功入库且具有
+    有效 ``book_id`` 的条目，由装配层注入只读扫描闭包；钩子只诊断留痕，不调用任何
+    写回 / 恢复接口。诊断异常不得回滚已成功的导入，只在任务结果里留下脱敏记录。
     """
 
     def handler(task: Any, entry: Any) -> dict[str, Any]:
@@ -60,6 +72,23 @@ def build_import_handler(svc: Any, repo: Any, grant_tasks: Any = None):
             task.task_id, done=report.total, total=max(total, report.total),
         )
 
+        diag_info: dict[str, Any] | None = None
+        if post_diagnosis is not None:
+            book_ids = [
+                it.book_id for it in report.items
+                if it.state in _DIAGNOSABLE_STATES and it.book_id
+            ]
+            if book_ids:
+                try:
+                    post_diagnosis(book_ids)
+                    diag_info = {"books": len(book_ids), "error": None}
+                except Exception as exc:  # noqa: BLE001 - 诊断失败不回滚导入
+                    # 只留异常类别与脱敏短信息；不把正文 / 路径带进任务结果。
+                    diag_info = {
+                        "books": len(book_ids),
+                        "error": f"{type(exc).__name__}: 诊断留痕失败",
+                    }
+
         return {
             "summary": report.summary_text(),
             "results": results,
@@ -73,6 +102,7 @@ def build_import_handler(svc: Any, repo: Any, grant_tasks: Any = None):
                 "unreliable": report.unreliable,
                 "failed": report.failed,
             },
+            "ad_diagnosis": diag_info,
         }
 
     return handler

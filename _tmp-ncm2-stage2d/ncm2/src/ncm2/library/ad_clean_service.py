@@ -176,6 +176,20 @@ class AdCleanService:
             row = s.get(AdScanRow, scan_id)
             return self._row_to_view(row) if row is not None else None
 
+    def latest_scan_for_book(self, book_id: str) -> dict[str, Any] | None:
+        """只读：取某本书最新一条扫描记录（按扫描时间 / scan_id 降序），无则 None。
+
+        仅供页面从详情页 / 资料页定位已有诊断记录；不触发扫描、不写库、不改状态。
+        """
+        stmt = (
+            select(AdScanRow)
+            .where(AdScanRow.book_id == book_id)
+            .order_by(AdScanRow.scanned_at.desc(), AdScanRow.scan_id.desc())
+        )
+        with self._db.session() as s:
+            row = s.scalars(stmt).first()
+            return self._row_to_view(row) if row is not None else None
+
     # ------------------------------------------------------------------ C2 扫描
 
     def scan_books(self, book_ids: Sequence[str] | None = None) -> list[dict[str, Any]]:

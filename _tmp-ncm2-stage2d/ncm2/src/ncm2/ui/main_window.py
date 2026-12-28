@@ -28,6 +28,7 @@ from ..security import Action, Category, GrantObject, Scope, Source
 from ..tasks.repository import TaskRepository
 from .dialogs import BatchEditDialog, EditBookDialog
 from .pages import (
+    AdCleanPage,
     ArchivePage,
     DetailPage,
     ImportPage,
@@ -57,6 +58,7 @@ _NAV_ITEMS = (
     ("内置规则", "rules_catalog_page"),
     ("规则词库", "rules_library_page"),
     ("标签恢复", "tag_recovery_page"),
+    ("广告清洗", "ad_clean_page"),
     ("任务中心", "tasks_page"),
     ("操作记录", "records_page"),
 )
@@ -89,6 +91,7 @@ class MainWindow(QMainWindow):
         tag_recovery_service: TagRecoveryService | None = None,
         tag_recovery_writer=None,
         preview_service=None,
+        ad_clean_service=None,
         runtime_mode: str = RUNTIME_PRODUCTION,
         parent: QWidget | None = None,
     ) -> None:
@@ -110,6 +113,7 @@ class MainWindow(QMainWindow):
         self._rule_store = rule_store
         self._tag_recovery_service = tag_recovery_service
         self._tag_recovery_writer = tag_recovery_writer
+        self._ad_clean_service = ad_clean_service
         self._preview_service = preview_service
         # 诊断服务复用注入的同一词库仓储；未显式传入时由主窗口按 rule_store 构造，
         # 保证诊断预览页与词库管理页读写同一个持久化词库实例。
@@ -143,6 +147,7 @@ class MainWindow(QMainWindow):
             and not (attr == "archive_page" and archive_service is None)
             and not (attr == "rules_library_page" and rule_store is None)
             and not (attr == "tag_recovery_page" and tag_recovery_service is None)
+            and not (attr == "ad_clean_page" and ad_clean_service is None)
         )
         for label, attr in nav_items:
             item = QListWidgetItem(label)
@@ -208,6 +213,10 @@ class MainWindow(QMainWindow):
             )
             if tag_recovery_service is not None else None
         )
+        self.ad_clean_page = (
+            AdCleanPage(ad_clean_service, presentation=self._pres)
+            if ad_clean_service is not None else None
+        )
         self.stack.addWidget(self.library_page)
         self.stack.addWidget(self.detail_page)
         self.stack.addWidget(self.tasks_page)
@@ -224,12 +233,16 @@ class MainWindow(QMainWindow):
             self.stack.addWidget(self.rules_library_page)
         if self.tag_recovery_page is not None:
             self.stack.addWidget(self.tag_recovery_page)
+        if self.ad_clean_page is not None:
+            self.stack.addWidget(self.ad_clean_page)
         layout.addWidget(self.stack, stretch=1)
 
         self.library_page.book_selected.connect(self._open_detail)
         self.library_page.batch_requested.connect(self._on_batch)
+        self.library_page.ad_clean_requested.connect(self._open_ad_clean)
         self.detail_page.back_requested.connect(self._back_to_library)
         self.detail_page.edit_requested.connect(self._on_edit_detail)
+        self.detail_page.ad_clean_requested.connect(self._open_ad_clean_from_detail)
 
         if self._scheduler is not None:
             self._scheduler.register("batch-metadata", self._batch_handler)
@@ -256,7 +269,7 @@ class MainWindow(QMainWindow):
                      self.records_page, self.pending_page, self.archive_page,
                      self.import_page, self.rules_diagnosis_page,
                      self.rules_catalog_page, self.rules_library_page,
-                     self.tag_recovery_page):
+                     self.tag_recovery_page, self.ad_clean_page):
             if page is not None:
                 refresh = getattr(page, "refresh_presentation", None)
                 if callable(refresh):
@@ -279,6 +292,8 @@ class MainWindow(QMainWindow):
             self.import_page.refresh()
         elif attr == "archive_page" and self.archive_page is not None:
             self.archive_page.refresh()
+        elif attr == "ad_clean_page" and self.ad_clean_page is not None:
+            self.ad_clean_page.refresh()
 
     def _open_detail(self, book_id: str) -> None:
         detail = self._library_reader.get_detail(book_id)
@@ -312,6 +327,19 @@ class MainWindow(QMainWindow):
     def _back_to_library(self) -> None:
         self.stack.setCurrentIndex(_PAGE_LIBRARY)
         self.library_page.refresh()
+
+    def _open_ad_clean(self, book_id: str) -> None:
+        """资料页入口：预选 book_id 进入广告诊断清洗页（服务未装配则不动作）。"""
+        if self.ad_clean_page is None:
+            return
+        self.ad_clean_page.open_book(book_id)
+        self.stack.setCurrentIndex(self.stack.indexOf(self.ad_clean_page))
+
+    def _open_ad_clean_from_detail(self) -> None:
+        """详情页入口：以当前详情 book_id 预选进入广告诊断清洗页。"""
+        if self._current_detail is None:
+            return
+        self._open_ad_clean(self._current_detail.base.book_id)
 
     def open_library_with_filters(self, filters: dict | None = None) -> None:
         """其他页面统计 / 入口穿透：切到资料页并自动应用对应筛选条件（D8-2）。"""

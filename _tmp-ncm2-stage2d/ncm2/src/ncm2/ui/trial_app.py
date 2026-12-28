@@ -26,6 +26,7 @@ from ..config import Ncm2Paths, RUNTIME_TRIAL, load_paths, validate_trial_paths
 from ..context import AppContext
 from ..core.hash_service import HashService
 from ..core.path_guard import PathGuard
+from ..library.ad_clean_service import AdCleanService
 from ..library.archive_probe import ArchiveProbe
 from ..library.ingest import IngestService, build_import_handler
 from ..library.pending_service import PendingService
@@ -33,6 +34,7 @@ from ..library.preview_service import PreviewService
 from ..library.reader import HistoryReader, LibraryReader
 from ..library.tasks_reader import TaskReader
 from ..library.writer import LibraryWriter
+from ..rules.service import RuleDiagnosisService
 from ..tasks import TaskRepository, TaskScheduler
 from .main_window import MainWindow
 
@@ -53,6 +55,7 @@ class TrialApplication:
     preview_service: PreviewService
     ingest_service: IngestService
     pending: PendingService
+    ad_clean_service: AdCleanService
 
     def close(self) -> None:
         if getattr(self, "scheduler", None) is not None:
@@ -95,11 +98,28 @@ def build_trial_application(
         db, guard, paths, hash_service=HashService(),
     )
 
+    # C2-C5：试用形态装配广告诊断 / 受控清洗服务，复用既有 writer / entry / 审计骨架；
+    # 诊断服务与规则词库仓储同源；试用链不传生产 grant_tasks。
+    rule_store = ctx.attach_rule_store(db)
+    diagnosis_service = RuleDiagnosisService(rule_store=rule_store)
+    ad_clean_service = AdCleanService(
+        db, diagnosis_service=diagnosis_service, writer=writer,
+        entry=entry, paths=paths, hash_service=HashService(),
+    )
+
     repo = TaskRepository(db)
     scheduler = TaskScheduler(repo, entry=entry)
+
+    def _post_ad_diagnosis(book_ids: list[str]) -> None:
+        # 导入收尾只读诊断：仅扫描留痕，不调用 confirm / restore 等写回接口。
+        ad_clean_service.scan_books(book_ids)
+
     scheduler.register(
         "import-books",
-        build_import_handler(ingest_service, repo),  # 试用隔离链：不传生产 grant_tasks
+        build_import_handler(
+            ingest_service, repo,
+            post_diagnosis=_post_ad_diagnosis,
+        ),  # 试用隔离链：不传生产 grant_tasks
     )
 
     window = MainWindow(
@@ -107,6 +127,8 @@ def build_trial_application(
         writer=writer, repo=repo, scheduler=scheduler,
         history_reader=history_reader, archive_probe=probe,
         pending_service=pending, paths=paths,
+        diagnosis_service=diagnosis_service,
+        ad_clean_service=ad_clean_service,
         preview_service=preview_service, runtime_mode=RUNTIME_TRIAL,
     )
 
@@ -119,6 +141,7 @@ def build_trial_application(
         scheduler=scheduler, reader=reader, task_reader=task_reader,
         writer=writer, preview_service=preview_service,
         ingest_service=ingest_service, pending=pending,
+        ad_clean_service=ad_clean_service,
     )
 
 

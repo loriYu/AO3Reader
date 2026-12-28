@@ -123,6 +123,7 @@ class DetailPage(QWidget):
 
     back_requested = Signal()
     edit_requested = Signal()
+    ad_clean_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None,
                  presentation: object | None = None,
@@ -172,6 +173,10 @@ class DetailPage(QWidget):
         self.edit_btn = QPushButton("编辑信息")
         self.edit_btn.clicked.connect(self.edit_requested.emit)
         top.addWidget(self.edit_btn)
+        self.ad_clean_btn = QPushButton("广告清洗")
+        self.ad_clean_btn.setToolTip("进入广告诊断与受控清洗页面（只读诊断先行，确认后才写回）")
+        self.ad_clean_btn.clicked.connect(self.ad_clean_requested.emit)
+        top.addWidget(self.ad_clean_btn)
         self.open_file_btn = QPushButton("打开原文档")
         self.open_file_btn.setToolTip("在系统默认程序中打开本地当前版本文件（只读定位）")
         self.open_file_btn.clicked.connect(self._open_source_file)

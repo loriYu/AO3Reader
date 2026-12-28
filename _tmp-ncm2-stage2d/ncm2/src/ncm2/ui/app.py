@@ -19,6 +19,7 @@ from ..context import AppContext
 from ..core.hash_service import HashService
 from ..core.path_guard import PathGuard
 from ..core.ui_state import UiStateStore
+from ..library.ad_clean_service import AdCleanService
 from ..library.archive_probe import ArchiveProbe
 from ..library.archive_service import ArchiveService, build_archive_handler
 from ..library.completion_scan_handler import build_completion_scan_handler
@@ -31,6 +32,7 @@ from ..library.seed import seed_sample
 from ..library.tag_recovery_service import TagRecoveryService
 from ..library.tasks_reader import TaskReader
 from ..library.writer import LibraryWriter
+from ..rules.service import RuleDiagnosisService
 from ..tasks import GrantedTaskService, ModeSwitchService, RecoveryRecheckService, TaskRecovery, TaskRepository, TaskScheduler
 from .main_window import MainWindow
 from .theme import ThemeController
@@ -113,6 +115,14 @@ class Ncm2Application:
             db, self.tag_recovery_service, entry=entry,
             writer=self.writer, grant_service=grant_service,
         )
+        # C2-C5：广告诊断 / 受控清洗服务复用既有 writer / entry / 审计 / 授权骨架，
+        # 不另造平行写入体系；诊断服务与规则词库仓储同源。
+        self.diagnosis_service = RuleDiagnosisService(rule_store=self.rule_store)
+        self.ad_clean_service = AdCleanService(
+            db, diagnosis_service=self.diagnosis_service, writer=self.writer,
+            entry=entry, paths=self.context.paths, hash_service=HashService(),
+            grant_service=grant_service,
+        )
         self.scheduler.register(
             "archive-books",
             build_archive_handler(self.archive_service, self.repo, self.grant_tasks),
@@ -127,9 +137,17 @@ class Ncm2Application:
         self.ingest_service = IngestService(
             db, ingest_guard, self.context.paths, hash_service=HashService(),
         )
+        def _post_ad_diagnosis(book_ids: list[str]) -> None:
+            # 导入收尾只读诊断：仅扫描留痕，不调用 confirm / restore 等写回接口。
+            self.ad_clean_service.scan_books(book_ids)
+
         self.scheduler.register(
             "import-books",
-            build_import_handler(self.ingest_service, self.repo, grant_tasks=self.grant_tasks),
+            build_import_handler(
+                self.ingest_service, self.repo,
+                grant_tasks=self.grant_tasks,
+                post_diagnosis=_post_ad_diagnosis,
+            ),
         )
 
         # B1：完结扫描只读建议（不写回元数据、不动文件）；经既有任务调度器注册，
@@ -161,6 +179,8 @@ class Ncm2Application:
             tag_recovery_service=self.tag_recovery_service,
             tag_recovery_writer=self.tag_recovery_writer,
             preview_service=self.preview_service,
+            diagnosis_service=self.diagnosis_service,
+            ad_clean_service=self.ad_clean_service,
         )
 
         # 启动恢复：归位未完成任务（PENDING→QUEUED；RUNNING/CANCEL_REQUESTED→

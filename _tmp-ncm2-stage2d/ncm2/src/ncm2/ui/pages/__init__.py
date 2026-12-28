@@ -1,5 +1,6 @@
 """批次 A/B 页面组件。"""
 
+from .ad_clean_page import AdCleanPage
 from .archive_page import ArchivePage
 from .detail_page import DetailPage
 from .import_page import ImportPage
@@ -15,5 +16,5 @@ from .tasks_page import TasksPage
 __all__ = [
     "ArchivePage", "LibraryPage", "DetailPage", "TasksPage", "RecordsPage",
     "PendingPage", "ImportPage", "RulesCatalogPage", "RulesDiagnosisPage",
-    "RulesLibraryPage", "TagRecoveryPage",
+    "RulesLibraryPage", "TagRecoveryPage", "AdCleanPage",
 ]

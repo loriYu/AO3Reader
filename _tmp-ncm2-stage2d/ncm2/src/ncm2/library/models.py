@@ -180,6 +180,10 @@ OP_UNDO = "undo"
 OP_TAG_RECOVERY = "tag_recovery"
 # C2-C5：广告清洗受控写回（正文 / 简介经人工确认后受控落库）。
 OP_AD_CLEAN = "ad_clean"
+# B2-b/2：识别命名建议受控批量写回（书名 / 作者经人工勾选后落库）。
+OP_IDENTIFY_BATCH = "identify_batch"
+# B2-b/2：简介重提取受控回填（经广告残留判定与人工勾选后落库）。
+OP_SUMMARY_REEXTRACT = "summary_reextract"
 
 # 单条变更在预览 / 执行后的状态。
 CHANGE_OK = "ok"

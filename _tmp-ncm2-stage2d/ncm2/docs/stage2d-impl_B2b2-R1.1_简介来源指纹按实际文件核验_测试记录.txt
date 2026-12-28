@@ -1,0 +1,33 @@
+B2-b/2 R1.1 简介来源指纹按实际文件核验 · 测试记录
+==============================================================
+
+环境：vm Linux，Python 3.12.11，pytest 9.2.0，SQLAlchemy 2.1.9，PySide6 6.12.1
+运行命令：cd _tmp-ncm2-stage2d/ncm2 && PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q
+
+一、定向（隔离测试）
+- 文件：tests/test_b2b2_identify_service.py
+- 结果：22 passed, 0 failed（3.92s）
+- 覆盖：
+  - A. 预览后只替换磁盘正文、不更新 DB sha256/size → 应用拒绝，库不变，无成功记录
+  - B. 正文内容变化但字节长度不变（110 字节等长）→ SHA256 不同，识别来源变化并拒绝
+  - C. 来源文件消失（unlink）→ 应用拒绝，无成功记录，不改简介
+  - D. 正文未变化 → 正常候选完成受控回填并留痕
+  - E. 各拒绝用例均不产生成功记录、简介保持原值
+  - 既有 empty / same / still_ad(非 changed) 拒绝、篡改候选拒绝、旧简介过期拒绝回归通过
+
+二、全量回归
+- 结果：1916 passed, 2 skipped, 0 failed（248.97s）
+- 对比基线：B2-b/2 R1 全量 1913 passed / 2 skipped / 0 failed；本批新增 3 例隔离测试、改写 1 例，全量通过。
+
+三、既有 flaky 用例说明
+- tests/test_scheduler.py::test_concurrent_limit_one（max_concurrent=1 + Event 门控计数 peak 时序抖动）
+- 本轮全量通过；隔离单跑通过（1.20s），未复现失败。
+- 判定：既有并发时序问题，非本批改动引入（本批未改 scheduler 互斥 / 队列逻辑）。
+- 未把历史偶发失败记成本轮稳定通过；若后续隔离复现，按既有 flaky 流程单独排查。
+
+四、隔离边界
+- 全部用例使用 tmp_path 隔离 SQLite + 虚构夹具；未连接 NCM1 正式数据库、正式资料目录或真实云端。
+- 指纹计算仅 rb 只读；未触发真实归档 / 清洗 / 覆盖 / 云端操作；缤纷 S3 保持暂停。
+
+五、Windows 未测项
+- 无 Windows 实机挂载；以上 offscreen / Linux 结果不代表 Windows 端到端验收。

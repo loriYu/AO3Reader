@@ -14,9 +14,9 @@
 | `tests/test_b2b2_identify_service.py` | 200 | 23408 | 23408 | 23408 | `9bc17e3c38ba` | OK |
 | `tests/test_b2b2_identify_ui.py` | 200 | 21367 | 21367 | 21367 | `dc6674683d15` | OK |
 
-## 台账文档（台账提交后核验；本记录自身 blob 不回填）
+## 台账文档（提交 `2e37c620598d431dab90a5f19f9dbfe879ffaa8a` 核验；本记录自身 blob 不回填）
 
 | 文件 | HTTP | Content-Length | blob 字节 | Raw 字节 | SHA256(前12) | 比对 |
 |---|---|---|---|---|---|---|
-| `docs/stage2d-impl_B2b2-ui-R1_简介人工编辑与完结扫描范围_交付说明.md` | 待核验 | — | — | — | — | 待核验 |
-| `docs/stage2d-impl_B2b2-ui-R1_简介人工编辑与完结扫描范围_测试记录.txt` | 待核验 | — | — | — | — | 待核验 |
+| `docs/stage2d-impl_B2b2-ui-R1_简介人工编辑与完结扫描范围_交付说明.md` | 200 | 6409 | 6409 | 6409 | `62e9f4ad557d` | OK |
+| `docs/stage2d-impl_B2b2-ui-R1_简介人工编辑与完结扫描范围_测试记录.txt` | 200 | 3441 | 3441 | 3441 | `4f488728966e` | OK |

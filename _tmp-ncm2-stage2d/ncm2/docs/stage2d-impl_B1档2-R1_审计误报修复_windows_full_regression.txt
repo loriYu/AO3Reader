@@ -1,0 +1,57 @@
+# B1 档 2-R1 · 完结回写审计结果误报修复 · Windows 全量回归（本机 NTFS 实跑）
+# 环境: KEFIRA 本机 Windows 11 22H2（10.0.22000，NTFS）/ PowerShell 7.6.4
+#       Python 3.13.16 / pytest 9.2.0 / SQLAlchemy 2.1.10 / PySide6 6.12.1 / cryptography 51.0.1 / git 2.56.1
+# 运行口径: PYTHONPATH=src QT_QPA_PLATFORM=offscreen，cwd=_tmp-ncm2-stage2d/ncm2，隔离临时目录；非提权用户态；跑前清 __pycache__
+# 提交基线: 27ba53ca97315c9a4776e999a20e7c9d47d5a71c（= origin/main）
+# 汇总: 14 failed, 1752 passed, 2 skipped, 107 warnings in 333.81s (0:05:33)
+# 口径: 14 例失败均为既有批次遗留的 Windows 环境 / 跨平台测试夹具问题，不在本批 R1 改动链路内；
+#       本批 R1 改动路径（confirm_completion 审计闭环）由定向 16 例覆盖，Windows 实跑全部通过。
+
+## 一、分类 A：软链接创建权限不足（WinError 1314），8 例
+
+# 现象: 夹具在 setup 阶段 `os.symlink(...)` 即抛 `OSError: [WinError 1314] 客户端没有所需的特权`，
+#       产品侧路径守卫尚未执行。本机为非提权用户态、未开启开发者模式（SeCreateSymbolicLinkPrivilege 不可用）。
+# 定性: 环境权限阻塞，非产品缺陷；同类用例在具备软链接创建权限的环境（管理员 / 开发者模式 / Linux）通过。
+# 1. tests/test_config_trial_isolation.py::test_symlink_overlap_rejected
+# 2. tests/test_config_trial_isolation.py::test_validate_symlink_escape_rejected
+# 3. tests/test_config_trial_isolation.py::test_injected_symlink_to_config_root_allowed
+# 4. tests/test_config_trial_isolation.py::test_injected_symlink_to_other_root_rejected
+# 5. tests/test_d7_f5_backup_restore_rollback.py::test_restore_rejects_symlink_escape
+# 6. tests/test_ingest_pipeline.py::test_symlink_file_to_outside_root_rejected
+# 7. tests/test_ingest_pipeline.py::test_symlink_dir_to_outside_not_recursed
+# 8. tests/test_ui_trial_import_loop.py::test_trial_isolation_guards
+
+## 二、分类 B：审计 journal 目录项持久化 fail-closed（既有设计），5 例
+
+# 现象: `AuditService(broken_db / None, journal_dir=...)` 兜底 journal 落盘时，
+#       `_persist_intent_journal` → `_fsync_dir_chain` → Windows 分支 `_fsync_dir_windows`
+#       按既有 fail-closed 口径抛 OSError（非提权 Windows 无可证明的目录项持久化机制：目录句柄
+#       FlushFileBuffers 无目录项持久化契约、卷级 flush 需管理员 / SeManageVolumePrivilege、TxF 已弃用），
+#       `begin_intent` 降级 `medium=unavailable / persisted=False`。
+# 定性: 既有安全设计在非提权 Windows 上的预期行为；这 5 例假定 journal 可被可靠持久化，
+#       仅在目录 fsync 受支持的环境（Linux）成立。代码与口径见 `src/ncm2/security/audit_service.py`
+#       `_fsync_dir_windows`（含取证结论注释）。非本批 R1 改动引入。
+# 1. tests/test_d6_audit_service.py::test_db_failure_journal_ok_is_equivalent_pre_audit
+# 2. tests/test_d6_audit_service.py::test_two_dimensions_separated_success_not_downgraded_on_audit_failure
+# 3. tests/test_d6_audit_service.py::test_journal_append_only_keeps_prior_snapshot_after_update
+# 4. tests/test_d6_audit_service.py::test_journal_recovers_prior_intent_after_corrupted_tail
+# 5. tests/test_d6_audit_service.py::test_mark_started_falls_back_to_journal_when_db_unavailable
+
+## 三、分类 C：测试断言 URL 字符串未适配 Windows QUrl 归一化，1 例
+
+# 现象: `QDesktopServices.openUrl` 已被调用且返回 True；失败仅在预期串 `file://C:\...\open-ui.txt`
+#       与实际 `file:///C:/.../open-ui.txt` 不一致（Qt QUrl 在 Windows 归一化为三段斜杠 + 正斜杠）。
+# 定性: 测试夹具期望值跨平台适配问题，产品打开链路正常；非 R1 产品链路缺陷。
+# 1. tests/test_detail_preview_ui.py::test_open_source_file_and_dir_opens_local
+
+## 四、本批 R1 用例在 Windows 的状态
+
+# - test_pending_completion_grouping_b1.py（15 例）: 全部通过（服务层，无需 Qt 软链接）。
+# - test_ui_pending_completion_e2e_b1.py（1 例）: 通过。该夹具在提交 27ba53c 改为二进制写入
+#   （`write_bytes(BODY.encode("utf-8"))`），消除 Windows 文本模式把 LF 翻译成 CRLF 导致的字节比对失败；
+#   属测试夹具可移植性适配，未改产品导入链路与断言意图。
+
+## 五、未做事项
+
+# - 未为消除分类 A/C 失败而放宽软链接守卫、审计 fail-closed 口径或产品打开逻辑；相关遗留在本批范围之外。
+# - 未连接正式数据库、正式资料目录或真实云端；缤纷 S3 保持暂停。

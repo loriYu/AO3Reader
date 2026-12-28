@@ -1,0 +1,9 @@
+# B1 档 2-R1 · 完结回写审计结果误报修复 · Windows 定向回归（本机 NTFS 实跑）
+# 环境: KEFIRA 本机 Windows 11 22H2（10.0.22000，NTFS）/ PowerShell 7.6.4
+#       Python 3.13.16 / pytest 9.2.0 / SQLAlchemy 2.1.10 / PySide6 6.12.1 / cryptography 51.0.1 / git 2.56.1
+# 运行口径: PYTHONPATH=src QT_QPA_PLATFORM=offscreen，cwd=_tmp-ncm2-stage2d/ncm2，隔离临时目录；非提权用户态
+# 定向范围: tests/test_pending_completion_grouping_b1.py + tests/test_ui_pending_completion_e2e_b1.py
+# 提交基线: 27ba53ca97315c9a4776e999a20e7c9d47d5a71c（= origin/main，Windows 检出 ff 同步）
+
+16 passed in 4.89s
+EXIT=0

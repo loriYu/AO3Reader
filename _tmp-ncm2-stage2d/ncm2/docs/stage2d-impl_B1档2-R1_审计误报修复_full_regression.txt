@@ -1,52 +1,8 @@
-........................................................................ [  4%]
-........................................................................ [  8%]
-........................................................................ [ 12%]
-..................ss.................................................... [ 16%]
-........................................................................ [ 20%]
-........................................................................ [ 24%]
-........................................................................ [ 28%]
-........................................................................ [ 32%]
-........................................................................ [ 36%]
-........................................................................ [ 40%]
-........................................................................ [ 44%]
-........................................................................ [ 48%]
-........................................................................ [ 52%]
-........................................................................ [ 57%]
-........................................................................ [ 61%]
-........................................................................ [ 65%]
-........................................................................ [ 69%]
-........................................................................ [ 73%]
-........................................................................ [ 77%]
-........................................................................ [ 81%]
-........................................................................ [ 85%]
-........................................................................ [ 89%]
-........................................................................ [ 93%]
-........................................................................ [ 97%]
-........................................                                 [100%]
-=============================== warnings summary ===============================
-tests/test_a26_r7_archive_source_probe.py::test_duplicate_member_detected_not_silently_dedup
-tests/test_a26_r8_legacy_sources.py::test_duplicate_entry_detected_not_silently_dedup
-  /opt/python3.12/lib/python3.12/zipfile/__init__.py:1611: UserWarning: Duplicate name: 'same.txt'
-    return self._open_to_write(zinfo, force_zip64=force_zip64)
+# B1 档 2-R1 · 完结回写审计结果误报修复 · Linux 全量回归
+# 环境: vm Linux（Python 3.12.11 / pytest 9.2.0 / SQLAlchemy 2.1.9 / PySide6 6.12.1 / cryptography 51.0.1）
+# 运行口径: PYTHONPATH=src QT_QPA_PLATFORM=offscreen，cwd=_tmp-ncm2-stage2d/ncm2，隔离临时目录；跑前清 __pycache__
+# 提交基线: 27ba53ca97315c9a4776e999a20e7c9d47d5a71c（= origin/main）
+# 说明: 107 条 warnings 为既有 zipfile 重名条目提示与 SADeprecationWarning（connection 属性），非本轮新增。
 
-tests/test_a26_r8_legacy_sources.py::test_zip_duplicate_entry_not_unique_rejected
-  /opt/python3.12/lib/python3.12/zipfile/__init__.py:1611: UserWarning: Duplicate name: 'x.txt'
-    return self._open_to_write(zinfo, force_zip64=force_zip64)
-
-tests/test_d7_f5_backup_restore_rollback.py: 62 warnings
-tests/test_d7_f_batch_integration.py: 5 warnings
-  /home/user/Doubao/chats/38457041479142402/AO3Mirror-repo/_tmp-ncm2-stage2d/ncm2/src/ncm2/core/snapshot_backup.py:791: SADeprecationWarning: The _ConnectionFairy.connection attribute is deprecated; please use 'driver_connection' (deprecated since: 2.0)
-    src_conn = raw.connection  # sqlite3.Connection
-
-tests/test_d7_f5_backup_restore_rollback.py: 31 warnings
-tests/test_d7_f_batch_integration.py: 5 warnings
-  /home/user/Doubao/chats/38457041479142402/AO3Mirror-repo/_tmp-ncm2-stage2d/ncm2/src/ncm2/core/snapshot_backup.py:1002: SADeprecationWarning: The _ConnectionFairy.connection attribute is deprecated; please use 'driver_connection' (deprecated since: 2.0)
-    src_conn = raw.connection
-
-tests/test_ingest_archive.py::test_duplicate_exact_name_rejected
-  /opt/python3.12/lib/python3.12/zipfile/__init__.py:1611: UserWarning: Duplicate name: '甲.txt'
-    return self._open_to_write(zinfo, force_zip64=force_zip64)
-
--- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-1766 passed, 2 skipped, 107 warnings in 366.51s (0:06:06)
+1766 passed, 2 skipped, 107 warnings in 324.44s (0:05:24)
 EXIT=0

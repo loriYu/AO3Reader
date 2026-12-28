@@ -27,7 +27,7 @@ ncm2/
 
 ## 隔离试用版启动
 
-- Linux / macOS：`./scripts/run_trial.sh`；Windows：`.\scripts\run_trial.ps1`（未实测）。
+- Linux / macOS：`./scripts/run_trial.sh`；Windows：`.\scripts\run_trial.ps1`（源码启动，已在 Win11 实机实测）；Windows 绿色版打包见 `docs/stage2d-impl_R-merge1_第一版隔离试用交付说明.md`。
 - 试用形态独立 SQLite（`ncm2_trial.db`）+ 独立试用根目录，不连正式库 / 正式资料目录 / 真实云端；生产 fail-closed 不变。
 - 安装与启动说明、功能清单、已知限制与安全边界：`docs/stage2d-impl_R-merge1_第一版隔离试用交付说明.md`。
 

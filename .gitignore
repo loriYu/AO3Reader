@@ -1,4 +1,3 @@
-build/
 DerivedData/
 *.xcarchive
 *.ipa
@@ -14,3 +13,7 @@ samples/
 
 # NCM2 隔离试用本地虚拟环境（scripts/run_trial.* 首次运行创建）
 .venv-trial/
+
+# PyInstaller 打包期临时目录与分发包（不入版本库）
+build/
+dist/

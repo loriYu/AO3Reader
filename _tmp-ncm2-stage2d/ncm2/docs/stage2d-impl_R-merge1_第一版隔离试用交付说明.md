@@ -1,64 +1,86 @@
-# 第一版隔离试用 · 交付说明（R-merge1 发布准备）
+# 第一版隔离试用 · 交付说明（R-merge1 Windows 实机验收与可分发构建）
 
-> 基线 HEAD：`5f1608d65f6cc28df94a3c84598a26ad9ce0f960`（独立复核已通过）。
+> 基线 HEAD：`a77d0d1243e06ba01d3a081be19b55afcbecccf7`（R-merge1 发布准备链，独立复核已通过）。
 > 本说明整理当前已通过复核的隔离试用主线，供用户实际启动与操作；不重开已通过的 D8、S-1、S-2、C2-C5、B1 档 2，不改变总体实施蓝图 V1.0 顺序。
 > 本版本是**隔离试用版**，不是生产正式版，不构成对 NCM1 的替代。
 
 ## 1. 交付物与启动入口
 
-### 1.1 当前可启动产物
+### 1.1 产物形态
 
-| 产物 | 位置 | 说明 |
+| 产物 | 位置 / 入口 | 说明 |
 |---|---|---|
-| 源码入口 | `main.py` | `--trial` 路由到隔离试用装配；`create_application`/`main` 与事件循环分离 |
+| Windows 绿色版（onedir 分发包） | `dist/NCM2-Trial/NCM2-Trial.exe`（PyInstaller 6.22.3 打包） | 解压后双击 exe 即进入隔离试用形态；无需预装 Python / Qt |
+| 源码入口（Windows / Linux / macOS） | `main.py --trial` | `--trial` 路由到隔离试用装配；`create_application`/`main` 与事件循环分离 |
 | 试用装配 | `src/ncm2/ui/trial_app.py:build_trial_application()` | 独立 SQLite + 独立试用根目录，装配导入 / 列表 / 详情 / 编辑 / 待整理 / 预览 / 归档历史 / 广告清洗 / 本地打开 |
 | Linux/macOS 启动脚本 | `scripts/run_trial.sh` | 首次运行建 `.venv-trial` 虚拟环境、装依赖、`python main.py --trial` |
-| Windows 启动脚本 | `scripts/run_trial.ps1` | 同口径 PowerShell 脚本；**本轮未在 Windows 实测**（见 §4） |
+| Windows 启动脚本 | `scripts/run_trial.ps1` | 同口径 PowerShell 脚本；已在 Win11 实机实测（见 §5） |
+| 打包入口与规格 | `packaging/trial_launcher.py`、`packaging/ncm2_trial.spec` | 固定装配隔离试用链；排除未使用的 Qt WebEngine 与非运行期第三方包 |
 
 ### 1.2 产物形态声明
 
-- 当前交付为**源码启动形态**，仓库内**尚无打包安装包 / 可执行二进制 / 安装程序**；`scripts/run_trial.*` 是源码启动引导，不是已完成的安装包。
-- 未提供 DMG / MSI / exe / 绿色版压缩包；打包与版本发布属后续发布专题，本轮不虚构安装产物。
+- Windows 绿色版为 **PyInstaller onedir 目录包**（非 onefile、非安装程序 / MSI / DMG）；`NCM2-Trial.exe` 与 `_internal/` 必须同目录整体解压，不可单独挪动 exe。
+- 仓库源码目录**不是**安装包；`scripts/run_trial.*` 是源码启动引导。
+- 打包入口固定走 `run_trial([])`，不经过生产形态路由，不读取 `NCM2_RUNTIME_MODE`；产物默认进入隔离试用模式，不会自动进入生产模式。
+- 分发包内不携带任何正式数据库、正式资料、凭据或云端配置（实测扫描见 §5.4）。
 
 ## 2. 干净环境安装与启动
 
 ### 2.1 环境要求
 
-- Python 3.12（开发机实测 3.12.11）；依赖见 `requirements.txt`：SQLAlchemy ≥ 2.0、PySide6 ≥ 6.7、cryptography ≥ 42。
+**绿色版（推荐）**
+
+- Windows 10 / 11 64 位桌面会话；无需预装 Python 或 Qt 运行时（运行时随包内 `_internal/` 分发）。
+
+**源码启动**
+
+- Python 3.12–3.13（Linux 基线实测 3.12.11；Windows 实测 3.13.18）；依赖见 `requirements.txt`：SQLAlchemy ≥ 2.0、PySide6 ≥ 6.7、cryptography ≥ 42。
 - 桌面图形环境（PySide6/Qt）；Linux 需可加载 Qt 平台插件，Windows 需桌面会话。
 
-### 2.2 Linux / macOS
+### 2.2 Windows 绿色版启动
+
+1. 解压分发包到任意可写目录（路径建议不含非法字符；解压后保留 `NCM2-Trial/` 顶层目录）。
+2. 双击 `NCM2-Trial.exe`。
+3. 首次启动自动创建试用根目录 `%USERPROFILE%\data_ncm2_trial\` 及 `Library/ Archive/ Temp/ Database/ logs/`；库文件 `Database/ncm2_trial.db`。
+4. 可选覆盖试用根目录：先在系统环境变量或启动终端中设置 `NCM2_TRIAL_DATA_DIR=D:\ncm2_trial`，再启动。
+
+### 2.3 Linux / macOS 源码启动
 
 ```bash
 cd ncm2/
 ./scripts/run_trial.sh
+# 可选：PYTHON=/usr/bin/python3 NCM2_TRIAL_DATA_DIR=/path/to/trial ./scripts/run_trial.sh
 ```
 
-可选覆盖：
-
-```bash
-PYTHON=/usr/bin/python3 NCM2_TRIAL_DATA_DIR=/path/to/trial ./scripts/run_trial.sh
-```
-
-### 2.3 Windows（脚本未实测）
+### 2.4 Windows 源码启动（脚本）
 
 ```powershell
 cd ncm2\
 .\scripts\run_trial.ps1
 # 可选：$env:NCM2_TRIAL_DATA_DIR = "D:\ncm2_trial"
+# 可选：$env:NCM2_TRIAL_PYTHON = "C:\path\to\python.exe"
 ```
 
-### 2.4 首次启动、目录初始化与重启
+### 2.5 首次启动、目录初始化与重启
 
 - 首次启动自动创建试用根目录及 `Library/ Archive/ Temp/ Database/ logs/`；库文件为 `Database/ncm2_trial.db`（试用库名固定，不指向生产库 `ncm2.db`）。
 - 试用根目录默认 `~/data_ncm2_trial`，可用 `NCM2_TRIAL_DATA_DIR` 覆盖；**试用形态只读该变量，不读 `NCM2_DATA_DIR`**，且与生产根目录规范化后必须不相交，重叠 / 越界 / 软链解析后相交即 fail-closed 拒绝。
 - 正常退出：关闭窗口，脚本 `finally` 停调度器、关上下文；再次启动按同一隔离目录重建上下文，库记录与资料状态保留。
 - 试用形态**默认不播种样例数据**；本版本未提供试用内一键播种入口（`--seed` 仅生产装配链使用，不进入试用形态）。
 
-### 2.5 导入源文件位置约束
+### 2.6 导入源文件位置约束
 
 - 试用导入的源文件 / 文件夹必须位于试用 `Library` 目录内（路径守卫收窄来源根）；软链一律拒绝；越界、忽略项（`__MACOSX`、`.git`、`.DS_Store` 等）不受理。
 - 支持格式：TXT、ZIP、文件夹递归枚举；RAR / 7z / tar / gz / bz2 / xz 仍标 unsupported。
+
+### 2.7 重新打包（可复现，构建期）
+
+在源码工程根目录的 `.venv-trial` 内：
+
+```powershell
+.venv-trial\Scripts\python.exe -m pip install pyinstaller
+.venv-trial\Scripts\pyinstaller.exe --noconfirm --clean --distpath ..\dist --workpath ..\build packaging\ncm2_trial.spec
+```
 
 ## 3. 已通过功能清单（试用实际可见）
 
@@ -98,23 +120,98 @@ cd ncm2\
 
 ### 4.3 平台状态
 
-- Linux 隔离试用：本基线 offscreen 全量回归通过（§5）。
-- **Windows / NTFS：本轮未运行**；既有 14 项历史遗留（软链非提权 8、审计 journal 5、QUrl 归一化 1）未复测；Windows 脚本仅为引导草稿，不得视为 Windows 平台验收通过。
+- **Linux 隔离试用**：offscreen 全量回归通过（§5.1）。
+- **Windows / NTFS**：本基线已在 Win11 实机完成启动脚本验收、打包产物冒烟与全量回归（§5.2）；14 项既有遗留如实记录于 §5.3，均为平台缺口或 fail-closed 设计，**未判通过**。
+- **未覆盖分支（如实标注）**：
+  - pip 安装失败注入分支：脚本内有 `$LASTEXITCODE` 显式检查，但本轮未在 Windows 实测失败注入；
+  - GUI 窗口人工点击式正常退出：本轮以 offscreen 探针 + 后台进程停止代替；优雅关闭生命周期由既有 Linux E2E 覆盖，Windows 桌面会话内人工点击退出尚未逐环节截图验收。
 
-## 5. 测试结果
+## 5. 测试结果与 Windows 实测
 
-- 环境：Python 3.12.11 / pytest 9.2.0 / SQLAlchemy 2.1.9 / PySide6 6.12.1 / cryptography 51.0.1，offscreen，tmp_path 隔离。
-- 发布级冒烟（干净临时试用目录，首次装配 → 关闭 → 同目录重建重启）：导航 8 页签（资料 / 导入 / 待整理 / 规则诊断 / 内置规则 / 广告清洗 / 任务中心 / 操作记录）就位，`ncm2_trial.db` 落地，目录初始化齐全，重启后库可重读。
-- 发布功能子集：**247 passed**（85.33s）；全量：**1822 passed, 2 skipped, 0 failed**（464.89s）。明细见 `stage2d-impl_R-merge1_测试记录.txt`。
+### 5.1 Linux 基线（offscreen，tmp_path 隔离）
+
+- 环境：Python 3.12.11 / pytest 9.2.0 / SQLAlchemy 2.1.9 / PySide6 6.12.1 / cryptography 51.0.1。
+- 发布级冒烟：首次装配 → 关闭 → 同目录重建重启，8 页签就位，`ncm2_trial.db` 落地，目录齐全，重启后库可重读。
+- 发布功能子集：**247 passed**（85.33s）；全量：**1822 passed, 2 skipped, 0 failed**（464.89s）。
+
+### 5.2 Windows 实机实测环境与结果
+
+实测环境（Win11 实机）：
+
+| 项 | 值 |
+|---|---|
+| 操作系统 | Windows 11 专业版 build 22000（NT 10.0.22000.0 SP0） |
+| PowerShell | 7.6.4 |
+| venv Python | 3.13.18（独立基础解释器；未使用 PATH 内置沙箱 Python） |
+| PySide6 | 6.12.1 |
+| SQLAlchemy | 2.1.10 |
+| cryptography | 51.0.1 |
+| pytest | 9.2.0 |
+| PyInstaller | 6.22.3（hooks-contrib 2026.11） |
+
+启动脚本验收（`run_trial.ps1`）：venv 创建 → 依赖安装 → 导入校验 → 试用进程启动 → 退出 → 再次启动，全流程跑通；错误解释器路径退出码 2、消息正确；试用库与目录独立；生产库 `F:\NCM\data_ncm2\Database\ncm2.db` 最后修改时间保持 2026-12-19 13:15:32，本轮未被触碰。
+
+打包产物冒烟：
+
+- onedir 目录包：**238 个文件，134.0 MB**；`NCM2-Trial.exe` 6,721,104 字节，SHA-256 `84bc08f1babf59ae12ca2bfe677f41b723089b89b588db5a02e0daf86549f676`。
+- 首次启动：试用根目录创建 `Library/ Archive/ Temp/ Database/logs/` 与 `Database/ncm2_trial.db`，库内 29 张表；二次启动重读同一库（667,648 字节），进程存活正常，停止后无残留进程。
+- 产物扫描：无 WebEngine 组件；无 `.db / .sqlite / .ini / .env / 凭据 / 云端配置` 随包（仅 cryptography 第三方 SBOM 元数据）。
+
+Windows 回归（offscreen，tmp_path 隔离）：
+
+| 套件 | 结果 | 耗时 |
+|---|---|---|
+| 待整理 confirm_books 定向 | 23 passed | — |
+| 发布功能子集 | **245 passed, 2 failed** | 64.78s |
+| 全量 | **14 failed, 1807 passed, 3 skipped, 107 warnings** | 376.16s |
+
+### 5.3 Windows 14 项遗留逐项记录（不得虚报通过）
+
+**A. 软链非提权 WinError 1314（8 项）**：普通用户态 `os.symlink` 被拒（`OSError: [WinError 1314] 客户端没有所需的特权`），属环境权限缺口，非本轮代码回归。
+
+| # | 用例 |
+|---|---|
+| 1 | `tests/test_config_trial_isolation.py::test_symlink_overlap_rejected` |
+| 2 | `tests/test_config_trial_isolation.py::test_validate_symlink_escape_rejected` |
+| 3 | `tests/test_config_trial_isolation.py::test_injected_symlink_to_config_root_allowed` |
+| 4 | `tests/test_config_trial_isolation.py::test_injected_symlink_to_other_root_rejected` |
+| 5 | `tests/test_d7_f5_backup_restore_rollback.py::test_restore_rejects_symlink_escape` |
+| 6 | `tests/test_ingest_pipeline.py::test_symlink_file_to_outside_root_rejected` |
+| 7 | `tests/test_ingest_pipeline.py::test_symlink_dir_to_outside_not_recursed` |
+| 8 | `tests/test_ui_trial_import_loop.py::test_trial_isolation_guards` |
+
+**B. 审计 journal 目录项同步 fail-closed（5 项）**：`audit_service.py:_fsync_dir_windows` 按设计在普通用户态 Windows 抛 `OSError`（无可证明的目录项持久化机制），journal 媒介判 `unavailable`，`persisted=False`；这是 fail-closed 口径，不是代码回归。
+
+| # | 用例 |
+|---|---|
+| 9 | `tests/test_d6_audit_service.py::test_db_failure_journal_ok_is_equivalent_pre_audit` |
+| 10 | `tests/test_d6_audit_service.py::test_two_dimensions_separated_success_not_downgraded_on_audit_failure` |
+| 11 | `tests/test_d6_audit_service.py::test_journal_append_only_keeps_prior_snapshot_after_update` |
+| 12 | `tests/test_d6_audit_service.py::test_journal_recovers_prior_intent_after_corrupted_tail` |
+| 13 | `tests/test_d6_audit_service.py::test_mark_started_falls_back_to_journal_when_db_unavailable` |
+
+**C. QUrl 归一化（1 项）**：Windows 下 `file:///C:/...` 与测试期望的 `file://C:\...\` 表示不一致。
+
+| # | 用例 |
+|---|---|
+| 14 | `tests/test_detail_preview_ui.py::test_open_source_file_and_dir_opens_local` |
+
+3 skipped：POSIX 目录 fd 用例（win32 跳过）、软链环境不可用跳过、NCM1 固定 SHA 快照未随包分发。
+
+### 5.4 分发包隔离性核验
+
+- 产物内无正式库 / 正式资料 / 凭据 / 云端配置文件；试用根目录由应用层在首次运行时于用户可写目录创建。
+- 打包入口固定 `run_trial([])`，不读 `NCM2_RUNTIME_MODE`；不存在从环境变量或包内配置自动进入生产形态的分支。
 
 ## 6. 固定 SHA / 提交链 / 产物校验
 
-- 基线：`5f1608d65f6cc28df94a3c84598a26ad9ce0f960`（父 `4e0c06c05204864e540e662aba81778f8ade3363`）。
-- 本轮交付提交：`3a4c162ed3ff0f14da9233251061638933398bf4`（父 `5f1608d`）；文档回填提交 `47beaef9531f6304e549b3451ddef4dbd6e27ea0`（父 `3a4c162`）。HEAD 与 origin/main 一致。
-- 本轮改动文件字节数 / SHA256 / Raw HTTP 200 逐字节一致核验：见 `stage2d-impl_R-merge1_Raw指纹核验记录.md`。
-- 提交链：`26fab4e` → `4e0c06c`（confirm_books 分流）→ `5f1608d`（R-merge1 盘点）→ `3a4c162`（本轮启动脚本与交付说明）→ `47beaef`（文档回填）。
+- 基线：`a77d0d1243e06ba01d3a081be19b55afcbecccf7`（父 `cd9fea9452a40d12610e0d67624d37c24837f7f1`）。
+- 本轮打包入口 / 规格 / 文档回填提交：见 `stage2d-impl_R-merge1_Raw指纹核验记录.md`；HEAD 与 origin/main 一致。
+- 分发包压缩包 SHA-256、字节数、文件数：打包完成后回填于 Raw 指纹核验记录；exe 指纹见 §5.2。
+- 提交链：`26fab4e3` → `4e0c06c`（confirm_books 分流）→ `5f1608d`（R-merge1 盘点）→ `3a4c162` → `47beaef` → `5e79d3b` → `cd9fea9` → `a77d0d1`（ps1 加固）→ 本轮提交。
 
 ## 7. 边界与停手
 
 - 本任务不做正式生产合并放行，不执行真实云端或正式资料操作；不把隔离试用版宣布为正式替代 NCM1。
-- 完成后停手，等待 ChatGPT 独立复核；不自行启动下一轮功能施工。
+- 不连接正式数据库 / 正式资料目录 / 真实云端；缤纷 S3 继续暂停；不解除生产授权挂账①；生产默认 fail-closed 行为不变。
+- 完成后停手，等待 ChatGPT 独立复核；不自行启动下一轮功能施工，不启用广告 C2/C3/C4/D11。

@@ -1,5 +1,8 @@
-R-merge-1 第一版隔离试用集成盘点 · 测试记录（Linux offscreen）
-环境：Python 3.12.11 / pytest 9.2.0 / SQLAlchemy 2.1.9 / PySide6 6.12.1 / cryptography 51.0.1；QT_QPA_PLATFORM=offscreen；tmp_path 隔离 SQLite + 虚构数据。
+R-merge-1 第一版隔离试用集成盘点 · 测试记录
+
+============================================================
+一、Linux offscreen 基线（tmp_path 隔离 SQLite + 虚构数据）
+环境：Python 3.12.11 / pytest 9.2.0 / SQLAlchemy 2.1.9 / PySide6 6.12.1 / cryptography 51.0.1；QT_QPA_PLATFORM=offscreen。
 
 1. 定向（待整理服务 confirm_books 审计分流）
    命令：python -m pytest tests/test_pending_service.py -q
@@ -18,12 +21,58 @@ R-merge-1 第一版隔离试用集成盘点 · 测试记录（Linux offscreen）
    结果：1822 passed, 2 skipped, 107 warnings in 464.89s（0 failed）
    2 skipped 为既有 Windows 专用用例。
 
-5. 本轮新增 / 补强用例（tests/test_pending_service.py）
+5. confirm_books 本轮新增 / 补强用例（tests/test_pending_service.py）
    - test_confirm_missing_book_reports_not_found（补强：全部缺失 → FAILED，无 SUCCESS 事件，1 条 FAILURE）
    - test_confirm_batch_all_success_records_success（全成功 → SUCCESS，1 条 SUCCESS 事件）
    - test_confirm_batch_partial_failure_records_failed（部分缺失 → FAILED，无 SUCCESS 事件，已存在资料写入保留）
    - test_confirm_batch_transaction_failure_not_faked（事务中断 → FAILED 上抛，正本无部分写入，无 SUCCESS 事件）
    - test_confirm_batch_audit_close_exception_not_faked（审计闭环异常 → pending_repair，outcome ≠ SUCCESS）
 
-6. Windows / NTFS：本轮未在 Windows 运行，14 例既有遗留（软链非提权 8、审计 journal 5、QUrl 归一化 1）未复测，不以 Linux 结果替代。
+============================================================
+二、Windows 11 实机实测（本轮；offscreen，tmp_path 隔离）
+环境：Windows 11 专业版 build 22000（NT 10.0.22000.0 SP0）；PowerShell 7.6.4；
+      venv Python 3.13.18；PySide6 6.12.1 / SQLAlchemy 2.1.10 / cryptography 51.0.1 /
+      pytest 9.2.0 / PyInstaller 6.22.3（hooks-contrib 2026.11）。
+
+1. 启动脚本验收（scripts/run_trial.ps1）
+   - venv 创建 → pip 升级 → 依赖安装 → 导入校验 → main.py --trial 启动 → 退出 → 再次启动，全流程跑通。
+   - 错误解释器路径：退出码 2，失败消息正确；失败不回退全局 Python、不装配生产形态。
+   - 试用库与 Library/Archive/Temp/Database/logs 目录独立；生产库 ncm2.db 未被触碰。
+
+2. 打包产物冒烟（PyInstaller onedir）
+   - 产物：238 文件，134.0 MB；NCM2-Trial.exe 6,721,104 字节，
+     SHA-256 84bc08f1babf59ae12ca2bfe677f41b723089b89b588db5a02e0daf86549f676。
+   - 首次启动建试用根目录 + ncm2_trial.db（29 张表）；二次启动重读同一库；停止后无残留进程。
+   - 产物扫描：无 WebEngine；无 .db/.sqlite/.ini/.env/凭据/云端配置随包（仅 cryptography SBOM 元数据）。
+
+3. 回归结果
+   - 待整理 confirm_books 定向：23 passed。
+   - 发布功能子集：245 passed, 2 failed in 64.78s。
+   - 全量：14 failed, 1807 passed, 3 skipped, 107 warnings in 376.16s（0 本轮引入回归）。
+
+4. 14 项失败逐项映射（平台缺口 / fail-closed 设计，未判通过）
+   A. 软链非提权 WinError 1314（8 项，普通用户态 os.symlink 被拒）
+      1) tests/test_config_trial_isolation.py::test_symlink_overlap_rejected
+      2) tests/test_config_trial_isolation.py::test_validate_symlink_escape_rejected
+      3) tests/test_config_trial_isolation.py::test_injected_symlink_to_config_root_allowed
+      4) tests/test_config_trial_isolation.py::test_injected_symlink_to_other_root_rejected
+      5) tests/test_d7_f5_backup_restore_rollback.py::test_restore_rejects_symlink_escape
+      6) tests/test_ingest_pipeline.py::test_symlink_file_to_outside_root_rejected
+      7) tests/test_ingest_pipeline.py::test_symlink_dir_to_outside_not_recursed
+      8) tests/test_ui_trial_import_loop.py::test_trial_isolation_guards
+   B. 审计 journal 目录项同步 fail-closed（5 项；_fsync_dir_windows 抛 OSError，medium=unavailable，persisted=False）
+      9) tests/test_d6_audit_service.py::test_db_failure_journal_ok_is_equivalent_pre_audit
+      10) tests/test_d6_audit_service.py::test_two_dimensions_separated_success_not_downgraded_on_audit_failure
+      11) tests/test_d6_audit_service.py::test_journal_append_only_keeps_prior_snapshot_after_update
+      12) tests/test_d6_audit_service.py::test_journal_recovers_prior_intent_after_corrupted_tail
+      13) tests/test_d6_audit_service.py::test_mark_started_falls_back_to_journal_when_db_unavailable
+   C. QUrl 归一化（1 项；file:///C:/... 与期望 file://C:\...\ 表示不一致）
+      14) tests/test_detail_preview_ui.py::test_open_source_file_and_dir_opens_local
+
+5. 3 skipped：POSIX 目录 fd 用例（win32 跳过）；软链环境不可用跳过；NCM1 固定 SHA 快照未随包分发。
+
+6. 未覆盖分支（如实标注）
+   - pip 安装失败注入分支：脚本内有 $LASTEXITCODE 显式检查，未在 Windows 实测失败注入。
+   - GUI 窗口人工点击式正常退出：本轮以 offscreen 探针 + 后台进程停止代替；优雅关闭生命周期由既有 Linux E2E 覆盖。
+
 7. 隔离边界：未连接正式库 / 正式资料目录 / 真实云端；缤纷 S3 暂停；未执行上传 / 下载 / 删除 / 覆盖 / 迁移 / 对账 / 修复。

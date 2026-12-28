@@ -1,0 +1,56 @@
+NCM2-P2-R1 · 简介站点元信息前缀剥离规则复核与边界对照 · 测试记录
+================================================================================
+
+开工基线：代码 9596b6923d4c4c90b6272bb1d0d2ec43cad02c0a；台账 a291b8fe06f6ad1e4c1291f89273cace976584ed
+NCM1 对照：eaa3665830a91b8944e3c68ff9f96152f7ec4eb4
+环境：vm Linux；Python 3.12.11 / pytest 9.2.0 / SQLAlchemy 2.1.9；QT_QPA_PLATFORM=offscreen
+命令：cd _tmp-ncm2-stage2d/ncm2 && PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q
+
+一、定向测试
+--------------------------------------------------------------------------------
+1) P1-B 规则诊断套件 tests/test_ncm2_p1b_ad_diagnosis.py
+   命令：pytest tests/test_ncm2_p1b_ad_diagnosis.py -q
+   结果：78 passed（0 failed）
+
+2) 相关规则 / 简介 / 清洗服务套件
+   命令：pytest tests/test_ncm2_p1b_ad_diagnosis.py tests/test_b2b_intro_clean.py
+         tests/test_c2c5_ad_clean_service.py tests/test_d7_e4_clean_service.py -q
+   结果：124 passed（0 failed）
+
+二、全量回归
+--------------------------------------------------------------------------------
+命令：pytest -q
+结果：1946 passed, 2 skipped, 0 failed（107 warnings，268.53s）
+- 2 skipped 为既有 Windows 专用用例，Linux 按设计跳过。
+- 107 warnings 为既有告警（SQLAlchemy SADeprecationWarning、zipfile duplicate name UserWarning 等），非本批引入。
+
+三、对照 NCM1 固定 SHA 的实际输出
+--------------------------------------------------------------------------------
+- test_prefix_matches_ncm1_snapshot_when_present：本地存在 NCM1 固定快照时，exec L70–111，
+  逐条比对 15 条正则 .pattern 与 .flags，并在正向 / 反向 / 额外边界语料上比对 strip_meta_prefix 输出；
+  本环境快照存在，用例真实执行并通过（未 skip）。
+- _PREFIX_EXTRA_EQUIV_CORPUS：规则 4 年/月日期部分未被完整吃净等 NCM1 既有偏斜行为原样对齐，
+  仅在快照用例做 n1==n2 等价比对，未在规则表固化手算预期值。
+
+四、覆盖矩阵（对照任务书）
+--------------------------------------------------------------------------------
+| 要求 | 对应用例 | 结果 |
+|---|---|---|
+| 15 条规则逐条正向匹配 | _PREFIX_POSITIVE_CASES 参数化（含 9 条子分支） | 通过 |
+| 前缀命中 / 未命中 | 正向 + _PREFIX_NEGATIVE_CASES 反向样例 | 通过 |
+| 边界文本（逗号打断 / 书名前瞻 / 短括号字数 / 分隔符） | 规则 2/3/13/15 用例 | 通过 |
+| 连续重复前缀 | test_prefix_strip_repeated_prefix | 通过 |
+| 空简介 / 空白 / None | test_prefix_extra_equiv_corpus_none_safe + 快照等价比对 | 通过 |
+| 对照 NCM1 固定 SHA 实际输出 | test_prefix_matches_ncm1_snapshot_when_present | 通过 |
+| 接入 P1-B 后 changed 判定 | diagnose_summary 前缀仅剥 / 前缀+广告 / 中间不剥 / 短路口径用例 | 通过 |
+| 只读：不改库、不改原始文件 | ad_diagnosis 纯函数（仅 re/typing/内部 engine、adlexicon），无 DB/文件/网络写引用；并发隔离用例 | 通过 |
+
+五、既有 flaky 说明
+--------------------------------------------------------------------------------
+tests/test_scheduler.py::test_concurrent_limit_one 为既有已知时序 flaky（max_concurrent=1 +
+Event 门控计数 peak 时序抖动）；本批全量回归未复现失败。若单独复跑偶发失败，先排除陈旧
+__pycache__ 再判定，不作为本批引入的回归。
+
+六、Windows 实机
+--------------------------------------------------------------------------------
+本批未在 Windows 实机运行；当前仅 vm Linux 在线，offscreen 结果不代表 Windows 端到端结论。

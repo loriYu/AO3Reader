@@ -6,9 +6,11 @@
 2. 作者收尾语（``完结感言 / 后会有期 / 感谢一路 …``）；
 3. 末章 / 目录收尾章标题（``大结局 / 完结章 / 最终章 …``，跳过番外 / 感言类）。
 
-与 NCM1 的差异（保守裁剪，不扩判）：
-- 站点广告 / 整理署名的剥除只保留本模块正则口径，不接 NCM1 ``adlexicon`` / ``adclean``
-  谐音拆字群号表；命中不到时结尾行原样进入判定，宁可保守漏判；
+与 NCM1 的口径对齐说明：
+- 书尾垃圾行识别 :func:`is_junk_line` 及其直接依赖的常量（``JUNK_STRONG`` /
+  ``JUNK_WEAK`` / ``DECOR``）、额外广告词判定（``adlexicon.hit_extra_ad``）、
+  谐音拆字群号 / 圈号串 / 行内广告片段（``ad_diagnosis`` 的 ``HOMOPHONE_AD`` /
+  ``CODE_SPAN`` / ``INLINE_AD`` / ``normalize_digits``）均按 NCM1 固定快照迁入；
 - 本模块只产出**细粒度档位线索**；三值建议（已完结 / 未完结 / 未知）由
   ``completion_scan_service`` 复用 NCM2 ``detect_completion`` 口径收口，不在此冲突。
 """
@@ -16,6 +18,8 @@
 from __future__ import annotations
 
 import re
+
+from ...rules import ad_diagnosis, adlexicon
 
 # ---- 结尾收束语 ----
 WRAP = " \t\u3000【】[]［］「」『』()（）《》〈〉<>*·.。-—=~～!！?？,，:：;；'\"“”‘’"
@@ -64,16 +68,19 @@ SUGGEST_UNREADABLE = "读不到结尾"
 WRITABLE = {SUGGEST_DONE, SUGGEST_MAYBE_DONE, SUGGEST_SHORT, SUGGEST_EXTRA}
 BROKEN = {SUGGEST_BROKEN, SUGGEST_CUT}
 
-# ---- 站点脏尾巴（正则保守口径；不接 adlexicon / adclean 谐音表）----
+# ---- 站点脏尾巴（正则口径对齐 NCM1 completion_scan.JUNK_STRONG）----
 JUNK_STRONG = re.compile(
     r"轻舞飞扬|版权归作者|请购买正版|本书来自|小说网|笔趣阁|顶点小说|69书吧|一秒记住"
     r"|www\.|https?://|\.com|\.net|\.cn|\.org|\.cc|\.info|\.xyz|\.top|\.me"
-    r"|追更|QQ群|qq群|公众号|举报|txt下载|免费阅读"
-    r"|更多精彩|更多好看|资源分享|小说资源|影视尽在|微博|新浪微博"
+    r"|追更|QQ群|qq群|qq_群|公众号|举报|txt下载|免费阅读"
+    r"|更多精彩|更多好看|资源分享|小说资源|影视尽在|种草|微博|新浪微博"
     r"|加\s*[vV微]\s*信|v信|微信|进群|加群|群号|资源群|书友群|交流群"
-    r"|免责声明|作者有话说|作者的话|作者留言|作者闲话|作者碎碎念"
-    r"|仅供试读|阅读网|首发|最新章节|手机版|整理【|来自.{0,6}整理"
-    r"|内容版权|如有侵权|本站|下载后请|扣扣|同步追更",
+    r"|优惠券|淘宝|天猫|京东|拼多多|小伙伴|进来一看|欢迎各位|小二等着"
+    r"|本作品来自互联网|不做任何负责|不负任何责任|内容版权归作者|免责声明"
+    r"|作者有话说|作者的话|有话说|作者留言|作者闲话|作者碎碎念"
+    r"|明天写番外|番外预告|下章预告|后续预告|番外见|追更到这里|谢谢大家追更|感谢大家追更|每天更新|喜欢的去看看|去看看"
+    r"|更多精彩|仅供试读|请于24小时|阅读网|首发|最新章节|手机版|整理【|来自.{0,6}整理"
+    r"|内容版权|如有侵权|本站|书友群|下载后请|扣扣|资源群|群号|加入群|同步追更|☆·|★·",
     re.I,
 )
 JUNK_WEAK = re.compile(r"整理|校对|排版|录入|转载|无删减|全本", re.I)
@@ -102,10 +109,22 @@ def end_core(line: str) -> str:
 
 
 def is_junk_line(line: str) -> bool:
+    """判定一行是否为书尾站点广告 / 整理署名 / 文案块（只读识别，不删行）。
+
+    判定顺序与 NCM1 ``completion_scan.is_junk_line`` 一致：
+    空 / 纯装饰 → 强特征正则 → 额外广告词 → 谐音拆字群号（数字归一后）
+    → 圈号串 / 行内广告片段 → 弱特征（行内不超过 40 字）。
+    """
     value = line.strip()
     if not value or DECOR.match(value):
         return True
     if JUNK_STRONG.search(value):
+        return True
+    if adlexicon.hit_extra_ad(value):
+        return True
+    if ad_diagnosis.HOMOPHONE_AD.search(ad_diagnosis.normalize_digits(value)):
+        return True
+    if ad_diagnosis.CODE_SPAN.search(value) or ad_diagnosis.INLINE_AD.search(value):
         return True
     return len(value) <= 40 and bool(JUNK_WEAK.search(value))
 

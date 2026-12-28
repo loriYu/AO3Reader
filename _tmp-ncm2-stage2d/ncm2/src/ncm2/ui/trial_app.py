@@ -52,6 +52,7 @@ class TrialApplication:
     writer: LibraryWriter
     preview_service: PreviewService
     ingest_service: IngestService
+    pending: PendingService
 
     def close(self) -> None:
         if getattr(self, "scheduler", None) is not None:
@@ -77,6 +78,9 @@ def build_trial_application(
     # 注册表 / 生产审计链，也不向本形态暴露云端写入口。
     ctx.attach_protected_entry(db, isolated_test=True)
     entry = ctx.get("entry")
+    # 隔离试用形态同样装配审计服务：待整理受控写（确认 / 完结回写 / 候选决议）的
+    # 审计前置闸门必须真实可用，不因试用形态省略审计留痕。
+    audit = ctx.attach_audit_service(db)
 
     reader = LibraryReader(db)
     history_reader = HistoryReader(db)
@@ -84,7 +88,7 @@ def build_trial_application(
     writer = LibraryWriter(db, entry)
     preview_service = PreviewService(db, paths)
     probe = ArchiveProbe(db, paths)
-    pending = PendingService(db)
+    pending = PendingService(db, audit=audit)
 
     guard = PathGuard([paths.library, paths.archive, paths.temp])
     ingest_service = IngestService(
@@ -114,7 +118,7 @@ def build_trial_application(
         window=window, context=ctx, db=db, paths=paths, repo=repo,
         scheduler=scheduler, reader=reader, task_reader=task_reader,
         writer=writer, preview_service=preview_service,
-        ingest_service=ingest_service,
+        ingest_service=ingest_service, pending=pending,
     )
 
 

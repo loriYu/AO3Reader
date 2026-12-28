@@ -11,12 +11,13 @@
   服务不自动合并、不自动覆盖、不自动选定版本。
 
 不做（本批边界，列入功能映射表「待后续整合」）：字数 / 章节 / 序列一键定版、
-整组拆成独立书、同名不同书跨书判定、本地优先记忆；本模块不连接真实云盘、不触碰
+整组拆成独立书、同名跨书分组对照、本地优先记忆；本模块不连接真实云盘、不触碰
 正式库 / 正式资料目录，只使用传入的隔离数据库与临时目录。
 """
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime
 from typing import Any, Optional
 
@@ -24,14 +25,17 @@ from sqlalchemy import select
 
 from ..security.result import Outcome
 from . import models, reasons
+from .validation import validate_field
 from .orm import (
     BookFileRow,
     BookRow,
     BookVersionRow,
     CandidateRow,
+    DistinctPairRow,
     CANDIDATE_STATUS_PENDING,
     CANDIDATE_STATUS_SAME,
     CANDIDATE_STATUS_DIFFERENT,
+    DISTINCT_STATUS_ACTIVE,
 )
 
 # 候选决议取值与 orm 常量对齐，避免在服务层另造一套状态。
@@ -184,6 +188,82 @@ class PendingService:
         return results
 
     # ==================================================================
+    # 受控动作：完结状态确认回写
+    # ==================================================================
+
+    def confirm_completion(
+        self,
+        book_id: str,
+        completion: str,
+        *,
+        actor: str,
+        task_id: Optional[str] = None,
+        note: str = "",
+    ) -> dict[str, Any]:
+        """人工确认一本资料的完结状态并落库（对齐 NCM1 ``confirm_book`` 完结回写）。
+
+        - 先经既有字段校验（取值固定为 已完结 / 未完结 / 未知）；非法取值在打开
+          审计意图之前拒绝，不产生写库副作用；
+        - 写入 ``completion`` 并置 ``confirmed=True``；是否解除 ``needs_confirm`` 由
+          剩余未处理原因判定（pending 候选 / 作者待补 / 完结仍未知 / 书名待定），
+          不静默清空用户尚未处理的原因；
+        - 不删除 / 不覆盖正文文件，不改候选指纹与版本留痕；
+        - 审计前置：服务缺失 / 意图未持久化 / STARTED 未持久化时，写库前阻断；
+          事务异常时闭环记 FAILED 并上抛，不产生部分写入、不伪报成功。
+        """
+        if not actor:
+            raise ValueError("确认操作者不得为空")
+        if not book_id:
+            raise ValueError("资料标识不得为空")
+        value, errs = validate_field("completion", completion)
+        if errs:
+            raise ValueError("；".join(errs))
+
+        intent_id = self._open_intent(
+            action="confirm_completion",
+            category="LOCAL",
+            subject=book_id,
+            detail={"completion": value, "op": "confirm_completion"},
+            task_id=task_id,
+        )
+        result: dict[str, Any]
+        try:
+            with self._db.session() as s:
+                row = s.get(BookRow, book_id)
+                if row is None:
+                    result = {
+                        "book_id": book_id, "ok": False, "reason": "资料不存在",
+                        "reasons_after": [], "needs_confirm": False,
+                        "audit_state": "", "completion": "",
+                    }
+                else:
+                    row.completion = value
+                    row.confirmed = True
+                    pending_candidate = self._has_pending_candidate(s, book_id)
+                    row.needs_confirm = bool(
+                        pending_candidate
+                        or row.author_pending
+                        or row.completion == models.COMPLETION_UNKNOWN
+                        or row.title_flagged
+                    )
+                    reasons_after = self._reasons(row, pending_candidate)
+                    result = {
+                        "book_id": book_id, "ok": True, "reason": "",
+                        "reasons_after": reasons_after,
+                        "needs_confirm": row.needs_confirm,
+                        "completion": row.completion,
+                    }
+        except Exception:
+            self._close_intent(intent_id, Outcome.FAILED, reason="完结状态回写事务失败")
+            raise
+
+        audit_state = self._close_intent(
+            intent_id, Outcome.SUCCESS, reason="完结状态确认完成",
+        )
+        result["audit_state"] = audit_state
+        return result
+
+    # ==================================================================
     # 受控动作：候选人工决议
     # ==================================================================
 
@@ -199,6 +279,8 @@ class PendingService:
         """人工对一条候选作出决议：确认为同一资料（same）或不同资料（different）。
 
         - 仅 pending 候选可决议；已决议记录不覆盖，保留用户既有决定；
+        - 确认不同书时，同事务登记生效免查重对（``book_distinct_pairs``），后续查重
+          尊重该人工判定、不再把这两本互相列为候选；确认同书不配对、不合并；
         - 不自动合并两本资料、不切换版本、不删除正文；决议落状态 / 操作者 / 时间；
         - 审计前置：同 :meth:`confirm_books`。
         """
@@ -228,6 +310,11 @@ class PendingService:
                 cand.resolved_at = _now()
                 if note:
                     cand.note = note
+                if decision == models.CANDIDATE_DECISION_DIFFERENT:
+                    self._activate_distinct_pair(
+                        s, cand.new_book_id, cand.existing_book_id,
+                        reason=note, task_id=task_id,
+                    )
                 summary = self._candidate_summary(cand)
         except Exception:
             self._close_intent(intent_id, Outcome.FAILED, reason="候选决议事务失败")
@@ -315,6 +402,43 @@ class PendingService:
             )
         ).first()
         return existing is not None
+
+    @staticmethod
+    def _activate_distinct_pair(
+        s: Any, book_a: str, book_b: str, *, reason: str = "",
+        task_id: Optional[str] = None,
+    ) -> None:
+        """在既有会话内激活一条「不同书」免查重对（无序、对称、幂等）。
+
+        已存在的记录恢复为 active 并更新原因；撤销留痕不物理删除。两本任一缺失时
+        不造悬空外键记录。与入库侧 ``IngestService._activate_distinct_in_session``
+        口径一致，不在服务层另造一套排除关系。
+        """
+        if not book_a or not book_b or book_a == book_b:
+            return
+        low, high = sorted((book_a, book_b))
+        # 两本任一缺失时不造悬空外键记录（对齐入库侧 ``register_distinct`` 口径）。
+        if s.get(BookRow, low) is None or s.get(BookRow, high) is None:
+            return
+        existing = s.scalars(
+            select(DistinctPairRow).where(
+                DistinctPairRow.book_a == low,
+                DistinctPairRow.book_b == high,
+            )
+        ).first()
+        if existing is not None:
+            existing.status = DISTINCT_STATUS_ACTIVE
+            existing.revoked_at = None
+            if reason:
+                existing.reason = reason
+            if task_id is not None:
+                existing.task_id = task_id
+            return
+        s.add(DistinctPairRow(
+            pair_id=uuid.uuid4().hex, book_a=low, book_b=high,
+            status=DISTINCT_STATUS_ACTIVE, reason=reason,
+            task_id=task_id, created_at=_now(),
+        ))
 
     def _build_item(self, s: Any, row: BookRow) -> models.PendingItem:
         pending_candidate = self._has_pending_candidate(s, row.book_id)

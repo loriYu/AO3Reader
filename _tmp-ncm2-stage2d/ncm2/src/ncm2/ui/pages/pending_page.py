@@ -112,6 +112,14 @@ class PendingPage(QWidget):
         action_bar.addWidget(self.confirm_btn)
         action_bar.addWidget(self.same_btn)
         action_bar.addWidget(self.different_btn)
+
+        self.completion_target = QComboBox()
+        for value in (models.COMPLETION_FINISHED, models.COMPLETION_UNFINISHED):
+            self.completion_target.addItem(f"完结：{value}", value)
+        self.completion_btn = QPushButton("确认完结状态")
+        self.completion_btn.clicked.connect(self._on_confirm_completion)
+        action_bar.addWidget(self.completion_target)
+        action_bar.addWidget(self.completion_btn)
         if self._scan_service is not None:
             self.scan_btn = QPushButton("完结扫描建议（只读）")
             self.scan_btn.clicked.connect(self._on_scan_suggestions)
@@ -326,6 +334,29 @@ class PendingPage(QWidget):
             self.status_label.setText(f"部分条目未确认：{failed[0].get('reason', '')}")
         else:
             self.status_label.setText(f"已确认 {len(results)} 条；未消除原因的条目仍保留待整理")
+        self.pending_changed.emit()
+        self.refresh()
+
+    def _on_confirm_completion(self) -> None:
+        """把选中条目的完结状态经受控写回链路落库；失败不伪报成功。"""
+        book_id = self._selected_book_id
+        if not book_id:
+            self.status_label.setText("请先在列表中选择要确认完结状态的条目")
+            return
+        completion = str(self.completion_target.currentData())
+        try:
+            result = self._svc.confirm_completion(book_id, completion, actor=_ACTOR)
+        except PendingDeniedError as exc:
+            self.status_label.setText(f"操作被安全门禁阻断：{exc}")
+            return
+        except Exception as exc:  # noqa: BLE001
+            self.status_label.setText(f"完结状态确认失败：{exc}")
+            return
+        if not result.get("ok"):
+            self.status_label.setText(f"完结状态未确认：{result.get('reason', '')}")
+            return
+        residual = "；未消除其他原因的条目仍保留待整理" if result.get("needs_confirm") else ""
+        self.status_label.setText(f"完结状态已记为 {result.get('completion')}{residual}")
         self.pending_changed.emit()
         self.refresh()
 

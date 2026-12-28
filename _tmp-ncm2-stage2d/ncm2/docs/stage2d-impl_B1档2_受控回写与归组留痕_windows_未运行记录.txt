@@ -1,0 +1,8 @@
+# B1 档 2 受控回写与归组留痕 · Windows 未运行记录
+
+> 本轮隔离测试均在 Linux（Python 3.12.11，pytest 9.2.0，QT_QPA_PLATFORM=offscreen，SQLAlchemy 2.1.9）执行。
+> 本轮未在 Windows / NTFS 环境运行任何用例；以下 Linux 结果不替代 Windows 验证。
+
+- Linux 定向：`stage2d-impl_B1档2_受控回写与归组留痕_Linux定向_result.txt`（83 passed，本批新增 15 例：服务 14 + UI 贯通 1）。
+- Linux 全量：`stage2d-impl_B1档2_受控回写与归组留痕_full_regression.txt`（1765 passed, 2 skipped, 0 failed）。
+- Windows / NTFS：**未运行**。本批改动为待整理受控完结回写、候选决议免查重对留痕与试用装配审计透传（既有审计闸门 + 单事务 + 既有校验 + 本地路径守卫），不依赖平台特有 API；但 Windows 路径分隔符、NTFS 大小写与保留名、长路径/编码（GBK 回退）的实际表现仍待后续接入 Windows 环境后单独实测；不得以 Linux 结果冒充 Windows 验证。

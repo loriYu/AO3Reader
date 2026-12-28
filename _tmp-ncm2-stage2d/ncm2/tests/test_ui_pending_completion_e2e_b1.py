@@ -77,8 +77,9 @@ def test_trial_import_then_confirm_completion_e2e(qapp, tmp_path, monkeypatch):
         paths = app.paths
         paths.library.mkdir(parents=True, exist_ok=True)
         txt = paths.library / "试用-完结待核.txt"
-        txt.write_text(BODY, encoding="utf-8")
+        # 二进制写入，避免 Windows 文本模式把 LF 翻译成 CRLF 造成与原始字节基线不一致。
         original_bytes = BODY.encode("utf-8")
+        txt.write_bytes(original_bytes)
         original_size = len(original_bytes)
 
         assert app.reader.list_page()[1] == []

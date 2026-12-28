@@ -206,9 +206,10 @@ Windows 回归（offscreen，tmp_path 隔离）：
 ## 6. 固定 SHA / 提交链 / 产物校验
 
 - 基线：`a77d0d1243e06ba01d3a081be19b55afcbecccf7`（父 `cd9fea9452a40d12610e0d67624d37c24837f7f1`）。
-- 本轮打包入口 / 规格 / 文档回填提交：见 `stage2d-impl_R-merge1_Raw指纹核验记录.md`；HEAD 与 origin/main 一致。
-- 分发包压缩包 SHA-256、字节数、文件数：打包完成后回填于 Raw 指纹核验记录；exe 指纹见 §5.2。
-- 提交链：`26fab4e3` → `4e0c06c`（confirm_books 分流）→ `5f1608d`（R-merge1 盘点）→ `3a4c162` → `47beaef` → `5e79d3b` → `cd9fea9` → `a77d0d1`（ps1 加固）→ 本轮提交。
+- 本轮打包入口 / 规格 / 文档回填提交：`ccd3a354b0be04bed1c2bcdcd3d68a395943d430`（父 `a77d0d1`）；HEAD 与 origin/main 一致。
+- 分发包：`NCM2-Trial-win64-ccd3a35.zip`（onedir 目录包，239 文件 / 压缩包 243 条目），**59,327,081 字节**，SHA-256 `11fb8f786cbf828b81cda5f8069999725ce498f4d42c48e279365bd240fbda07`。
+- 包内 `NCM2-Trial.exe`：**6,721,104 字节**，SHA-256 `84bc08f1babf59ae12ca2bfe677f41b723089b89b588db5a02e0daf86549f676`；解压后独立启动冒烟通过（§5.2）。
+- 提交链：`26fab4e3` → `4e0c06c`（confirm_books 分流）→ `5f1608d`（R-merge1 盘点）→ `3a4c162` → `47beaef` → `5e79d3b` → `cd9fea9` → `a77d0d1`（ps1 加固）→ `ccd3a35`（本轮打包入口 / 规格 / 交付说明）。
 
 ## 7. 边界与停手
 

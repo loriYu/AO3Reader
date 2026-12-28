@@ -1,22 +1,34 @@
-# R-merge1 Raw 指纹核验记录
+# R-merge1 Windows 实机验收与可分发构建 · Raw 指纹核验记录
 
-- 核验 HEAD：`5e79d3b20af84d61951e203dff1eb4ed3f534fb0`（父 `47beaef9531f6304e549b3451ddef4dbd6e27ea0`）；origin/main 同 HEAD。
+- 核验 HEAD：`ccd3a354b0be04bed1c2bcdcd3d68a395943d430`（父 `a77d0d1243e06ba01d3a081be19b55afcbecccf7`）；origin/main 同 HEAD。
 - 核验方式：`git show <HEAD>:<path>` 取本地 blob，与 `https://raw.githubusercontent.com/loriYu/AO3Reader/<HEAD>/<path>` 远端 Raw 逐字节比对；HTTP 状态、Content-Length、字节数、SHA-256 一致。
+
+## 1. 本轮入库源码 / 文档 blob 核验（HEAD `ccd3a35`）
 
 | 文件 | 字节 | SHA-256 | HTTP / 一致性 |
 |---|---|---|---|
-| `.gitignore` | 249 | `dad35d80c2accdfd39118975bf936d6a82459950cad628c4d5e7037386515675` | 200 / 逐字节一致 |
-| `_tmp-ncm2-stage2d/ncm2/README.md` | 2072 | `ef1e354f97a29481bc7c0486321616690a45bc805c68331c53a0e5bb3a9be2a9` | 200 / 逐字节一致 |
-| `_tmp-ncm2-stage2d/ncm2/scripts/run_trial.sh` | 1308 | `da70fd04b604d44a9b34d17194bdc0b5eaed5a854e478037f352f584542076e2` | 200 / 逐字节一致 |
-| `_tmp-ncm2-stage2d/ncm2/scripts/run_trial.ps1` | 1431 | `77af6a01fccab5c6c8161794b7d2f8e647a6fe6a58a372d75a063eaf4f8b8a22` | 200 / 逐字节一致 |
-| `_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_R-merge1_第一版隔离试用交付说明.md` | 10109 | `962234f2683e62f17a9b861e5d418a698fbee76a020ef3630324f0610221e3e5` | 200 / 逐字节一致 |
-| `_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_R-merge1_测试记录.txt` | 2870 | `4dd1248045d238398a41209a591b8be704ce917f0b1ff7a7798c82fa97422a50` | 200 / 逐字节一致 |
+| `.gitignore` | 325 | `a131b6a47ca0f87eb07c7fcd29bb820699ffde93dd10ec21eb545e2b06a9f57f` | 200 / 逐字节一致 |
+| `_tmp-ncm2-stage2d/ncm2/README.md` | 2198 | `3df02a4de976204e5d8f1e68723adcf5169c14e3d7f0e402a5803c65b321e476` | 200 / 逐字节一致 |
+| `_tmp-ncm2-stage2d/ncm2/packaging/trial_launcher.py` | 563 | `f10c8b864a7a099ca92482270fed763d26d47af958ae52f26cae2a1d8f20ee25` | 200 / 逐字节一致 |
+| `_tmp-ncm2-stage2d/ncm2/packaging/ncm2_trial.spec` | 1350 | `56319563682dfcc56bcdde1e91c2386128d711c1e29e816af0c8429f6280bf52` | 200 / 逐字节一致 |
+| `_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_R-merge1_第一版隔离试用交付说明.md` | 16695 | `866a173055d696ca0976876b3ad248def22d607530fe3ac37bfab0ff9891d907` | 200 / 逐字节一致（提交后复核） |
+| `_tmp-ncm2-stage2d/ncm2/docs/stage2d-impl_R-merge1_测试记录.txt` | 6356 | `281396e21e8d3ff34631b5d315a034e2734a2310319c7d12e60295fc35c04f2d` | 200 / 逐字节一致 |
 
-## 提交链
+## 2. Windows 分发包产物指纹（不入版本库，Win11 实机打包）
 
-- `26fab4e35a2c6286b5ee06f50efeffeb6ccb0a29` → `4e0c06c05204864e540e662aba81778f8ade3363`（confirm_books 分流）→ `5f1608d65f6cc28df94a3c84598a26ad9ce0f960`（R-merge1 盘点）→ `3a4c162ed3ff0f14da9233251061638933398bf4`（启动脚本与交付说明）→ `47beaef9531f6304e549b3451ddef4dbd6e27ea0`（文档回填）→ `5e79d3b20af84d61951e203dff1eb4ed3f534fb0`（最终 HEAD）。
+| 产物 | 字节 | SHA-256 | 说明 |
+|---|---|---|---|
+| `NCM2-Trial-win64-ccd3a35.zip`（onedir 目录包） | 59,327,081 | `11fb8f786cbf828b81cda5f8069999725ce498f4d42c48e279365bd240fbda07` | 239 文件 / 压缩包 243 条目；解压独立启动冒烟通过 |
+| 包内 `NCM2-Trial.exe` | 6,721,104 | `84bc08f1babf59ae12ca2bfe677f41b723089b89b588db5a02e0daf86549f676` | PyInstaller 6.22.3 onedir，runw 引导 |
+
+- 打包规格：`packaging/ncm2_trial.spec`；打包命令见交付说明 §2.7。
+- 产物隔离性：无 WebEngine；无 `.db / .sqlite / .ini / .env / 凭据 / 云端配置` 随包；打包入口固定 `run_trial([])`，不读 `NCM2_RUNTIME_MODE`。
+
+## 3. 提交链
+
+`26fab4e35a2c6286b5ee06f50efeffeb6ccb0a29` → `4e0c06c05204864e540e662aba81778f8ade3363`（confirm_books 分流）→ `5f1608d65f6cc28df94a3c84598a26ad9ce0f960`（R-merge1 盘点）→ `3a4c162ed3ff0f14da9233251061638933398bf4` → `47beaef9531f6304e549b3451ddef4dbd6e27ea0` → `5e79d3b20af84d61951e203dff1eb4ed3f534fb0` → `cd9fea9452a40d12610e0d67624d37c24837f7f1` → `a77d0d1243e06ba01d3a081be19b55afcbecccf7`（ps1 加固）→ `ccd3a354b0be04bed1c2bcdcd3d68a395943d430`（本轮打包入口 / 规格 / 交付说明 / 测试记录）。
 
 ## 备注
 
-- 本记录文件自身 blob 的 SHA-256 在提交后由 `git show HEAD:<本文件>` / 远端 Raw 复核；记录内其余五项均为 HEAD blob 实测值。
+- 本记录文件自身 blob 的 SHA-256 在提交后由 `git show HEAD:<本文件>` / 远端 Raw 复核；记录内其余条目均为 HEAD blob 实测值。
 - 本轮未改业务源码；未连正式库 / 正式资料目录 / 真实云端；缤纷 S3 暂停。

@@ -1,0 +1,36 @@
+B2-b/2 R1 简介回填复核闸门 / 单包路径严格匹配 · 测试记录
+==============================================================
+
+环境：vm Linux，Python 3.12.11，pytest 9.2.0，SQLAlchemy 2.1.9，PySide6 6.12.1
+运行命令：cd _tmp-ncm2-stage2d/ncm2 && PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q
+
+一、定向（隔离测试）
+- 文件：tests/test_b2b2_identify_service.py
+- 结果：19 passed, 0 failed（3.65s）
+- 覆盖：
+  - empty 候选直接回填：拒绝，库不变，无成功记录
+  - same 候选直接回填：拒绝，库不变，无成功记录
+  - still_ad / 非 changed 候选直接回填：拒绝，库不变，无成功记录
+  - changed 候选：预览后授权应用成功，旧简介被回填
+  - 篡改候选文本：与当前来源复核不一致，拒绝
+  - 预览后旧简介被改：拒绝，要求重新预览
+  - 预览后正文来源（指纹 / 大小）变化：拒绝，不使用旧候选
+  - 单包：根目录 / 真正子目录匹配；相邻同前缀目录（seriesA vs seriesAB）不匹配；
+    目录外相似前缀不匹配；符号链接指向根外不匹配；类型 / 解析异常安全拒绝
+
+二、全量回归
+- 结果：1913 passed, 2 skipped, 0 failed（248.79s）
+- 对比基线：B2-b/2 首轮全量 1906 passed / 2 skipped / 0 failed；本批新增 7 例隔离测试，全量通过。
+
+三、既有 flaky 用例说明
+- tests/test_scheduler.py::test_concurrent_limit_one（max_concurrent=1 + Event 门控计数 peak 时序抖动）
+- 本轮全量通过；隔离单跑通过（1.12s），未复现失败。
+- 判定：既有并发时序问题，非本批改动引入（本批未改 scheduler 互斥 / 队列逻辑）。
+- 未把历史偶发失败记成本轮稳定通过；若后续隔离复现，按既有 flaky 流程单独排查。
+
+四、隔离边界
+- 全部用例使用 tmp_path 隔离 SQLite + 虚构夹具；未连接 NCM1 正式数据库、正式资料目录或真实云端。
+- 未触发真实归档 / 清洗 / 覆盖 / 云端操作；缤纷 S3 保持暂停。
+
+五、Windows 未测项
+- 无 Windows 实机挂载；以上 offscreen / Linux 结果不代表 Windows 端到端验收。

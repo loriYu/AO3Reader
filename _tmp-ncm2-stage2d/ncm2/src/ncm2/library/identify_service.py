@@ -31,7 +31,7 @@ from sqlalchemy import select
 from ..security.grant_binding import AuthorizationBinding
 from . import models
 from .ingest import intro_clean, title_clean
-from .ingest.identify import FileParse, identify
+from .ingest.identify import FileParse, author_from_body, identify
 from .orm import BookFileRow, BookRow, BookVersionRow, VERSION_STATUS_CURRENT
 from .writer import LibraryWriter
 
@@ -370,6 +370,18 @@ class IdentifyService:
             head_sample="",
         )
         ident = identify(filename or old_title, parse)
+
+        # 文件名未认出作者时，复用只读预览通道取正文首段样例做作者兜底
+        # （对齐 NCM1 library.py 入库 / 识别兜底：文件名无作者 → 扫正文首段
+        # 「作者：xxx」）。预览服务未装配、来源不可读或读取失败时保守保留原作者，
+        # 不猜测、不绕过 PathGuard；文件名作者优先级高于正文首段，不得覆盖。
+        if not ident.author and self._preview is not None:
+            preview = self._preview.preview(row.book_id)
+            if getattr(preview, "ok", False) and getattr(preview, "head", ""):
+                body_author = author_from_body(preview.head)
+                if body_author:
+                    ident.author = body_author
+                    ident.author_source = "正文首段"
 
         proposed_title = ident.title or old_title
         proposed_author = ident.author or old_author

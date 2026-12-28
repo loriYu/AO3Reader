@@ -304,6 +304,35 @@ _PREFIX_POSITIVE_CASES = [
     ("rule14", "【主受 强强】正文剧情", "正文剧情"),
     # 15. 开头分隔符串
     ("rule15", "，、。正文剧情", "正文剧情"),
+    # 规则 2 作者前瞻分支：《书名》后接「作者：」再剥作者行
+    ("rule2-author", "《书名》作者：张三，正文剧情", "正文剧情"),
+    # 规则 4 其余平台 / 完结状态分支
+    ("rule4-haitang", "海棠 2024-5-12 连载中 正文剧情", "正文剧情"),
+    ("rule4-changpei", "长佩 2024/05/12 正文剧情", "正文剧情"),
+    # 规则 9 其余统计键分支
+    ("rule9-review", "总书评数：12 正文剧情", "正文剧情"),
+    ("rule9-point", "文章积分：88 正文剧情", "正文剧情"),
+    # 规则 10 其余简介标签分支
+    ("rule10-blurb", "本文文案：正文剧情", "正文剧情"),
+    ("rule10-note", "备注：正文剧情", "正文剧情"),
+    # 规则 14 其余题材词分支
+    ("rule14-ent", "【娱乐圈】正文剧情", "正文剧情"),
+    # 规则 12 入V / 预收分支
+    ("rule12-prev", "【预收】正文剧情", "正文剧情"),
+]
+
+# 额外边界输入：不手写预期值，仅在 NCM1 快照存在时逐字比对两边剥离结果一致。
+# 含规则 4 年/月日期部分未被完整吃净等 NCM1 既有偏斜行为，原样对齐，不在规则表里固化奇怪输出。
+_PREFIX_EXTRA_EQUIV_CORPUS = [
+    "起点 2024年5月 正文剧情",
+    "全文字数：30万 正文剧情",
+    "內容簡介：正文剧情",
+    "【入V】正文剧情",
+    "【收藏】正文剧情",
+    "，、；正文剧情",
+    "",
+    "   ",
+    None,
 ]
 
 # 反向样例：不符合规则完整匹配条件，前缀不得被剥。
@@ -442,3 +471,13 @@ def test_prefix_matches_ncm1_snapshot_when_present():
         assert ad_diagnosis.strip_meta_prefix(text) == ncm1_strip(text)
     for text in _PREFIX_NEGATIVE_CASES:
         assert ad_diagnosis.strip_meta_prefix(text) == ncm1_strip(text) == text
+    for text in _PREFIX_EXTRA_EQUIV_CORPUS:
+        assert ad_diagnosis.strip_meta_prefix(text) == ncm1_strip(text)
+
+
+def test_prefix_extra_equiv_corpus_none_safe():
+    """额外边界输入在本地也是 None 安全、空值不报错；等价比对在快照测试完成。"""
+    assert ad_diagnosis.strip_meta_prefix(None) == ""
+    assert ad_diagnosis.strip_meta_prefix("   ") == ""
+    plain = "故事从一个普通清晨开始，主角踏上前往远方的旅途。"
+    assert ad_diagnosis.strip_meta_prefix(plain) == plain

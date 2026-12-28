@@ -1,0 +1,64 @@
+B2-a 任务中心动作闭环 + B2-b 资料多选 · 测试记录
+====================================================
+
+交付提交：eb06fae6af8e11da09aca11e85b6f662ae0ec76d
+开工基线：6883466689e6a973165a077e322fc6e8938fb6c6
+环境：vm Linux（Python 3.12.11，pytest 9.2.0，SQLAlchemy 2.1.9，PySide6 6.12.1）
+运行方式：cd _tmp-ncm2-stage2d/ncm2 && PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q
+隔离：全部使用 tmp_path 隔离 SQLite / 临时目录，不连正式库、正式资料目录、云端。
+
+一、定向回归（B2-a / 多选 / schema / scheduler）
+------------------------------------------------
+命令：pytest tests/test_b2_task_action.py tests/test_b2_library_multiselect.py
+             tests/test_schema_migration.py tests/test_scheduler.py -q
+结果：36 passed in 13.44s（0 failed）
+
+分项：
+- tests/test_b2_task_action.py ........ 9 passed
+- tests/test_b2_library_multiselect.py .. 3 passed
+- tests/test_schema_migration.py ...... 15 passed
+- tests/test_scheduler.py .............. 9 passed
+
+二、全量回归
+------------
+命令：pytest -q
+结果：1845 passed, 2 skipped, 1 failed（419.89s）
+
+唯一失败：tests/test_scheduler.py::test_concurrent_limit_one
+- 性质：并发上限时序屏障用例（max_concurrent=1，handler 内 Event 门控计数 peak）。
+- 复核：清 __pycache__ 后单独跑 tests/test_scheduler.py 9 passed；
+  重复 test_concurrent_limit_one 3 次均 passed（1/1/1）。
+- 判定：既有调度并发时序 flake，非本批代码回归。本批未改动并发互斥逻辑
+  （_running / _running_types / _can_start 口径不变），仅在进入执行后追加一次
+  计数写入，不削弱互斥闸门。该 flake 列入待稳定项，不记为本批缺陷。
+
+三、新增用例覆盖点
+------------------
+B2-a：
+- 取消 PENDING/QUEUED/RUNNING：开审计意图，状态置 CANCEL_REQUESTED。
+- 失败重试：仅 FAILED；登记新任务、旧失败记录保留历史、params 一致、不继承 grant_id。
+- SUCCEEDED 重试拒绝：TaskActionDeniedError，无新任务、无副作用。
+- 清理已结束：删终态记录及其事件/日志/结果，保留 active；不触碰书库文件。
+- 详情只读：错误/消息经脱敏，含 <redacted>、不含明文 token；事件列表非空。
+- 审计缺失 fail-closed：audit=None 时取消/清理均阻断，状态不变、无副作用。
+- 执行进入累计 attempts：handler 执行后 attempts=1。
+- 详情暴露 attempts=1。
+- 去待确认：confirm_btn.click 触发 goto_confirm 信号。
+
+B2-b 多选：
+- 默认全不勾选；勾选 b1/b3 经批量信号发出所选 id；无勾选回退当前行。
+
+schema 迁移：
+- 旧库 tasks 表缺 attempts 列：create_all 补列，旧行保留、attempts 默认 0，
+  schema_version 推进到当前；重复迁移幂等。
+
+四、Windows 实机
+----------------
+未运行。当前仅 vm Linux 在线；多选交互、文件锁、NTFS 长路径/大小写、原子替换
+语义须在 Windows 真机端到端验收，不得以 Linux offscreen 结果冒充 Windows 验收。
+
+五、基线对照
+------------
+上一批全量基线：1833 passed, 2 skipped, 0 failed。
+本批新增测试 13 例（B2-a 9 + 多选 3 + schema 1）；全量 1845 passed + 1 flake = 1846 总数，
+与基线 + 新增计数一致。

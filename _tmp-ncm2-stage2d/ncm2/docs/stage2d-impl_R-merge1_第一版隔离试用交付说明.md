@@ -110,9 +110,9 @@ cd ncm2\
 ## 6. 固定 SHA / 提交链 / 产物校验
 
 - 基线：`5f1608d65f6cc28df94a3c84598a26ad9ce0f960`（父 `4e0c06c05204864e540e662aba81778f8ade3363`）。
-- 本轮交付提交：`3a4c162ed3ff0f14da9233251061638933398bf4`（父 `5f1608d`），HEAD 与 origin/main 一致。
+- 本轮交付提交：`3a4c162ed3ff0f14da9233251061638933398bf4`（父 `5f1608d`）；文档回填提交 `47beaef9531f6304e549b3451ddef4dbd6e27ea0`（父 `3a4c162`）。HEAD 与 origin/main 一致。
 - 本轮改动文件字节数 / SHA256 / Raw HTTP 200 逐字节一致核验：见 `stage2d-impl_R-merge1_Raw指纹核验记录.md`。
-- 提交链：`26fab4e` → `4e0c06c`（confirm_books 分流）→ `5f1608d`（R-merge1 盘点）→ `3a4c162`（本轮启动脚本与交付说明）。
+- 提交链：`26fab4e` → `4e0c06c`（confirm_books 分流）→ `5f1608d`（R-merge1 盘点）→ `3a4c162`（本轮启动脚本与交付说明）→ `47beaef`（文档回填）。
 
 ## 7. 边界与停手
 

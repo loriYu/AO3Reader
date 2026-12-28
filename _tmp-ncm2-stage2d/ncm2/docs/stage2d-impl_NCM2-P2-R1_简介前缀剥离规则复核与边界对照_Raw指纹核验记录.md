@@ -12,9 +12,9 @@
 | `tests/test_ncm2_p1b_ad_diagnosis.py`（本批补强） | 200 | 20305 | 20305 | 20305 | `073afc61551a` | OK |
 | `src/ncm2/rules/ad_diagnosis.py`（本轮未改动，留存迹） | 200 | 30499 | 30499 | 30499 | `a34710de4fbe` | OK |
 
-## 台账文档（台账提交后核验；本记录自身 blob 不回填）
+## 台账文档（提交 `366e78708428e435f20b45e69f400d4cbdd89679` 核验；本记录自身 blob 不回填）
 
 | 文件 | HTTP | Content-Length | blob 字节 | Raw 字节 | SHA256(前12) | 比对 |
 |---|---|---|---|---|---|---|
-| `docs/stage2d-impl_NCM2-P2-R1_简介前缀剥离规则复核与边界对照_交付说明.md` | 待核验 | — | — | — | — | 待核验 |
-| `docs/stage2d-impl_NCM2-P2-R1_简介前缀剥离规则复核与边界对照_测试记录.txt` | 待核验 | — | — | — | — | 待核验 |
+| `docs/stage2d-impl_NCM2-P2-R1_简介前缀剥离规则复核与边界对照_交付说明.md` | 200 | 5844 | 5844 | 5844 | `d22e11303f71` | OK |
+| `docs/stage2d-impl_NCM2-P2-R1_简介前缀剥离规则复核与边界对照_测试记录.txt` | 200 | 3733 | 3733 | 3733 | `c01bfecf3be2` | OK |

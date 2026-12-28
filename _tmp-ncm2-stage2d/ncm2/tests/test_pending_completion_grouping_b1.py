@@ -28,12 +28,20 @@ from ncm2.library.orm import (
     BookRow,
     CandidateRow,
     DistinctPairRow,
+    AuditIntentRow,
+    SecurityAuditEventRow,
     CANDIDATE_STATUS_DIFFERENT,
     CANDIDATE_STATUS_SAME,
     DISTINCT_STATUS_ACTIVE,
 )
 from ncm2.library.pending_service import PendingDeniedError, PendingService
-from ncm2.security.audit_service import AuditService
+from ncm2.security.audit_service import (
+    AuditService,
+    EVENT_EXEC_SUCCESS,
+    EVENT_EXEC_FAILURE,
+    STATE_PENDING_REPAIR,
+)
+from ncm2.security.result import Outcome
 
 
 def _make_db(tmp_path: Path) -> Database:
@@ -91,6 +99,12 @@ def _seed(db: Database) -> dict[str, str]:
 # 完结状态受控回写
 # =====================================================================
 
+def _completion_intents(s, action: str = "confirm_completion") -> list[AuditIntentRow]:
+    return list(s.scalars(
+        select(AuditIntentRow).where(AuditIntentRow.action == action)
+    ).all())
+
+
 def test_confirm_completion_persists_and_clears_pending(tmp_path: Path):
     db = _make_db(tmp_path)
     ids = _seed(db)
@@ -108,6 +122,10 @@ def test_confirm_completion_persists_and_clears_pending(tmp_path: Path):
         assert row.completion == models.COMPLETION_FINISHED
         assert row.confirmed is True
         assert row.needs_confirm is False
+        intents = _completion_intents(s)
+        assert len(intents) == 1
+        # 真实写入落地后审计才记 SUCCESS。
+        assert intents[0].outcome == Outcome.SUCCESS.value
     db.close()
 
 
@@ -147,10 +165,69 @@ def test_confirm_completion_rejects_illegal_value_before_write(tmp_path: Path):
 
 def test_confirm_completion_missing_book_reports_fail(tmp_path: Path):
     db = _make_db(tmp_path)
+    _seed(db)
+    with db.session() as s:
+        book_count_before = len(s.scalars(select(BookRow)).all())
     svc = PendingService(db, audit=AuditService(db))
+
     result = svc.confirm_completion("no-such", models.COMPLETION_FINISHED, actor="tester")
     assert result["ok"] is False
     assert "不存在" in result["reason"]
+
+    with db.session() as s:
+        # 未产生任何资料记录。
+        assert s.get(BookRow, "no-such") is None
+        assert len(s.scalars(select(BookRow)).all()) == book_count_before
+        # 缺失资料闭环必须 FAILED，不得记 SUCCESS。
+        intents = _completion_intents(s)
+        assert len(intents) == 1
+        assert intents[0].outcome == Outcome.FAILED.value
+        assert intents[0].status == "recorded"
+        # 不存在 SUCCESS 审计事件；存在一条 FAILED 事件。
+        success = list(s.scalars(
+            select(SecurityAuditEventRow).where(
+                SecurityAuditEventRow.event_type == EVENT_EXEC_SUCCESS,
+            )
+        ).all())
+        assert success == []
+        failure = list(s.scalars(
+            select(SecurityAuditEventRow).where(
+                SecurityAuditEventRow.event_type == EVENT_EXEC_FAILURE,
+            )
+        ).all())
+        assert len(failure) == 1
+    db.close()
+
+
+def test_confirm_completion_audit_close_exception_not_faked(tmp_path: Path):
+    """审计闭环抛异常：业务写入真实落地，审计维度记 pending_repair，不谎报成功。"""
+    db = _make_db(tmp_path)
+    ids = _seed(db)
+    audit = AuditService(db)
+    svc = PendingService(db, audit=audit)
+
+    def _boom(*_a, **_k):
+        raise RuntimeError("审计闭环中断 secret-audit")
+
+    orig_close = audit.complete_intent
+    audit.complete_intent = _boom  # type: ignore[assignment]
+    try:
+        result = svc.confirm_completion(
+            ids["completion"], models.COMPLETION_FINISHED, actor="tester",
+        )
+    finally:
+        audit.complete_intent = orig_close  # type: ignore[assignment]
+
+    # 业务事务已真实写入；审计闭环失败按两维分离记 pending_repair，不得伪报 recorded。
+    assert result["ok"] is True
+    assert result["audit_state"] == STATE_PENDING_REPAIR
+    with db.session() as s:
+        row = s.get(BookRow, ids["completion"])
+        assert row.completion == models.COMPLETION_FINISHED
+        intents = _completion_intents(s)
+        assert len(intents) == 1
+        # 闭环异常未持久化成功结果，outcome 不得被记为 success。
+        assert intents[0].outcome != Outcome.SUCCESS.value
     db.close()
 
 

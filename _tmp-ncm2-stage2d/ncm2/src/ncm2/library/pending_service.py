@@ -227,6 +227,7 @@ class PendingService:
             task_id=task_id,
         )
         result: dict[str, Any]
+        wrote = False
         try:
             with self._db.session() as s:
                 row = s.get(BookRow, book_id)
@@ -247,6 +248,7 @@ class PendingService:
                         or row.title_flagged
                     )
                     reasons_after = self._reasons(row, pending_candidate)
+                    wrote = True
                     result = {
                         "book_id": book_id, "ok": True, "reason": "",
                         "reasons_after": reasons_after,
@@ -257,9 +259,17 @@ class PendingService:
             self._close_intent(intent_id, Outcome.FAILED, reason="完结状态回写事务失败")
             raise
 
-        audit_state = self._close_intent(
-            intent_id, Outcome.SUCCESS, reason="完结状态确认完成",
-        )
+        # 只有事务内确实完成写入才记 SUCCESS；资料不存在（未产生任何写入）闭环为
+        # FAILED，不得伪报成功。闭环本身失败时 _close_intent 返回 pending_repair，
+        # 不谎报闭环成功。
+        if wrote:
+            audit_state = self._close_intent(
+                intent_id, Outcome.SUCCESS, reason="完结状态确认完成",
+            )
+        else:
+            audit_state = self._close_intent(
+                intent_id, Outcome.FAILED, reason="资料不存在，未写入",
+            )
         result["audit_state"] = audit_state
         return result
 

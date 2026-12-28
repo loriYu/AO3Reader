@@ -1,0 +1,74 @@
+B2-R1 多选点击冲突 + 任务详情隐私脱敏 · 测试记录
+=====================================================
+
+开工基线：911dfa322375184b24ed52293b7300b4ab0dd051（B2 台账提交，已 push origin/main）
+交付提交：0119c4840ef9109b854c55d6eb004b15480eff5b（已 push origin/main）
+环境：vm Linux，Python 3.12.11 / pytest 9.2.0 / SQLAlchemy 2.1.9 / PySide6 6.12.1
+平台：QT_QPA_PLATFORM=offscreen（Linux 离屏），未挂载 Windows 实机。
+命令：cd _tmp-ncm2-stage2d/ncm2 && PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q
+
+一、定向回归（R1 相关套件）
+----------------------------
+范围：test_b2_task_action.py、test_b2_r1_detail_privacy.py、
+      test_b2_library_multiselect.py、test_schema_migration.py
+结果：35 passed in 10.22s（0 failed）。
+
+补充定向：test_b2_task_action.py + test_b2_r1_detail_privacy.py +
+      test_b2_library_multiselect.py + test_schema_migration.py + test_scheduler.py
+结果：44 passed in 16.66s（0 failed）。
+
+R1 新增用例：11 例
+- test_b2_library_multiselect.py（7 例，含本批新增 4 例）：
+  · 首列复选框点击只改勾选、不触发 book_selected、不开详情
+  · 非首列内容格点击仍正常打开详情
+  · 切换焦点后已勾选项不丢失
+  · 批量整理提交真实勾选 book_id 集合
+  · 既有：多选勾选 / 全清 / 无勾选回退当前行（保留回归）
+- test_b2_r1_detail_privacy.py（4 例，本批新增）：
+  · 隐私开启：任务名 / 错误 / 事件 / 日志 / result.detail 嵌套字典·列表·字符串敏感值不泄露
+  · 隐私关闭：正常展示原始信息
+  · 隐私开关切换后重新渲染遵守最新状态
+  · 服务层 _redact_node 递归剥离嵌套凭据/令牌/邮箱，数据库原始记录未被改写
+
+二、全量回归
+------------
+命令：python3 -m pytest -q
+结果：1854 passed, 2 skipped, 107 warnings in 444.81s（0 failed）。
+对照 B2 基线：1845 passed / 2 skipped / 1 failed（既有并发时序 flake）。
+本批新增 8 例交互/隐私用例，另既有 flake 在本轮全量中通过；全量未出现本批代码引入的失败。
+
+三、既有 flake 复测说明（不得记为通过）
+----------------------------------------
+用例：tests/test_scheduler.py::test_concurrent_limit_one
+现象：max_concurrent=1 + Event 门控计数 peak；偶发在
+      _wait_status(b.task_id, TaskStatus.SUCCEEDED) 断言处超时，B 未在等待窗内达到 SUCCEEDED。
+本批复测：
+- 隔离单跑 3 次：2 passed，1 failed（失败点同上，等待窗内 B 未终态）。
+- 全量本轮：通过（1854 全绿）。
+判定：既有并发时序 flake，非本批 R1 改动引入。R1 未改 scheduler 并发互斥逻辑
+      （_running / _running_types / _can_start），未改调度器状态机。
+说明：该用例在负载抖动 / Event 唤醒调度延迟下仍可能偶发失败，属待后续加固项，
+      本批不把它记成稳定通过；Linux 离屏环境下观察，Windows 实机表现另测。
+
+四、覆盖对照（复核指令要求）
+----------------------------
+多选交互：
+[已覆盖] 点首列复选框只改勾选；[已覆盖] 非首列内容格开详情；
+[已覆盖] 切换焦点不丢已勾选；[已覆盖] 批量整理提交真实勾选集合；
+[已覆盖] 无勾选保留当前行回退；[已覆盖] 批量预览/应用/撤销准入链路未破坏（既有 B2-b 回归）。
+详情隐私：
+[已覆盖] 隐私开启任务名不泄露；[已覆盖] 错误/事件/日志敏感值不泄露；
+[已覆盖] result.detail 嵌套字典/列表/字符串递归脱敏；[已覆盖] 隐私关闭正常展示；
+[已覆盖] 数据库原始记录未被脱敏改写；[已覆盖] 开关切换后重开遵守最新状态。
+
+五、未实测 / 未覆盖（如实记录）
+------------------------------
+[未实测] Windows 真实打包版实机端到端验收（本机仅 Linux 离屏 offscreen）。
+[未覆盖] 来源读取根放宽批次相关外部来源场景（该批次继续暂停，四项安全问题未解决，不得用于生产）。
+[未改动] B2-a 取消 / 失败重试 / 审计 fail-closed / 记录清理 / attempts 迁移；B2-b 多选与批量写回链路。
+
+六、安全边界确认
+----------------
+- 未接触 NCM1 正式数据库、正式资料目录；未执行正式云端操作；缤纷 S3 继续暂停。
+- 未解除生产授权挂账①、PolicyGate、ProtectedOperationEntry、审计、fail-closed、试用根身份绑定。
+- 未删除或覆盖现有试用数据；未重做已通过批次。

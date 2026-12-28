@@ -126,6 +126,17 @@ def categories_of(reason_text: str) -> list[str]:
     return [name for name in ORDER if name in found]
 
 
+def drop_category(text: str, category: str, limit: int = 255) -> str:
+    """按分类整条删原因，剩下的用「；」拼回去（对齐 NCM1 ``drop_category``）。
+
+    不能按关键字删：版本差异原因的对比结论（「新文件更完整（章节或字数更多）」）
+    这半句本身不带「版本差异」，只删关键字会把它留在书里，定版删掉旧版后就成了
+    「只剩一版却还挂着版本原因」的僵尸书。
+    """
+    kept = [r for r in split_reasons(text) if r and category_of(r) != category]
+    return "；".join(kept)[:limit]
+
+
 def summarize(reason_texts: list[str]) -> dict[str, int]:
     """对一组自由文本原因汇总各类计数；一类可重复命中，计数大于书数是故意的。"""
     counts: dict[str, int] = {}

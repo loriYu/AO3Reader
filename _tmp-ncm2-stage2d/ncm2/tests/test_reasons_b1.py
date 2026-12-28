@@ -70,6 +70,18 @@ def test_categories_of_unknown_input_safe():
     assert reasons.categories_of("没有任何已知关键词") == [reasons.CATEGORY_OTHER]
 
 
+def test_drop_category_keeps_other_reasons_and_their_tail():
+    text = "作者缺失；版本差异：新文件更完整（章节或字数更多）；书名待定"
+    # 按分类整条删版本差异，对比结论半句一并随版本条目移除，不留僵尸原因。
+    kept = reasons.drop_category(text, reasons.CATEGORY_VERSION)
+    assert "版本差异" not in kept
+    assert "新文件更完整" not in kept
+    assert "作者缺失" in kept and "书名待定" in kept
+    # 删空返回空串；空输入安全。
+    assert reasons.drop_category("作者缺失", reasons.CATEGORY_AUTHOR) == ""
+    assert reasons.drop_category("", reasons.CATEGORY_AUTHOR) == ""
+
+
 @pytest.mark.parametrize(
     "marker, expected",
     [

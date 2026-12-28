@@ -1,0 +1,18 @@
+B2-b/1 识别 · 清洗 · 命名纯引擎 — 测试记录
+环境：vm Linux，Python 3.12.11 / pytest 9.2.0 / PySide6 6.12.1，QT_QPA_PLATFORM=offscreen
+命令：PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q
+
+一、定向（新增 + 既有 reasons 套件）
+命令：pytest tests/test_b2b_recognition_engine.py tests/test_b2b_identify_engine.py tests/test_b2b_intro_clean.py tests/test_reasons_b1.py -q
+结果：57 passed in 0.93s（0 failed）
+
+二、全量回归
+结果：1894 passed, 2 skipped, 0 failed（约 240.97s）
+
+三、既有 flaky 说明
+- tests/test_scheduler.py::test_concurrent_limit_one：历史偶发为 max_concurrent=1 + Event 门控计数 peak 的并发时序抖动；
+  本轮全量通过，隔离单跑 1 次通过。本切片未改 scheduler 互斥 / 计数逻辑，非本次改动引入。
+- 若后续复现：先排除陈旧 __pycache__ 再判定，不记为稳定回归。
+
+四、未测
+- Windows 实机：当前仅 vm Linux 在线，无 Windows 挂载；纯函数逻辑 Windows 行为待端到端验收，offscreen 结果不冒充 Windows 结论。

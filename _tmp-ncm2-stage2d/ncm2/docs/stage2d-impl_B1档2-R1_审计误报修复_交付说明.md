@@ -79,3 +79,12 @@
 - Raw 指纹核验记录：`stage2d-impl_B1档2-R1_审计误报修复_Raw指纹核验记录.md`。
 - 父子关系：`919debb（基线）→ c4ccfe6（源码/测试/台账）→ 27ba53c（E2E 夹具适配）→ 003c9a8（文档/记录）→ cfc0b9d（Raw 记录）→ 收口笔（本说明回填，无业务改动）`。
 - 最终 HEAD 以 `git rev-parse HEAD` / `git rev-parse origin/main` 为准；本说明通过只代表 R1 审计误报整改完成，不代表 B1 档 2 整体或 NCM 2.0 可用版放行。
+
+## 七、复核补强记录（本轮 `0393528`）
+
+- 复核基线：`ec9d47420637c093047a75fc9d9f165c3f096124`（= `origin/main`）；本轮提交 `0393528044dd778deb74a53b2fe64c99220909b8`（父 = `ec9d474`）。
+- 复核结论：`confirm_completion` 产品修复沿用 `c4ccfe6`——仅事务内确实完成写入才记 SUCCESS；资料不存在（零写入）闭环 FAILED；事务异常闭环 FAILED 并上抛；审计闭环自身失败返回 `pending_repair`，不谎报成功。本轮未改产品写回 / 备份 / 恢复 / 闸门逻辑。
+- 本轮仅补强测试断言：`test_confirm_completion_transaction_failure_not_faked` 增加审计库断言——意图终态 `FAILED`、无 `EXEC_SUCCESS` 事件、存在一条 `EXEC_FAILURE` 事件、正本无部分写入。
+- 回归（Linux 隔离 tmp_path）：待整理关联 51 passed（pending_service 19 / grouping_b1 15 / 完结 E2E 1 / ui_pending 15 / scan_b1 1）；全量 **1818 passed, 2 skipped, 0 failed**。记录：`stage2d-impl_B1档2-R1_审计误报复核补强_Linux定向_result.txt`、`stage2d-impl_B1档2-R1_审计误报复核补强_full_regression.txt`。
+- Windows / NTFS 本轮未复测；既有 14 例平台遗留分类沿用 §4.2。
+- 边界：未连正式库 / 正式资料目录 / 真实云端；缤纷 S3 暂停；生产授权挂账①未解除；未重开 D8、S-1、S-2、B1 档 1。

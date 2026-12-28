@@ -89,3 +89,64 @@ def test_batch_falls_back_to_current_row(qapp, tmp_path: Path):
         assert emitted == [["b2"]]
     finally:
         db.close()
+
+
+def _page(qapp, tmp_path: Path):
+    db = Database(tmp_path / "m.db")
+    db.create_all()
+    _seed(db)
+    return db, LibraryPage(LibraryReader(db))
+
+
+def test_checkbox_click_does_not_open_detail(qapp, tmp_path: Path):
+    db, page = _page(qapp, tmp_path)
+    opened: list[str] = []
+    page.book_selected.connect(lambda bid: opened.append(bid))
+    try:
+        row = _row_by_id(page, "b1")
+        item = page.table.item(row, 0)
+        # 模拟点击首列复选框：只走 itemClicked 处理链路，不打开详情。
+        page._on_item_clicked(item)
+        assert opened == []
+    finally:
+        db.close()
+
+
+def test_content_column_click_opens_detail(qapp, tmp_path: Path):
+    db, page = _page(qapp, tmp_path)
+    opened: list[str] = []
+    page.book_selected.connect(lambda bid: opened.append(bid))
+    try:
+        row = _row_by_id(page, "b1")
+        # 名称列（col 1 为来源列，取任意非首列内容格）。
+        item = page.table.item(row, 1)
+        page._on_item_clicked(item)
+        assert opened == ["b1"]
+    finally:
+        db.close()
+
+
+def test_checks_preserved_after_focus_switch(qapp, tmp_path: Path):
+    db, page = _page(qapp, tmp_path)
+    try:
+        for bid in ("b1", "b3"):
+            page.table.item(_row_by_id(page, bid), 0).setCheckState(Qt.Checked)
+        # 切换焦点到 b2 行，已勾选项不得丢失。
+        page.table.setCurrentCell(_row_by_id(page, "b2"), 0)
+        assert set(page._checked_ids()) == {"b1", "b3"}
+    finally:
+        db.close()
+
+
+def test_batch_submits_real_checked_set(qapp, tmp_path: Path):
+    db, page = _page(qapp, tmp_path)
+    emitted: list[list[str]] = []
+    page.batch_requested.connect(lambda ids: emitted.append(ids))
+    try:
+        for bid in ("b1", "b3"):
+            page.table.item(_row_by_id(page, bid), 0).setCheckState(Qt.Checked)
+        page._on_batch()
+        assert len(emitted) == 1
+        assert set(emitted[0]) == {"b1", "b3"}
+    finally:
+        db.close()

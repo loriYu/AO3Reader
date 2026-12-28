@@ -210,7 +210,7 @@ class TaskActionService:
             detail["result"] = {
                 "outcome": result.outcome or "",
                 "summary": redact(result.summary),
-                "detail": self._safe_detail(result.detail_json),
+                "detail": self._redact_node(self._safe_detail(result.detail_json)),
                 "finished_at": result.finished_at,
             }
         return detail
@@ -265,3 +265,17 @@ class TaskActionService:
         except json.JSONDecodeError:
             return {}
         return value if isinstance(value, dict) else {}
+
+    @staticmethod
+    def _redact_node(value: Any) -> Any:
+        """递归对结果明细里的字符串叶子做凭据 / 令牌 / 邮箱脱敏，保留字典 / 列表结构。
+
+        只变换交付给界面的副本，不回写数据库原始记录；非字符串原样保留。
+        """
+        if isinstance(value, dict):
+            return {key: TaskActionService._redact_node(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [TaskActionService._redact_node(item) for item in value]
+        if isinstance(value, str):
+            return redact(value)
+        return value

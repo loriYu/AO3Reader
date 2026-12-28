@@ -634,6 +634,12 @@ class LibraryPage(QWidget):
         return ids
 
     def _on_item_clicked(self, item: QTableWidgetItem) -> None:
+        if item is None:
+            return
+        # 首列是批量勾选列：点击只改变勾选状态，不打开详情、不触发 book_selected；
+        # 其余内容列点击仍按既有行为把 book_id 交给主窗口打开详情。
+        if self.table.column(item) == 0:
+            return
         book_id = item.data(_ROLE_BOOK_ID)
         if book_id:
             self.book_selected.emit(book_id)

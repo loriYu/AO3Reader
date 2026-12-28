@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from PySide6.QtCore import Qt, Signal
@@ -51,17 +52,41 @@ _COLUMNS = (
 )
 
 
-class TaskDetailDialog(QDialog):
-    """只读任务详情对话框：结果 / 错误 / 事件 / 日志，消息经服务层脱敏。"""
+def _mask_node(pres: Any, value: Any) -> Any:
+    """递归脱敏展示副本：字典 / 列表 / 字符串逐层走既有呈现规则。
 
-    def __init__(self, detail: dict[str, Any], parent: QWidget | None = None) -> None:
+    只变换交给界面的副本，不回写数据库；隐私关闭或未注入呈现控制器时原样返回。
+    字典键为字段名，保留结构；仅对字符串值与列表元素做脱敏。
+    """
+    if pres is None or not getattr(pres, "privacy_enabled", False):
+        return value
+    if isinstance(value, dict):
+        return {key: _mask_node(pres, item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_mask_node(pres, item) for item in value]
+    if isinstance(value, str):
+        return pres.mask_label(value)
+    return value
+
+
+class TaskDetailDialog(QDialog):
+    """只读任务详情对话框：结果 / 错误 / 事件 / 日志，消息随呈现规则脱敏。"""
+
+    def __init__(
+        self,
+        detail: dict[str, Any],
+        parent: QWidget | None = None,
+        presentation: Any = None,
+    ) -> None:
         super().__init__(parent)
+        self._pres = presentation
         self.setWindowTitle("任务详情")
         self.resize(640, 520)
         layout = QVBoxLayout(self)
 
+        head_name = self._label(detail.get("name"))
         head = QLabel(
-            f"{detail.get('name') or ''}　[{detail.get('status') or ''}]"
+            f"{head_name}　[{detail.get('status') or ''}]"
             f"　{detail.get('task_type') or ''}"
         )
         head.setObjectName("Title")
@@ -77,8 +102,24 @@ class TaskDetailDialog(QDialog):
         buttons.accepted.connect(self.accept)
         layout.addWidget(buttons)
 
-    @staticmethod
-    def _render(detail: dict[str, Any]) -> str:
+    # ---- 呈现规则（与列表页同一套 PresentationController）----
+
+    def _label(self, text: Any) -> str:
+        if self._pres is not None:
+            return self._pres.mask_label(text)
+        return "" if text is None else str(text)
+
+    def _error(self, text: Any) -> str:
+        if self._pres is not None:
+            return self._pres.error_text(text)
+        return "" if text is None else str(text)
+
+    def _summary(self, text: Any) -> str:
+        if self._pres is not None:
+            return self._pres.summary(text)
+        return "" if text is None else str(text)
+
+    def _render(self, detail: dict[str, Any]) -> str:
         lines: list[str] = []
         lines.append(f"标识：{detail.get('task_id', '')}")
         lines.append(f"阶段：{detail.get('stage') or '—'}")
@@ -87,14 +128,22 @@ class TaskDetailDialog(QDialog):
         )
         lines.append(f"尝试次数：{detail.get('attempts', 0)}")
         if detail.get("message"):
-            lines.append(f"说明：{detail['message']}")
+            lines.append(f"说明：{self._label(detail['message'])}")
         if detail.get("error_message"):
-            lines.append(f"错误：{detail.get('error_code') or ''} {detail['error_message']}".strip())
+            lines.append(
+                f"错误：{detail.get('error_code') or ''} {self._error(detail['error_message'])}".strip()
+            )
         result = detail.get("result") or {}
         if result:
             lines.append(f"终态：{result.get('outcome') or '—'}")
             if result.get("summary"):
-                lines.append(f"结果摘要：{result['summary']}")
+                lines.append(f"结果摘要：{self._summary(result['summary'])}")
+            detail_payload = _mask_node(self._pres, result.get("detail") or {})
+            if detail_payload:
+                lines.append("结果明细：")
+                lines.append(json.dumps(
+                    detail_payload, ensure_ascii=False, indent=2, default=str,
+                ))
         lines.append("")
 
         events = detail.get("events") or []
@@ -103,7 +152,7 @@ class TaskDetailDialog(QDialog):
             for ev in events:
                 lines.append(
                     f"{_fmt_time(ev.get('created_at'))}　"
-                    f"{ev.get('from_status') or '—'} → {ev.get('to_status')}　{ev.get('message') or ''}"
+                    f"{ev.get('from_status') or '—'} → {ev.get('to_status')}　{self._label(ev.get('message'))}"
                 )
         logs = detail.get("logs") or []
         if logs:
@@ -112,7 +161,7 @@ class TaskDetailDialog(QDialog):
             for log in logs:
                 lines.append(
                     f"{_fmt_time(log.get('created_at'))}　[{log.get('level') or 'info'}] "
-                    f"{log.get('stage') or ''}　{log.get('message') or ''}"
+                    f"{log.get('stage') or ''}　{self._label(log.get('message'))}"
                 )
         return "\n".join(lines)
 
@@ -275,7 +324,7 @@ class TasksPage(QWidget):
         except Exception as exc:  # noqa: BLE001
             QMessageBox.warning(self, "读取详情失败", str(exc))
             return
-        TaskDetailDialog(detail, self).exec()
+        TaskDetailDialog(detail, self, presentation=self._pres).exec()
 
     def _cancel_selected(self) -> None:
         if self._action is None:

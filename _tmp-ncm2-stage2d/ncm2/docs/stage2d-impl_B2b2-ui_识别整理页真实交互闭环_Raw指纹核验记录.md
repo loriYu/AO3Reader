@@ -18,9 +18,9 @@
 | `src/ncm2/ui/pages/pending_page.py` | 200 | 17447 | 17447 | 17447 | `b82312d79cad` | OK |
 | `tests/test_b2b2_identify_ui.py` | 200 | 16069 | 16069 | 16069 | `07f6c441b2c4` | OK |
 
-## 台账文档（台账提交后回填）
+## 台账文档（提交 `a4ff4ab80cd7c64bdf8b84efc7f53b42cce72658` 核验；本记录自身 blob 不回填）
 
 | 文件 | HTTP | Content-Length | blob 字节 | Raw 字节 | SHA256(前12) | 比对 |
 |---|---|---|---|---|---|---|
-| `docs/..._交付说明.md` | 待回填 | — | — | — | — | — |
-| `docs/..._测试记录.txt` | 待回填 | — | — | — | — | — |
+| `docs/stage2d-impl_B2b2-ui_识别整理页真实交互闭环_交付说明.md` | 200 | 6448 | 6448 | 6448 | `0184cfc3a61d` | OK |
+| `docs/stage2d-impl_B2b2-ui_识别整理页真实交互闭环_测试记录.txt` | 200 | 3314 | 3314 | 3314 | `d36ea9e18feb` | OK |

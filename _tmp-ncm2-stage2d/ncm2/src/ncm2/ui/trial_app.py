@@ -35,6 +35,7 @@ from ..library.reader import HistoryReader, LibraryReader
 from ..library.tasks_reader import TaskReader
 from ..library.writer import LibraryWriter
 from ..rules.service import RuleDiagnosisService
+from ..security import LocalModeProvider, PolicyGate
 from ..tasks import TaskRepository, TaskScheduler
 from .main_window import MainWindow
 
@@ -56,6 +57,7 @@ class TrialApplication:
     ingest_service: IngestService
     pending: PendingService
     ad_clean_service: AdCleanService
+    policy_gate: PolicyGate
 
     def close(self) -> None:
         if getattr(self, "scheduler", None) is not None:
@@ -107,6 +109,13 @@ def build_trial_application(
         entry=entry, paths=paths, hash_service=HashService(),
     )
 
+    # 隔离试用准入闸门：内存试用范围提供者（home/rw/available）+ 真实 PolicyGate。
+    # 仅作用于本试用形态的独立库 / 独立目录；闸门对象不外泄到生产装配，不替代执行层
+    # ProtectedOperationEntry 的当场核验。生产模式仍由 AppContext 装配的真实 policy_gate
+    # 兜底，挂账①未解除。
+    trial_provider = LocalModeProvider(mode="home", authorization="rw", available=True)
+    trial_gate = PolicyGate(trial_provider)
+
     repo = TaskRepository(db)
     scheduler = TaskScheduler(repo, entry=entry)
 
@@ -129,6 +138,7 @@ def build_trial_application(
         pending_service=pending, paths=paths,
         diagnosis_service=diagnosis_service,
         ad_clean_service=ad_clean_service,
+        policy_gate=trial_gate,
         preview_service=preview_service, runtime_mode=RUNTIME_TRIAL,
     )
 
@@ -142,6 +152,7 @@ def build_trial_application(
         writer=writer, preview_service=preview_service,
         ingest_service=ingest_service, pending=pending,
         ad_clean_service=ad_clean_service,
+        policy_gate=trial_gate,
     )
 
 

@@ -93,6 +93,10 @@ class AdCleanPage(QWidget):
         self._current_id: Optional[str] = None
         self._preview: Optional[dict[str, Any]] = None
         self._batch_results: list[dict[str, Any]] = []
+        # 已成功加载预览的 scan_id 白名单：仅真实打开记录并成功取得 preview 后才入列；
+        # 仅出现在列表、仅被勾选、刷新重读、预览失败都不取得资格。新扫描产生新 scan_id，
+        # 不继承旧记录的预览资格。
+        self._previewed: set[str] = set()
         # 命中明细行辅助映射：行号 -> {scan_id, line_no}
         self._issue_rows: list[dict[str, Any]] = []
 
@@ -415,10 +419,11 @@ class AdCleanPage(QWidget):
             preview = self._svc.preview(scan_id)
         except Exception as exc:  # noqa: BLE001
             self.status_label.setText(self._mask(f"预览异常：{exc}"))
-            return
+            return  # 预览异常：不得取得预览资格
         if preview is None:
             self.status_label.setText("扫描记录不存在。")
-            return
+            return  # 记录不存在：不得取得预览资格
+        self._previewed.add(scan_id)
         self._current_id = scan_id
         self._preview = preview
         self._render_detail(preview)
@@ -567,15 +572,26 @@ class AdCleanPage(QWidget):
         if not self._action_allowed(Scope.SELECTED):
             self.status_label.setText("受控写回当前不可用，已拒绝放行。")
             return
-        checked_ids = self._checked_scan_ids()
-        # scope 严格对应列表中已预览的记录；未在当前预览集合内的不进入白名单。
-        scope = {sid for sid in checked_ids if sid in self._scans}
-        if not scope:
-            self.status_label.setText("批量确认缺少已预览的记录范围，整批拒绝。")
+        checked = {sid for sid in self._checked_scan_ids()}
+        if not checked:
+            self.status_label.setText("批量确认缺少已勾选记录范围，整批拒绝。")
+            self._batch_results = []
+            self._render_results()
             return
+        # 白名单：只有已成功打开预览的记录方可纳入批量确认；只要有一条尚未预览，
+        # 整批拒绝，不静默剔除后继续写回。
+        not_previewed = checked - self._previewed
+        if not_previewed:
+            self.status_label.setText(
+                f"批量确认被拒绝：{len(not_previewed)} 条记录尚未打开预览，整批不予写回。"
+            )
+            self._batch_results = []
+            self._render_results()
+            return
+        # scope 与勾选集合完全一致，且每个 ID 都属于已预览白名单。
+        scope = set(checked)
         choices: dict[str, Optional[dict[str, str]]] = {}
         for sid in scope:
-            view = self._scans[sid]
             # 仅当前打开明细的记录携带逐行裁决；其余沿用服务默认规则。
             decisions = self._collect_decisions(sid)
             choices[sid] = decisions or None
@@ -631,6 +647,10 @@ class AdCleanPage(QWidget):
 
     def current_scan_id(self) -> Optional[str]:
         return self._current_id
+
+    def previewed_scan_ids(self) -> set[str]:
+        """当前已成功加载预览的 scan_id 集合（只读测试钩子，不触发写库）。"""
+        return set(self._previewed)
 
     def batch_results(self) -> list[dict[str, Any]]:
         return list(self._batch_results)

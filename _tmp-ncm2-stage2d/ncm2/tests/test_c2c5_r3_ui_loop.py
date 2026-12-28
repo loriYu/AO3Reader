@@ -28,6 +28,7 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 from sqlalchemy import select  # noqa: E402
 
@@ -49,7 +50,7 @@ from ncm2.library.tasks_reader import TaskReader  # noqa: E402
 from ncm2.library.writer import LibraryWriter  # noqa: E402
 from ncm2.rules.rule_store import AdRuleStore  # noqa: E402
 from ncm2.rules.service import RuleDiagnosisService  # noqa: E402
-from ncm2.security import DecisionStatus  # noqa: E402
+from ncm2.security import DecisionStatus, LocalModeProvider, PolicyGate  # noqa: E402
 from ncm2.security.entry_point import ProtectedOperationEntry  # noqa: E402
 from ncm2.security.issuer import PermitIssuer  # noqa: E402
 from ncm2.security.sec_context import SecurityContext  # noqa: E402
@@ -349,6 +350,10 @@ def test_page_batch_independent_results(qapp, env):
 
     page.scan_all_btn.click()
     assert page.scan_count() == 2
+    # 逐本打开预览，纳入批量白名单。
+    for row in range(page.scan_list.rowCount()):
+        page._on_item_clicked(page.scan_list.item(row, 1))
+    assert len(page.previewed_scan_ids()) == 2
     # 勾选两本纳入批量。
     for row in range(page.scan_list.rowCount()):
         page.scan_list.cellWidget(row, 0).setChecked(True)
@@ -560,3 +565,239 @@ def test_decisions_drop_keep_edit_outputs(qapp, env):
         stored = json.loads(scan.decision_json)
     assert stored[str(line_no)]["action"] == "edit"
     assert stored[str(line_no)]["text"] == "替换后的保留行"
+
+
+# ---------------------------------------------------------------- R3-R1 准入装配与批量白名单
+
+def test_main_window_propagates_policy_gate_to_presentation(tmp_path: Path):
+    """MainWindow 接收真实 policy_gate 后，PresentationController 必须持有同一个闸门。"""
+    db = Database(tmp_path / "gate.db")
+    db.create_all()
+    gate = PolicyGate(LocalModeProvider(mode="home", authorization="rw", available=True))
+    window = MainWindow(
+        LibraryReader(db), TaskReader(db), policy_gate=gate,
+        ad_clean_service=None,
+    )
+    try:
+        assert window._pres._gate is gate
+    finally:
+        window.close()
+        db.close()
+
+
+def test_gate_decision_drives_ad_page_admission(qapp, env):
+    """允许 => 启用；无闸门 unavailable / 只读 denied => 不放行。"""
+    db, svc, _, _, _, _ = env
+
+    allowed = PresentationController(
+        PolicyGate(LocalModeProvider(mode="home", authorization="rw", available=True))
+    )
+    page_ok = AdCleanPage(svc, presentation=allowed)
+    assert page_ok._action_allowed() is True
+
+    no_gate = PresentationController()  # 闸门未装配 => unavailable
+    page_unavail = AdCleanPage(svc, presentation=no_gate)
+    assert page_unavail._action_allowed() is False
+
+    ro_gate = PolicyGate(
+        LocalModeProvider(mode="home", authorization="ro", available=True)
+    )
+    page_ro = AdCleanPage(svc, presentation=PresentationController(ro_gate))
+    assert page_ro._action_allowed() is False
+
+
+def test_batch_rejected_when_not_all_previewed(qapp, env):
+    """两本勾选，仅打开第一本预览 => 整批拒绝，两本正文均不得变化。"""
+    db, svc, _, paths, page, _ = env
+    _seed_book(db, paths, book_id="b1")
+    _seed_book(db, paths, book_id="b2")
+    page.scan_all_btn.click()
+    assert page.scan_count() == 2
+
+    before = {
+        row: (paths.library / f"{row}.txt").read_bytes()
+        for row in ("b1", "b2")
+    }
+    # 只打开第一本预览。
+    first = page.scan_list.item(0, 1)
+    page._on_item_clicked(first)
+    assert page.previewed_scan_ids() == {first.data(Qt.UserRole)}
+
+    for row in range(page.scan_list.rowCount()):
+        page.scan_list.cellWidget(row, 0).setChecked(True)
+    page.confirm_batch_btn.click()
+
+    results = page.batch_results()
+    assert results == []
+    for row in ("b1", "b2"):
+        assert (paths.library / f"{row}.txt").read_bytes() == before[row]
+    with db.session() as s:
+        rows = list(s.scalars(select(AdScanRow)))
+        assert all(r.status == AD_SCAN_PREVIEWED for r in rows)
+
+
+def test_batch_allowed_after_all_previewed(qapp, env):
+    """第二本补开预览后，两本均在白名单内，批量确认才执行成功。"""
+    db, svc, _, paths, page, _ = env
+    _seed_book(db, paths, book_id="b1")
+    _seed_book(db, paths, book_id="b2")
+    page.scan_all_btn.click()
+    assert page.scan_count() == 2
+
+    # 先只开第一本，批量拒绝。
+    page._on_item_clicked(page.scan_list.item(0, 1))
+    for row in range(page.scan_list.rowCount()):
+        page.scan_list.cellWidget(row, 0).setChecked(True)
+    page.confirm_batch_btn.click()
+    assert page.batch_results() == []
+
+    # 再打开第二本预览。
+    page._on_item_clicked(page.scan_list.item(1, 1))
+    assert len(page.previewed_scan_ids()) == 2
+    page.confirm_batch_btn.click()
+
+    results = page.batch_results()
+    assert len(results) == 2
+    assert {r["outcome"] for r in results} == {"success"}
+    with db.session() as s:
+        rows = list(s.scalars(select(AdScanRow).where(AdScanRow.status == AD_SCAN_WRITTEN)))
+        assert len(rows) == 2
+
+
+def test_refresh_does_not_grant_preview_eligibility(qapp, env):
+    """刷新重读 / 重建页面后，仅从库读取的记录不自动获得预览资格。"""
+    db, svc, _, paths, page, _ = env
+    _seed_book(db, paths, book_id="b1")
+    _seed_book(db, paths, book_id="b2")
+    page.scan_all_btn.click()
+    # 只打开第一本。
+    page._on_item_clicked(page.scan_list.item(0, 1))
+    previewed = set(page.previewed_scan_ids())
+    assert len(previewed) == 1
+
+    page.refresh()
+    assert set(page.previewed_scan_ids()) == previewed
+
+    # 重建一个新页面（模拟重开应用），白名单为空，不继承任何已读资格。
+    fresh_page = AdCleanPage(svc, presentation=PresentationController())
+    assert fresh_page.previewed_scan_ids() == set()
+
+
+def test_failed_preview_not_whitelisted(qapp, env):
+    """预览异常或不存在的 scan_id 不得进入白名单。"""
+    db, svc, _, paths, page, _ = env
+    _seed_book(db, paths, book_id="b1")
+    page.book_id_edit.setText("b1")
+    page.scan_single_btn.click()
+
+    # 不存在的 scan_id。
+    page._load_preview("no-such-scan")
+    assert "no-such-scan" not in page.previewed_scan_ids()
+
+    # 预览抛异常。
+    original = svc.preview
+    def boom(_scan_id):
+        raise RuntimeError("读取诊断失败")
+    svc.preview = boom  # type: ignore[method-assign]
+    try:
+        missing = next(iter(page._scans.keys()))
+        page._load_preview(missing)
+        assert missing not in page.previewed_scan_ids()
+    finally:
+        svc.preview = original
+
+
+def test_library_entry_targets_latest_scan(qapp, env):
+    """资料库入口按 book_id 定位该书最新扫描记录。"""
+    db, svc, _, paths, _, _ = env
+    _seed_book(db, paths, book_id="b1")
+    svc.scan_books(["b1"])
+    reader = LibraryReader(db)
+    window = MainWindow(reader, TaskReader(db), ad_clean_service=svc)
+    try:
+        page = window.library_page
+        # 选中 b1 行后触发资料库广告清洗入口。
+        page.table.setCurrentCell(0, 0)
+        page._on_ad_clean()
+        latest = svc.latest_scan_for_book("b1")
+        assert latest is not None
+        assert window.ad_clean_page.current_scan_id() == latest["scan_id"]
+    finally:
+        window.close()
+
+
+def test_trial_real_clean_and_restore_via_build_trial(qapp, tmp_path, monkeypatch):
+    """build_trial_application 真实贯通：导入 → 诊断留痕 → 确认清洗 → 备份恢复。"""
+    from ncm2.ui.trial_app import build_trial_application
+    from ncm2.ui.pages.import_page import IMPORT_TASK_TYPE
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: None)
+    monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path / "prod"))
+    monkeypatch.setenv("NCM2_TRIAL_DATA_DIR", str(tmp_path / "trial"))
+
+    app = build_trial_application([])
+    try:
+        paths = app.paths
+        paths.library.mkdir(parents=True, exist_ok=True)
+        raw = BODY.encode("utf-8")
+        txt = paths.library / "试用清洗.txt"
+        txt.write_bytes(raw)
+
+        app.window.import_page._submit_import([str(txt)])
+        deadline = time.monotonic() + 6.0
+        while time.monotonic() < deadline:
+            tasks = app.repo.list(task_type=IMPORT_TASK_TYPE)
+            if tasks and tasks[-1].status in TERMINAL:
+                break
+            time.sleep(0.05)
+        tasks = app.repo.list(task_type=IMPORT_TASK_TYPE)
+        assert tasks and tasks[-1].status == "succeeded"
+
+        scans = app.ad_clean_service.list_scans()
+        assert scans, "导入收尾诊断未留下扫描记录"
+        book_id = scans[0]["book_id"]
+
+        page = app.window.ad_clean_page
+        page.refresh()
+        page._on_item_clicked(page.scan_list.item(0, 1))
+        assert page.current_scan_id() == scans[0]["scan_id"]
+
+        # drop 裁决清洗广告行。
+        issues = page._preview["body_issues"]
+        assert issues
+        combo = page.issues_table.cellWidget(0, 6)
+        combo.setCurrentText("drop")
+        page.confirm_single_btn.click()
+        res = page.batch_results()[0]
+        assert res["outcome"] == "success", res["reason"]
+
+        cleaned = txt.read_bytes()
+        assert cleaned != raw
+        with app.db.session() as s:
+            file_rows = list(s.scalars(
+                select(BookFileRow).where(BookFileRow.book_id == book_id)
+            ))
+            f = file_rows[-1]
+            scan = s.get(AdScanRow, page.current_scan_id())
+            assert scan.status == AD_SCAN_WRITTEN
+            assert f.sha256 == HashService.hash_bytes(cleaned)
+            assert f.size == len(cleaned)
+
+        # 备份恢复：真实还原原件并核对 SHA256 / size。
+        page.restore_btn.click()
+        res = page.batch_results()[0]
+        assert res["outcome"] == "success", res["reason"]
+        restored = txt.read_bytes()
+        assert restored == raw
+        with app.db.session() as s:
+            file_rows = list(s.scalars(
+                select(BookFileRow).where(BookFileRow.book_id == book_id)
+            ))
+            f = file_rows[-1]
+            scan = s.get(AdScanRow, page.current_scan_id())
+            assert scan.status == AD_SCAN_RESTORED
+            assert f.sha256 == HashService.hash_bytes(raw)
+            assert f.size == len(raw)
+    finally:
+        app.close()
+

@@ -210,3 +210,53 @@ E（确认失败状态）由 B / C / D 共同覆盖：恢复未通过核验时 `
 - 规则词库 CRUD、规则导入导出、规则误判反馈回流、测试实验室不在本批范围。
 - 缤纷 S3 保持暂停；本轮未触发任何上传 / 下载 / 删除 / 覆盖 / 迁移 / 对账 / 修复。
 - Windows / NTFS 实测待后续环境复测。
+
+# C2–C5-R3-R1 准入装配透传与批量预览白名单（基线 `9098f8ab722d61bc607952df8836735b7048b16f`）
+
+> 状态：**仅修复独立复核发现的两处缺陷——MainWindow 未把真实 `policy_gate` 透传给 PresentationController；批量确认白名单未要求逐本真实预览。R1/R2/R3 已通过的服务层写回 / 备份 / 恢复逻辑未重开、重写或顺手修改；本批不宣告通过，等待独立复核。** 未接正式库 / 正式目录 / 真实云端；缤纷 S3 继续暂停；生产授权挂账①保持未解除。
+
+## 19. R3-R1 缺陷一：MainWindow 准入装配透传
+
+- **问题**：`MainWindow` 构造时 `self._pres = presentation if presentation is not None else PresentationController()`，调用方传入的 `policy_gate` 在兜底创建控制器时被丢弃，准入退化为无闸评估。
+- **修复**：未显式传入 `presentation` 时改为 `PresentationController(policy_gate)`；显式传入 `presentation` 仍以其为准。生产 `app.py` 继续使用 context 真实装配的 `policy_gate`，不用测试假对象、不自行推导 ALLOWED；生产 `unavailable / denied / restricted` 继续 fail-closed。
+- **试用隔离闸门**：`build_trial_application()` 内装配**仅限隔离试用范围**的内存提供者 `LocalModeProvider(mode="home", authorization="rw", available=True)` + 真实 `PolicyGate`，透传给 `MainWindow`；闸门对象只留在试用装配，不外泄到生产装配。试用写回仍经既有 `ProtectedOperationEntry` 执行层当场核验，未直接启用按钮、未绕过 PresentationController 或 Entry；`LOCAL_WRITE / METADATA_WRITE` 执行层校验保留，未削弱服务层安全检查。
+- **边界**：生产 `app.py` 仍从 `self.context.get("policy_gate")` 取闸；AdCleanService R1/R2 写回、备份、恢复代码零改动。
+
+## 20. R3-R1 缺陷二：批量预览白名单
+
+- 页面新增独立 `self._previewed: set[str]` 与只读钩子 `previewed_scan_ids()`。
+- 只有 `_load_preview()` 真实调用 `svc.preview(scan_id)` 并成功返回非 None、成功呈现预览后，该 scan_id 才入列；preview 抛异常、返回 None、记录不存在均不入列。
+- 仅出现在 `list_scans` 列表、仅被勾选、刷新重读，都不取得预览资格；新扫描产生新 scan_id，不继承旧记录资格；预览加载失败不取得资格。
+- 批量确认时，勾选集合必须全部属于已预览白名单；只要有一条尚未预览，**整批拒绝**，不静默剔除后继续写回；传入 `confirm_batch` 的 `scope` 与勾选集合完全一致，且每个 ID 都在白名单内。
+
+## 21. R3-R1 新增测试（`tests/test_c2c5_r3_ui_loop.py`，本批 8 例；文件累计 25 例）
+
+| 测试名 | 覆盖场景 | 断言要点 |
+| --- | --- | --- |
+| `test_main_window_propagates_policy_gate_to_presentation` | 真实 gate 透传 | `window._pres._gate is gate`（对象身份一致） |
+| `test_gate_decision_drives_ad_page_admission` | 真实决策驱动入口 | home/rw 允许 => `_action_allowed()` True；无闸门 unavailable => False；ro 只读 denied => False |
+| `test_batch_rejected_when_not_all_previewed` | 未全预览整批拒绝 | 两本只开第一本预览，勾选两本批量确认被拒；两本字节不变；行仍 `AD_SCAN_PREVIEWED` |
+| `test_batch_allowed_after_all_previewed` | 全预览后放行 | 先拒（一本未预览）；再开第二本，白名单=2；批量确认 success，2 行 `AD_SCAN_WRITTEN` |
+| `test_refresh_does_not_grant_preview_eligibility` | 刷新不赋予资格 | refresh 后白名单不变；新建页面白名单为空 |
+| `test_failed_preview_not_whitelisted` | 异常 / 不存在不入列 | 不存在 scan_id 不入列；preview 抛异常不入列（finally 还原） |
+| `test_library_entry_targets_latest_scan` | 资料库入口定位 | 资料库选中首行 `_on_ad_clean()`，定位到 `latest_scan_for_book("b1")` 记录；详情页入口由 R3 既有 `test_library_and_detail_entry_targets_book` 覆盖 |
+| `test_trial_real_clean_and_restore_via_build_trial` | 真实试用装配贯通 | `build_trial_application([])` 真实导入 TXT → 等待终态 → 诊断留痕 → 打开预览 → drop 确认清洗：断言磁盘正文真实变化、`AD_SCAN_WRITTEN`、BookFileRow sha256/size=实际字节；再经恢复入口还原原件：断言字节=原件、`AD_SCAN_RESTORED`、文件指纹 / 大小=原件。未用 `_AllowGate` 等假准入对象代替真实试用装配 |
+
+## 22. R3-R1 测试结果
+
+### Linux（Python 3.12 / pytest 9.2.0 / SQLAlchemy 2.1.x / PySide6 6.12.x，offscreen，隔离 tmp_path）
+
+- 定向：`tests/test_c2c5_r3_ui_loop.py` **25 passed**（含本批 8 例；试用贯通 1 例单独通过）。
+- 关联套件：`test_c2c5_ad_clean_service.py`、`test_ui_app.py`、`test_ui_trial_import_loop.py` **40 passed**；`test_policy_gate.py`、`test_d6_d_ui_presentation.py`、`test_tag_recovery_ui.py` **105 passed**。
+- 全量：**1818 passed, 2 skipped, 0 failed**（R3 末基线 1810 + 本批 8）；未为过测试放宽软链 / 审计 fail-closed / 路径守卫 / 指纹校验。
+
+### Windows / NTFS
+
+- 本轮 **未运行** Windows 定向 / 全量实测；Linux 结果不冒充 Windows 验证。既有 14 例平台遗留（软链非提权 8、审计 journal 5、QUrl 归一化 1）待 Windows 环境复测。
+
+## 23. R3-R1 未接通 / 未解决项（如实标注）
+
+- 生产写入放行仍挂账①：ModeRegistry / 上下文提供者 / PolicyGate 生产装配未定型；试用内存提供者豁免仅限隔离试用形态，不作为生产口径。
+- 规则词库 CRUD、规则导入导出、规则误判反馈回流、测试实验室不在本批范围；未扩到上述功能。
+- 缤纷 S3 保持暂停；本轮未触发任何上传 / 下载 / 删除 / 覆盖 / 迁移 / 对账 / 修复。
+- Windows / NTFS 实测待后续环境复测。

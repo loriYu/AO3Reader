@@ -127,7 +127,12 @@ class MainWindow(QMainWindow):
         self._mode_switch = mode_switch
         # 隐私脱敏为独立展示层能力，不依赖准入闸门；未注入控制器时兜底创建无闸门
         # 控制器（准入仍 unavailable 降级，不伪造模式来源，延续挂账①）。
-        self._pres = presentation if presentation is not None else PresentationController()
+        # 调用方显式传入 presentation 时以其为准；否则必须把真实装配的 policy_gate
+        # 透传给 PresentationController，不得丢弃闸门导致准入退化为无闸评估。
+        self._pres = (
+            presentation if presentation is not None
+            else PresentationController(policy_gate)
+        )
         self._current_detail = None
 
         central = QWidget()

@@ -1,0 +1,25 @@
+R-merge-1 第一版隔离试用集成盘点 · 测试记录（Linux offscreen）
+环境：Python 3.12.11 / pytest 9.2.0 / SQLAlchemy 2.1.9 / PySide6 6.12.1 / cryptography 51.0.1；QT_QPA_PLATFORM=offscreen；tmp_path 隔离 SQLite + 虚构数据。
+
+1. 定向（待整理服务 confirm_books 审计分流）
+   命令：python -m pytest tests/test_pending_service.py -q
+   结果：23 passed in 6.99s
+
+2. 关联（待整理完结归组 / UI / E2E / 扫描）
+   命令：python -m pytest tests/test_pending_completion_grouping_b1.py tests/test_ui_pending.py tests/test_ui_pending_completion_e2e_b1.py tests/test_ui_pending_scan_b1.py tests/test_completion_scan_b1.py -q
+   结果：43 passed in 15.50s（归组 15 + 待整理 UI 15 + E2E 1 + 扫描 1 + 完结扫描 11）
+
+3. 全量
+   命令：python -m pytest tests/ -q
+   结果：1822 passed, 2 skipped, 107 warnings in 443.98s（0 failed）
+   2 skipped 为既有 Windows 专用用例。
+
+4. 本轮新增 / 补强用例（tests/test_pending_service.py）
+   - test_confirm_missing_book_reports_not_found（补强：全部缺失 → FAILED，无 SUCCESS 事件，1 条 FAILURE）
+   - test_confirm_batch_all_success_records_success（全成功 → SUCCESS，1 条 SUCCESS 事件）
+   - test_confirm_batch_partial_failure_records_failed（部分缺失 → FAILED，无 SUCCESS 事件，已存在资料写入保留）
+   - test_confirm_batch_transaction_failure_not_faked（事务中断 → FAILED 上抛，正本无部分写入，无 SUCCESS 事件）
+   - test_confirm_batch_audit_close_exception_not_faked（审计闭环异常 → pending_repair，outcome ≠ SUCCESS）
+
+5. Windows / NTFS：本轮未在 Windows 运行，14 例既有遗留（软链非提权 8、审计 journal 5、QUrl 归一化 1）未复测，不以 Linux 结果替代。
+6. 隔离边界：未连接正式库 / 正式资料目录 / 真实云端；缤纷 S3 暂停；未执行上传 / 下载 / 删除 / 覆盖 / 迁移 / 对账 / 修复。

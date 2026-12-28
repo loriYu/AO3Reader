@@ -214,10 +214,10 @@ class IdentifyService:
                     continue
                 current_updated = _iso(row.updated_at)
                 current_old_summary = row.summary or ""
-                current_identity = self._source_identity(s, book_id)
 
-            # 重新从当前来源复核候选状态与内容（只读）。
+            # 重新从当前来源复核候选状态与内容（只读），并按磁盘当前内容核验来源身份。
             fresh = self._fresh_summary_check(book_id)
+            current_identity = self._live_identity(book_id)
 
             if fresh.status != intro_clean.JUDGE_CHANGED:
                 results.append(self._result(
@@ -240,13 +240,25 @@ class IdentifyService:
                     book_id, False, "denied", "预览后旧简介已变更，请重新预览后再确认",
                 ))
                 continue
-            if snap.get("source_sha256") or snap.get("source_size"):
-                if (snap["source_sha256"] != current_identity["sha256"]
-                        or snap["source_size"] != current_identity["size"]):
-                    results.append(self._result(
-                        book_id, False, "denied", "预览后正文来源已变化，拒绝使用旧候选",
-                    ))
-                    continue
+            # 来源身份按磁盘当前内容复核：不可读 / 缺失 / 指纹不可靠即拒绝；
+            # 预览时留下的指纹也必须可信，否则视为过期候选，要求重新预览。
+            if not current_identity["ok"]:
+                results.append(self._result(
+                    book_id, False, "denied",
+                    f"来源文件无法取得可靠指纹，拒绝回填：{current_identity['note']}",
+                ))
+                continue
+            if not snap.get("source_sha256"):
+                results.append(self._result(
+                    book_id, False, "denied", "预览时来源身份不可核验，请重新预览后再确认",
+                ))
+                continue
+            if (snap["source_sha256"] != current_identity["sha256"]
+                    or snap["source_size"] != current_identity["size"]):
+                results.append(self._result(
+                    book_id, False, "denied", "预览后正文来源已变化，拒绝使用旧候选",
+                ))
+                continue
 
             res = self._writer.apply_edit(
                 book_id, {"summary": chosen}, op_type=models.OP_SUMMARY_REEXTRACT,
@@ -386,8 +398,15 @@ class IdentifyService:
     def _suggest_summary(self, row: BookRow) -> SummarySuggestion:
         old_summary = row.summary or ""
         updated_at = _iso(row.updated_at)
-        with self._db.session() as s:
-            identity = self._source_identity(s, row.book_id)
+        identity = self._live_identity(row.book_id)
+        if not identity["ok"]:
+            # 来源当前内容无法取得可靠指纹：候选不可信，留空指纹，应用时 fail-closed。
+            return SummarySuggestion(
+                book_id=row.book_id, old_summary=old_summary, new_summary="",
+                status=intro_clean.JUDGE_EMPTY, reasons=(identity["note"] or "来源不可核验",),
+                updated_at=updated_at, readable=False,
+                source_sha256="", source_size=0,
+            )
         if self._preview is None:
             return SummarySuggestion(
                 book_id=row.book_id, old_summary=old_summary, new_summary="",
@@ -492,16 +511,24 @@ class IdentifyService:
             return None
         return next((v for v in versions if v.status == VERSION_STATUS_CURRENT), versions[0])
 
-    def _source_identity(self, s: Any, book_id: str) -> dict[str, Any]:
-        version = self._current_version(s, book_id)
-        if version is not None:
-            return {"sha256": version.sha256 or "", "size": version.size or 0}
-        file_row = s.scalars(
-            select(BookFileRow).where(BookFileRow.book_id == book_id)
-        ).first()
-        if file_row is not None:
-            return {"sha256": file_row.sha256 or "", "size": file_row.size or 0}
-        return {"sha256": "", "size": 0}
+    def _live_identity(self, book_id: str) -> dict[str, Any]:
+        """按磁盘当前内容核验来源身份（SHA256 + 字节数），fail-closed。
+
+        不采信数据库缓存的 SHA256 / size；来源核验服务未装配、路径越界、文件
+        缺失 / 不可读 / 哈希失败时返回 ``ok=False``，调用方必须拒绝回填。
+        """
+        if self._preview is None:
+            return {"ok": False, "sha256": "", "size": 0,
+                    "note": "来源核验服务未装配"}
+        fn = getattr(self._preview, "source_fingerprint", None)
+        if fn is None:
+            return {"ok": False, "sha256": "", "size": 0,
+                    "note": "来源核验服务不提供文件指纹"}
+        try:
+            return fn(book_id)
+        except Exception as exc:  # 兜底：任何异常都按不可核验处理
+            return {"ok": False, "sha256": "", "size": 0,
+                    "note": f"来源指纹核验异常: {exc}"}
 
     def _stats_for(self, s: Any, book_id: str) -> dict[str, Any]:
         version = self._current_version(s, book_id)

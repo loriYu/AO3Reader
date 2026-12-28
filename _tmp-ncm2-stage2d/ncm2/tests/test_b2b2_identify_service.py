@@ -19,7 +19,6 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select
 
 os_environ = __import__("os").environ
 os_environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -354,28 +353,77 @@ def test_summary_stale_old_summary_rejected(env):
     assert identify._writer.list_records(B1) == []
 
 
-def test_summary_source_changed_rejected(env):
-    """预览后正文来源身份变化 → 拒绝使用旧候选。"""
+def test_summary_source_changed_disk_only_rejected(env):
+    """A. 预览后只替换磁盘正文、不更新数据库指纹/大小 → 按磁盘当前身份核验必须拒绝。"""
     db, paths, identify, *_ = env
     body = "第一章 开场\n这是一段独立完整的剧情梗概，描写人物命运与故事走向，不含引流。"
     _seed_book(db, paths, book_id=B1, original_name="a.txt", title="书一", author="甲",
                summary="", body=body)
     sug = identify.suggest_summaries([B1])[0]
     assert sug.status == "changed"
-    # 预览后正文被替换：重写文件并更新文件指纹 / 大小
-    new_body = "第二章 完全不同的正文内容，另一本书的开头情节，人物与场景都变了。"
+    # 只替换磁盘正文；数据库 BookFileRow 的 sha256 / size 保持旧值不动。
+    new_body = "第二章 开场\n这是一段独立完整的剧情梗概，描写人物命运与故事走向，不含引流。"
     fpath = paths.library / f"{B1}.txt"
     fpath.write_bytes(new_body.encode("utf-8"))
-    new_sha = HashService.hash_bytes(new_body.encode("utf-8"))
-    with db.session() as s:
-        f = s.scalars(select(BookFileRow).where(BookFileRow.book_id == B1)).first()
-        f.sha256 = new_sha
-        f.size = len(new_body)
     choices = {B1: {"summary": sug.new_summary}}
     results = identify.apply_summaries(choices, scope=identify.summary_scope([sug]))
     assert results[0]["ok"] is False
     assert _row(db, B1).summary == ""
     assert identify._writer.list_records(B1) == []
+
+
+def test_summary_source_changed_same_length_rejected(env):
+    """B. 正文内容变化但字节长度不变 → SHA256 不同，仍必须识别为来源变化并拒绝。"""
+    db, paths, identify, *_ = env
+    body = "第一章 开场\n这是一段独立完整的剧情梗概，描写人物命运与故事走向，不含引流。"
+    _seed_book(db, paths, book_id=B1, original_name="a.txt", title="书一", author="甲",
+               summary="", body=body)
+    sug = identify.suggest_summaries([B1])[0]
+    assert sug.status == "changed"
+    new_body = "第二章 开场\n这是一段独立完整的剧情梗概，描写人物命运与故事走向，不含引流。"
+    assert len(body.encode("utf-8")) == len(new_body.encode("utf-8"))
+    fpath = paths.library / f"{B1}.txt"
+    fpath.write_bytes(new_body.encode("utf-8"))
+    choices = {B1: {"summary": sug.new_summary}}
+    results = identify.apply_summaries(choices, scope=identify.summary_scope([sug]))
+    assert results[0]["ok"] is False
+    assert _row(db, B1).summary == ""
+    assert identify._writer.list_records(B1) == []
+
+
+def test_summary_source_missing_rejected(env):
+    """C. 来源文件消失 / 无法读取 → 应用必须拒绝，不产生成功记录、不改简介。"""
+    db, paths, identify, *_ = env
+    body = "第一章 开场\n这是一段独立完整的剧情梗概，描写人物命运与故事走向，不含引流。"
+    _seed_book(db, paths, book_id=B1, original_name="a.txt", title="书一", author="甲",
+               summary="", body=body)
+    sug = identify.suggest_summaries([B1])[0]
+    assert sug.status == "changed"
+    fpath = paths.library / f"{B1}.txt"
+    fpath.unlink()
+    choices = {B1: {"summary": sug.new_summary}}
+    results = identify.apply_summaries(choices, scope=identify.summary_scope([sug]))
+    assert results[0]["ok"] is False
+    assert _row(db, B1).summary == ""
+    assert identify._writer.list_records(B1) == []
+
+
+def test_summary_source_unchanged_apply_ok(env):
+    """D. 正文未变化时，正常候选仍能完成受控回填；E. 成功留痕，拒绝用例均不写简介。"""
+    db, paths, identify, *_ = env
+    body = "第一章 开场\n这是一段独立完整的剧情梗概，描写人物命运与故事走向，不含引流。"
+    _seed_book(db, paths, book_id=B1, original_name="a.txt", title="书一", author="甲",
+               summary="", body=body)
+    sug = identify.suggest_summaries([B1])[0]
+    assert sug.status == "changed"
+    assert sug.source_sha256 and sug.source_size > 0
+    choices = {B1: {"summary": sug.new_summary}}
+    identify.preview_summaries(choices)
+    results = identify.apply_summaries(choices, scope=identify.summary_scope([sug]))
+    assert results[0]["ok"] is True
+    assert _row(db, B1).summary == sug.new_summary
+    assert identify._writer.list_records(B1)
+
 
 
 # ---- 单包路径严格匹配 ----

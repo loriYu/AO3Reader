@@ -19,6 +19,7 @@ from typing import Any
 
 from sqlalchemy import select
 
+from ..core.hash_service import HashError, HashService
 from ..core.path_guard import PathGuard, PathGuardError
 from ..db.database import Database
 from .ingest.encoding import DecodedText, decode_bytes
@@ -124,6 +125,25 @@ class PreviewService:
         """
         p = self._guarded_file(book_id)
         return str(p) if p is not None else None
+
+    def source_fingerprint(self, book_id: str) -> dict[str, Any]:
+        """按磁盘当前内容计算来源文件身份（SHA256 + 字节数），只读、fail-closed。
+
+        指纹以守卫复核后的当前文件实际字节为准，不采信数据库缓存的 SHA / 大小；
+        路径越界、文件缺失、是目录、无法读取或哈希失败时返回 ``ok=False``，
+        调用方必须拒绝回填，不得把空指纹当作可信身份。
+        """
+        p = self._guarded_file(book_id)
+        if p is None:
+            return {"ok": False, "sha256": "", "size": 0,
+                    "note": "来源文件缺失 / 越界 / 不可读"}
+        try:
+            size = p.stat().st_size
+            sha = HashService().hash_file(p)
+        except (HashError, OSError) as exc:
+            return {"ok": False, "sha256": "", "size": 0,
+                    "note": f"来源指纹计算失败: {exc}"}
+        return {"ok": True, "sha256": sha, "size": size, "note": ""}
 
     # ---- 内部 ----
 

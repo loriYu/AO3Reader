@@ -68,7 +68,10 @@ def _trial_root() -> Path:
 
 
 def _norm(p: Path) -> Path:
-    return Path(p).resolve(strict=False)
+    try:
+        return Path(p).resolve(strict=False)
+    except Exception as exc:  # noqa: BLE001 - 解析失败 fail-closed，不放行 / 不回退
+        raise TrialPathConflictError(f"路径解析失败: {p}") from exc
 
 
 def _within(child: Path, root: Path) -> bool:
@@ -102,15 +105,26 @@ def _build_paths(root: Path, db_name: str) -> Ncm2Paths:
     )
 
 
-def validate_trial_paths(paths: Ncm2Paths, *, prod_root: Path | None = None) -> None:
-    """校验外部注入的试用路径全部落在试用根内，且不与生产根重叠。
+def validate_trial_paths(
+    paths: Ncm2Paths, *, prod_root: Path | None = None,
+    expected_root: Path | None = None,
+) -> None:
+    """校验外部注入的试用路径绑定到配置试用根目录，全部落在其内，且不与生产根重叠。
 
+    - root 必须与配置解析出的试用根 ``_trial_root()`` 规范化后一致（软链解析后指向同一
+      实际目录可通过；指向其他目录拒绝）；不得允许一个与生产根不重叠、但不属于配置试用根
+      的独立目录绕过试用边界；
     - 数据库必须是试用库名（不得指向生产库）；
     - root / Library / Archive / Temp / Database / logs / db_path 均须在试用根内；
     - 与生产根规范化后不相交；任一越界 / 重叠 / 解析失败抛 :class:`TrialPathConflictError`。
     不信任调用方对 context 隔离性的承诺。
     """
+    expected_root = _norm(expected_root) if expected_root is not None else _trial_root()
     trial_root = _norm(paths.root)
+    if trial_root != expected_root:
+        raise TrialPathConflictError(
+            f"注入 Context 根目录 {paths.root} 与配置试用根目录 {expected_root} 不一致，拒绝装配。"
+        )
     if paths.db_path.name != _TRIAL_DB_NAME:
         raise TrialPathConflictError(
             f"试用数据库必须为 {_TRIAL_DB_NAME}，实际为 {paths.db_path.name!r}（不得指向生产数据库）。"

@@ -118,7 +118,8 @@ def _paths(root: Path, db_name: str) -> Ncm2Paths:
 
 def test_validate_production_db_rejected(tmp_path, monkeypatch):
     _clean_env(monkeypatch)
-    monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path / "prod"))
+    monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path / "prod2"))
+    monkeypatch.setenv("NCM2_TRIAL_DATA_DIR", str(tmp_path / "prod"))
     paths = _paths(tmp_path / "prod", "ncm2.db")
     with pytest.raises(TrialPathConflictError):
         validate_trial_paths(paths)
@@ -140,6 +141,7 @@ def test_validate_symlink_escape_rejected(tmp_path, monkeypatch):
     outside.mkdir()
     trial_root = tmp_path / "trial"
     trial_root.mkdir()
+    monkeypatch.setenv("NCM2_TRIAL_DATA_DIR", str(trial_root))
     lib_link = trial_root / "Library"
     lib_link.symlink_to(outside, target_is_directory=True)
     paths = Ncm2Paths(
@@ -149,6 +151,72 @@ def test_validate_symlink_escape_rejected(tmp_path, monkeypatch):
     )
     with pytest.raises(TrialPathConflictError):
         validate_trial_paths(paths)
+
+
+# --------------------------------------------------------------------------- #
+# S-2-R2：注入 Context 根目录必须绑定到配置试用根目录
+# --------------------------------------------------------------------------- #
+
+def test_injected_independent_root_rejected(tmp_path, monkeypatch):
+    _clean_env(monkeypatch)
+    monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path / "prod"))
+    monkeypatch.setenv("NCM2_TRIAL_DATA_DIR", str(tmp_path / "trial"))
+    # 独立目录 B：不与生产根重叠，但不属于配置试用根 A，必须拒绝。
+    paths = _paths(tmp_path / "other", "ncm2_trial.db")
+    with pytest.raises(TrialPathConflictError):
+        validate_trial_paths(paths)
+
+
+def test_injected_matching_root_allowed(tmp_path, monkeypatch):
+    _clean_env(monkeypatch)
+    monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path / "prod"))
+    monkeypatch.setenv("NCM2_TRIAL_DATA_DIR", str(tmp_path / "trial"))
+    paths = _paths(tmp_path / "trial", "ncm2_trial.db")
+    validate_trial_paths(paths)  # 不抛异常即通过
+
+
+def test_injected_symlink_to_config_root_allowed(tmp_path, monkeypatch):
+    _clean_env(monkeypatch)
+    monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path / "prod"))
+    trial_root = tmp_path / "trial"
+    trial_root.mkdir()
+    monkeypatch.setenv("NCM2_TRIAL_DATA_DIR", str(trial_root))
+    link = tmp_path / "trial_link"
+    link.symlink_to(trial_root, target_is_directory=True)
+    paths = _paths(link, "ncm2_trial.db")
+    validate_trial_paths(paths)  # 软链解析后指向同一实际目录，允许通过
+
+
+def test_injected_symlink_to_other_root_rejected(tmp_path, monkeypatch):
+    _clean_env(monkeypatch)
+    monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path / "prod"))
+    trial_root = tmp_path / "trial"
+    other = tmp_path / "other"
+    trial_root.mkdir()
+    other.mkdir()
+    monkeypatch.setenv("NCM2_TRIAL_DATA_DIR", str(trial_root))
+    link = tmp_path / "other_link"
+    link.symlink_to(other, target_is_directory=True)
+    paths = _paths(link, "ncm2_trial.db")
+    with pytest.raises(TrialPathConflictError):
+        validate_trial_paths(paths)
+
+
+def test_build_rejects_before_attaching_database(tmp_path, monkeypatch, qapp):
+    from ncm2.context import AppContext
+    from ncm2.ui.trial_app import build_trial_application
+
+    _clean_env(monkeypatch)
+    monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path / "prod"))
+    monkeypatch.setenv("NCM2_TRIAL_DATA_DIR", str(tmp_path / "trial"))
+    other = tmp_path / "other"
+    other.mkdir()
+    paths = _paths(other, "ncm2_trial.db")
+    ctx = AppContext(paths=paths)
+    with pytest.raises(TrialPathConflictError):
+        build_trial_application([], context=ctx)
+    # 拒绝发生在 attach_database() 之前：不得先连接 / 创建外部数据库。
+    assert not paths.db_path.exists()
 
 
 def test_build_trial_rejects_external_production_context(tmp_path, monkeypatch, qapp):

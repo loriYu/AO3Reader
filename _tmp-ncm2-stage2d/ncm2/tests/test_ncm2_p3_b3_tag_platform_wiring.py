@@ -421,11 +421,14 @@ def _combined(identify, book_id):
     return t, p, identify.tag_scope([t]), identify.platform_scope([p])
 
 
-def _tamper(snap: dict[str, Any], *, sha: str | None = None, size: int | None = None) -> dict[str, Any]:
+_UNSET = object()
+
+
+def _tamper(snap: dict[str, Any], *, sha: Any = _UNSET, size: Any = _UNSET) -> dict[str, Any]:
     out = dict(snap)
-    if sha is not None:
+    if sha is not _UNSET:
         out["source_sha256"] = sha
-    if size is not None:
+    if size is not _UNSET:
         out["source_size"] = size
     return out
 
@@ -541,3 +544,93 @@ def test_platform_only_still_verified_against_platform_snapshot(env):
     row = _row(db, B1)
     assert row.source_platform == "长佩"
     assert row.tags == ""
+
+
+# ---- R2：source_size 缺失 / 无效不得被伪装成有效 0 ----
+
+_FAKE_ZERO_SHA = "c" * 64
+
+
+def _fake_zero_size_identity(identify: IdentifyService) -> None:
+    """把实时来源身份固定为 size=0、固定 sha；仅在隔离测试中替换身份取值接缝，
+    候选绑定 / 旧值 / updated_at / Writer / 审计等其余链路仍走真实实现。"""
+    def _live(book_id: str) -> dict[str, Any]:
+        return {"ok": True, "sha256": _FAKE_ZERO_SHA, "size": 0, "note": ""}
+    identify._live_identity = _live  # type: ignore[method-assign]
+
+
+def _drop_size(snap: dict[str, Any]) -> dict[str, Any]:
+    out = dict(snap)
+    out.pop("source_size", None)
+    return out
+
+
+def test_normalize_snapshot_missing_size_is_none_not_zero():
+    """归一化保留缺失状态：缺 source_size 为 None；明确整数 0 仍为 0。"""
+    assert IdentifyService._normalize_snapshot_tag({"new_tags": "x"})["source_size"] is None
+    assert IdentifyService._normalize_snapshot_platform({"new_platform": "长佩"})["source_size"] is None
+    assert IdentifyService._normalize_snapshot_tag(
+        {"new_tags": "x", "source_size": 0})["source_size"] == 0
+    assert IdentifyService._normalize_snapshot_platform(
+        {"new_platform": "长佩", "source_size": 0})["source_size"] == 0
+
+
+def test_tag_snapshot_missing_size_rejected_when_live_size_zero(env):
+    """标签快照缺 source_size、实时大小为 0 → 整本拒绝，两字段均不写回。"""
+    db, paths, identify, *_ = env
+    _seed(db, paths, book_id=B1, original_name="【长佩】北山来信.txt",
+          title="北山来信", author="甲")
+    _fake_zero_size_identity(identify)
+    t, p, ts, ps = _combined(identify, B1)
+    ts_bad = {B1: _drop_size(ts[B1])}
+    res = identify.apply_meta(
+        {B1: {"tags": t.new_tags}}, {B1: {"source_platform": p.new_platform}},
+        tag_scope=ts_bad, plat_scope=ps)
+    assert res[0]["ok"] is False
+    assert _row(db, B1).tags == "" and _row(db, B1).source_platform == ""
+
+
+def test_platform_snapshot_missing_size_rejected_when_live_size_zero(env):
+    """平台快照缺 source_size、实时大小为 0 → 整本拒绝，两字段均不写回。"""
+    db, paths, identify, *_ = env
+    _seed(db, paths, book_id=B1, original_name="【长佩】北山来信.txt",
+          title="北山来信", author="甲")
+    _fake_zero_size_identity(identify)
+    t, p, ts, ps = _combined(identify, B1)
+    ps_bad = {B1: _drop_size(ps[B1])}
+    res = identify.apply_meta(
+        {B1: {"tags": t.new_tags}}, {B1: {"source_platform": p.new_platform}},
+        tag_scope=ts, plat_scope=ps_bad)
+    assert res[0]["ok"] is False
+    assert _row(db, B1).tags == "" and _row(db, B1).source_platform == ""
+
+
+def test_both_snapshots_explicit_size_zero_match_identity_ok(env):
+    """双快照均明确提供整数 0、实时身份 size=0 且 sha 匹配 → 正常合并写回。"""
+    db, paths, identify, *_ = env
+    _seed(db, paths, book_id=B1, original_name="【长佩】北山来信.txt",
+          title="北山来信", author="甲")
+    _fake_zero_size_identity(identify)
+    t, p, ts, ps = _combined(identify, B1)
+    res = identify.apply_meta(
+        {B1: {"tags": t.new_tags}}, {B1: {"source_platform": p.new_platform}},
+        tag_scope=ts, plat_scope=ps)
+    assert res[0]["ok"] is True, res[0]["reason"]
+    row = _row(db, B1)
+    assert {x["t"] for x in tags_mod.parse_tags(row.tags)} == {"古代", "甜文", "1V1"}
+    assert row.source_platform == "长佩"
+
+
+@pytest.mark.parametrize("bad_size", [True, "1", -3, None])
+def test_snapshot_invalid_size_rejected(env, bad_size):
+    """布尔 / 非整数 / 负数 / None 均视为无效 size → 整本拒绝，两字段不变。"""
+    db, paths, identify, *_ = env
+    _seed(db, paths, book_id=B1, original_name="【长佩】北山来信.txt",
+          title="北山来信", author="甲")
+    t, p, ts, ps = _combined(identify, B1)
+    ps_bad = {B1: _tamper(ps[B1], size=bad_size)}
+    res = identify.apply_meta(
+        {B1: {"tags": t.new_tags}}, {B1: {"source_platform": p.new_platform}},
+        tag_scope=ts, plat_scope=ps_bad)
+    assert res[0]["ok"] is False
+    assert _row(db, B1).tags == "" and _row(db, B1).source_platform == ""

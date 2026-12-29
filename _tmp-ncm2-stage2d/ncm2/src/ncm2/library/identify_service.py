@@ -593,13 +593,18 @@ class IdentifyService:
                 continue
 
             # 来源身份逐字段独立核验：标签快照、平台快照分别与当前实时来源身份比对，
-            # 任一快照缺可靠 SHA256 / size 不符 / 身份不可信，整本拒绝本次合并写回，
-            # 不得只写入其中一个字段；不允许一份快照代表另一份通过核验。
+            # 任一快照缺可靠 SHA256 / size 无效 / size 不符 / 身份不可信，整本拒绝
+            # 本次合并写回，不得只写入其中一个字段；不允许一份快照代表另一份通过核验。
             def _identity_matches(snap: dict[str, Any]) -> tuple[bool, str]:
                 if not snap.get("source_sha256"):
                     return False, "预览时来源身份不可核验，请重新预览后再确认"
+                size = snap.get("source_size")
+                # 缺失 / None / 非整数 / 布尔 / 负数均视为无效 size；明确提供的整数 0
+                # 是合法 0 字节文件大小，仍允许。
+                if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+                    return False, "预览快照来源大小不可核验，请重新预览后再确认"
                 if (snap["source_sha256"] != current_identity["sha256"]
-                        or snap["source_size"] != current_identity["size"]):
+                        or size != current_identity["size"]):
                     return False, "预览后正文来源已变化，拒绝使用旧候选"
                 return True, ""
 
@@ -664,13 +669,14 @@ class IdentifyService:
     @staticmethod
     def _normalize_snapshot_tag(raw: Any) -> dict[str, Any]:
         if isinstance(raw, str):
-            return {"updated_at": raw, "source_sha256": "", "source_size": 0,
+            return {"updated_at": raw, "source_sha256": "", "source_size": None,
                     "new_tags": "", "old_tags": None}
         if isinstance(raw, dict):
             return {
                 "updated_at": raw.get("updated_at"),
                 "source_sha256": raw.get("source_sha256", ""),
-                "source_size": raw.get("source_size", 0),
+                # 缺失 size 保留为 None，不伪装成有效 0；有效性由身份复核判定。
+                "source_size": raw.get("source_size", None),
                 "new_tags": raw.get("new_tags", ""),
                 "old_tags": raw.get("old_tags"),
             }
@@ -679,13 +685,14 @@ class IdentifyService:
     @staticmethod
     def _normalize_snapshot_platform(raw: Any) -> dict[str, Any]:
         if isinstance(raw, str):
-            return {"updated_at": raw, "source_sha256": "", "source_size": 0,
+            return {"updated_at": raw, "source_sha256": "", "source_size": None,
                     "new_platform": "", "old_platform": None}
         if isinstance(raw, dict):
             return {
                 "updated_at": raw.get("updated_at"),
                 "source_sha256": raw.get("source_sha256", ""),
-                "source_size": raw.get("source_size", 0),
+                # 缺失 size 保留为 None，不伪装成有效 0；有效性由身份复核判定。
+                "source_size": raw.get("source_size", None),
                 "new_platform": raw.get("new_platform", ""),
                 "old_platform": raw.get("old_platform"),
             }

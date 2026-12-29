@@ -371,12 +371,14 @@ class IdentifyService:
         if self._preview is not None:
             preview = self._preview.preview(row.book_id)
         preview_head = getattr(preview, "head", "") if preview is not None else ""
-        # 番外线索尾部窗口对齐 N1 parse_txt 的尾部 2000 字；走只读全身体量样例，
-        # 不依赖首尾受限预览（小文件受限预览尾部为空）。
-        preview_tail = self._preview.body_tail(row.book_id) if self._preview is not None else ""
-        # 真实章节标题样本（只读，不写库）；预览服务未装配 / 读取失败时为空列表，
-        # 番外判定仅依赖尾部样例，不得用最后一章重复填充或虚构章节列表。
-        chapter_titles = self._preview.chapter_titles(row.book_id) if self._preview is not None else []
+        # 番外线索尾部窗口对齐 N1 parse_txt 的尾部 2000 字；章节标题与尾部样例来自
+        # 同一次只读流式扫描（scan_extra），同一本资料只读取一次，不重复整本解码。
+        # 预览服务未装配 / 读取失败时保守留空，不猜测、不绕过 PathGuard，也不用最后一章
+        # 重复填充或虚构章节列表。
+        chapter_titles: list[str] = []
+        preview_tail = ""
+        if self._preview is not None:
+            chapter_titles, preview_tail = self._preview.scan_extra(row.book_id)
 
         meta_title, meta_author = "", ""
         if getattr(preview, "ok", False) and preview_head:

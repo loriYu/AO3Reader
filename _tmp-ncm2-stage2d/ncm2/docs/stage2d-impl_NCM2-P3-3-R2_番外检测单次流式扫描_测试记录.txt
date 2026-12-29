@@ -1,0 +1,84 @@
+NCM2-P3-3-R2 番外检测单次流式扫描 · 测试记录
+======================================================
+
+基线
+----
+- P3-3-R1 功能提交: 882e31fe283931d1e5301a98b961db282748c489
+- P3-3-R1 Raw 记录: 7f9b9277441e364270fa1d5972d6205dff656449
+- NCM1 固定对照: eaa3665830a91b8944e3c68ff9f96152f7ec4eb4（v0.4.207 快照 parsers/txt.py）
+
+环境
+----
+- vm Linux；Python 3.12.11；pytest 9.2.0；PySide6 6.12.1；SQLAlchemy 2.1.9
+- QT_QPA_PLATFORM=offscreen；无 Windows 实机
+
+一、本批新增链路用例（test_ncm2_p3_3_r2_single_scan.py）
+--------------------------------------------------------
+- test_scan_single_open_reads_full_body_once：计数包装 Path.open，断言 scan_extra 全程
+  打开 1 次、累计读取字节数等于文件实际字节；25 章标题与尾部样例正确。
+- test_scan_big_file_keeps_last_20_titles_and_tail：60 章大文件，章节标题按序保留
+  60 条，末 20 章切片位置正确（第 41 章 / 第 60 章）；尾部 ≤2000 字符且等于
+  body[-2000:]，扫描不累计完整正文。
+- test_scan_gb18030_chapter_title_decoded：GB18030 正文经既有探测口径增量解码出
+  章节标题，尾部含正文片段。
+- test_scan_utf8_titles_and_tail：UTF-8 章节标题与尾部样例正确。
+- test_scan_missing_file_conservative：本地文件缺失，返回 ([], "")，不误报番外。
+- test_scan_empty_file_conservative：空文件，返回 ([], "")，不伪造样本。
+- test_identify_service_calls_scan_extra_once：IdentifyService.suggest 对同一本书
+  只触发一次 scan_extra，番外线索来自这次扫描。
+
+二、定向回归（本批 R2 套件 + P3-3 导入接线 + 五组规则快照对照）
+----------------------------------------------------------------
+命令:
+  PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q \
+    tests/test_ncm2_p3_3_r2_single_scan.py \
+    tests/test_ncm2_p3_3_import_wiring.py \
+    tests/test_ncm2_p3_3_txt_meta.py
+结果: 26 passed in 5.18s（0 failed）
+
+相邻套件回归:
+  tests/test_preview_service.py tests/test_b2b2_identify_service.py \
+  tests/test_completion_scan_b1.py tests/test_ncm2_p3_2_author_body_fallback.py
+结果: 54 passed in 12.33s（0 failed）
+
+三、全量回归
+------------
+命令:
+  PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q
+结果: 2102 passed, 2 skipped, 107 warnings in 381.88s（0 failed）
+（P3-3-R1 基线全量 2095 passed / 2 skipped；本批新增 7 项用例）
+
+四、口径核对
+----------
+- 五组规则 pattern / flags / 顺序未改；快照对照 test_ncm2_p3_3_txt_meta.py 保持通过。
+- 番外判定语义未变：章节标题末 20 条 ∨ 正文尾部 2000 字，对齐 N1 L299。
+- 章节标题为短行元数据全部保留，末 20 章切片仍由 detect_extra 按 N1 语义完成；
+  正文文本扫描中只累计尾部 2000 字符，不把整本载入内存。
+- 章节行匹配复用 completion.match_chapter_line（正则 / 短行排除规则 / 顺序不变）。
+- 章节样本 / 尾部样例均经 PathGuard 复核后只读获取；不写库、不改动业务记录；
+  失败保守返回 ([], "")。
+- 普通正文预览 preview() 的既有限制读取行为未改动；未新增读取权限。
+- 写回链路沿用既有 preview / apply / undo、LibraryWriter、准入、乐观并发、
+  来源指纹与审计；本批未新增独立写回通道。
+
+读取次数 / 内存保留 / 编码兼容
+------------------------------
+- 读取次数：同一本书番外扫描只打开 1 次、顺序读完全部字节（计数用例核验）；
+  不再有 chapter_titles / body_tail 两遍整本读取。
+- 内存保留：章节标题短行列表；正文尾部环形窗口 2000 字符；不累计完整正文。
+- 编码兼容：头部 64KB 走既有 decode_bytes 候选顺序探测（BOM / UTF-8 / GB18030 /
+  UTF-16 / latin-1），增量解码器逐块解码；BOM 文件不残留 BOM；非法字节替换符兜底。
+  边界：头部样例不足以区分候选编码时，流内按探测结果增量解码，不静默改写
+  编码识别结论。
+
+边界
+----
+- 未重写五组正则；未改 R1 标题候选保留与优先级；未改章节识别算法。
+- 未做物理落盘改名 / 目录重命名 / 远端稳定名；未接云端，缤纷 S3 暂停。
+- 未解除授权 / 审计 / PolicyGate / PathGuard / fail-closed。
+- 未接触 N1 正式库、正式资料目录或真实备份。
+- 停在待 ChatGPT 独立复核；复核通过前不启动下一批。
+
+Windows 未测项
+--------------
+- 仅 vm Linux / offscreen 回归；Windows 实机、打包侧载、真机阅读链路未在本批验证。

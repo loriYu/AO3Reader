@@ -125,6 +125,22 @@ def _chapter_kind(title: str) -> str:
     return "section_num"
 
 
+def match_chapter_line(line: str) -> bool:
+    """判断单行是否命中章节标题规则。
+
+    复用 :data:`_CHAPTER_RE` 与短行排除规则，正则、规则与顺序保持不变；
+    供 :func:`analyze_chapters` 与流式章节扫描共用，避免规则重复实现。
+    """
+    stripped = line.strip()
+    if not stripped:
+        return False
+    if not _CHAPTER_RE.match(stripped):
+        return False
+    if _NUM_RE.search(stripped) and not _CN_NUM_RE.search(stripped) and not _is_short_chapter_line(stripped):
+        return False
+    return True
+
+
 def analyze_chapters(body: str) -> CompletionSignal:
     """识别章节结构并产出完结 / 残篇 / 截断只读线索。
 
@@ -142,13 +158,9 @@ def analyze_chapters(body: str) -> CompletionSignal:
     evidence: list[ChapterEvidence] = []
     numbers: list[int] = []
     for idx, raw in enumerate(lines, start=1):
+        if not match_chapter_line(raw):
+            continue
         line = raw.strip()
-        if not line:
-            continue
-        if not _CHAPTER_RE.match(line):
-            continue
-        if _NUM_RE.search(line) and not _CN_NUM_RE.search(line) and not _is_short_chapter_line(line):
-            continue
         evidence.append(ChapterEvidence(line_no=idx, kind=_chapter_kind(line), text=line))
         num = _chapter_number(line)
         if num is not None:

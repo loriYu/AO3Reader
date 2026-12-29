@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import codecs
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +23,7 @@ from sqlalchemy import select
 from ..core.hash_service import HashError, HashService
 from ..core.path_guard import PathGuard, PathGuardError
 from ..db.database import Database
-from .ingest.completion import analyze_chapters
+from .ingest.completion import match_chapter_line
 from .ingest.encoding import DecodedText, EncodingError, decode_bytes
 from .ingest.source_policy import SourcePolicyError
 from .models import BookPreview
@@ -32,6 +33,11 @@ HEAD_BYTES = 64 * 1024
 TAIL_BYTES = 16 * 1024
 HEAD_CHARS = 800
 TAIL_CHARS = 400
+
+# 番外扫描内存保留口径：章节标题为短行元数据，末 20 章切片由 detect_extra 按 N1
+# 语义完成；正文只保留尾部 2000 字符，不累计完整正文。
+SCAN_TAIL_CHARS = 2000
+SCAN_READ_CHUNK = 64 * 1024
 
 
 def _read_bounded(p: Path) -> tuple[bytes, bytes]:
@@ -148,34 +154,62 @@ class PreviewService:
 
     # ---- 内部 ----
 
-    def _read_decoded(self, book_id: str) -> DecodedText | None:
-        """守卫复核后只读解码当前版本正文；任一失败返回 ``None``，不写库、不动文件。"""
+    def scan_extra(self, book_id: str) -> tuple[list[str], str]:
+        """单次打开、单次顺序扫描，返回 ``(末 20 章标题, 尾部 2000 字符)``。
+
+        替代此前 ``chapter_titles`` / ``body_tail`` 各自完整读取、解码整本正文的
+        两遍扫描；同一本资料只经过这一个读取入口。路径守卫复核 / 读取 / 编码探测 /
+        解码 / 扫描任一失败时返回 ``([], "")``，调用方不得把空样本当作「无番外」的
+        可信证据，也不得构造虚假章节标题或尾部样本。
+
+        内存保留：章节标题为短行元数据全部保留（末 20 章切片仍由
+        :func:`detect_extra` 按 N1 语义完成）；正文只累计尾部 2000 字符，
+        不把整本正文载入内存。
+        编码探测口径与既有受限预览一致：按头部样例经既有候选顺序探测；流内后续字节
+        按探测到的编码增量解码，非法字节以替换符兜底，不改变既有编码识别语义。
+        """
         p = self._guarded_file(book_id)
         if p is None:
-            return None
+            return [], ""
         try:
-            return decode_bytes(p.read_bytes())
-        except (OSError, EncodingError):
-            return None
+            return self._scan_one_pass(p)
+        except (OSError, EncodingError, UnicodeError, LookupError):
+            return [], ""
 
-    def chapter_titles(self, book_id: str) -> list[str]:
-        """只读返回正文按出现顺序识别出的章节标题列表（末 20 章由 detect_extra 截取）。
+    @staticmethod
+    def _scan_one_pass(p: Path) -> tuple[list[str], str]:
+        """顺序扫描一次完成章节标题收集与尾部窗口维护；不累计完整正文。"""
+        titles: list[str] = []
+        tail = ""
+        pending = ""
 
-        复用既有章节扫描 :func:`analyze_chapters`；路径守卫复核 / 读取 / 解码 / 章节扫描
-        任一失败时返回空列表，调用方必须保守处理，不得把空样本当作「无番外」的可信证据。
-        """
-        decoded = self._read_decoded(book_id)
-        if decoded is None:
-            return []
-        return [e.text for e in analyze_chapters(decoded.text).evidence]
+        def feed(text: str) -> None:
+            nonlocal pending, tail
+            pending += text
+            while "\n" in pending:
+                line, pending = pending.split("\n", 1)
+                if match_chapter_line(line):
+                    titles.append(line.strip())
+            tail = (tail + text)[-SCAN_TAIL_CHARS:]
 
-    def body_tail(self, book_id: str, n: int = 2000) -> str:
-        """只读返回正文尾部 ``n`` 字符（对齐 N1 parse_txt 的尾部 2000 字番外线索窗口）。
+        with p.open("rb") as f:
+            head = f.read(HEAD_BYTES)
+            if not head:
+                return [], ""
+            decoded = decode_bytes(head)
+            enc = decoded.encoding or "utf-8"
+            decoder = codecs.getincrementaldecoder(enc)(errors="replace")
+            feed(decoder.decode(head))
+            while True:
+                chunk = f.read(SCAN_READ_CHUNK)
+                if not chunk:
+                    break
+                feed(decoder.decode(chunk))
+            feed(decoder.decode(b"", final=True))
+            if pending.strip() and match_chapter_line(pending):
+                titles.append(pending.strip())
 
-        守卫复核 / 读取 / 解码失败时返回空串，调用方不得把空尾部当作「无番外」的可信证据。
-        """
-        decoded = self._read_decoded(book_id)
-        return "" if decoded is None else decoded.text[-n:]
+        return titles, tail[-SCAN_TAIL_CHARS:]
 
     def _guarded_file(self, book_id: str) -> Path | None:
         """守卫复核后存在的本地文件；越界 / 缺失 / 目录返回 ``None``。"""

@@ -1,0 +1,43 @@
+NCM2.0 E1 云端适配与只读对账 · 只读定位盘点 — 记录台账
+
+一、基线
+- 开工 HEAD：38b0a750312b3ad95f4af63147ca7322fea467d7（UV-7B-IMPL 收口留证记录提交）
+- origin/main：38b0a750312b3ad95f4af63147ca7322fea467d7（逐位一致）
+- 远端仓库：https://github.com/loriYu/AO3Reader.git ，分支 main
+- 工程内前缀：_tmp-ncm2-stage2d/ncm2/
+- 环境：vm Linux；Python 3.12.11；pytest 9.2.0；SQLite 3.49.1；SQLAlchemy 2.1.9；PySide6 6.12.1；QT_QPA_PLATFORM=offscreen
+
+二、本轮性质
+- 只读取证与施工定位：未改业务源码、未改测试、未新增 DB 字段、未迁移 Schema。
+- 未连真实云端、未连 N1 正式库 / 正式资料目录；未执行任何网络读写或数据操作。
+- 缤纷 S3 继续暂停，既有对象原样保留；生产写门禁未解除；未启动 E2/E3/E4。
+
+三、测试基线（对照基准，本盘点批无源码改动）
+- E1 定向（cloud 三文件）：42 passed / 0 failed（9.59s）
+  · tests/test_d7_e1_cloud_reconcile.py
+  · tests/test_d7_e1_r1_cloud_read_assembly.py
+  · tests/test_d7_f3_cloud_isolation_chain.py
+- 相关回归（D 链 + 授权/审计/确认/模式切换 + cloud）：287 passed / 2 skipped / 0 failed（69.83s）
+- 全量回归：2338 passed / 4 skipped / 0 failed（435.76s）
+- skipped 为既有 Windows 专用用例；Linux 环境无 Windows/macOS 实机，不冒充实机验收。
+
+四、本批改动文件（仅文档台账）
+- docs/stage2d-impl_NCM2-E1_云端适配与只读对账_只读定位盘点.md（盘点报告）
+- docs/stage2d-impl_NCM2-E1_云端适配与只读对账_只读定位盘点_记录.txt（本记录）
+- docs/stage2d-impl_NCM2-E1_云端适配与只读对账_只读定位盘点_Raw指纹核验记录.md（Raw 留证，单独提交）
+
+五、未触碰源码 / 测试
+- src/ncm2/cloud/ 下全部源码本轮只读，未改一字。
+- 未改 grant_service.py、issuer.py、confirm_service.py、D-α 至 D-δ 生产实现。
+- 未改 HMAC、SigningMaterial、SigningKeySet、轮换模型、DPAPI、Secret Service、Keychain 相关。
+- 未新增云端配置项、凭据接线、真实 HTTP 传输或连通性探针。
+
+六、关键结论（详见报告）
+- 已落地：远端对象模型 / 规范化纯函数 / 错误分类 / 两适配器解析逻辑 / 对账七档引擎 / CLOUD_READ 授权收口 / 本地清单只读采集。
+- 未实现：真实只读 HTTP 传输、只读连接检查 / 连通性探针、云端配置来源、Vault 凭据接线。
+- 占位：credential_ref 引用名；Capabilities 能力位待对照真实后端核验。
+- 边界：E2/E3 上传删除编排为隔离 mock，不计入 E1 只读完成度；既有测试全部为内存替身，不是真实后端验收。
+
+七、下一步
+- E1 只读适配落地（受控只读传输客户端 + 只读连接检查 + 对账贯通），先隔离 / 沙箱后端贯通；真实云端联调与真实凭据使用单独准入。
+- 本轮停止施工，等待 ChatGPT 独立复核。

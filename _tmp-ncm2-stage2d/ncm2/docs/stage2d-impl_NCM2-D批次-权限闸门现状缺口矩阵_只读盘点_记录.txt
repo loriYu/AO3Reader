@@ -1,0 +1,80 @@
+NCM2 批次 D（模式权限闸门生产接入）现状缺口矩阵 · 只读盘点 · 记录
+==============================================================
+
+基线
+----
+- NCM2 HEAD: 3ba20c35241dcd7fde3ab7197b8f7b2de4f245e7（C 阶段方案丙定位 Raw 留证提交）
+- 远端 main: 3ba20c35241dcd7fde3ab7197b8f7b2de4f245e7（git fetch 后逐位一致）
+- 远端: https://github.com/loriYu/AO3Reader.git，分支 main
+- N1 固定对照 SHA: eaa3665830a91b8944e3c68ff9f96152f7ec4eb4（v0.4.207）
+- 快照路径: _tmp-ncm1-source-audit/source/novelcloud/
+- N2 源码根: _tmp-ncm2-stage2d/ncm2/src/ncm2/；测试根: _tmp-ncm2-stage2d/ncm2/tests/
+
+环境（本轮实测）
+--------------
+- vm Linux；Python 3.12.11；pytest 9.2.0；PySide6 6.12.1；SQLAlchemy 2.1.9
+- QT_QPA_PLATFORM=offscreen；无 Windows 实机，offscreen 结果不冒充 Windows 验收
+
+本轮性质
+------
+- 只读取证与施工定位：未改业务源码、未改测试、未新增 DB 字段、未迁移 Schema、未提交功能代码。
+- 结论只取当前主线源码与既有隔离测试读数；设计文档/阶段报告不作为已实现证据。
+
+测试读数（只读回归，未改源码 / 测试）
+----------------------------------
+1) 定向（闸门/入口/授权/模式/上下文 11 套件）
+   命令:
+     cd _tmp-ncm2-stage2d/ncm2
+     PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q \
+       tests/test_policy_gate.py tests/test_entry_contract.py tests/test_entry_point.py \
+       tests/test_grant_service.py tests/test_d4_grant_entry.py tests/test_d5_grant_task_chain.py \
+       tests/test_d6_mode_switch.py tests/test_d6_mode_version.py \
+       tests/test_d7_batch_d_production_gate.py tests/test_d7_batch_d_r2_trusted_mode.py \
+       tests/test_context.py
+   结果: 282 passed in 40.90s（0 failed）
+
+2) 全量回归
+   命令:
+     find . -name __pycache__ -type d -prune -exec rm -rf {} +
+     PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q
+   结果: 2212 passed, 2 skipped, 0 failed in 434.72s（107 warnings）
+   说明: 2 skipped 为既有 Windows 专用用例，Linux 按设计跳过。
+
+取证方式（N1↔N2 只读对照）
+------------------------
+- 基线核对: git rev-parse HEAD / origin/main；git status --short
+- N1: 只读查看固定快照 models.py / guards.py / crypto.py / single_instance.py，确认 N1 无模式概念、无授权/例外授权模型（单模式桌面应用）；无 grant/permission/mode 表
+- N2: 逐文件 Grep/Read 主线源码（context/registry/store/gate/grant/entry/ticket/audit/mode_switch/presentation）与 ORM 表行；核对三类测试覆盖现状
+- 规划依据: 业务实施顺序 §2 批次 D；专题覆盖矩阵 04/09 行；D7 生产启用风险清单 §2.1/2.2/2.3/2.4/2.8
+
+逐项定位结论
+----------
+- 上下文接口: 模式来源/授权范围源机制已落地（部分实现，生产权威来源真实性挂账①未验收）；撤销/变更事件订阅为缺口。
+- 授权/许可持久化: 授权记录/终态/审计/重启失效已闭环；当场凭证按设计不落库；事件订阅回写缺口同上下文接口。
+- 临时授权模型: 对象/操作/目标/范围/有效期/次数/版本哈希已闭环（仅 ONCE 单次；TASK/TTL、多次/多对象为既有设计边界缺口）。
+- 依赖边界 + 三类测试: 适配器拒绝、绕过路径已闭环；依赖检查为缺口（仅有常量存在断言，无静态 import 扫描强制）。
+- 三态/脱敏/切换状态源: 三态与脱敏层已闭环；切换服务层接线已落地，UI 无切换控件、例外申请/确认界面未完整呈现。
+- 前置依赖: M5b 入口/许可、02 授权持久化表、批次 A 页面骨架均已闭环可复用。
+
+未闭环/阻断（沿用挂账，不销账、不弱化）
+----------------------------------
+- 挂账①/UV-10（A）: 真实模式来源端到端可信链未接通；OI-7 执行前重验未完整接线验收；未解除前生产写继续 fail-closed。
+- UV-7（D）: 跨进程/跨机器线性化、多端同步、跨进程悬挂回收未实现；首版限单实例。
+- Windows（B）: C1/C2 依赖阻断、C3 journal 目录句柄未验证、C4 软链夹具、F5/F 集成未在 Windows 运行。
+- 其他 A/C: D5-2/6/9/10 收口；D5-3 多次授权；D5-7 混跑根因；D5-8 diff 文档缺口。
+
+建议切片（不施工，按蓝图顺序）
+--------------------------
+- D-α 依赖边界静态检查（无阻断）。
+- D-β 撤销/变更事件订阅（机制内聚）。
+- D-γ UI 切换与例外入口（接既有服务/闸门）。
+- D-δ 生产权威上下文 + 执行层重验闭环（受挂账①阻塞，不得提前开放生产写）。
+- 后置: TASK/TTL 与多次授权、跨进程线性化、Windows 全量实测。
+
+未改动声明
+---------
+- 未改业务源码、未改测试、未改数据库/配置；本批无生产源码/测试文件纳入提交。
+- 未接云端、未接触 N1 正式库、正式资料目录或真实备份；缤纷 S3 继续暂停；
+  RAR/7z/EPUB/MOBI/PDF/AZW 继续 unsupported；生产授权/审计/PathGuard 门禁不变；
+  未授予 E1–E4 开发或执行许可。
+- Windows 行为未实测。

@@ -160,6 +160,10 @@ class ReextractService:
         独立拒绝条件（任一不满足即拒绝，不产生成功记录 / 不写库）：
         - 已确认预览白名单缺失或对象不在白名单；
         - 重新从当前来源复核，简介候选必须为 ``changed``（empty / same / still_ad 拒绝）；
+        - 标签写回必须绑定预览快照候选：传入标签与快照 ``new_tags`` 不一致、或实时
+          重扫候选与快照不一致，一律拒绝并要求重新预览；不得以 book_id 在白名单内
+          就写入未确认的标签；``override_tags=True`` 仅表示允许覆盖已有非空标签，
+          不构成绕过预览候选确认的授权；
         - 已有非空标签且未明确选择覆盖时，标签字段跳过、只回填简介；
         - 预览后旧简介 / 旧标签 / 更新时间已变 → 要求重新预览；
         - 预览后正文来源身份（指纹 / 大小）已变 → 拒绝使用旧候选；
@@ -227,7 +231,21 @@ class ReextractService:
                 tag_reason = ""
             tag_draft = None
             if write_tags:
-                tag_draft = str(chosen_tags or fresh.new_tags or "")
+                snap_tag_set = _tag_set(snap.get("new_tags") or "")
+                chosen_set = _tag_set(chosen_tags)
+                fresh_set = _tag_set(fresh.new_tags)
+                if not snap_tag_set:
+                    results.append(self._denied(book_id, "预览快照标签候选为空，请重新预览"))
+                    continue
+                if chosen_set != snap_tag_set:
+                    results.append(self._denied(
+                        book_id, "传入标签与已确认预览候选不一致，请重新预览后再确认"))
+                    continue
+                if fresh_set != snap_tag_set:
+                    results.append(self._denied(
+                        book_id, "预览后标签候选已变化，请重新预览后再确认"))
+                    continue
+                tag_draft = str(snap["new_tags"] or "")
                 if not tag_draft.strip():
                     results.append(self._denied(book_id, "标签候选为空，不得覆盖"))
                     continue

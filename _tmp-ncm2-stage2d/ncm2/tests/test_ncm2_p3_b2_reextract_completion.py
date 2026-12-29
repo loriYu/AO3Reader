@@ -473,6 +473,122 @@ def test_r1_stale_old_tags_rejected(env):
 
 
 # ==================================================================
+# P3-B-2-R2：标签写回绑定已确认预览候选
+# ==================================================================
+
+BODY_B = (
+    "第一章 启程\n"
+    "古风仙侠 权谋争斗 杀伐果断\n"
+    "这是一段足够长的剧情梗概，描写人物命运与故事走向，不含任何引流线索。"
+)
+
+
+def _tag_pairs(text: str) -> set[tuple[str, str]]:
+    return {(t["g"], t["t"]) for t in tags_mod.parse_tags(text)}
+
+
+def _rewrite_source(db: Database, paths: _Paths, book_id: str, body: str) -> None:
+    """替换正文来源并同步文件行指纹（模拟当前来源被重新扫描）。"""
+    fpath = paths.library / f"{book_id}.txt"
+    raw = body.encode("utf-8")
+    fpath.write_bytes(raw)
+    sha = HashService.hash_bytes(raw)
+    with db.session() as s:
+        fr = s.get(BookFileRow, f"{book_id}-f1")
+        fr.sha256 = sha
+        fr.size = len(raw)
+        fr.chars = len(body)
+
+
+def test_r2_tag_writeback_binds_confirmed_candidate(env):
+    """A. 正常流程：预览候选 A，显式 override_tags=True，写回 A 成功，库内标签与快照一致。"""
+    db, paths, reextract, *_ = env
+    _seed_book(db, paths, book_id=B1, original_name="现代 治愈 救赎 书.txt",
+               title="书一", author="甲", body=CLEAN_BODY)
+    cand = reextract.scan([B1])[0]
+    snap = reextract.scope([cand])
+    res = reextract.apply({B1: {"tags": cand.new_tags}}, scope=snap, override_tags=True)
+    assert res[0]["ok"] is True
+    assert _tag_pairs(_row(db, B1).tags) == _tag_pairs(cand.new_tags)
+
+
+def test_r2_rejects_tags_not_matching_snapshot(env):
+    """B. 预览候选 A，传入不同的 B → 拒绝，库内标签不变（绑定快照候选，不认任意标签）。"""
+    db, paths, reextract, *_ = env
+    manual = '[{"g":"其他","t":"手动标签"}]'
+    _seed_book(db, paths, book_id=B1, original_name="现代 治愈 救赎 书.txt",
+               title="书一", author="甲", tags=manual)
+    cand = reextract.scan([B1])[0]
+    snap = reextract.scope([cand])
+    other = tags_mod.serialize_tags([
+        {"g": "其他", "t": "古代"}, {"g": "其他", "t": "玄幻仙侠"},
+    ])
+    res = reextract.apply({B1: {"tags": other}}, scope=snap, override_tags=True)
+    assert res[0]["ok"] is False
+    assert "不一致" in res[0]["reason"]
+    assert _row(db, B1).tags == manual
+
+
+def test_r2_rejects_snapshot_candidate_drift_from_fresh(env):
+    """C. 快照候选被篡改：快照记录 A，apply 时快照 new_tags 与实时重扫不一致 → 拒绝。"""
+    db, paths, reextract, *_ = env
+    manual = '[{"g":"其他","t":"手动标签"}]'
+    _seed_book(db, paths, book_id=B1, original_name="现代 治愈 救赎 书.txt",
+               title="书一", author="甲", tags=manual)
+    cand = reextract.scan([B1])[0]
+    snap = reextract.scope([cand])
+    tampered = tags_mod.serialize_tags([
+        {"g": "其他", "t": "古代"}, {"g": "其他", "t": "玄幻仙侠"},
+    ])
+    snap[B1]["new_tags"] = tampered
+    res = reextract.apply({B1: {"tags": tampered}}, scope=snap, override_tags=True)
+    assert res[0]["ok"] is False
+    assert "候选已变化" in res[0]["reason"]
+    assert _row(db, B1).tags == manual
+
+
+def test_r2_rejects_when_rescan_tags_drift(env):
+    """D. 来源重新扫描结果变化：预览时 A，写回前 fresh.new_tags 已变成 B → 拒绝并要求重新预览。"""
+    db, paths, reextract, *_ = env
+    _seed_book(db, paths, book_id=B1, original_name="现代 治愈 救赎 书.txt",
+               title="书一", author="甲", body=CLEAN_BODY)
+    cand = reextract.scan([B1])[0]
+    snap = reextract.scope([cand])
+    _rewrite_source(db, paths, B1, BODY_B)
+    res = reextract.apply({B1: {"tags": cand.new_tags}}, scope=snap, override_tags=True)
+    assert res[0]["ok"] is False
+    assert "候选已变化" in res[0]["reason"]
+    assert _tag_tokens(_row(db, B1).tags) == set()
+
+
+def test_r2_default_protects_nonempty_tags_even_when_candidate_matches(env):
+    """E. 旧标签非空、override_tags=False，即使候选一致也不得覆盖。"""
+    db, paths, reextract, *_ = env
+    manual = '[{"g":"其他","t":"手动标签"}]'
+    _seed_book(db, paths, book_id=B1, original_name="现代 治愈 救赎 书.txt",
+               title="书一", author="甲", tags=manual)
+    cand = reextract.scan([B1])[0]
+    snap = reextract.scope([cand])
+    res = reextract.apply({B1: {"tags": cand.new_tags}}, scope=snap, override_tags=False)
+    assert res[0]["ok"] is True
+    assert res[0]["outcome"] == "skipped"
+    assert res[0]["protected_tags"] is True
+    assert _row(db, B1).tags == manual
+
+
+def test_r2_out_of_scope_book_id_still_rejected(env):
+    """F. scope 外 book_id 即使 override_tags=True 仍拒绝。"""
+    db, paths, reextract, *_ = env
+    _seed_book(db, paths, book_id=B1, original_name="现代 治愈 救赎 书.txt",
+               title="书一", author="甲")
+    cand = reextract.scan([B1])[0]
+    snap = reextract.scope([cand])
+    res = reextract.apply({B2: {"tags": cand.new_tags}}, scope=snap, override_tags=True)
+    assert res[0]["ok"] is False
+    assert "不在已确认预览范围" in res[0]["reason"]
+
+
+# ==================================================================
 # G7 后台完结扫描任务化
 # ==================================================================
 

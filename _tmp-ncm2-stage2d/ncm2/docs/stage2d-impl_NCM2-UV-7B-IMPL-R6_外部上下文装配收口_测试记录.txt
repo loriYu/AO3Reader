@@ -1,0 +1,87 @@
+NCM2 批次 UV-7B-IMPL R6 · 封闭外部 AppContext 子类 / 方法覆盖绕过 · 测试记录
+======================================================================
+
+定位
+----
+- 封闭 R5 独立复核指出的残留向量：Ncm2Application 仍接受外部 context，并经
+  动态分派调用 context.attach_production_signing_store() / context.require_persistent_signing()，
+  未校验外部 context 的实际类型与方法实现。自定义 AppContext 子类可覆盖这两个方法，
+  或在实例级替换绑定方法，伪造 _signing_trusted 与材料，跳过真实平台 Store。
+- 生产入口改为掌握上下文装配控制权：外部 context 须经精确类型 / 方法未覆盖 /
+  未预置材料与可信标记校验，最终装配用入口自建的原始 AppContext。
+- 不重做 HMAC / SigningMaterial / SigningKeySet / 轮换模型 / DPAPI / Secret Service；
+  不扩大 macOS Keychain 专题。
+- 未改授权签发 / 消费 / 撤销状态机、HMAC 校验规则、绑定核验、模式代际、审计前置、
+  副作用前锁、ONCE / max_uses=1、D-α~D-δ 既有机制。
+- 未新增生产共享秘密存储；未宣称生产跨进程 HMAC 已整体落地；未连 N1 正式库 /
+  正式资料目录 / 真实云端；未执行真实上传 / 下载 / 删除 / 覆盖 / 迁移 / 对账 / 清理；
+  缤纷 S3 继续暂停；未启动 E1–E4；未解除生产写门禁。
+
+固定基线
+--------
+- R5 功能提交: 15f96f75ce899226cd43be12212e0ea573ebfb8d
+- R5 Raw 留证: 4d3f2bb6420802e89c7ccf4645cee8f61d2c5093
+- R4 功能提交: b79e6ef5adbdec2ec37ff5275e756f69dcabb634
+- R4 Raw 留证: 7de46e643f8b7eea4f3e61674821d0484002035e
+- R3 功能提交: 00f2d0c18b85c9e31eee87911b96fd0c5b7b22fd
+- R3 Raw 留证: 05a307ed16499b4c931446b68036b134d98db88e
+- UV-7A R1 功能基线: 307cd9863d7414bd87e8b47941b66c6c9e1f1316
+- UV-7A R1 Raw: d8aff059e11dc45693dd4bbc9a00d4adb8992aba
+- N1 固定对照: eaa3665830a91b8944e3c68ff9f96152f7ec4eb4
+- 开工前已核对 local HEAD = origin/main = 4d3f2bb…，tracked 工作区干净。
+- 环境: vm Linux；Python 3.12.11；pytest 9.2.0；SQLite 3.49.1；SQLAlchemy 2.1.9；
+  PySide6 6.12.1；QT_QPA_PLATFORM=offscreen；无 Windows / macOS 实机。
+  secretstorage/keyring/jeepney 已装；dbus 模块缺失；DBUS_SESSION_BUS_ADDRESS 未设置。
+
+实现口径
+--------
+- app.py 新增 _build_trusted_context(external)：
+  · external is None → 返回新建 AppContext()；
+  · type(external) is not AppContext → 拒绝（精确类型，拒绝子类）；
+  · attach_production_signing_store / require_persistent_signing 绑定方法
+    __func__ 必须等于 AppContext 原始函数，否则拒绝（实例级替换 / 覆盖）；
+  · 直接读 _signing_material is None 且 _signing_trusted is False，否则拒绝；
+  · 校验通过仍返回新建原始上下文，不采纳外部对象状态 / 可覆盖分派。
+- 构造器顺序：拒 signing_store → _build_trusted_context 自建上下文 →
+  attach_production_signing_store（受控工厂）→ require_persistent_signing（门禁）
+  → attach_database。门禁先于数据库与业务装配。
+- context.py / signing.py / __init__.py 本批未改：R5 的 _signing_trusted 内部
+  可信标记与受控工厂路径保持不变。
+
+用例与结果
+----------
+定向（tests/test_uv7b_signing.py）: 47 passed, 2 skipped, 0 failed
+  - test_app_rejects_context_subclass_overriding_production_attach  子类覆盖工厂方法拒绝
+  - test_app_rejects_context_subclass_overriding_require_persistent 子类覆盖门禁方法拒绝
+  - test_app_rejects_instance_rebound_production_attach  实例级替换工厂方法拒绝
+  - test_app_rejects_instance_rebound_require_persistent 实例级替换门禁方法拒绝
+  - test_app_rejects_forged_trusted_flag_on_exact_context  手工置可信标记拒绝
+  - test_app_self_builds_context_via_real_platform_factory  入口自建上下文经工厂放行
+  - test_production_store_failure_does_not_mount_database  故障先于数据库挂载
+  - R5 保留：伪造 SOURCE 子类拒绝、Static 子类伪造拒绝、入口拒绝 Static / 接缝 /
+    自定义伪造 Store、生产包不导出测试 Store、受控工厂兜底放行、预置材料拒绝、
+    隔离 ephemeral 放行、秘密不落库 / 日志等。
+
+相关回归（安全 / 授权 / 上下文 / 模式 / D 链 / 任务 / UV-7A 跨进程）:
+  1047 passed, 4 skipped, 0 failed
+  - 含 test_uv7a_cross_process.py（多进程 / CAS / 崩溃恢复 / ONCE·max_uses=1 回归）
+  - 含 test_grant_service.py、test_d5_*、test_d6_*、test_d7_batch_d_*、
+    test_d_delta_*、test_context.py、test_entry_point.py、test_policy_gate.py 等
+
+全量回归: 2338 passed, 4 skipped, 0 failed（2 例 Windows skipif + 2 例既有跳过）
+  - 备注：首轮全量 1 例 test_scheduler.py::test_concurrent_limit_one 并发时序 flaky，
+    隔离重跑 9 passed；复跑全量全绿。属调度并发时序，与本批改动无关。
+
+受保护文件核验
+--------------
+- git diff HEAD 改动清单仅含 ui/app.py、tests/test_uv7b_signing.py；不含
+  grant_service.py、issuer.py、confirm_service.py，不含 mode_registry /
+  mode_state_store / audit_service / policy_gate / sec_context /
+  authoritative_source / entry_point 等 D-α~δ 生产实现文件。
+- 三服务与 D 链未发生修改。
+
+平台验收边界（据实）
+--------------------
+- Windows DPAPI：未在真实 Windows 实机验收；Linux offscreen 结果不代替 Windows 实机。
+- macOS Keychain：未实现，不冒充支持。
+- Linux Secret Service：happy path 未在本无头环境验收。

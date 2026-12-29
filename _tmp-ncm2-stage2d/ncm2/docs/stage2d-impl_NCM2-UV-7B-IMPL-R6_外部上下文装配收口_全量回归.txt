@@ -1,0 +1,3 @@
+全量回归（tests/）
+2338 passed, 4 skipped, 0 failed in 432.24s
+（首轮全量曾现 1 例 test_scheduler.py::test_concurrent_limit_one 并发时序 flaky，隔离重跑 9 passed；复跑全量全绿，与本批签名/上下文改动无关）

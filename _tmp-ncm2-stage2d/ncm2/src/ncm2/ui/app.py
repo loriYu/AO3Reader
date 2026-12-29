@@ -47,6 +47,43 @@ from .theme import ThemeController
 class Ncm2Application:
     """批次 A 桌面应用装配对象。"""
 
+    @staticmethod
+    def _build_trusted_context(external: AppContext | None) -> AppContext:
+        """生产入口只掌握自建的原始 :class:`AppContext`。
+
+        外部传入的 context 必须通过严格校验，否则 fail-closed：
+        - 必须是精确 ``AppContext`` 类型（拒绝任何子类，``isinstance`` 放行不算）；
+        - 关键签名装配方法未被实例级覆盖（绑定方法的 ``__func__`` 仍是类原始函数）；
+        - 未预置签名材料、未预置可信标记（直接读内部属性，不经可覆盖方法）。
+
+        校验通过后仍由入口新建原始上下文，不采纳外部对象的状态或可覆盖分派；
+        生产信任不依赖外部对象可覆盖的方法。
+        """
+        if external is not None:
+            if type(external) is not AppContext:
+                raise SigningStoreUnavailableError(
+                    "生产入口拒绝外部 AppContext 子类上下文；"
+                    "必须使用入口自建的原始 AppContext"
+                )
+            for method in (
+                AppContext.attach_production_signing_store,
+                AppContext.require_persistent_signing,
+            ):
+                bound = getattr(external, method.__name__, None)
+                if getattr(bound, "__func__", None) is not method:
+                    raise SigningStoreUnavailableError(
+                        "生产入口拒绝关键签名装配方法被实例级覆盖的上下文"
+                    )
+            if getattr(external, "_signing_material", None) is not None:
+                raise SigningStoreUnavailableError(
+                    "生产入口拒绝外部 context 预置签名材料"
+                )
+            if getattr(external, "_signing_trusted", False) is not False:
+                raise SigningStoreUnavailableError(
+                    "生产入口拒绝外部 context 预置可信标记"
+                )
+        return AppContext()
+
     def __init__(
         self,
         argv: Sequence[str] | None = None,
@@ -58,20 +95,15 @@ class Ncm2Application:
         self.app = QApplication.instance() or QApplication(
             list(argv) if argv is not None else sys.argv
         )
-        self.context = context or AppContext()
-        # UV-7B R5：生产入口不接受调用方经 signing_store 注入任意 Store，也不接受
-        # 外部 context 已预置的材料（含测试接缝 / 自定义 / 子类伪装）。持久材料只能由
-        # 下方受控平台工厂读取并解封；信任判定基于受控装配路径，不依据 Store 自报属性。
+        # UV-7B R6：生产入口不接受调用方经 signing_store 注入任意 Store；外部 context
+        # 必须通过受控校验（精确类型 / 方法未覆盖 / 未预置材料与可信标记），由入口自建
+        # 原始 AppContext；持久材料只能由下方受控平台工厂读取并解封。
         if signing_store is not None:
             raise SigningStoreUnavailableError(
                 "生产入口拒绝经 signing_store 注入任意签名 Store；"
                 "持久化材料必须经受控平台工厂装配"
             )
-        if self.context.has_signing_material():
-            raise SigningStoreUnavailableError(
-                "生产入口拒绝外部 context 预置签名材料；"
-                "持久化材料必须经受控平台工厂装配，不得经空 / 注入 context 绕过"
-            )
+        self.context = self._build_trusted_context(context)
         # 生产装配经平台持久可信 Store 取得同一份签名材料；首选凭据不可用即
         # fail-closed，不生成临时秘密、不静默退化明文兜底。文件兜底仅在
         # NCM2_SIGNING_FILE_FALLBACK 显式开启时允许（默认关闭）。

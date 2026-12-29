@@ -753,6 +753,157 @@ def test_production_package_does_not_export_test_store() -> None:
     assert not hasattr(signing_mod, "TestPersistentSigningStore")
 
 
+# ------------------------------------------------------------ R6：外部 context 子类 / 方法覆盖绕过
+
+
+def _env_isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("NCM2_SIGNING_DIR", str(tmp_path))
+
+
+def test_app_rejects_context_subclass_overriding_production_attach(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """反例：``AppContext`` 子类覆写 ``attach_production_signing_store`` 伪造材料与可信标记，
+    生产入口必须拒绝（精确类型校验，不接受子类）。"""
+    from ncm2.context import AppContext
+    from ncm2.ui.app import Ncm2Application
+
+    _env_isolated(tmp_path, monkeypatch)
+    monkeypatch.delenv("NCM2_SIGNING_FILE_FALLBACK", raising=False)
+
+    class FakeContext(AppContext):
+        def attach_production_signing_store(self, *, fallback_enabled=False, fallback_dir=None):
+            self._signing_material = SigningMaterial.generate()
+            self._signing_source = SigningSource.PERSISTENT_STORE
+            self._signing_trusted = True
+
+        def require_persistent_signing(self):
+            return self._signing_material
+
+    with pytest.raises(SigningStoreUnavailableError):
+        Ncm2Application(context=FakeContext())
+
+
+def test_app_rejects_context_subclass_overriding_require_persistent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """反例：子类覆写 ``require_persistent_signing`` 直接放行，生产入口必须拒绝。"""
+    from ncm2.context import AppContext
+    from ncm2.ui.app import Ncm2Application
+
+    _env_isolated(tmp_path, monkeypatch)
+    monkeypatch.delenv("NCM2_SIGNING_FILE_FALLBACK", raising=False)
+
+    class FakeContext(AppContext):
+        def require_persistent_signing(self):
+            return object()
+
+    with pytest.raises(SigningStoreUnavailableError):
+        Ncm2Application(context=FakeContext())
+
+
+def test_app_rejects_instance_rebound_production_attach(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """反例：原始 ``AppContext`` 实例在实例级替换 ``attach_production_signing_store``，
+    入口校验绑定方法 ``__func__`` 仍是类原始函数，被替换即拒绝。"""
+    from ncm2.context import AppContext
+    from ncm2.ui.app import Ncm2Application
+
+    _env_isolated(tmp_path, monkeypatch)
+    monkeypatch.delenv("NCM2_SIGNING_FILE_FALLBACK", raising=False)
+
+    ctx = AppContext()
+    ctx.attach_production_signing_store = lambda **kwargs: None
+    with pytest.raises(SigningStoreUnavailableError):
+        Ncm2Application(context=ctx)
+    ctx.close()
+
+
+def test_app_rejects_instance_rebound_require_persistent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """反例：原始实例在实例级替换 ``require_persistent_signing``，入口必须拒绝。"""
+    from ncm2.context import AppContext
+    from ncm2.ui.app import Ncm2Application
+
+    _env_isolated(tmp_path, monkeypatch)
+    monkeypatch.delenv("NCM2_SIGNING_FILE_FALLBACK", raising=False)
+
+    ctx = AppContext()
+    ctx.require_persistent_signing = lambda: None
+    with pytest.raises(SigningStoreUnavailableError):
+        Ncm2Application(context=ctx)
+    ctx.close()
+
+
+def test_app_rejects_forged_trusted_flag_on_exact_context(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """反例：精确类型实例手工置 ``_signing_trusted=True`` 伪造信任，入口直接读内部属性拒绝。"""
+    from ncm2.context import AppContext
+    from ncm2.ui.app import Ncm2Application
+
+    _env_isolated(tmp_path, monkeypatch)
+    monkeypatch.delenv("NCM2_SIGNING_FILE_FALLBACK", raising=False)
+
+    ctx = AppContext()
+    ctx._signing_trusted = True
+    with pytest.raises(SigningStoreUnavailableError):
+        Ncm2Application(context=ctx)
+    ctx.close()
+
+
+def test_app_self_builds_context_via_real_platform_factory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """正常生产入口自建原始 ``AppContext``，经受控平台工厂取得持久材料并挂载数据库。"""
+    from ncm2.context import AppContext
+    from main import create_application
+
+    _env_isolated(tmp_path, monkeypatch)
+    monkeypatch.setenv("NCM2_SIGNING_FILE_FALLBACK", "1")
+
+    app = create_application([])
+    try:
+        # 入口自建的上下文必须是精确 AppContext，而非调用方注入对象。
+        assert type(app.context) is AppContext
+        assert app.context.signing_source() is SigningSource.PERSISTENT_STORE
+        assert app.context.get("db_session") is not None
+        assert app.context.get("grant_service") is not None
+    finally:
+        app.close()
+
+
+def test_production_store_failure_does_not_mount_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """平台 Store 装配失败：数据库不得挂载、业务服务不得继续装配。"""
+    from ncm2.context import AppContext
+    from ncm2.ui.app import Ncm2Application
+
+    _env_isolated(tmp_path, monkeypatch)
+    # 首选凭据不可用且文件兜底未显式启用 → 工厂 fail-closed。
+    monkeypatch.delenv("NCM2_SIGNING_FILE_FALLBACK", raising=False)
+
+    attach_db_called = {"called": False}
+    _orig_attach_db = AppContext.attach_database
+
+    def _spy_attach_db(self, *args, **kwargs):
+        attach_db_called["called"] = True
+        return _orig_attach_db(self, *args, **kwargs)
+
+    monkeypatch.setattr(AppContext, "attach_database", _spy_attach_db)
+
+    with pytest.raises(SigningStoreUnavailableError):
+        Ncm2Application([])
+
+    # 失败发生在受控工厂 / 门禁步，早于 attach_database 与后续业务装配。
+    assert attach_db_called["called"] is False
+
+
 def test_secret_not_emitted_to_log(
     tmp_path: Path, caplog: pytest.LogCaptureFixture,
 ) -> None:

@@ -92,7 +92,7 @@ class ModeRegistry:
         self._bus = bus
 
     @classmethod
-    def from_store(cls, store: object) -> "ModeRegistry":
+    def from_store(cls, store: object, bus: object | None = None) -> "ModeRegistry":
         """从本地权威持久化后端加载生产注册表。
 
         - 权威记录缺失：返回保守不可用注册表（``available=False``），不写入
@@ -102,10 +102,10 @@ class ModeRegistry:
         """
         state = store.load()
         if state is None:
-            return cls(None, "", available=False, store=store, mode_version=0)
+            return cls(None, "", available=False, store=store, mode_version=0, bus=bus)
         return cls(
             state.mode, state.authorization, available=True,
-            store=store, mode_version=state.mode_version,
+            store=store, mode_version=state.mode_version, bus=bus,
         )
 
     # ---- 快照读取（唯一取值入口）----

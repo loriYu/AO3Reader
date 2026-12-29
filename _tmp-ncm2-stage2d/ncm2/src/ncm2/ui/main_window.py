@@ -39,6 +39,7 @@ from .pages import (
     RulesCatalogPage,
     RulesDiagnosisPage,
     RulesLibraryPage,
+    SecurityStatusPage,
     TagRecoveryPage,
     TasksPage,
 )
@@ -62,6 +63,7 @@ _NAV_ITEMS = (
     ("广告清洗", "ad_clean_page"),
     ("识别整理", "identify_page"),
     ("任务中心", "tasks_page"),
+    ("权限模式", "security_page"),
     ("操作记录", "records_page"),
 )
 
@@ -97,6 +99,9 @@ class MainWindow(QMainWindow):
         ad_clean_service=None,
         identify_service=None,
         completion_batch=None,
+        bus=None,
+        registry=None,
+        grant_service=None,
         runtime_mode: str = RUNTIME_PRODUCTION,
         parent: QWidget | None = None,
     ) -> None:
@@ -122,6 +127,9 @@ class MainWindow(QMainWindow):
         self._ad_clean_service = ad_clean_service
         self._identify_service = identify_service
         self._completion_batch = completion_batch
+        self._bus = bus
+        self._registry = registry
+        self._grant_service = grant_service
         self._preview_service = preview_service
         # 诊断服务复用注入的同一词库仓储；未显式传入时由主窗口按 rule_store 构造，
         # 保证诊断预览页与词库管理页读写同一个持久化词库实例。
@@ -143,6 +151,15 @@ class MainWindow(QMainWindow):
         )
         self._current_detail = None
 
+        # D-γ：权限与模式状态页；未装配总线 / 注册表的隔离形态不挂导航。
+        self.security_page = (
+            SecurityStatusPage(
+                registry=self._registry, grant_service=self._grant_service,
+                mode_switch=self._mode_switch, bus=self._bus, presentation=self._pres,
+            )
+            if self._bus is not None or self._registry is not None else None
+        )
+
         central = QWidget()
         self.setCentralWidget(central)
         layout = QHBoxLayout(central)
@@ -162,6 +179,7 @@ class MainWindow(QMainWindow):
             and not (attr == "tag_recovery_page" and tag_recovery_service is None)
             and not (attr == "ad_clean_page" and ad_clean_service is None)
             and not (attr == "identify_page" and identify_service is None and completion_batch is None)
+            and not (attr == "security_page" and self.security_page is None)
         )
         for label, attr in nav_items:
             item = QListWidgetItem(label)
@@ -262,6 +280,8 @@ class MainWindow(QMainWindow):
             self.stack.addWidget(self.ad_clean_page)
         if self.identify_page is not None:
             self.stack.addWidget(self.identify_page)
+        if self.security_page is not None:
+            self.stack.addWidget(self.security_page)
         layout.addWidget(self.stack, stretch=1)
 
         self.library_page.book_selected.connect(self._open_detail)
@@ -297,7 +317,8 @@ class MainWindow(QMainWindow):
                      self.records_page, self.pending_page, self.archive_page,
                      self.import_page, self.rules_diagnosis_page,
                      self.rules_catalog_page, self.rules_library_page,
-                     self.tag_recovery_page, self.ad_clean_page, self.identify_page):
+                     self.tag_recovery_page, self.ad_clean_page, self.identify_page,
+                     self.security_page):
             if page is not None:
                 refresh = getattr(page, "refresh_presentation", None)
                 if callable(refresh):
@@ -330,6 +351,8 @@ class MainWindow(QMainWindow):
             self.ad_clean_page.refresh()
         elif attr == "identify_page" and self.identify_page is not None:
             self.identify_page.refresh()
+        elif attr == "security_page" and self.security_page is not None:
+            self.security_page._refresh()
 
     def _open_detail(self, book_id: str) -> None:
         detail = self._library_reader.get_detail(book_id)

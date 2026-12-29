@@ -115,7 +115,7 @@ class AppContext:
         self.attach("entry", entry)
         return entry
 
-    def attach_grant_service(self, database=None):
+    def attach_grant_service(self, database=None, bus=None):
         """D3：装配授权服务并先完成启动恢复，再开放授权入口。
 
         顺序（设计稿 §5.6.1）：实例化授权服务 → ``recover_after_restart()``
@@ -131,7 +131,7 @@ class AppContext:
         db = database or self.get("db_session")
         if db is None:
             raise RuntimeError("授权服务装配前须先装配数据库")
-        service = GrantService(db)
+        service = GrantService(db, bus=bus)
         # 先恢复：异常不吞、不降级；恢复失败即失败关闭。
         service.recover_after_restart()
         # 恢复成功后再挂槽位：恢复完成前槽位不可取用。
@@ -140,7 +140,7 @@ class AppContext:
 
     def attach_mode_registry(
         self, mode="office", authorization="rw", *, available=True,
-        database=None, isolated_test=False,
+        database=None, isolated_test=False, bus=None,
     ):
         """D-1：装配唯一可信模式 / 授权 / 代际注册表。
 
@@ -157,14 +157,14 @@ class AppContext:
         from .security.mode_state_store import ModeStateStore
 
         if isolated_test:
-            registry = ModeRegistry(mode, authorization, available=available)
+            registry = ModeRegistry(mode, authorization, available=available, bus=bus)
         else:
             if database is None:
                 raise RuntimeError(
                     "生产装配：缺少数据库权威模式状态来源，拒绝装配可放行写 / 副作用的注册表"
                 )
             store = ModeStateStore(database)
-            registry = ModeRegistry.from_store(store)
+            registry = ModeRegistry.from_store(store, bus=bus)
         self.attach("mode_registry", registry)
         return registry
 

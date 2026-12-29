@@ -86,6 +86,10 @@ class ProtectedOperationEntry:
         # D6-C：高风险不可逆动作一次性确认凭证服务（Source.CONFIRMED）。未装配且
         # 动作属高风险集合时 fail-closed 拒绝；低风险常规写路径不要求确认凭证。
         self._confirm_service = confirm_service
+        # 资格登记共享定序锁：必须就是 ``ModeRegistry.lock`` 同一个锁对象，
+        # 模式切换（``registry.switch_to``）与 begin_batch / execute / execute_in_batch
+        # 的资格临界区竞争同一把锁，保证旧版本快照不能在切换生效后插入占用授权。
+        # 未装配注册表的隔离兼容形态退化为本入口自建 RLock，跳过版本栅栏。
         self._mode_lock = (
             mode_registry.lock if mode_registry is not None else threading.RLock()
         )
@@ -115,6 +119,10 @@ class ProtectedOperationEntry:
             self._metadata = MetadataGateway(database)
             self._metadata._anchor = self._anchor
             self._metadata._assemble(self._assembly)
+        # 入口私有锁：仅保护许可单次消费（``permit.consume``）与目标锁字典
+        # ``_target_locks`` 的懒建表。锁获取顺序固定为：先 ``self._mode_lock``
+        # （资格登记共享临界区），再 ``self._lock``；禁止在持有 ``self._lock``
+        # 时反向获取 ``self._mode_lock``，避免与 execute / execute_in_batch 死锁。
         self._lock = threading.RLock()
         self._target_locks: dict[str, threading.RLock] = {}
 
@@ -272,7 +280,11 @@ class ProtectedOperationEntry:
         if snap is None:
             snap = self._resolve_mode_snapshot()
         try:
-            with self._lock:
+            # D-δ R1：整批资格登记必须与 ModeRegistry.switch_to 竞争同一把共享
+            # 定序锁（self._mode_lock === registry.lock）。从权威快照重读 → 代际 /
+            # 模式 / 等级复核 → 确认闸门核验 → 持久化授权占用，整段处于同一临界区：
+            # 切换不能插入资格登记中间；旧版本快照不得在新模式生效后占用授权。
+            with self._mode_lock:
                 # D-δ · OI-7：整批占用前重读权威上下文快照；上下文在请求与占用之间
                 # 变化时按旧快照失效拒绝，不沿用入口 / 创建时快照占用授权。
                 fresh = self._fresh_authoritative_snapshot(snap)

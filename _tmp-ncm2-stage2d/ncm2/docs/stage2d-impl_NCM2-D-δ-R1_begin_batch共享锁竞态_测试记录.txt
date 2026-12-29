@@ -1,0 +1,109 @@
+NCM2 批次 D-δ R1 · begin_batch 资格临界区共享锁竞态修复 · 测试记录
+======================================================================
+
+开工基线
+--------
+- NCM2 HEAD: 62233fb38653a6a2c15322ded2fc39c5ecf8cb82（= origin/main，D-δ Raw 留证提交；其上功能提交 e38edd8984b7cb06ab3b50bb53405dd888a0d3ca）
+- D-δ 功能提交: e38edd8984b7cb06ab3b50bb53405dd888a0d3ca
+- D-δ Raw 留证提交: 62233fb38653a6a2c15322ded2fc39c5ecf8cb82
+- N1 固定对照: eaa3665830a91b8944e3c68ff9f96152f7ec4eb4（v0.4.207 快照）
+- 环境: vm Linux；Python 3.12.11；pytest 9.2.0；PySide6 6.12.1；SQLAlchemy 2.1.9；
+  QT_QPA_PLATFORM=offscreen；无 Windows 实机。
+
+问题定位（复核取证）
+--------------------
+- ProtectedOperationEntry.__init__：``self._mode_lock = mode_registry.lock``（与
+  ``ModeRegistry.switch_to`` 同一把定序锁），``self._lock = threading.RLock()`` 为另一把
+  入口私有锁。
+- D-δ 首版 begin_batch() 的资格登记临界区（权威快照重读 → 代际/模式/等级复核 → 确认
+  闸门 → 持久化授权占用）整段包在 ``self._lock`` 内，未与模式切换竞争同一把
+  ``self._mode_lock``，存在旧版本快照在切换生效后插入占用授权的并发竞态。
+- 修复：该临界区整段改用 ``self._mode_lock``；``self._lock`` 职责收敛为许可单次消费
+  与目标锁字典懒建表；锁获取顺序固定为先 mode_lock 后 _lock，禁止反向。
+
+测试方式
+--------
+- 生产装配顺序复刻 AppContext（tmp_path 隔离库/目录），入口替换为带握手事件的测试子类
+  （钩子仅测试用，不改生产锁语义、不新增绕过开关）。
+- 并发用例用 threading.Event 握手确定性编排，不依赖 sleep 猜测竞态。
+- 注意：主线程读快照/版本本身也要取同一把共享锁，因此“切换尚未生效”只能以事件未置位、
+  切换线程仍存活来判定，不能在持锁窗口内读 version 反推。
+
+D-δ R1 定向用例
+--------------
+命令:
+  cd _tmp-ncm2-stage2d/ncm2
+  PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q \
+    tests/test_d_delta_r1_batch_lock_race.py tests/test_d_delta_authoritative_context.py
+结果: 15 passed in 2.91s（0 failed）
+（R1 新增 4 例；D-δ 既有 11 例保留通过。）
+
+R1 新增覆盖点（tests/test_d_delta_r1_batch_lock_race.py）:
+1. D. 锁身份比对：``entry._mode_lock is registry.lock``（且是 registry._lock 同一对象），
+   不是仅看代码出现 with self._mode_lock；同时确认它不等于入口私有锁
+   （test_entry_mode_lock_is_registry_lock_identity）。
+2. A. 切换先取得共享锁：begin_batch 旧快照在临界区被 fresh 快照否决，拒绝取得批次
+   资格；零落副作用；旧授权不被标记 consumed（test_switch_wins_lock_begin_batch_denied_stale_no_consume）。
+3. B. begin_batch 先取得共享锁：并发切换线程在同一把锁上阻塞、临界区结束前未完成；
+   占用使用临界区内确认的新鲜快照 HOME v1；切换在退出临界区后才生效；切换完成后
+   尚未取得对象执行资格的旧批次对象由 execute_in_batch() 拒绝，不放出第二个对象资格
+   （test_begin_batch_wins_lock_switch_blocks_then_pending_rejected）。
+4. E. 权威上下文置不可用：begin_batch 保守拒绝，授权不被占用
+   （test_unavailable_context_begin_batch_denied）。
+
+既有 D-δ 11 例继续通过：来源缺失/损坏/非法 fail-closed、模式切换旧授权拒绝、授权缩小
+阻断、中途不可用阻断、撤销不依赖事件、闸门准入≠执行放行、合法放行一次性占用、默认值/
+事件载荷不能伪装权威、共享校验非法输入拒绝。
+
+相关回归
+--------
+命令:
+  PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q \
+    tests/test_d_alpha_dependency_boundary.py \
+    tests/test_d_beta_context_events.py \
+    tests/test_d_gamma_security_status_ui.py \
+    tests/test_d4_grant_entry.py \
+    tests/test_d5_r2_batch_grant.py \
+    tests/test_d6_entry_audit_gate.py \
+    tests/test_d6_mode_switch.py \
+    tests/test_d6_mode_version.py \
+    tests/test_d6_c_workflow_version.py \
+    tests/test_d6_permission_denied_audit.py \
+    tests/test_policy_gate.py \
+    tests/test_grant_service.py \
+    tests/test_grant_startup_resilience.py \
+    tests/test_entry_point.py \
+    tests/test_d7_batch_d_r2_trusted_mode.py \
+    tests/test_d7_batch_d_production_gate.py \
+    tests/test_g0_d5_9_grant_only_deny_audit.py \
+    tests/test_g0_d5_10_write_bypass_four_check.py
+结果: 352 passed in 30.19s（0 failed）
+
+- D-α 依赖边界扫描器真实源码树全量扫描零违规、零错误。
+- D-β 事件总线既有同步语义与隔离用例全部通过；事件仍只通知、不作凭证。
+- D-γ 状态页跨线程投递与列表失败可见性用例无退化。
+- 批量一次性授权、审计前置、版本栅栏、绕过攻击链用例无退化。
+
+全量回归
+--------
+命令:
+  find . -name __pycache__ -type d -prune -exec rm -rf {} +
+  PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q
+结果: 2284 passed, 2 skipped, 0 failed in 269.30s（107 warnings）
+- 基线全量 2280 passed；本批净增 4 例即 R1 定向用例；2 skipped 为既有 Windows 专用用例。
+
+任务书覆盖对照
+--------------
+- A 切换先占锁：旧快照不占用授权、拒绝、零落副作用、不误标成功消费 → 见 R1-2。
+- B begin 先占锁：切换等待临界区结束；占用使用同临界区新鲜快照；切换后旧批次对象被
+  execute_in_batch 拒绝；无未授权副作用 → 见 R1-3。
+- C 用 Event 握手确定性编排，不依赖 sleep 猜测竞态。
+- D 验证锁对象确为 ModeRegistry.lock 身份 → 见 R1-1。
+- E 异常 / 权威不可用仍 fail-closed → 见 R1-4 及既有 D-δ 用例。
+
+Linux / Windows 实测边界
+------------------------
+- 本批全部在 vm Linux（Python 3.12.11，offscreen）执行；未在 Windows 实机跑 pytest。
+- Linux offscreen 结果不冒充 Windows 验收；Windows C1–C4 仍未实测。
+- 未连接 N1 正式数据库、正式资料目录或真实云端；未执行真实上传/下载/删除/覆盖/迁移/
+  对账/清理；缤纷 S3 继续暂停；未启动 E1–E4。

@@ -1,0 +1,61 @@
+NCM2-P3 收口核对与下一批任务定位 · 只读盘点 · 记录
+==============================================================
+
+基线
+----
+- NCM2 HEAD: 7ea59aae81f2ee87b8e11bdaf707f1cdd7da5997（P3-B-2-R2 Raw 留证提交）
+- 远端 main: 7ea59aae81f2ee87b8e11bdaf707f1cdd7da5997（git fetch origin main 后比对一致）
+- 上一功能提交: c1c69aa5024b67ca9472058f33147361a8e01a37（R2，已确认在主线）
+- 远端: https://github.com/loriYu/AO3Reader.git，分支 main
+- N1 固定对照 SHA: eaa3665830a91b8944e3c68ff9f96152f7ec4eb4（v0.4.207）
+- 快照路径: _tmp-ncm1-source-audit/source/novelcloud/
+- N2 源码根: _tmp-ncm2-stage2d/ncm2/src/ncm2/
+
+环境（本轮实测）
+--------------
+- vm Linux；Python 3.12.11；pytest 9.2.0；PySide6 6.12.1；SQLAlchemy 2.1.9
+- QT_QPA_PLATFORM=offscreen；无 Windows 实机，offscreen 结果不冒充 Windows 验收
+
+测试读数（只读回归，未改源码 / 测试）
+----------------------------------
+1) 定向（B-2 重抽 + 标签分组保留套件）
+   命令:
+     cd _tmp-ncm2-stage2d/ncm2
+     PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q \
+       tests/test_ncm2_p3_b2_reextract_completion.py \
+       tests/test_tags_group_preservation.py
+   结果: 38 passed in 11.95s（0 failed）
+
+2) 全量回归
+   命令:
+     find . -name __pycache__ -type d -prune -exec rm -rf {} +
+     PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q
+   结果: 2172 passed, 2 skipped, 0 failed in 435.15s（107 warnings）
+   说明: 与 R2 全量留证基线（2172 passed / 2 skipped / 0 failed / 445.71s）一致；
+         2 skipped 为既有 Windows 专用用例，Linux 按设计跳过。
+         既有 test_scheduler.py::test_concurrent_limit_one 时序 flaky 本轮未复现。
+
+取证方式（N1↔N2 只读对照）
+------------------------
+- 基线核对: git rev-parse HEAD / origin/main；git merge-base --is-ancestor；git status --short
+- N1: 逐模块 Read / Grep 固定快照源码（符号、常量、正则、函数、调用链行号）
+- N2: 逐文件 Grep / Read 当前主线源码，确认纯函数落点、服务接线与调用方
+- 规划依据: 业务实施顺序 §2/§3/§5；专题覆盖矩阵；D8-4 §2/§3/§4；P3-4 盘点台账
+
+本轮源码复核要点（G1–G9）
+-----------------------
+- G1 tag_taxonomy.py: TAXONOMY/ALIAS/TAG_GROUP/GROUP_ORDER/PATTERNS/BL_TAGS + extract_tags/
+  summary_of/ending_ambiguous/normalize_manual/as_json/parse_json 就位；消费者仅 reextract_service.py。
+- G2 reextract_service.py: 预览白名单快照、受控写回、标签快照+实时重扫双绑定（R2）闭环。
+- G3 source_platform.py: detect_source 16 站三级序就位；无消费者；metadata.py 仍走 normalize_platform 9 站子集。
+- G4 dedupe.py: 仅 lookup 四态；无 CompareReport/compare_files/guard_cleanup。
+- G5: 无 shingles/Jaccard/containment/DupScanner。
+- G6: models.py 有人工 rating 字段；无自动定级扫描。
+- G7: completion_scan_handler/batch/service + pending_service 任务化闭环；只读建议，确认委派 confirm_completion。
+- G8 recognition.py L170 extract_author_byline 就位；N1/N2 均无调用方；无产品决策。
+- G9 naming_rules.py: build_name 仅 identify.py L766 展示方案；strip_version_tags/versioned_name 无消费者。
+
+未改动声明
+---------
+- 未改业务源码、未改测试、未改数据库/配置；未连正式库/正式资料目录/真实云端。
+- 缤纷 S3 继续暂停；RAR/7z/EPUB/PDF/MOBI/AZW 继续 unsupported；生产授权挂账状态不变。

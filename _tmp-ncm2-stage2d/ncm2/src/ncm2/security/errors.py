@@ -145,6 +145,15 @@ class GrantLifecycleNotSupportedError(GrantError):
 class GrantUsesInvalidError(GrantError):
     """允许次数非法：0 / 负数 / 非整数 / 超出本批支持的次数（本批仅 1 次）。"""
 
+class GrantPersistenceUnavailableError(GrantError):
+    """授权占用 / 核验的持久化层不可用或事务失败：数据库锁超时、连接异常、
+    磁盘 I/O、事务中断或库内状态不一致。
+
+    fail-closed：一律拒绝放行，不留半完成消费状态、不伪造消费成功；与"已消费 /
+    已撤销 / 已过期"等业务终态拒绝区分——后者是库内已有明确状态，本类是持久化
+    层面未能可靠完成本次状态转换。
+    """
+
 
 # ---- 批次 D · D6-C：高风险动作一次性确认凭证错误 ----
 

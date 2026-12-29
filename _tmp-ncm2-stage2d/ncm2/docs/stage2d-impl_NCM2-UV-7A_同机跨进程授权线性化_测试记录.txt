@@ -1,0 +1,127 @@
+NCM2 批次 UV-7A · 同机跨进程授权线性化 · 测试记录
+======================================================================
+
+开工基线
+--------
+- NCM2 HEAD: 00267852aa54e0157e7ab64c5dd5803b7859e3ba（= origin/main，D-δ R1 Raw 留证提交）
+- D-δ R1 功能提交: fe1b10afc9f88634d602e081b92979222a950480
+- 当前 main: 00267852aa54e0157e7ab64c5dd5803b7859e3ba
+- N1 固定对照: eaa3665830a91b8944e3c68ff9f96152f7ec4eb4
+- 环境: vm Linux；Python 3.12.11；pytest 9.2.0；SQLite 3.49.1；SQLAlchemy 2.1.9；
+  PySide6 6.12.1；QT_QPA_PLATFORM=offscreen；无 Windows 实机。
+
+范围与口径
+----------
+- 本批只处理同机跨进程授权竞争的持久层 CAS 线性化验证；不另造与既有授权状态机
+  并行的机制。生产装配仍是每进程随机 HMAC 秘密、不落库、不跨进程；跨进程测试仅在
+  测试注入相同秘密的前提下压测持久层原子性。
+- 测试秘密由父进程生成一次性随机 32B，写权限 0o600 临时文件，spawn 子进程分别读取；
+  不进 argv、不打印、不写普通日志；读取失败 / 权限过宽直接判 setup_error。
+- 真实独立 spawn 子进程；同步用 Barrier / Queue 确定性编排，不用线程冒充进程，
+  不用 sleep 猜测竞态。
+- 未连 N1 正式库 / 正式资料目录 / 真实云端；未执行真实上传、下载、删除、覆盖、迁移、
+  对账或清理；缤纷 S3 继续暂停；未解除生产 fail-closed；未改 D-α~D-δ 已通过机制。
+
+服务层最小加固（src/ncm2/security/）
+------------------------------------
+- errors.py：新增 GrantPersistenceUnavailableError(GrantError)——持久化层不可用 /
+  事务失败（锁超时、连接异常、磁盘 I/O、事务中断、状态不一致）fail-closed 拒绝；
+  与“已消费 / 已撤销 / 已过期”等库内明确业务终态拒绝区分。
+- grant_service.py：verify() 与 consume() 的会话主体包 ``except errors.GrantError: raise``
+  → ``except SQLAlchemyError: raise GrantPersistenceUnavailableError``；补充注释说明
+  进程内 RLock 仅同实例多线程串行，跨进程线性化以持久层条件更新 CAS 为准。
+- __init__.py：导出 GrantPersistenceUnavailableError。
+- 未改授权签发 / 占用 / 消费 / 撤销状态机、HMAC 校验规则、绑定核验、模式代际、审计
+  前置、副作用前锁。
+
+定向用例（tests/test_uv7a_cross_process.py）
+-------------------------------------------
+命令:
+  cd _tmp-ncm2-stage2d/ncm2
+  find . -name __pycache__ -type d -prune -exec rm -rf {} +
+  PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q \
+    tests/test_uv7a_cross_process.py
+结果: 7 passed in 7.62s（0 failed）
+
+覆盖点:
+1. A. 两独立进程竞争同一 ONCE 授权（test_two_processes_compete_one_wins）
+   - Barrier(2) 同步起步；恰一进程 consumed，另一明确 rejected_consumed；终态
+     CONSUMED / uses_remaining=0 / consumed_at 非空；无 setup_error、无 integrity 拒绝。
+2. B. 三独立进程同时竞争（test_many_processes_compete_no_double_consume）
+   - Barrier(3) 同步起步；恰一 consumed，两 rejected_consumed；不突破 max_uses=1；
+     终态 CONSUMED / 0。
+3. C. 消费事务中途持久层异常（test_mid_transaction_persistence_failure_no_half_state）
+   - 注入持久层 session() 抛 OperationalError；consume 归类为 rejected_persist；
+     不留半完成消费，授权回落到 ISSUED / 1，可被后续正常流程取用。
+4. D. 一方持未提交写事务、另一方竞争（test_competitor_blocked_by_holder_no_stale_release）
+   - 兄弟进程并发起步；断言无 setup_error、终态自洽（ISSUED/1 或唯一 CONSUMED/0，
+     不得出现半态）。
+   - 据实记录：持事务期间的写锁等待 / busy_timeout 超时拒绝行为，未在本 Linux offscreen
+     环境确定性复现，列入 D-WIN C2 Windows 实机验收观察项；本用例不在此宣称已验证
+     锁超时拒绝。
+5. E-A. 提交前崩溃（test_crash_before_commit_rolls_back_no_consume）
+   - 子进程写事务 flush 后、commit 前 os._exit(1)；SQLite 回滚，授权保持 ISSUED / 1，
+     无半完成消费。
+6. E-B. 提交后崩溃（test_post_commit_consumed_retry_must_reject）
+   - 已提交 CONSUMED 为终态；新服务实例（同进程、同秘密）重试同一授权，CAS 拒绝抛
+     GrantConsumedError；不重复放出消费资格。注意：不把本场景误判为“事务未提交”。
+7. HMAC 失败绝不进入 CAS（test_hmac_mismatch_rejected_before_cas）
+   - 独立 secret / issuer_ref 的服务消费本服务授权，抛 GrantIntegrityError；完整性
+     失败未进入 CAS，授权仍 ISSUED、未被占用。
+
+既有跨服务 / 跨秘密拒绝用例保留：tests/test_grant_service.py::test_cross_service_integrity_
+rejected 继续通过（独立 secret / issuer_ref 不可核验本服务授权）。
+
+相关回归
+--------
+命令:
+  PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q \
+    tests/test_grant_service.py tests/test_d4_grant_entry.py \
+    tests/test_d5_grant_task_chain.py tests/test_d5_r2_batch_grant.py \
+    tests/test_d5_task_chain_concurrency.py tests/test_d7_f4_concurrency_idempotency.py \
+    tests/test_d_alpha_dependency_boundary.py tests/test_d_beta_context_events.py \
+    tests/test_d_gamma_security_status_ui.py tests/test_d_delta_authoritative_context.py \
+    tests/test_d_delta_r1_batch_lock_race.py tests/test_grant_startup_resilience.py \
+    tests/test_zzz_grant_startup_wiring.py tests/test_uv7a_cross_process.py
+结果: 223 passed in 33.31s（0 failed）
+
+- 授权签发 / 核验 / 消费 / 撤销 / 启动韧性 / 入口链路 / 既有并发幂等用例无退化。
+- D-α 边界扫描、D-β 事件总线、D-γ 状态页、D-δ 权威重验与 R1 共享锁竞态用例无退化。
+
+全量回归
+--------
+命令:
+  find . -name __pycache__ -type d -prune -exec rm -rf {} +
+  PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q
+结果: 2291 passed, 2 skipped, 0 failed in 276.02s（107 warnings）
+- 2 skipped 为既有 Windows 专用用例；本批未新增平台相关 API。
+
+任务书覆盖对照
+--------------
+- 同一授权多进程竞争至多一个成功：A、B 用例。
+- 不依赖 threading.Lock/RLock/进程内事件总线做跨进程互斥：跨进程互斥以持久层 CAS
+  条件更新为准；进程内 RLock 注释口径已写明不构成跨进程互斥。
+- 状态检查 / 剩余次数 / 消费处于同一原子事务边界：consume() 单会话内完成核验→绑定→
+  条件更新，rowcount!=1 判并发竞争回滚。
+- ONCE / max_uses=1 不被并发突破：B 用例三进程恰一成功、终态 uses_remaining=0。
+- 事务失败 / 锁超时 / 连接异常 / 状态不一致 fail-closed：C 用例 + 服务层 SQLAlchemyError
+  → GrantPersistenceUnavailableError 归类。
+- 不先返回成功再异步补记消费：consume 仅在 CAS rowcount=1 后返回记录，异常路径回滚。
+- 进程崩溃 / 事务中断 / 重复请求：E-A 回滚无半态；E-B 已提交终态重试拒绝。
+- 执行前重读权威上下文：沿用 D-δ 既有 verify/重验机制，未削弱。
+- 不同 secret / issuer_ref 跨服务拒绝：既有跨服务用例 + 本批 HMAC 用例。
+- HMAC 失败绝不进入 CAS 成功路径：HMAC 用例。
+
+Linux / Windows 实测边界
+------------------------
+- 本批全部在 vm Linux（Python 3.12.11，offscreen）执行；未在 Windows 实机跑 pytest。
+- Linux offscreen 结果不冒充 Windows 验收；Windows C1–C4 仍未实测。
+- 未连接 N1 正式数据库、正式资料目录或真实云端；未执行真实上传/下载/删除/覆盖/迁移/
+  对账/清理；缤纷 S3 继续暂停；未启动 E1–E4。
+
+仍未关闭的边界（据实记录，不销账）
+----------------------------------
+- 跨机器分布式线性化、多端授权同步、网络分区下全局一致性、悬挂 issued 授权自动回收：
+  本批未解决，也未宣称解决。
+- 生产跨进程秘密可信分发链未接通；生产装配保持每进程随机秘密。
+- 跨进程模式状态实时刷新、Windows 实机 SQLite 锁竞争 / 超时拒绝行为待 D-WIN C1–C4。

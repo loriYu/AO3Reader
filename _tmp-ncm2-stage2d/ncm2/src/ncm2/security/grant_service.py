@@ -33,6 +33,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional, Sequence
 
 from sqlalchemy import and_, select, update
+from sqlalchemy.exc import SQLAlchemyError
 
 from . import errors, policy
 from .context_events import GRANT_REVOKED, ContextEvent
@@ -453,23 +454,32 @@ class GrantService:
         """
         moment = now or _utcnow()
         expected_objects = self._normalize_objects(objects)
-        with self._db.session() as s:
-            row = self._get_row(s, grant_id)
-            self._check_integrity(row, s)
-            self._assert_active_issued(row, moment)
-            self._check_bindings(
-                s, row, task_id=task_id, objects=expected_objects, action=action,
-                scope=scope, target_drive=target_drive, target_path=target_path,
-                param_digest=param_digest, preview_digest=preview_digest,
-            )
-            try:
-                self._check_mode_snapshot(row, expected_mode, expected_mode_version)
-            except errors.GrantModeMismatchError:
-                # 模式切换后适用性失效：经既有受控过期路径转 EXPIRED（写完整性
-                # 标签），不被续跑继承；核验事务回滚，不留半消费状态。
-                self._expire_on_mode_mismatch(grant_id)
-                raise
-            return self._load_record(s, grant_id)
+        try:
+            with self._db.session() as s:
+                row = self._get_row(s, grant_id)
+                self._check_integrity(row, s)
+                self._assert_active_issued(row, moment)
+                self._check_bindings(
+                    s, row, task_id=task_id, objects=expected_objects, action=action,
+                    scope=scope, target_drive=target_drive, target_path=target_path,
+                    param_digest=param_digest, preview_digest=preview_digest,
+                )
+                try:
+                    self._check_mode_snapshot(row, expected_mode, expected_mode_version)
+                except errors.GrantModeMismatchError:
+                    # 模式切换后适用性失效：经既有受控过期路径转 EXPIRED（写完整性
+                    # 标签），不被续跑继承；核验事务回滚，不留半消费状态。
+                    self._expire_on_mode_mismatch(grant_id)
+                    raise
+                return self._load_record(s, grant_id)
+        except errors.GrantError:
+            raise
+        except SQLAlchemyError as exc:
+            # 持久层失败（锁超时 / 连接 / 磁盘 / 事务中断 / 状态不一致）fail-closed；
+            # 会话上下文已在异常路径回滚，不留半核验状态，不伪造核验通过。
+            raise errors.GrantPersistenceUnavailableError(
+                f"授权 {grant_id} 核验持久化失败，拒绝放行: {exc}"
+            ) from exc
 
     def consume(
         self,
@@ -492,51 +502,62 @@ class GrantService:
         原子性以数据库条件更新 + 影响行数为准（不只依赖进程内 RLock）：
         仅当库内行仍为 ``ISSUED`` 且 ``uses_remaining > 0`` 时更新才成功，
         ``rowcount != 1`` 判定为并发竞争 / 已被占用，回滚并抛明确错误。
-        跨 Service 实例 / 跨连接竞争由 SQLite 写锁串行化保证至多一个成功。
+        跨 Service 实例 / 跨连接竞争由 SQLite 写锁串行化保证至多一个成功；
+        进程内 ``self._lock`` 只负责同实例多线程串行，不构成跨进程互斥，跨进程
+        线性化以持久层条件更新 CAS 为准。
         ``CONSUMED`` 永久终态；占用与执行结果分离：占用成功不代表副作用已落定。
         """
         moment = now or _utcnow()
         expected_objects = self._normalize_objects(objects)
         with self._lock:
-            with self._db.session() as s:
-                row = self._get_row(s, grant_id)
-                self._check_integrity(row, s)
-                self._assert_active_issued(row, moment)
-                try:
-                    self._check_mode_snapshot(row, expected_mode, expected_mode_version)
-                except errors.GrantModeMismatchError:
-                    self._expire_on_mode_mismatch(grant_id)
-                    raise
-                self._check_bindings(
-                    s, row, task_id=task_id, objects=expected_objects, action=action,
-                    scope=scope, target_drive=target_drive, target_path=target_path,
-                    param_digest=param_digest, preview_digest=preview_digest,
-                )
-                orm = _ORM()
-                stmt = (
-                    update(orm.AuthGrantRow)
-                    .where(
-                        and_(
-                            orm.AuthGrantRow.grant_id == grant_id,
-                            orm.AuthGrantRow.status == STATUS_ISSUED,
-                            orm.AuthGrantRow.uses_remaining > 0,
+            try:
+                with self._db.session() as s:
+                    row = self._get_row(s, grant_id)
+                    self._check_integrity(row, s)
+                    self._assert_active_issued(row, moment)
+                    try:
+                        self._check_mode_snapshot(row, expected_mode, expected_mode_version)
+                    except errors.GrantModeMismatchError:
+                        self._expire_on_mode_mismatch(grant_id)
+                        raise
+                    self._check_bindings(
+                        s, row, task_id=task_id, objects=expected_objects, action=action,
+                        scope=scope, target_drive=target_drive, target_path=target_path,
+                        param_digest=param_digest, preview_digest=preview_digest,
+                    )
+                    orm = _ORM()
+                    stmt = (
+                        update(orm.AuthGrantRow)
+                        .where(
+                            and_(
+                                orm.AuthGrantRow.grant_id == grant_id,
+                                orm.AuthGrantRow.status == STATUS_ISSUED,
+                                orm.AuthGrantRow.uses_remaining > 0,
+                            )
+                        )
+                        .values(
+                            status=STATUS_CONSUMED,
+                            uses_remaining=0,
+                            consumed_at=moment,
                         )
                     )
-                    .values(
-                        status=STATUS_CONSUMED,
-                        uses_remaining=0,
-                        consumed_at=moment,
-                    )
-                )
-                result = s.execute(stmt)
-                if result.rowcount != 1:
-                    # 并发竞争失败或授权已被占用；事务回滚，不留半消费状态。
-                    raise errors.GrantConsumedError(
-                        f"授权 {grant_id} 已被占用 / 并发竞争失败，不可再次消费"
-                    )
-                s.refresh(row)
-                self._write_integrity_tag(s, row, self._load_objects(s, grant_id))
-                return self._load_record(s, grant_id)
+                    result = s.execute(stmt)
+                    if result.rowcount != 1:
+                        # 并发竞争失败或授权已被占用；事务回滚，不留半消费状态。
+                        raise errors.GrantConsumedError(
+                            f"授权 {grant_id} 已被占用 / 并发竞争失败，不可再次消费"
+                        )
+                    s.refresh(row)
+                    self._write_integrity_tag(s, row, self._load_objects(s, grant_id))
+                    return self._load_record(s, grant_id)
+            except errors.GrantError:
+                raise
+            except SQLAlchemyError as exc:
+                # 持久层失败（锁超时 / 连接 / 磁盘 / 事务中断 / 状态不一致）fail-closed；
+                # 会话上下文已在异常路径回滚，不留半完成消费，不伪造消费成功。
+                raise errors.GrantPersistenceUnavailableError(
+                    f"授权 {grant_id} 占用持久化失败，拒绝放行: {exc}"
+                ) from exc
 
     # ======================================================================
     # 重启恢复（设计稿 §5.6.1 / §7.4）

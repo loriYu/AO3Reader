@@ -27,6 +27,7 @@ from .errors import (
     GrantModeMismatchError,
     GrantNotFoundError,
     GrantObjectLimitError,
+    GrantPersistenceUnavailableError,
     GrantObjectsEmptyError,
     GrantRevokedError,
     GrantScopeForbiddenError,

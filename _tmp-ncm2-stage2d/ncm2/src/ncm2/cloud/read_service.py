@@ -13,9 +13,11 @@ from __future__ import annotations
 
 from typing import Any, Optional, Sequence
 
-from . import base, errors
+from . import base, credentials, errors
 from .authorizer import PolicyCloudReadAuthorizer
 from .cloudreve import CloudreveAdapter
+from .config_source import default_config
+from .http_transport import HttpReadOnlyTransport
 from .reconcile import LocalItem, ReconcileEngine, ReconcileReport, collect_local_inventory
 from .s3 import S3CompatAdapter
 
@@ -54,6 +56,8 @@ class CloudReadService:
         *,
         transports: Optional[dict[Any, base.CloudTransport]] = None,
         configs: Optional[dict[base.CloudBackend, base.CloudConfig]] = None,
+        config_source: Any = None,
+        credential_resolver: Optional[credentials.CredentialResolver] = None,
     ) -> None:
         # 生产授权器：缺闸门 / 注册表即 fail-closed（在装配 / 调用前拒绝）。
         self._authorizer = PolicyCloudReadAuthorizer(gate, registry)
@@ -63,55 +67,37 @@ class CloudReadService:
         for key, transport in (transports or {}).items():
             self._transports[_normalized_backend(key).value] = transport
         self._configs = dict(configs or {})
+        self._config_source = config_source
+        self._resolver = credential_resolver
 
-    # ---- 隔离配置（不指向真实云盘，不持有凭据明文）----
-
-    def _default_config(self, backend: base.CloudBackend) -> base.CloudConfig:
-        if backend is base.CloudBackend.S3_COMPAT:
-            return base.CloudConfig(
-                backend=backend,
-                endpoint="https://s3.example.test",
-                bucket="isolated-backup",
-                object_prefix="",
-                page_size=100,
-                credential_ref="",
-                capabilities=base.Capabilities(
-                    list_objects=True, head_object=True,
-                    metadata_hash=False, prefix=True,
-                ),
-            )
-        return base.CloudConfig(
-            backend=backend,
-            endpoint="https://cloudreve.example.test",
-            bucket="",
-            object_prefix="",
-            page_size=100,
-            credential_ref="",
-            capabilities=base.Capabilities(
-                list_objects=True, head_object=True,
-                metadata_hash=False, prefix=True,
-            ),
-        )
+    # ---- 受控配置（不指向真实云盘，不持有凭据明文）----
 
     def _config(self, backend: base.CloudBackend) -> base.CloudConfig:
-        return self._configs.get(backend) or self._default_config(backend)
+        if backend in self._configs:
+            return self._configs[backend]
+        if self._config_source is not None:
+            return self._config_source.load(backend)
+        return default_config(backend)
 
-    # ---- 传输注入（隔离测试 / 后续批次；不在 UI 暴露）----
+    # ---- 传输注入（隔离测试优先；未注入时懒构造受控只读 HTTP 传输）----
 
     def register_transport(self, backend: Any, transport: base.CloudTransport) -> None:
-        """登记隔离传输；真实 HTTP 传输归后续批次，本轮不提供真实入口。"""
+        """登记隔离 / 注入传输；注入优先于懒构造的 HTTP 只读传输。"""
         self._transports[_normalized_backend(backend).value] = transport
 
     def _adapter(self, backend: Any) -> Any:
         target = _normalized_backend(backend)
-        base.require_not_paused(self._config(target))
+        config = self._config(target)
+        base.require_not_paused(config)
         transport = self._transports.get(target.value)
         if transport is None:
-            raise errors.CloudRequestFailedError(
-                "本轮未装配该后端传输（隔离形态，不连真实云盘）",
-                kind="transport_unavailable",
-            )
-        config = self._config(target)
+            # 未显式配置的后端 fail-closed，不在此触达网络。
+            if not config.configured:
+                raise errors.CloudRequestFailedError(
+                    "后端未在本地受控配置中明确配置，拒绝云端只读",
+                    kind="backend_not_configured",
+                )
+            transport = HttpReadOnlyTransport(config, credential_resolver=self._resolver)
         if target is base.CloudBackend.S3_COMPAT:
             return S3CompatAdapter(config, transport, self._authorizer)
         return CloudreveAdapter(config, transport, self._authorizer)
@@ -125,6 +111,16 @@ class CloudReadService:
     def head_object(self, backend: Any, key: str) -> base.RemoteObject:
         """查询单对象元数据；授权拒绝在触达传输前抛出。"""
         return self._adapter(backend).head_object(key)
+
+    def check_connection(self, backend: Any) -> dict[str, Any]:
+        """轻量只读连接检查：取首页清单作为探测；不落地、不写远端。
+
+        仅在显式触发时调用，装配阶段不发起请求。未配置后端 / 授权拒绝 / 远端失败
+        均向上抛 ``CloudError``；成功返回后端标识与可达标记。
+        """
+        adapter = self._adapter(backend)
+        page = adapter.list_dir("")
+        return {"backend": adapter.backend, "reachable": True, "objects": len(page.items)}
 
     def reconcile(
         self,

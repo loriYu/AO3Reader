@@ -328,13 +328,16 @@ class AppContext:
         return gate
 
     def attach_cloud_read_service(self):
-        """E1 R1：受控装配云端只读服务门面（复用既有注册表 / 闸门，不开放入口）。
+        """E1 R2：受控装配云端只读服务门面（复用既有注册表 / 闸门，不开放入口）。
 
-        生产形态要求可信注册表与策略闸门已先挂载；缺失即在装配期 fail-closed，
-        不留下可放行的宽松云端只读服务。本轮不装配真实 HTTP 传输、不使用真实
-        凭据；服务只持有闸门 / 注册表与隔离配置，首次只读调用才经授权端口核验
-        ``CLOUD_READ``。不在 UI / 任务中心暴露云端入口。
+        生产形态要求可信注册表与策略闸门已先挂载；缺失即在装配期 fail-closed。
+        配置来自隔离数据目录下的本地受控 JSON（不读环境变量 / 历史配置）；凭据经
+        Vault 解析器按引用名取用，明文不落配置 / 日志 / 数据库。装配阶段只构造客户端，
+        不发起任何网络请求；未显式配置的后端在只读调用前 fail-closed。不在 UI / 任务
+        中心暴露云端入口。
         """
+        from .cloud.config_source import LocalJsonCloudConfigSource
+        from .cloud.credentials import VaultCredentialResolver
         from .cloud.read_service import CloudReadService
 
         registry = self.get("mode_registry")
@@ -347,9 +350,19 @@ class AppContext:
             raise RuntimeError(
                 "生产装配：策略闸门未先挂载，拒绝装配云端只读服务"
             )
-        service = CloudReadService(gate, registry)
+        config_source = LocalJsonCloudConfigSource(
+            self.paths.root / "cloud_settings.json"
+        )
+        vault = self.get("vault_service")
+        resolver = VaultCredentialResolver(vault) if vault is not None else None
+        service = CloudReadService(
+            gate, registry,
+            config_source=config_source,
+            credential_resolver=resolver,
+        )
         self.attach("cloud_read_service", service)
         return service
+
     def attach_cloud_upload_service(self, database=None):
         """E2：受控装配云端上传 / 补缺编排服务（复用既有闸门 / 注册表 / 授权 / 审计）。
 

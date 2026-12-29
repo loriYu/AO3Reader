@@ -52,6 +52,13 @@ from .errors import (
     classify_transport_error,
 )
 from .read_service import CloudReadService
+from .config_source import LocalJsonCloudConfigSource, default_config
+from .credentials import (
+    CredentialResolver,
+    ScriptedCredentialResolver,
+    VaultCredentialResolver,
+)
+from .http_transport import HttpReadOnlyTransport
 from .upload_model import (
     LocalSnapshot,
     UploadCandidate,
@@ -95,6 +102,12 @@ __all__ = [
     "IsolatedTestAuthorizer",
     "PolicyCloudReadAuthorizer",
     "CloudReadService",
+    "LocalJsonCloudConfigSource",
+    "default_config",
+    "CredentialResolver",
+    "ScriptedCredentialResolver",
+    "VaultCredentialResolver",
+    "HttpReadOnlyTransport",
     "LocalSnapshot",
     "UploadCandidate",
     "UploadPlan",

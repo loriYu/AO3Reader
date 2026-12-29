@@ -56,6 +56,9 @@ class CloudConfig:
     page_size: int = 100
     credential_ref: str = ""
     capabilities: Capabilities = field(default_factory=Capabilities)
+    # 标记该后端是否由本地受控配置源显式配置。缺省（内置隔离保留域）为 ``False``，
+    # 生产只读调用前须 fail-closed；不得把内置隔离域当作已配置的真实后端。
+    configured: bool = False
 
     def is_paused(self) -> bool:
         """该后端是否处于暂停状态（S4 暂停不得发请求）。"""

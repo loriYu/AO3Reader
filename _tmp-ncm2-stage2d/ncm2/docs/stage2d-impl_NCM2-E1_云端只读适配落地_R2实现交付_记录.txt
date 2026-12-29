@@ -1,0 +1,56 @@
+NCM2.0 E1 云端只读适配落地 · R2 实现交付 — 记录台账
+
+一、基线
+- 开工 HEAD：6060e34f34dfef857e38771c29416f7ebe6cbe6e（E1 只读定位盘点 Raw 留证提交）
+- origin/main：6060e34f34dfef857e38771c29416f7ebe6cbe6e（逐位一致）
+- 远端仓库：https://github.com/loriYu/AO3Reader.git ，分支 main
+- 工程内前缀：_tmp-ncm2-stage2d/ncm2/
+- 环境：vm Linux；Python 3.12.11；pytest 9.2.0；SQLite 3.49.1；SQLAlchemy 2.1.9；PySide6 6.12.1；QT_QPA_PLATFORM=offscreen
+
+二、本轮性质
+- E1 只读链路落地：受控 HTTP 只读传输 + 本地受控配置源 + 凭据引用解析 + 连接检查 + 对账贯通。
+- 装配阶段只构造客户端，不发起网络请求；仅显式触发只读操作才发 GET/HEAD。
+- 未连真实云端、未连 N1 正式库 / 正式资料目录；未使用真实账号凭据；未执行上传 / 下载落盘 / 删除 / 覆盖 / 迁移 / 清理。
+- 缤纷 S3 继续暂停，既有对象原样保留；小蓝 S4 暂停守卫保持生效；生产写门禁未解除；未启动 E2/E3/E4。
+
+三、测试结果（隔离 HTTP + 既有 mock 回归）
+- E1 定向（cloud 既有三文件 + R2 HTTP 文件）：53 passed / 0 failed（13.33s）
+  · tests/test_d7_e1_cloud_reconcile.py
+  · tests/test_d7_e1_r1_cloud_read_assembly.py
+  · tests/test_d7_f3_cloud_isolation_chain.py
+  · tests/test_d7_e1_r2_http_readonly.py（11 个隔离 HTTP 用例）
+- 相关回归（D 链 + 授权/审计/确认/模式切换/上下文 + cloud）：365 passed / 0 skipped / 0 failed（81.77s）
+- 全量回归：2349 passed / 4 skipped / 0 failed（710.58s）
+  · 较基线 2338 +11，与本批新增 11 个隔离 HTTP 用例一致；4 skipped 为既有 Windows 专用用例。
+- 口径区分：隔离 HTTP 测试（本地 127.0.0.1 临时端口）≠ mock 回归（既有内存替身）≠ 真实后端验收（本轮未做）。
+
+四、本批改动文件
+源码（修改）：
+- src/ncm2/cloud/base.py（CloudConfig 增 configured 标记）
+- src/ncm2/cloud/read_service.py（配置链 / 懒构造只读传输 / check_connection）
+- src/ncm2/context.py（装配配置源与凭据解析器）
+- src/ncm2/cloud/__init__.py（导出新增类）
+源码（新增）：
+- src/ncm2/cloud/http_transport.py（HttpReadOnlyTransport + 同主机重定向守卫）
+- src/ncm2/cloud/config_source.py（LocalJsonCloudConfigSource + default_config）
+- src/ncm2/cloud/credentials.py（CredentialResolver / VaultCredentialResolver / ScriptedCredentialResolver）
+测试（新增）：
+- tests/test_d7_e1_r2_http_readonly.py
+文档（本批）：
+- docs/stage2d-impl_NCM2-E1_云端只读适配落地_R2实现交付.md（交付报告）
+- docs/stage2d-impl_NCM2-E1_云端只读适配落地_R2实现交付_记录.txt（本记录）
+- docs/stage2d-impl_NCM2-E1_云端只读适配落地_R2实现交付_Raw指纹核验记录.md（Raw 留证，单独提交）
+
+五、未触碰源码 / 测试
+- 未改 grant_service.py、issuer.py、confirm_service.py。
+- 未改 D-α 至 D-δ 生产实现；未改授权 / 审计 / 确认 / 锁定 / PathGuard / fail-closed 机制。
+- 未改 HMAC、SigningMaterial、SigningKeySet、轮换模型、DPAPI、Secret Service、Keychain。
+- 未改 E2/E3/E4 上传 / 删除 / 清理编排与其隔离 mock 传输。
+- 未新增多用户 / 多租户 / 跨机器协作 / 分布式一致性体系。
+
+六、挂账真实联调（不在本批关闭）
+- S3 SigV4 签名未实现；真实 Cloudreve 端点 / 字段 / 鉴权头未联调；真实 Vault 解锁凭据未联调；真实网络连通 / 超时 / 分页 / 权限 / 限流待单独准入验收。
+- Windows DPAPI 实机验收；Linux Secret Service happy path；macOS Keychain 未实现；Windows D-WIN C1–C4；UV-10 生产权威授权来源；跨机器 / 多端同步、网络分区一致性、悬挂 issued 回收、跨进程模式状态实时刷新——继续挂账，不得以 E1 代码落地视为关闭。
+
+七、下一步
+- 隔离 HTTP 链路已贯通；真实后端联调与真实凭据使用单独准入。本轮停止施工，等待 ChatGPT 独立复核。

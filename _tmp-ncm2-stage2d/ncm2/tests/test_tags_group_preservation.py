@@ -60,7 +60,7 @@ def test_merge_groups_keeps_original_group():
     merged = tags_mod.merge_groups(old, "日常、新增标签")
     by_name = {t["t"]: t["g"] for t in merged}
 
-    # 同名标签沿用原分组；新增标签归其他；被移除的旧标签不保留。
+    # 同名标签沿用原分组；不认识的新增标签归其他；被移除的旧标签不保留。
     assert by_name["日常"] == "题材"
     assert by_name["新增标签"] == tags_mod.DEFAULT_GROUP
     assert "云栖" not in by_name
@@ -84,15 +84,15 @@ def test_merge_groups_parses_structured_json_tags():
 
 def test_writeback_preserves_existing_group(env):
     db, _entry, writer, reader = env
-    # 编辑标签：保留原「日常」，新增「古风」。
+    # 编辑标签：保留原「日常」，新增「古风」（规整为体系标签「古代」）。
     res = writer.apply_edit(BID1, {"tags": "日常、古风"})
     assert res.ok, res.reason
 
     tags = tags_mod.parse_tags(reader.get_detail(BID1).base.tags)
     by_name = {t["t"]: t["g"] for t in tags}
-    # 原「日常」分组不被降级到其他；新增「古风」归其他。
+    # 原「日常」分组不被降级；认识的新标签归体系分组（古代 → 世界观背景）。
     assert by_name["日常"] == "题材"
-    assert by_name["古风"] == tags_mod.DEFAULT_GROUP
+    assert by_name["古代"] == "世界观背景"
 
 
 def test_untouched_tags_keep_original_classification(env):

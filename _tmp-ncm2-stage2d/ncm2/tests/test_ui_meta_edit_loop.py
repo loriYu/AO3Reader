@@ -101,7 +101,7 @@ def test_edit_save_then_list_and_detail_consistent(qapp, tmp_path, monkeypatch):
         assert detail.base.author == row.author == "界面闭环作者"
         assert detail.base.completion == row.completion == "未完结"
         assert detail.base.rating == row.rating == 3
-        assert row.tag_text == "日常、古风"
+        assert row.tag_text == "日常、古代"
         assert detail.summary == "界面闭环简介。"
 
         # 退出详情后重新读取，修改仍存在。

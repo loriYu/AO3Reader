@@ -226,7 +226,7 @@ def test_import_then_metadata_edit_loop(qapp, tmp_path, monkeypatch):
         # 详情页界面控件已加载保存后的新值。
         assert detail_view.title_label.text() == "贯通闭环书名"
         assert detail_view.author_label.text() == "贯通闭环作者"
-        assert "日常" in detail_view.tags_label.text() and "古风" in detail_view.tags_label.text()
+        assert "日常" in detail_view.tags_label.text() and "古代" in detail_view.tags_label.text()
         assert detail_view.summary_label.text() == "贯通闭环简介。"
         window.library_page.refresh()
 
@@ -239,7 +239,7 @@ def test_import_then_metadata_edit_loop(qapp, tmp_path, monkeypatch):
         assert reopened.base.author == row.author == "贯通闭环作者"
         assert reopened.base.completion == row.completion == "未完结"
         assert reopened.base.rating == row.rating == 3
-        assert row.tag_text == "日常、古风"
+        assert row.tag_text == "日常、古代"
         assert reopened.summary == "贯通闭环简介。"
 
         # 再次退出详情后重新进入，修改仍然存在。

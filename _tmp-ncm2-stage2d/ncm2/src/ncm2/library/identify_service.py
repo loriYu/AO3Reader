@@ -29,11 +29,18 @@ from typing import Any, Sequence
 from sqlalchemy import select
 
 from ..security.grant_binding import AuthorizationBinding
-from . import models
-from .ingest import intro_clean, title_clean, txt_meta
+from . import models, tags as tags_mod
+from .ingest import intro_clean, source_platform, tag_taxonomy, title_clean, txt_meta
 from .ingest.identify import FileParse, author_from_body, identify
 from .orm import BookFileRow, BookRow, BookVersionRow, VERSION_STATUS_CURRENT
+from .reextract_service import TAG_CHANGED, TAG_EMPTY, TAG_PROTECTED, TAG_SAME
 from .writer import LibraryWriter
+
+#: 平台候选状态：与标签四态同口径（可覆盖 / 无变化 / 取不到 / 已有值受保护）。
+PLATFORM_CHANGED = TAG_CHANGED
+PLATFORM_SAME = TAG_SAME
+PLATFORM_EMPTY = TAG_EMPTY
+PLATFORM_PROTECTED = TAG_PROTECTED
 
 
 @dataclass(frozen=True)
@@ -77,8 +84,46 @@ class SummarySuggestion:
     source_size: int = 0
 
 
+@dataclass(frozen=True)
+class TagSuggestion:
+    """单本标签只读候选（展示用；不写库）。"""
+
+    book_id: str
+    old_tags: str
+    new_tags: str
+    status: str  # TAG_CHANGED / TAG_SAME / TAG_EMPTY / TAG_PROTECTED
+    reasons: tuple[str, ...] = ()
+    updated_at: str | None = None
+    readable: bool = True
+    source_sha256: str = ""
+    source_size: int = 0
+
+
+@dataclass(frozen=True)
+class PlatformSuggestion:
+    """单本来源平台只读候选（展示用；不写库）。"""
+
+    book_id: str
+    old_platform: str
+    new_platform: str
+    status: str  # PLATFORM_CHANGED / PLATFORM_SAME / PLATFORM_EMPTY / PLATFORM_PROTECTED
+    reasons: tuple[str, ...] = ()
+    updated_at: str | None = None
+    readable: bool = True
+    source_sha256: str = ""
+    source_size: int = 0
+
+
 def _iso(value: Any) -> str | None:
     return value.isoformat() if value is not None else None
+
+
+def _tag_key(tag: dict[str, str]) -> tuple[str, str]:
+    return (str(tag.get("g") or ""), str(tag.get("t") or ""))
+
+
+def _tag_set(text: str) -> set[tuple[str, str]]:
+    return {_tag_key(t) for t in tags_mod.parse_tags(text)}
 
 
 class IdentifyService:
@@ -134,6 +179,18 @@ class IdentifyService:
         for row in rows:
             results.append(self._suggest_summary(row))
         return results
+
+    def suggest_tags(self, book_ids: Sequence[str] | None = None) -> list[TagSuggestion]:
+        """只读标签候选；文件名括号 / 正文头部 / 简介抽取，归并去重分组。"""
+        wanted = set(book_ids or [])
+        rows = self._rows(wanted, None)
+        return [self._suggest_tag(row) for row in rows]
+
+    def suggest_platforms(self, book_ids: Sequence[str] | None = None) -> list[PlatformSuggestion]:
+        """只读来源平台候选；三级识别（文件名 → 包名/目录名 → 正文首尾水印）。"""
+        wanted = set(book_ids or [])
+        rows = self._rows(wanted, None)
+        return [self._suggest_platform(row) for row in rows]
 
     # ------------------------------------------------------------------
     # 受控预览
@@ -285,6 +342,295 @@ class IdentifyService:
             })
         return results
 
+    # ------------------------------------------------------------------
+    # 受控预览 / 白名单：标签 / 平台
+    # ------------------------------------------------------------------
+
+    def tag_scope(self, suggestions: Sequence[TagSuggestion]) -> dict[str, dict[str, Any]]:
+        """把已确认预览的标签候选整理成回填白名单快照（旧标签 / 更新时间 / 来源身份 / 新候选）。
+
+        可写标签：``changed``（旧标签为空）或 ``protected``（旧标签非空、新标签不同，
+        待显式覆盖）；``same`` / ``empty`` 不进入白名单。
+        """
+        return {
+            s.book_id: {
+                "updated_at": s.updated_at,
+                "source_sha256": s.source_sha256,
+                "source_size": s.source_size,
+                "new_tags": s.new_tags,
+                "old_tags": s.old_tags,
+                "tag_status": s.status,
+            }
+            for s in suggestions
+            if s.status in (TAG_CHANGED, TAG_PROTECTED)
+        }
+
+    def platform_scope(self, suggestions: Sequence[PlatformSuggestion]) -> dict[str, dict[str, Any]]:
+        """把已确认预览的平台候选整理成回填白名单快照。"""
+        return {
+            s.book_id: {
+                "updated_at": s.updated_at,
+                "source_sha256": s.source_sha256,
+                "source_size": s.source_size,
+                "new_platform": s.new_platform,
+                "old_platform": s.old_platform,
+                "platform_status": s.status,
+            }
+            for s in suggestions
+            if s.status in (PLATFORM_CHANGED, PLATFORM_PROTECTED)
+        }
+
+    # ------------------------------------------------------------------
+    # 受控应用：标签 / 平台（逐本独立结果，复用既有 Writer 与门禁）
+    # ------------------------------------------------------------------
+
+    def apply_tags(
+        self,
+        choices: dict[str, dict[str, Any]],
+        *,
+        scope: dict[str, Any] | None = None,
+        binding: AuthorizationBinding | None = None,
+        task_id: str | None = None,
+        override_tags: bool = False,
+    ) -> list[dict[str, Any]]:
+        """逐本受控回填标签（单字段链路，供独立调用 / 测试）。
+
+        独立拒绝条件（任一不满足即拒绝，不产生成功记录 / 不写库）：
+        - 已确认预览白名单缺失或对象不在白名单；
+        - 写回必须绑定预览快照候选：传入标签与快照 ``new_tags`` 不一致、或实时重扫
+          候选与快照不一致，一律拒绝并要求重新预览；不得以 book_id 在白名单内就写入
+          未确认标签；``override_tags=True`` 仅表示允许覆盖已有非空标签，不构成绕过
+          预览候选确认的授权；
+        - 已有非空标签且未明确选择覆盖时跳过；``empty`` 候选拒绝，``same`` 跳过；
+        - 预览后旧标签 / 更新时间 / 来源身份已变 → 拒绝或要求重新预览。
+        """
+        return self._apply_meta(
+            tag_choices=choices, plat_choices={},
+            tag_scope=scope, plat_scope={},
+            binding=binding, task_id=task_id,
+            override_tags=override_tags, override_platform=False,
+        )
+
+    def apply_platforms(
+        self,
+        choices: dict[str, dict[str, Any]],
+        *,
+        scope: dict[str, Any] | None = None,
+        binding: AuthorizationBinding | None = None,
+        task_id: str | None = None,
+        override_platform: bool = False,
+    ) -> list[dict[str, Any]]:
+        """逐本受控回填来源平台；口径与标签受控写回一致。
+
+        平台线索只是普通元数据，不作为打星 / 清洗 / 删除 / 上传等危险操作的授权依据。
+        """
+        return self._apply_meta(
+            tag_choices={}, plat_choices=choices,
+            tag_scope={}, plat_scope=scope,
+            binding=binding, task_id=task_id,
+            override_tags=False, override_platform=override_platform,
+        )
+
+    def apply_meta(
+        self,
+        tag_choices: dict[str, dict[str, Any]],
+        plat_choices: dict[str, dict[str, Any]],
+        *,
+        tag_scope: dict[str, Any] | None = None,
+        plat_scope: dict[str, Any] | None = None,
+        binding: AuthorizationBinding | None = None,
+        task_id: str | None = None,
+        override_tags: bool = False,
+        override_platform: bool = False,
+    ) -> list[dict[str, Any]]:
+        """同书标签 + 平台合并受控回填。
+
+        同一本书的标签与平台在**单次** ``writer.apply_edit`` 内合并写回，避免先后
+        两次写回把 ``updated_at`` 推后、使第二次乐观并发快照误判为过期；门禁、候选
+        双绑定、来源指纹 / 旧值 / 并发复核口径与单字段链路完全一致。
+        """
+        return self._apply_meta(
+            tag_choices=tag_choices, plat_choices=plat_choices,
+            tag_scope=tag_scope, plat_scope=plat_scope,
+            binding=binding, task_id=task_id,
+            override_tags=override_tags, override_platform=override_platform,
+        )
+
+    # ------------------------------------------------------------------ 内部写回
+
+    def _apply_meta(
+        self,
+        tag_choices: dict[str, dict[str, Any]],
+        plat_choices: dict[str, dict[str, Any]],
+        *,
+        tag_scope: dict[str, Any] | None,
+        plat_scope: dict[str, Any] | None,
+        binding: AuthorizationBinding | None,
+        task_id: str | None,
+        override_tags: bool,
+        override_platform: bool,
+    ) -> list[dict[str, Any]]:
+        ids = list(dict.fromkeys(list(tag_choices.keys()) + list(plat_choices.keys())))
+        results: list[dict[str, Any]] = []
+        for book_id in ids:
+            want_tag = book_id in tag_choices
+            want_plat = book_id in plat_choices
+            if want_tag and not tag_scope:
+                results.append(self._result(book_id, False, "denied", "缺少已确认预览范围白名单"))
+                continue
+            if want_plat and not plat_scope:
+                results.append(self._result(book_id, False, "denied", "缺少已确认预览范围白名单"))
+                continue
+
+            tag_snap_raw = tag_scope.get(book_id) if want_tag else None
+            plat_snap_raw = plat_scope.get(book_id) if want_plat else None
+            if want_tag and tag_snap_raw is None:
+                results.append(self._result(book_id, False, "denied", "对象不在已确认预览范围内"))
+                continue
+            if want_plat and plat_snap_raw is None:
+                results.append(self._result(book_id, False, "denied", "对象不在已确认预览范围内"))
+                continue
+
+            with self._db.session() as s:
+                row = s.get(BookRow, book_id)
+                if row is None:
+                    results.append(self._result(book_id, False, "denied", "资料不存在"))
+                    continue
+                current_updated = _iso(row.updated_at)
+                current_old_tags = row.tags or ""
+                current_old_platform = (row.source_platform or "").strip()
+
+            fresh_tag = self._suggest_tag(self._row(book_id))
+            fresh_plat = self._suggest_platform(self._row(book_id))
+            current_identity = self._live_identity(book_id)
+
+            # ---- 标签字段复核 ----
+            tag_draft: str | None = None
+            tag_skip_reason = ""
+            if want_tag:
+                snap = self._normalize_snapshot_tag(tag_snap_raw)
+                if fresh_tag.status == TAG_EMPTY:
+                    results.append(self._result(book_id, False, "denied", "标签候选为空，不得覆盖"))
+                    continue
+                if fresh_tag.status == TAG_SAME:
+                    tag_skip_reason = "标签与当前一致，无需修改"
+                elif current_old_tags.strip() and not override_tags:
+                    tag_skip_reason = "已有标签，默认保护，未覆盖标签（需明确选择覆盖）"
+                else:
+                    snap_set = _tag_set(snap.get("new_tags") or "")
+                    chosen_set = _tag_set(tag_choices[book_id].get("tags"))
+                    fresh_set = _tag_set(fresh_tag.new_tags)
+                    if not snap_set:
+                        results.append(self._result(book_id, False, "denied", "预览快照标签候选为空，请重新预览"))
+                        continue
+                    if chosen_set != snap_set:
+                        results.append(self._result(
+                            book_id, False, "denied",
+                            "传入标签与已确认预览候选不一致，请重新预览后再确认"))
+                        continue
+                    if fresh_set != snap_set:
+                        results.append(self._result(
+                            book_id, False, "denied",
+                            "预览后标签候选已变化，请重新预览后再确认"))
+                        continue
+                    if snap.get("old_tags") is not None and snap["old_tags"] != current_old_tags:
+                        results.append(self._result(
+                            book_id, False, "denied", "预览后旧标签已变更，请重新预览后再确认"))
+                        continue
+                    tag_draft = str(snap["new_tags"] or "")
+                    if not tag_draft.strip():
+                        results.append(self._result(book_id, False, "denied", "标签候选为空，不得覆盖"))
+                        continue
+
+            # ---- 平台字段复核 ----
+            plat_draft: str | None = None
+            plat_skip_reason = ""
+            if want_plat:
+                snap_p = self._normalize_snapshot_platform(plat_snap_raw)
+                if fresh_plat.status == PLATFORM_EMPTY:
+                    results.append(self._result(book_id, False, "denied", "平台候选为空，不得覆盖"))
+                    continue
+                if fresh_plat.status == PLATFORM_SAME:
+                    plat_skip_reason = "平台与当前一致，无需修改"
+                elif current_old_platform and not override_platform:
+                    plat_skip_reason = "已有平台值，默认保护，未覆盖平台（需明确选择覆盖）"
+                else:
+                    snap_platform = (snap_p.get("new_platform") or "").strip()
+                    chosen_platform = str(plat_choices[book_id].get("source_platform") or "").strip()
+                    if not snap_platform:
+                        results.append(self._result(book_id, False, "denied", "预览快照平台候选为空，请重新预览"))
+                        continue
+                    if chosen_platform != snap_platform:
+                        results.append(self._result(
+                            book_id, False, "denied",
+                            "传入平台与已确认预览候选不一致，请重新预览后再确认"))
+                        continue
+                    if fresh_plat.new_platform.strip() != snap_platform:
+                        results.append(self._result(
+                            book_id, False, "denied", "预览后平台候选已变化，请重新预览后再确认"))
+                        continue
+                    if snap_p.get("old_platform") is not None and snap_p["old_platform"] != current_old_platform:
+                        results.append(self._result(
+                            book_id, False, "denied", "预览后旧平台已变更，请重新预览后再确认"))
+                        continue
+                    plat_draft = snap_platform
+
+            # ---- 共享快照 / 并发 / 来源身份复核 ----
+            if want_tag and tag_draft is not None:
+                snap = self._normalize_snapshot_tag(tag_snap_raw)
+                if snap.get("updated_at") is not None and snap["updated_at"] != current_updated:
+                    results.append(self._result(book_id, False, "denied", "预览后记录已变更，请重新预览后再确认"))
+                    continue
+            if want_plat and plat_draft is not None:
+                snap_p = self._normalize_snapshot_platform(plat_snap_raw)
+                if snap_p.get("updated_at") is not None and snap_p["updated_at"] != current_updated:
+                    results.append(self._result(book_id, False, "denied", "预览后记录已变更，请重新预览后再确认"))
+                    continue
+            if not current_identity["ok"]:
+                results.append(self._result(
+                    book_id, False, "denied",
+                    f"来源文件无法取得可靠指纹，拒绝回填：{current_identity['note']}"))
+                continue
+            used_snap = self._normalize_snapshot_tag(tag_snap_raw) if tag_draft is not None else (
+                self._normalize_snapshot_platform(plat_snap_raw) if plat_draft is not None else None)
+            if used_snap is not None:
+                if not used_snap.get("source_sha256"):
+                    results.append(self._result(book_id, False, "denied", "预览时来源身份不可核验，请重新预览后再确认"))
+                    continue
+                if (used_snap["source_sha256"] != current_identity["sha256"]
+                        or used_snap["source_size"] != current_identity["size"]):
+                    results.append(self._result(book_id, False, "denied", "预览后正文来源已变化，拒绝使用旧候选"))
+                    continue
+
+            draft: dict[str, str] = {}
+            if tag_draft is not None:
+                draft["tags"] = tag_draft
+            if plat_draft is not None:
+                draft["source_platform"] = plat_draft
+            if not draft:
+                results.append({
+                    "book_id": book_id, "ok": True, "outcome": "skipped",
+                    "reason": "；".join(r for r in (tag_skip_reason, plat_skip_reason) if r)
+                    or "无可写回字段",
+                    "changed": False,
+                    "protected_tags": bool(tag_skip_reason and current_old_tags.strip()),
+                    "protected_platform": bool(plat_skip_reason and current_old_platform),
+                })
+                continue
+
+            res = self._writer.apply_edit(
+                book_id, draft, op_type=models.OP_IDENTIFY_BATCH,
+                task_id=task_id, expected_updated_at=current_updated, binding=binding,
+            )
+            results.append({
+                "book_id": book_id,
+                "ok": res.ok,
+                "outcome": res.outcome.value,
+                "reason": res.reason,
+                "changed": bool(res.payload and res.payload.get("changed")),
+            })
+        return results
+
     @staticmethod
     def _normalize_snapshot(raw: Any) -> dict[str, Any]:
         """兼容旧格式：scope 值为更新时间字符串时只保留 updated_at 字段。"""
@@ -300,6 +646,43 @@ class IdentifyService:
                 "old_summary": raw.get("old_summary"),
             }
         return {}
+
+    @staticmethod
+    def _normalize_snapshot_tag(raw: Any) -> dict[str, Any]:
+        if isinstance(raw, str):
+            return {"updated_at": raw, "source_sha256": "", "source_size": 0,
+                    "new_tags": "", "old_tags": None}
+        if isinstance(raw, dict):
+            return {
+                "updated_at": raw.get("updated_at"),
+                "source_sha256": raw.get("source_sha256", ""),
+                "source_size": raw.get("source_size", 0),
+                "new_tags": raw.get("new_tags", ""),
+                "old_tags": raw.get("old_tags"),
+            }
+        return {}
+
+    @staticmethod
+    def _normalize_snapshot_platform(raw: Any) -> dict[str, Any]:
+        if isinstance(raw, str):
+            return {"updated_at": raw, "source_sha256": "", "source_size": 0,
+                    "new_platform": "", "old_platform": None}
+        if isinstance(raw, dict):
+            return {
+                "updated_at": raw.get("updated_at"),
+                "source_sha256": raw.get("source_sha256", ""),
+                "source_size": raw.get("source_size", 0),
+                "new_platform": raw.get("new_platform", ""),
+                "old_platform": raw.get("old_platform"),
+            }
+        return {}
+
+    def _row(self, book_id: str) -> BookRow:
+        with self._db.session() as s:
+            row = s.get(BookRow, book_id)
+            if row is None:
+                raise KeyError(book_id)
+            return row
 
     def _fresh_summary_check(self, book_id: str) -> SummarySuggestion:
         with self._db.session() as s:
@@ -496,6 +879,111 @@ class IdentifyService:
             book_id=row.book_id, old_summary=old_summary, new_summary=new_summary,
             status=status, reasons=tuple(reasons), updated_at=updated_at, readable=True,
             source_sha256=identity["sha256"], source_size=identity["size"],
+        )
+
+    def _preview_context(self, row: BookRow) -> dict[str, Any]:
+        """只读拉取正文样例与来源身份；返回 identity / head / tail / filename / parent_name。
+
+        identity 不可信、预览服务未装配或读取失败时，head / tail 保守留空，应用层
+        fail-closed；不猜、不绕过 PathGuard。
+        """
+        identity = self._live_identity(row.book_id)
+        if not identity["ok"]:
+            return {"identity": identity, "head": "", "tail": "", "filename": "",
+                    "parent_name": "", "preview_ok": False, "note": identity["note"]}
+        if self._preview is None:
+            return {"identity": identity, "head": "", "tail": "", "filename": "",
+                    "parent_name": "", "preview_ok": False,
+                    "note": "预览服务未装配，无法读取正文样例"}
+        preview = self._preview.preview(row.book_id)
+        if not getattr(preview, "ok", False):
+            return {"identity": identity, "head": "", "tail": "", "filename": "",
+                    "parent_name": "", "preview_ok": False,
+                    "note": getattr(preview, "note", "正文样例读取失败") or "正文样例读取失败"}
+        head = getattr(preview, "head", "") or ""
+        tail = getattr(preview, "tail", "") or ""
+        with self._db.session() as s:
+            filename = self._display_name(s, row.book_id)
+            rel_path = self._resolve_local_path(s, row.book_id)
+        parent_name = Path(rel_path).parent.name if rel_path else ""
+        return {"identity": identity, "head": head, "tail": tail, "filename": filename,
+                "parent_name": parent_name, "preview_ok": True, "note": ""}
+
+    def _suggest_tag(self, row: BookRow) -> TagSuggestion:
+        old_tags = row.tags or ""
+        updated_at = _iso(row.updated_at)
+        ctx = self._preview_context(row)
+        identity = ctx["identity"]
+        if not identity["ok"]:
+            return TagSuggestion(
+                book_id=row.book_id, old_tags=old_tags, new_tags="",
+                status=TAG_EMPTY, reasons=(identity["note"] or "来源不可核验",),
+                updated_at=updated_at, readable=False, source_sha256="", source_size=0,
+            )
+        if not ctx["preview_ok"] or not ctx["head"].strip():
+            return TagSuggestion(
+                book_id=row.book_id, old_tags=old_tags, new_tags="",
+                status=TAG_EMPTY, reasons=(ctx["note"] or "正文样例不可读，无法抽取标签",),
+                updated_at=updated_at, readable=False,
+                source_sha256=identity["sha256"], source_size=identity["size"],
+            )
+        new_list = tag_taxonomy.extract_tags(ctx["head"], ctx["filename"], row.summary or "")
+        new_tags = tags_mod.serialize_tags(new_list)
+        old_set = _tag_set(old_tags)
+        new_set = {_tag_key(t) for t in new_list}
+        if not new_list:
+            status = TAG_EMPTY
+        elif old_set == new_set:
+            status = TAG_SAME
+        elif old_tags.strip():
+            status = TAG_PROTECTED
+        else:
+            status = TAG_CHANGED
+        reasons: list[str] = []
+        if status == TAG_PROTECTED:
+            reasons.append("已有标签，默认保护；明确选择覆盖后才写回")
+        return TagSuggestion(
+            book_id=row.book_id, old_tags=old_tags, new_tags=new_tags,
+            status=status, reasons=tuple(reasons), updated_at=updated_at,
+            readable=True, source_sha256=identity["sha256"], source_size=identity["size"],
+        )
+
+    def _suggest_platform(self, row: BookRow) -> PlatformSuggestion:
+        old_platform = (row.source_platform or "").strip()
+        updated_at = _iso(row.updated_at)
+        ctx = self._preview_context(row)
+        identity = ctx["identity"]
+        if not identity["ok"]:
+            return PlatformSuggestion(
+                book_id=row.book_id, old_platform=old_platform, new_platform="",
+                status=PLATFORM_EMPTY, reasons=(identity["note"] or "来源不可核验",),
+                updated_at=updated_at, readable=False, source_sha256="", source_size=0,
+            )
+        if not ctx["preview_ok"] and not ctx["filename"]:
+            return PlatformSuggestion(
+                book_id=row.book_id, old_platform=old_platform, new_platform="",
+                status=PLATFORM_EMPTY, reasons=(ctx["note"] or "正文样例不可读，无法识别平台",),
+                updated_at=updated_at, readable=False,
+                source_sha256=identity["sha256"], source_size=identity["size"],
+            )
+        new_platform = source_platform.detect_source(
+            ctx["filename"], ctx["parent_name"], ctx["head"], ctx["tail"],
+        )
+        if not new_platform:
+            status = PLATFORM_EMPTY
+        elif old_platform == new_platform:
+            status = PLATFORM_SAME
+        elif old_platform:
+            status = PLATFORM_PROTECTED
+        else:
+            status = PLATFORM_CHANGED
+        reasons: list[str] = []
+        if status == PLATFORM_PROTECTED:
+            reasons.append("已有平台值，默认保护；明确选择覆盖后才写回")
+        return PlatformSuggestion(
+            book_id=row.book_id, old_platform=old_platform, new_platform=new_platform,
+            status=status, reasons=tuple(reasons), updated_at=updated_at,
+            readable=True, source_sha256=identity["sha256"], source_size=identity["size"],
         )
 
     def summary_scope(self, suggestions: Sequence[SummarySuggestion]) -> dict[str, dict[str, Any]]:

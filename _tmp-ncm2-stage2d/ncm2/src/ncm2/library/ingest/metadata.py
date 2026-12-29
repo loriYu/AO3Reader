@@ -15,7 +15,7 @@ import re
 from pathlib import Path
 
 from ..validation import clean_author
-from . import normalize, txt_meta
+from . import normalize, source_platform, tag_taxonomy, txt_meta
 from .models import ExtractedMeta
 
 # 文件名作者 / 书名分隔符。
@@ -79,8 +79,19 @@ def load_sidecar_json(txt_path: Path) -> dict[str, object]:
     return {k: data[k] for k in _SIDECAR_KEYS if k in data}
 
 
-def extract_meta(txt_path: Path, body: str) -> ExtractedMeta:
-    """汇总文件名提取、sidecar JSON 与正文首行候选，得到入库元数据。"""
+def extract_meta(
+    txt_path: Path,
+    body: str,
+    *,
+    archive_name: str = "",
+    parent_name: str = "",
+) -> ExtractedMeta:
+    """汇总文件名提取、sidecar JSON 与正文首行候选，得到入库元数据。
+
+    标签 / 平台候选：sidecar 非空即透传、不覆盖；sidecar 为空时才由 ``extract_tags``
+    / ``detect_source`` 三级识别补入，纯抽取结果记入 ``tags_extracted`` /
+    ``platform_extracted`` 留痕可追踪。认不出一律留空，不按题材、作者名或文风猜。
+    """
     stem = _strip_extension(txt_path.name)
     title, author, title_from_name = _parse_filename(stem)
     sidecar = load_sidecar_json(txt_path)
@@ -93,14 +104,15 @@ def extract_meta(txt_path: Path, body: str) -> ExtractedMeta:
     author = clean_author(_scalar("author") or author)
     summary = _scalar("summary")
     series = _scalar("series")
-    source_platform = _scalar("source_platform")
+    sidecar_platform = _scalar("source_platform")
     completion = _scalar("completion") or "未知"
-    tags = _tags_to_text(sidecar.get("tags"))
+    sidecar_tags = _tags_to_text(sidecar.get("tags"))
 
     # 正文头部规则候选（NCM1 parsers/txt.py 五组规则）：标题 / 作者独立保留为候选线索，
     # 不覆盖文件名 / sidecar 已有值；作者过章标题 / 书名号 / 超长 / 小标题排除核验，
     # 无效则留空，不猜测。最终 ``title`` 优先级：sidecar > 文件名 > 正文规则 > 通用首行。
-    body_title, body_author = txt_meta.extract_title_author(body[: txt_meta.HEAD_CHARS])
+    head = body[: txt_meta.HEAD_CHARS]
+    body_title, body_author = txt_meta.extract_title_author(head)
     if not title and body_title:
         title = body_title
 
@@ -115,14 +127,39 @@ def extract_meta(txt_path: Path, body: str) -> ExtractedMeta:
         author = clean_author(body_author)
 
     author_pending = not author
-    plat = normalize.normalize_platform(source_platform)
+
+    # 标签候选：sidecar 标签优先；空则由标签体系抽取（文件名括号 / 头部 / 简介）。
+    summary_text = summary.strip() or tag_taxonomy.summary_of(head)
+    extracted_tag_list = tag_taxonomy.extract_tags(head, stem, summary_text)
+    tags_extracted = tag_taxonomy.as_json(extracted_tag_list)
+    tags = sidecar_tags or tags_extracted
+
+    # 平台候选：sidecar 优先；空则三级识别（文件名 → 包名/目录名 → 正文首尾水印）；
+    # 都认不出回退旧 9 站归一线索，仍不向入库字段填猜测值。
+    tail = body[-400:]
+    archive_hint = f"{parent_name} {archive_name}".strip()
+    detected_platform = source_platform.detect_source(stem, archive_hint, head, tail)
+    platform_extracted = detected_platform
+
+    if sidecar_platform:
+        final_platform = sidecar_platform
+        plat = normalize.normalize_platform(sidecar_platform)
+    elif detected_platform:
+        final_platform = detected_platform
+        plat = normalize.PlatformNorm(
+            standard=detected_platform, known=True, source="detect_source", hit_alias=""
+        )
+    else:
+        final_platform = ""
+        plat = normalize.normalize_platform(stem)
+
     return ExtractedMeta(
         title=title[:255],
         author=author,
         series=series[:255],
         summary=summary[:2000],
         tags=tags[:500],
-        source_platform=source_platform[:40],
+        source_platform=final_platform[:40],
         completion=completion,
         author_pending=author_pending,
         title_from_filename=title_from_name,
@@ -133,4 +170,6 @@ def extract_meta(txt_path: Path, body: str) -> ExtractedMeta:
         platform_known=plat.known,
         platform_source=plat.source,
         platform_hit_alias=plat.hit_alias[:40],
+        tags_extracted=tags_extracted[:500],
+        platform_extracted=platform_extracted[:40],
     )

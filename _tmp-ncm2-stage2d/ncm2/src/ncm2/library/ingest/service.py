@@ -260,11 +260,13 @@ class IngestService:
         scope: Path | None = None,
         source_label: str = "",
         snapshot: Any = None,
+        archive_name: str = "",
+        parent_name: str = "",
     ) -> IngestItemResult:
         try:
             return self._process_one(
                 path, task_id, scope=scope, source_label=source_label,
-                snapshot=snapshot,
+                snapshot=snapshot, archive_name=archive_name, parent_name=parent_name,
             )
         except SourcePolicyError as exc:
             return self._failed(path, str(exc), kind=exc.kind)
@@ -282,6 +284,8 @@ class IngestService:
         scope: Path | None = None,
         source_label: str = "",
         snapshot: Any = None,
+        archive_name: str = "",
+        parent_name: str = "",
     ) -> IngestItemResult:
         # 读取前二次复核：收集阶段与读取阶段之间路径若被替换 / 越界，
         # 在此重新过守卫与边界；有快照时再复核身份（inode / mtime / size / 重解析），
@@ -338,7 +342,10 @@ class IngestService:
             )
 
         body = decoded.text
-        meta = extract_meta(path, body)
+        meta = extract_meta(
+            path, body, archive_name=archive_name,
+            parent_name=parent_name or path.parent.name,
+        )
         cleaned_body = clean_body(body)
         summary = clean_summary(meta.summary)
 
@@ -476,6 +483,8 @@ class IngestService:
             chapter_count=signal.chapter_count, evidence=signal_evidence,
             needs_confirm=needs_confirm, reason=ded.reason,
             candidate_of=ded.existing_book_id,
+            tags_extracted=meta.tags_extracted,
+            platform_extracted=meta.platform_extracted,
         )
 
     def _register_source(
@@ -961,11 +970,14 @@ class IngestService:
                 ))
 
             products: list[IngestItemResult] = []
+            archive_stem = Path(label).stem
             for target, rel in archive.extracted:
                 if cancel_check is not None and cancel_check():
                     break
+                rel_parent = Path(rel).parent.as_posix()
                 products.append(self._ingest_file(
                     target, task_id, scope=extract_dir, source_label=f"{label}::{rel}",
+                    archive_name=archive_stem, parent_name=rel_parent,
                 ))
 
             results.append(self._archive_summary(path, label, products))

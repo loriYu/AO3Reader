@@ -26,13 +26,14 @@ from .models import (
     RATING_UNRATED,
 )
 
-# 本批开放给人工编辑的字段白名单。
-# series / source_platform 旧版无人工编辑入口（导入 / 识别阶段写入），本批不开放；
+# 本批开放给受控写回的字段白名单。
+# source_platform 仅开放给识别 / 导入链路的受控回填（候选必须来自 detect_source
+# 标准名或空串）；人工编辑对话框仍不提供平台入口，series 继续关闭。
 # update_seq / update_source 属连载专题；confirmed / needs_confirm / title_flagged /
 # author_pending / body_cleaned 属确认 / 清洗专题；book_id / created_at 为身份与
 # 时间戳，禁改。
 EDITABLE_FIELDS: frozenset[str] = frozenset(
-    {"title", "author", "completion", "tags", "summary", "rating"}
+    {"title", "author", "completion", "tags", "summary", "rating", "source_platform"}
 )
 
 # 人工可设置的分级（排除程序判定的待删候选档 1）。
@@ -97,6 +98,22 @@ def _validate_rating(raw: Any) -> tuple[int, list[str]]:
     return value, []
 
 
+def _validate_source_platform(raw: Any) -> tuple[str, list[str]]:
+    """平台回填只接受 16 个 detect_source 标准名或空串；自由文本一律拒绝。
+
+    平台线索不得作为打星 / 清洗 / 删除 / 上传等危险操作的授权依据；本校验只是
+    受控回填入口的最后一道收口，不据题材、作者名或文风推断平台。
+    """
+    text = str(raw or "").strip()
+    if not text:
+        return "", []
+    from .ingest import source_platform as _platform
+
+    if text in _platform.PLATFORM_ALIASES:
+        return text, []
+    return "", [f"来源平台取值非法：{text!r}（仅接受已知标准平台名或空串）"]
+
+
 # 字段名 -> 校验函数。
 _VALIDATORS = {
     "title": _validate_title,
@@ -104,6 +121,7 @@ _VALIDATORS = {
     "completion": _validate_completion,
     "summary": _validate_summary,
     "rating": _validate_rating,
+    "source_platform": _validate_source_platform,
 }
 
 

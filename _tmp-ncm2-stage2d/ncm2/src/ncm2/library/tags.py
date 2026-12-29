@@ -103,19 +103,27 @@ def merge_groups(
 ) -> list[dict[str, str]]:
     """以新标签为准，保留原有同名标签的分组。
 
-    编辑框只回填标签名、不含分组；写回时同名标签沿用旧分组，新增标签才归
-    ``其他``，避免整组被无提示降级到「其他」。旧标签中未出现在新集合的条目
-    被移除（与整体替换语义一致）。
+    编辑框只回填标签名、不含分组；写回时同名标签沿用旧分组，新增标签才按
+    ``tag_taxonomy.normalize_manual`` 归到体系分组（不认识的归 ``其他``），避免
+    整组被无提示降级到「其他」。旧标签中未出现在新集合的条目被移除（与整体
+    替换语义一致）。
 
     ``new_text`` 兼容两种形态：标签 JSON 文本 / 列表（结构化候选），或编辑框
     自由文本（顿号 / 空格 / 逗号分隔）；结构化输入按标签结构解析，自由文本
-    才走归一化拆分。
+    才走 ``normalize_manual`` 规整，不退回逐字符拆分 JSON。
     """
     old_groups = {
         item["t"]: (item.get("g") or DEFAULT_GROUP) for item in old_tags
     }
     parsed = parse_tags(new_text)
-    new_list = parsed if parsed else normalize_tags_text(new_text)
+    if parsed:
+        new_list = parsed
+    else:
+        # 自由文本分支接入标签体系规整：认识的标签归体系分组，不认识归其他；
+        # 仍保留原分隔兼容，不做逐字符拆分。
+        from .ingest import tag_taxonomy
+
+        new_list = tag_taxonomy.normalize_manual(str(new_text or ""))
     out: list[dict[str, str]] = []
     seen: set[str] = set()
     for tag in new_list:

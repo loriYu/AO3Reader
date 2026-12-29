@@ -108,7 +108,7 @@ def test_roundtrip_tags(env):
     res = writer.apply_edit(BID6, {"tags": "日常、古风、山居"})
     assert res.ok, res.reason
     tags = tags_mod.parse_tags(reader.get_detail(BID6).base.tags)
-    assert {t["t"] for t in tags} == {"日常", "古风", "山居"}
+    assert {t["t"] for t in tags} == {"日常", "古代", "山居"}
 
 
 def test_roundtrip_summary(env):
@@ -256,7 +256,7 @@ def test_list_and_detail_consistent_after_save(env):
     assert row.author == detail.base.author == "一致性作者"
     assert row.completion == detail.base.completion == "未完结"
     assert row.rating == detail.base.rating == 3
-    assert row.tag_text == "日常、古风"
+    assert row.tag_text == "日常、古代"
     assert detail.summary == "一致性简介。"
 
 
@@ -300,9 +300,11 @@ def test_non_whitelist_fields_stripped_and_not_written(env):
         "needs_confirm": before.needs_confirm, "title_flagged": before.title_flagged,
         "author_pending": before.author_pending, "created_at": before.created_at,
     }
+    # source_platform 本批已纳入受控白名单（仅接受已知标准名），不再属于越权字段；
+    # series / 系统派生字段仍不得越权写入。
     res = writer.apply_edit(BID1, {
         "title": "白名单内书名",
-        "series": "越权系列", "source_platform": "越权平台",
+        "series": "越权系列",
         "body_cleaned": False, "confirmed": False, "needs_confirm": True,
         "book_id": "z", "created_at": "1970-01-01",
     })

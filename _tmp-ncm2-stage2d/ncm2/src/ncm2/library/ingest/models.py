@@ -74,6 +74,10 @@ class ExtractedMeta:
     platform_known: bool = False
     platform_source: str = ""
     platform_hit_alias: str = ""
+    # 识别 / 导入期纯抽取得到的标签 / 平台候选（未受 sidecar 覆盖前），留痕可追踪；
+    # 最终入库值仍以 ``tags`` / ``source_platform`` 为准。
+    tags_extracted: str = ""
+    platform_extracted: str = ""
 
 
 @dataclass(frozen=True)
@@ -110,6 +114,10 @@ class IngestItemResult:
     evidence: tuple = ()
     # 导入期保留的正文规则标题候选（同 ExtractedMeta.meta_title）；不覆盖 ``title``。
     meta_title: str = ""
+    # 导入期纯抽取得到的标签 / 平台候选留痕（未受 sidecar 覆盖前）；最终入库值以
+    # books.tags / books.source_platform 为准。
+    tags_extracted: str = ""
+    platform_extracted: str = ""
 
 
 @dataclass(frozen=True)

@@ -36,7 +36,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ...library import models
+from ...library import models, tags as tags_mod
 from ...library.ingest import intro_clean
 
 #: 识别命名作用域选项。
@@ -61,6 +61,20 @@ _IDENT_COLUMNS = ("勾选", "书名（原）", "建议书名", "作者（原）"
 _SUMMARY_COLUMNS = ("勾选", "原简介", "新候选简介", "状态", "原因", "来源指纹")
 #: 完结扫描表列。
 _COMPL_COLUMNS = ("勾选", "资料", "原状态", "建议状态", "原因", "目标状态")
+#: 标签 / 平台表列。
+_META_COLUMNS = ("勾选", "资料", "旧标签", "新标签候选", "旧平台", "新平台候选",
+                 "状态", "原因", "指纹")
+
+#: 标签 / 平台候选状态展示文案。
+_META_STATUS_LABELS = {
+    "changed": "可回填",
+    "same": "与当前相同",
+    "empty": "空候选",
+    "protected": "已有值受保护",
+}
+
+#: 可进入回填白名单的候选状态。
+_META_ELIGIBLE = {"changed", "protected"}
 
 _ACTOR = "ui-local"
 
@@ -95,6 +109,12 @@ class IdentifyPage(QWidget):
         self._ident: dict[str, Any] = {}
         self._summaries: dict[str, Any] = {}
         self._completions: dict[str, Any] = {}
+        self._tags: dict[str, Any] = {}
+        self._platforms: dict[str, Any] = {}
+        # 标签 / 平台已确认预览的白名单快照（分开存，便于各自受控写回）。
+        self._meta_tag_scope: dict[str, Any] | None = None
+        self._meta_plat_scope: dict[str, Any] | None = None
+        self._meta_selected: set[str] | None = None
         # 完结扫描勾选集合在刷新 / 回读时保留，避免回写后选择被清空。
         self._compl_selected: set[str] = set()
         # 回写后逐本更新的最新完结状态（缓存建议仍保留，避免重扫把已确认条目滤掉）。
@@ -128,6 +148,7 @@ class IdentifyPage(QWidget):
         self._build_ident_tab()
         self._build_summary_tab()
         self._build_completion_tab()
+        self._build_meta_tab()
 
         root.addWidget(QLabel("执行结果（逐本独立，部分失败不代表整批成功）："))
         self.result_table = QTableWidget(0, 4)
@@ -238,6 +259,36 @@ class IdentifyPage(QWidget):
         actions.addStretch(1)
         page.layout().addLayout(actions)
         self.tabs.addTab(page, "完结扫描")
+
+    def _build_meta_tab(self) -> None:
+        page = QWidget()
+        page.setLayout(QVBoxLayout(page))
+        bar = QHBoxLayout()
+        self.meta_read_btn = QPushButton("读取标签 / 平台候选")
+        self.meta_read_btn.clicked.connect(self._on_read_meta)
+        self.meta_override_check = QCheckBox("允许覆盖已有非空标签 / 平台")
+        bar.addWidget(self.meta_read_btn)
+        bar.addWidget(self.meta_override_check)
+        bar.addStretch(1)
+        page.layout().addLayout(bar)
+
+        self.meta_table = QTableWidget(0, len(_META_COLUMNS))
+        self.meta_table.setHorizontalHeaderLabels(_META_COLUMNS)
+        self.meta_table.verticalHeader().setVisible(False)
+        self.meta_table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.meta_table.setAlternatingRowColors(True)
+        page.layout().addWidget(self.meta_table, stretch=1)
+
+        actions = QHBoxLayout()
+        self.meta_preview_btn = QPushButton("预览所选")
+        self.meta_preview_btn.clicked.connect(self._on_meta_preview)
+        self.meta_apply_btn = QPushButton("回填所选")
+        self.meta_apply_btn.clicked.connect(self._on_meta_apply)
+        actions.addWidget(self.meta_preview_btn)
+        actions.addWidget(self.meta_apply_btn)
+        actions.addStretch(1)
+        page.layout().addLayout(actions)
+        self.tabs.addTab(page, "标签 / 平台")
 
     # ------------------------------------------------------------------ 脱敏 / 准入
 
@@ -640,6 +691,144 @@ class IdentifyPage(QWidget):
             return
         self._finish_apply(results)
 
+    # ------------------------------------------------------------------ 标签 / 平台
+
+    @staticmethod
+    def _tag_text(serialized: str) -> str:
+        return tags_mod.tags_to_text(tags_mod.parse_tags(serialized))
+
+    def _on_read_meta(self) -> None:
+        if self._svc is None:
+            self._set_results([], "识别服务未装配。")
+            return
+        try:
+            tag_suggestions = self._svc.suggest_tags(None)
+            platform_suggestions = self._svc.suggest_platforms(None)
+        except Exception as exc:  # noqa: BLE001
+            self._set_results([], f"读取标签 / 平台候选失败：{self._mask(exc)}")
+            return
+        self._tags = {s.book_id: s for s in tag_suggestions}
+        self._platforms = {s.book_id: s for s in platform_suggestions}
+        self._meta_tag_scope = None
+        self._meta_plat_scope = None
+        self._meta_selected = None
+        self._render_meta()
+        self._set_results(
+            [], f"读取 {len(self._tags)} 条标签、{len(self._platforms)} 条平台候选（只读）。"
+        )
+
+    def _render_meta(self) -> None:
+        self.meta_table.blockSignals(True)
+        self.meta_table.setRowCount(0)
+        book_ids = sorted(set(self._tags) | set(self._platforms))
+        for book_id in book_ids:
+            t = self._tags.get(book_id)
+            p = self._platforms.get(book_id)
+            row = self.meta_table.rowCount()
+            self.meta_table.insertRow(row)
+            tag_eligible = bool(t and t.status in _META_ELIGIBLE)
+            plat_eligible = bool(p and p.status in _META_ELIGIBLE)
+            box = QCheckBox()
+            box.setEnabled(tag_eligible or plat_eligible)
+            self.meta_table.setCellWidget(row, 0, box)
+
+            name_item = self._cell(self._mask(book_id))
+            name_item.setData(Qt.UserRole, book_id)
+            self.meta_table.setItem(row, 1, name_item)
+
+            old_tags = self._tag_text(t.old_tags) if t else ""
+            new_tags = self._tag_text(t.new_tags) if t else ""
+            old_plat = p.old_platform if p else ""
+            new_plat = p.new_platform if p else ""
+            status = t.status if t else (p.status if p else "empty")
+            reasons = tuple((t.reasons if t else ())) + tuple((p.reasons if p else ()))
+            fingerprint = (t.source_sha256 if t else (p.source_sha256 if p else ""))
+
+            self.meta_table.setItem(row, 2, self._cell(self._mask(old_tags)))
+            self.meta_table.setItem(row, 3, self._cell(self._mask(new_tags)))
+            self.meta_table.setItem(row, 4, self._cell(self._mask(old_plat)))
+            self.meta_table.setItem(row, 5, self._cell(self._mask(new_plat)))
+            self.meta_table.setItem(row, 6, self._cell(_META_STATUS_LABELS.get(status, status)))
+            self.meta_table.setItem(row, 7, self._cell(self._mask("、".join(reasons))))
+            self.meta_table.setItem(row, 8, self._cell(self._mask(fingerprint[:12])))
+        self.meta_table.blockSignals(False)
+
+    def _meta_checked_ids(self) -> list[str]:
+        ids: list[str] = []
+        for row in range(self.meta_table.rowCount()):
+            box = self.meta_table.cellWidget(row, 0)
+            if box is not None and box.isChecked():
+                item = self.meta_table.item(row, 1)
+                if item is not None:
+                    ids.append(str(item.data(Qt.UserRole)))
+        return ids
+
+    def _meta_choices(self) -> tuple[dict[str, dict[str, str]], dict[str, dict[str, str]]]:
+        tag_choices: dict[str, dict[str, str]] = {}
+        plat_choices: dict[str, dict[str, str]] = {}
+        for book_id in self._meta_checked_ids():
+            t = self._tags.get(book_id)
+            p = self._platforms.get(book_id)
+            if t and t.status in _META_ELIGIBLE and t.new_tags.strip():
+                tag_choices[book_id] = {"tags": t.new_tags}
+            if p and p.status in _META_ELIGIBLE and p.new_platform.strip():
+                plat_choices[book_id] = {"source_platform": p.new_platform}
+        return tag_choices, plat_choices
+
+    def _on_meta_preview(self) -> None:
+        if self._svc is None:
+            return
+        tag_choices, plat_choices = self._meta_choices()
+        if not tag_choices and not plat_choices:
+            self._set_results([], "勾选行没有可回填的标签 / 平台候选。")
+            return
+        try:
+            tag_scope = self._svc.tag_scope(list(self._tags.values()))
+            plat_scope = self._svc.platform_scope(list(self._platforms.values()))
+        except Exception as exc:  # noqa: BLE001
+            self._set_results([], f"预览异常：{self._mask(exc)}")
+            return
+        selected = set(self._meta_checked_ids())
+        self._meta_tag_scope = {k: v for k, v in tag_scope.items() if k in selected}
+        self._meta_plat_scope = {k: v for k, v in plat_scope.items() if k in selected}
+        self._meta_selected = selected
+        if not self._meta_tag_scope and not self._meta_plat_scope:
+            self._set_results([], "无可预览的标签 / 平台候选。")
+            return
+        self._set_results([], f"预览完成：{len(self._meta_tag_scope)} 条标签、"
+                              f"{len(self._meta_plat_scope)} 条平台候选可回填。")
+
+    def _on_meta_apply(self) -> None:
+        if self._svc is None:
+            return
+        if self._meta_tag_scope is None or self._meta_plat_scope is None or self._meta_selected is None:
+            self._set_results([], "请先点击「预览所选」，确认候选后再回填。")
+            return
+        tag_choices, plat_choices = self._meta_choices()
+        selected = set(self._meta_checked_ids())
+        if selected != self._meta_selected:
+            self._meta_tag_scope = None
+            self._meta_plat_scope = None
+            self._meta_selected = None
+            self._set_results([], "勾选集合已与上次预览不一致，请重新预览。")
+            return
+        override = self.meta_override_check.isChecked()
+        results: list[dict[str, Any]] = []
+        try:
+            tag_choices = {k: v for k, v in tag_choices.items() if k in self._meta_tag_scope}
+            plat_choices = {k: v for k, v in plat_choices.items() if k in self._meta_plat_scope}
+            # 同书标签 + 平台合并为单次受控写回，避免先后两次写回推后 updated_at、
+            # 使第二次乐观并发快照误判过期；门禁 / 候选双绑定口径不变。
+            results = self._svc.apply_meta(
+                tag_choices, plat_choices,
+                tag_scope=self._meta_tag_scope, plat_scope=self._meta_plat_scope,
+                override_tags=override, override_platform=override,
+            )
+        except Exception as exc:  # noqa: BLE001
+            self._set_results([], f"回填异常：{self._mask(exc)}")
+            return
+        self._finish_apply(results)
+
     # ------------------------------------------------------------------ 结果渲染
 
     def _render_preview_entries(self, entries: Any) -> None:
@@ -695,6 +884,8 @@ class IdentifyPage(QWidget):
             self._render_summaries()
         if self._completions:
             self._render_completions()
+        if self._tags or self._platforms:
+            self._render_meta()
 
     def refresh_presentation(self) -> None:
         """隐私 / 准入结论变化后由主窗口触发刷新。"""
@@ -710,6 +901,12 @@ class IdentifyPage(QWidget):
 
     def completion_count(self) -> int:
         return len(self._completions)
+
+    def tag_count(self) -> int:
+        return len(self._tags)
+
+    def platform_count(self) -> int:
+        return len(self._platforms)
 
     def batch_results(self) -> list[dict[str, Any]]:
         return list(self._results)

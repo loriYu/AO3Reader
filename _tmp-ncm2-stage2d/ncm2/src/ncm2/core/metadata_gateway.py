@@ -33,7 +33,8 @@ from ..security.ticket import AssemblyCredential, ExecutionTicket
 # library 包初始化而形成 core→library→tasks→security→core 的循环导入。
 
 # 进入撤销快照 / 比对的字段（与可编辑白名单对齐）。
-_SNAPSHOT_FIELDS = ("title", "author", "completion", "tags", "summary", "rating")
+_SNAPSHOT_FIELDS = ("title", "author", "completion", "tags", "summary", "rating",
+                     "source_platform")
 
 
 class MetadataGatewayError(RuntimeError):

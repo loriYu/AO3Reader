@@ -106,9 +106,9 @@ def test_preview_batch_counts_statuses(env):
 
 def test_non_whitelisted_fields_are_stripped(env):
     _db, _entry, writer, _ = env
-    # 身份 / 后续专题字段不得进入变更草稿。
+    # 身份 / 后续专题字段不得进入变更草稿；平台只接受已知标准名，非法值一并被校验拒绝。
     preview = writer.preview_edit(
-        BID1, {"title": "改名", "series": "x", "source_platform": "y", "book_id": "z"}
+        BID1, {"title": "改名", "series": "x", "source_platform": "不存在的站点", "book_id": "z"}
     )
     fields = [c.field for c in preview.changes]
     assert "series" not in fields
@@ -129,9 +129,9 @@ def test_apply_edit_writes_through_entry_and_reader_reflects(env):
     assert detail.base.title == "河上月色·定稿"
     assert detail.base.completion == "未完结"
     assert detail.base.rating == 2
-    # 标签保持旧版 JSON 结构，可被解析还原。
+    # 标签保持旧版 JSON 结构，可被解析还原；古风规整为体系标签古代。
     tags = tags_mod.parse_tags(detail.base.tags)
-    assert {t["t"] for t in tags} == {"日常", "古风"}
+    assert {t["t"] for t in tags} == {"日常", "古代"}
 
 
 def test_apply_edit_rating_candidate_rejected(env):

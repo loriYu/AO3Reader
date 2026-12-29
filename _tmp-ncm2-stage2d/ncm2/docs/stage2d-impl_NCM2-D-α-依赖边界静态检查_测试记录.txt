@@ -1,0 +1,78 @@
+NCM2 批次 D-α · 模块依赖边界静态检查 · 测试记录
+======================================================================
+
+开工基线
+--------
+- NCM2 HEAD: 974e7417234b3b1f898bde0f85350c427bf19763（= origin/main，fetch 核对一致）
+- NCM1 固定对照: eaa3665830a91b8944e3c68ff9f96152f7ec4eb4（v0.4.207 快照）
+- 环境: vm Linux；Python 3.12.11；pytest 9.2.0；PySide6 6.12.1；SQLAlchemy 2.1.9；
+  QT_QPA_PLATFORM=offscreen；无 Windows 实机。
+
+测试方式
+--------
+- 扫描器为纯 AST 静态分析：只解析源码 import 节点，不执行被扫描模块；
+  合成片段（tmp_path）仅用于证明检测能力，真实生产源码由独立用例全量扫描覆盖。
+- 不连正式库、正式资料目录或云端；隔离夹具不触发任何真实上传 / 下载 / 删除 / 覆盖。
+- 复用既有契约常量与既有攻击链 / 绕过 / 适配器拒绝用例，未另造平行门禁。
+
+D-α 新增定向用例
+--------------
+命令:
+  cd _tmp-ncm2-stage2d/ncm2
+  PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q \
+    tests/test_d_alpha_dependency_boundary.py
+结果: 12 passed in 1.64s（0 failed）
+
+定向用例覆盖点
+--------------
+1. 业务层直接 import 受保护适配器模块 → 违规（kind=import，含模块 / 类名）；
+2. 业务层 from 受保护适配器 import 受保护类 → 违规（kind=from）；
+3. 业务层直依赖适配器契约 Protocol ProtectedAdapter → 违规；
+4. 别名导入（as）仍识别违规，并记录别名；
+5. 相对导入形式仍识别违规，按包层级 + level 解析到正确 FQN；
+6. 经执行入口接口 ProtectedEntry 的合法依赖通过；
+7. 安全侧支撑依赖（Permit / GrantService / OperationKind 等非适配器）不误报；
+8. 安全装配层（security）内部导入适配器不判违规；实现层（core）相互引用不判违规；
+9. 测试目录在生产源码根之外，扫描器不下降到该目录；
+10. 违规报告含文件路径、行号、导入模块与目标类名（别名一并呈现）；
+11. 真实生产源码（src/ncm2 全量）扫描零违规；
+12. 受保护适配器类名全部登记在扫描器禁止清单，与 entry.py 契约方向一致。
+
+相关回归
+--------
+命令:
+  PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q \
+    tests/test_d_alpha_dependency_boundary.py \
+    tests/test_entry_contract.py \
+    tests/test_entry_point.py \
+    tests/test_g0_d5_10_write_bypass_four_check.py \
+    tests/test_d4_grant_entry.py
+结果: 95 passed in 6.68s（0 failed）
+- 含既有入口契约 / 装配 / 攻击链 / 绕过四路径 / D4 授权拒绝用例；既有适配器拒绝、
+  伪造 / 篡改 / 复用 / 跨签发器 / 主体操作不符 / 过期撤销 / 对象变化 / 直装网关 /
+  归档 / 自装配 / 锚点不符等用例全部继续通过，无退化。
+
+全量回归
+--------
+命令:
+  find . -name __pycache__ -type d -prune -exec rm -rf {} +
+  PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q tests/
+结果: 2224 passed, 2 skipped, 0 failed in 432.75s（107 warnings）
+- 全量基线 2212 passed / 2 skipped；本批新增 12 例，合计 2224 passed。
+- 2 skipped 为既有 Windows 专用用例，Linux 按设计跳过。
+
+对照与差异统计
+--------------
+- 新增源码: security/dependency_boundary.py（AST 扫描器，纯静态，无运行时副作用）；
+  新增测试: test_d_alpha_dependency_boundary.py（12 例）。
+- 未改 ProtectedOperationEntry / ProtectedAdapter / PolicyGate / PathGuard / 审计前置 /
+  副作用前锁 / 单次消费 / 完整性 HMAC / 装配锚点；未放宽 fail-closed。
+- 未改授权模型、许可、执行入口、适配器实现、UI、Schema、配置与既有台账；
+  TASK/TTL、多次 / 多对象授权、跨进程能力未扩展；D-β/γ/δ 未启动。
+- 扫描器不扫描 tests/ 目录；豁免 security / core / db 三层，理由见交付说明 §四；
+  HashService / PathGuard / BackupStorage 等只读支撑件不在禁止集内。
+
+Windows 未测项
+--------------
+- 未在 Windows 实机执行 pytest；扫描器为纯 AST 文本解析，无平台相关 API。
+- Linux offscreen 结果不冒充 Windows 通过；Windows 差异留待后续实机回归。

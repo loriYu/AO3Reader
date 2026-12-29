@@ -72,6 +72,8 @@ def test_full_assembly_expires_unconsumed_and_keeps_terminal(
     """完整装配路径：ISSUED 重启失效转 EXPIRED；CONSUMED 终态保持。"""
     from ncm2.library import orm
     monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("NCM2_SIGNING_DIR", str(tmp_path))
+    monkeypatch.setenv("NCM2_SIGNING_FILE_FALLBACK", "1")
     db_path = tmp_path / "Database" / "ncm2.db"
     issued_id, consumed_id = _seed_grants(db_path)
 
@@ -101,6 +103,8 @@ def test_grant_slot_not_published_before_recovery(
     from ncm2.context import AppContext
     from ncm2.security import GrantService
     monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("NCM2_SIGNING_DIR", str(tmp_path))
+    monkeypatch.setenv("NCM2_SIGNING_FILE_FALLBACK", "1")
     ctx = AppContext()
     try:
         db = ctx.attach_database()
@@ -131,6 +135,8 @@ def test_recovery_failure_fails_closed(
     from ncm2.context import AppContext
     from ncm2.security import GrantService
     monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("NCM2_SIGNING_DIR", str(tmp_path))
+    monkeypatch.setenv("NCM2_SIGNING_FILE_FALLBACK", "1")
     db_path = tmp_path / "Database" / "ncm2.db"
     _seed_grants(db_path)
 
@@ -161,6 +167,8 @@ def test_second_assembly_is_idempotent(
     """重复启动恢复幂等：第二次装配不报错，终态不回退、不产生错误状态变化。"""
     from ncm2.library import orm
     monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("NCM2_SIGNING_DIR", str(tmp_path))
+    monkeypatch.setenv("NCM2_SIGNING_FILE_FALLBACK", "1")
     db_path = tmp_path / "Database" / "ncm2.db"
     issued_id, consumed_id = _seed_grants(db_path)
 
@@ -185,6 +193,8 @@ def test_grant_slot_is_controlled_registration(
     """grant_service 为受控槽位；未知槽位仍拒绝注册 / 取用。"""
     from ncm2.context import AppContext
     monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("NCM2_SIGNING_DIR", str(tmp_path))
+    monkeypatch.setenv("NCM2_SIGNING_FILE_FALLBACK", "1")
     ctx = AppContext()
     assert "grant_service" in ctx.slots()
     with pytest.raises(KeyError):

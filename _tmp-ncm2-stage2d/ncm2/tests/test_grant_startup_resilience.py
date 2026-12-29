@@ -32,6 +32,8 @@ def test_migration_create_all_failure_aborts_assembly(
     from ncm2.db import base as db_base
 
     monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("NCM2_SIGNING_DIR", str(tmp_path))
+    monkeypatch.setenv("NCM2_SIGNING_FILE_FALLBACK", "1")
 
     def _boom(_engine, *args, **kwargs):
         raise OperationalError("migrate", {}, "模拟建表阶段数据库异常")
@@ -61,6 +63,8 @@ def test_recovery_failure_preserves_original_error_and_blocks_grant_slot(
     from ncm2.security import GrantService
 
     monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("NCM2_SIGNING_DIR", str(tmp_path))
+    monkeypatch.setenv("NCM2_SIGNING_FILE_FALLBACK", "1")
 
     def _boom(self, *, now=None):
         raise RuntimeError("模拟启动恢复失败")
@@ -95,6 +99,8 @@ def test_close_swallows_closer_failure_and_completes(
     from ncm2.context import AppContext
 
     monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("NCM2_SIGNING_DIR", str(tmp_path))
+    monkeypatch.setenv("NCM2_SIGNING_FILE_FALLBACK", "1")
 
     class _BoomService:
         def close(self):

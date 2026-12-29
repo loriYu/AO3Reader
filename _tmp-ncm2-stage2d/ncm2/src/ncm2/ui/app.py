@@ -10,8 +10,10 @@
 
 from __future__ import annotations
 
+import os
 import sys
-from typing import Sequence
+from pathlib import Path
+from typing import Any, Sequence
 
 from PySide6.QtWidgets import QApplication
 
@@ -50,11 +52,27 @@ class Ncm2Application:
         *,
         seed: bool = False,
         context: AppContext | None = None,
+        signing_store: Any = None,
     ) -> None:
         self.app = QApplication.instance() or QApplication(
             list(argv) if argv is not None else sys.argv
         )
         self.context = context or AppContext()
+        # UV-7B：生产装配经平台持久可信 Store 取得同一份签名材料；首选凭据不可用
+        # 即 fail-closed，不生成临时秘密、不静默退化明文兜底。文件兜底仅在
+        # NCM2_SIGNING_FILE_FALLBACK 显式开启时允许（默认关闭）。
+        if signing_store is not None:
+            self.context.attach_signing_store(signing_store)
+        elif context is None:
+            fallback_dir = None
+            if os.environ.get("NCM2_SIGNING_DIR", "").strip():
+                fallback_dir = Path(os.environ["NCM2_SIGNING_DIR"].strip())
+            fallback_enabled = os.environ.get(
+                "NCM2_SIGNING_FILE_FALLBACK", ""
+            ).strip().lower() in ("1", "true", "yes", "on")
+            self.context.attach_production_signing_store(
+                fallback_enabled=fallback_enabled, fallback_dir=fallback_dir,
+            )
 
         db = self.context.attach_database()
         # D-β/D-γ：进程内共享事件总线，供注册表 / 授权服务发布通知、页面订阅刷新。

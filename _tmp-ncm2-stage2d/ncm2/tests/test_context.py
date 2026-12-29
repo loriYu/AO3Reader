@@ -103,6 +103,9 @@ def test_attach_protected_entry_hides_adapters(tmp_path, monkeypatch):
 def test_entrypoint_builds_isolated_app(tmp_path, monkeypatch):
     """批次 A：入口离线装配应用（不进 Qt 事件循环），路径隔离且读者就绪。"""
     monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+    # 隔离集成测试：显式启用受限文件兜底作为持久签名材料来源（默认关闭，仅本测试 opt-in）。
+    monkeypatch.setenv("NCM2_SIGNING_DIR", str(tmp_path))
+    monkeypatch.setenv("NCM2_SIGNING_FILE_FALLBACK", "1")
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from main import create_application
 

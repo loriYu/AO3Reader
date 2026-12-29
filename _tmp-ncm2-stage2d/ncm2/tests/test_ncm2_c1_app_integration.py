@@ -28,6 +28,9 @@ from ncm2.rules.rule_store import RuleStoreError  # noqa: E402
 
 def _boot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+    # 隔离集成测试：显式启用受限文件兜底作为持久签名材料来源（默认关闭，仅本测试 opt-in）。
+    monkeypatch.setenv("NCM2_SIGNING_DIR", str(tmp_path))
+    monkeypatch.setenv("NCM2_SIGNING_FILE_FALLBACK", "1")
     from main import create_application
 
     return create_application([])

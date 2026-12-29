@@ -1,0 +1,83 @@
+NCM2 批次 UV-7B-IMPL R2 · 生产持久化 SigningSecretStore 接入 · 测试记录
+======================================================================
+
+定位
+----
+- 在上一批已落地的 SigningMaterial / SigningKeySet / Store 抽象与三服务统一注入基础上，
+  把受信任持久化 SigningSecretStore 接入 AppContext 生产链；三平台后端按真实环境实现，
+  不能实现 / 验收的明确标 unsupported/unverified，不冒充三平台完成。
+- 不重做已完成的材料模型、HMAC、三服务注入与 UV-7A。
+- 未改授权签发 / 消费 / 撤销状态机、HMAC 校验规则、绑定核验、模式代际、审计前置、
+  副作用前锁、ONCE / max_uses=1、D-α~D-δ 既有机制。
+- 未新增生产共享秘密存储；未宣称生产跨进程 HMAC 已整体落地；未连 N1 正式库 /
+  正式资料目录 / 真实云端；未执行真实上传 / 下载 / 删除 / 覆盖 / 迁移 / 对账 / 清理；
+  缤纷 S3 继续暂停；未启动 E1–E4；未解除生产写门禁。
+
+固定基线
+--------
+- UV-7B-IMPL 功能提交: cb965bfed3ebdcf1ff99cf90d62e3f9b253d9467
+- UV-7B-IMPL Raw 留证: f829b22a15beec35603c8d2627420ac535844bfe
+- UV-7A R1 功能基线: 307cd9863d7414bd87e8b47941b66c6c9e1f1316
+- UV-7A R1 Raw: d8aff059e11dc45693dd4bbc9a00d4adb8992aba
+- N1 固定对照: eaa3665830a91b8944e3c68ff9f96152f7ec4eb4
+- 开工前已核对 local HEAD = origin/main = f829b22a…，tracked 工作区干净。
+- 环境: vm Linux；Python 3.12.11；pytest 9.2.0；SQLite 3.49.1；SQLAlchemy 2.1.9；
+  PySide6 6.12.1；QT_QPA_PLATFORM=offscreen；无 Windows / macOS 实机。
+  secretstorage/keyring/jeepney 已装；dbus 模块缺失；DBUS_SESSION_BUS_ADDRESS 未设置。
+
+实现口径
+--------
+- 生产入口 Ncm2Application 在 attach_database 之前经 attach_production_signing_store
+  装配平台持久 Store；同一 OS 用户、同一安装实例多进程取一致材料；issuer_ref 稳定。
+- 文件兜底仅由 NCM2_SIGNING_FILE_FALLBACK（1/true/yes/on）显式开启、NCM2_SIGNING_DIR
+  指定目录，默认关闭；首选不可用即 fail-closed，不生成临时秘密、不静默退化明文兜底。
+- LinuxSecretServiceStore 基于 secretstorage 公开 API：dbus_init → 默认 collection →
+  search_items(application=ncm2-signing)，存在解信封，缺失 generate + create_item 落库。
+  后端缺失 / DBus 不可达 / 钥匙环缺失或锁定返回 None（首选不可用）；材料损坏 / 解封失败 /
+  读写异常直接 fail-closed。
+- Win/mac 适配器为诚实占位，IMPLEMENTATION_STATUS=UNVERIFIED_NOT_IMPLEMENTED，load() 抛
+  SigningStoreUnavailableError，不冒充 DPAPI / Keychain 调用。
+- 平台状态常量：IMPLEMENTED_LIVE_UNVERIFIED / UNVERIFIED_NOT_IMPLEMENTED。
+- 容器层 ephemeral 回退保留为直连容器的隔离 / 测试便利接缝（待复核判断点）。
+
+测试用例（tests/test_uv7b_signing.py，25 例；新增 5 例）
+--------------------------------------------
+上一批保留 20 例：
+- 材料校验：秘密长度非法、身份为空拒绝；from_parts 往返；注入秘密与材料不一致拒绝。
+- Store：静态 Store；兜底默认关闭；兜底往返同材料；0o644 权限过宽拒绝；损坏信封拒绝；
+  格式版本不支持拒绝；Linux 首选不可用且未启用兜底 fail-closed；Win/mac 适配器 fail-closed。
+- 多进程：spawn 双进程经文件兜底读取同一份材料，Queue 同步，不 sleep 猜竞态。
+- 装配：Context 向 grant/confirm 注入同材料；Issuer 用注入材料。
+- 不一致拒绝（CAS 前）：不同安装身份、同身份不同秘密抛 GrantIntegrityError，授权仍 ISSUED/1。
+- 轮换：窗口内 previous 可核验，退役后旧身份拒绝；keyset.match 定位。
+- 秘密不落普通库：DB blob 不含 secret hex 与秘密字节；key_id 不落普通字段。
+
+本批新增 5 例：
+- test_platform_adapters_declare_honest_status：平台状态标记与诚实声明一致。
+- test_production_store_fails_closed_without_fallback：未启用兜底 fail-closed，
+  不残留临时材料、不自动生成秘密放行。
+- test_fresh_store_reload_returns_same_material：全新 Store 实例重启后读回同一材料。
+- test_secret_not_in_public_config_or_argv：秘密不进公开配置与 argv。
+- test_two_processes_share_material_and_hmac_verify：两独立 spawn 进程共享材料，
+  跨进程 compare_digest HMAC 互验成功。
+
+既有回归保留：HMAC 失败不进入 CAS 成功路径；current/previous 轮换与退役；进程崩溃恢复
+（UV-7A E-A/E-B）；ONCE/max_uses=1；UV-7A 多进程竞争与崩溃恢复。
+
+结果
+----
+- 定向（test_uv7b_signing.py + test_uv7a_cross_process.py）: 32 passed, 0 failed。
+- 相关回归（grant/confirm/entry/issuer/context/mode/gate/d4/d5/d6/d7/d_delta 等）:
+  380 passed, 2 skipped, 0 failed。
+- 全量回归: 2316 passed, 2 skipped, 0 failed（277.15s，107 warnings；基线 2311 + 新增 5）。
+
+边界
+----
+- 容器层 ephemeral 回退是否允许保留为隔离接缝，待独立复核判断；若要求容器层严格
+  fail-closed，需再评估既有直连 AppContext 隔离 / 集成测试迁移成本。
+- Linux Secret Service happy path 未在本无头环境验收；真实生成 / 取回 / 解信封 / 落库
+  路径需具备 gnome-keyring / kwallet 的实机复测。
+- Windows DPAPI / 凭据管理器、macOS Keychain 后端未实现未验收；Linux 结果不代表 Win/mac。
+- 兜底文件为 0o600 明文 JSON 信封，尚未做 OS 上下文密封封装；不隔离同用户恶意程序。
+- 不防御同 OS 用户同权限恶意程序；不防御已进入进程内存的执行体读取秘密；不解决
+  跨机器 / 多端同步 / 网络分区一致性。

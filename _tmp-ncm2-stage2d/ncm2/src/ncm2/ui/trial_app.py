@@ -82,7 +82,7 @@ def build_trial_application(
     """装配隔离试用形态；不播种样例数据。"""
     app = QApplication.instance() or QApplication(list(argv) if argv is not None else sys.argv)
 
-    ctx = context or AppContext(paths=load_paths(RUNTIME_TRIAL))
+    ctx = context or AppContext(paths=load_paths(RUNTIME_TRIAL), isolated_test=True)
     paths = ctx.paths
     # 装配前强制校验外部注入 context 的路径：不信任调用方承诺其为隔离试用。
     # 库名 / 各可写目录必须落在试用根内，且与生产根不相交；越界 / 重叠 / 解析失败即拒绝。

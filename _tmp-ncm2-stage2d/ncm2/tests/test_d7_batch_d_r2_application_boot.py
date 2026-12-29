@@ -44,6 +44,8 @@ from ncm2.tasks import GrantTaskError  # noqa: E402
 def _boot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     """经真实入口 ``main.create_application`` 构造应用（不进入事件循环）。"""
     monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("NCM2_SIGNING_DIR", str(tmp_path))
+    monkeypatch.setenv("NCM2_SIGNING_FILE_FALLBACK", "1")
     from main import create_application
 
     return create_application([])
@@ -147,6 +149,8 @@ def test_corrupted_authority_fails_boot_closed(
     _seed_corrupted(db_path, bad_mode, bad_auth, bad_version)
 
     monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("NCM2_SIGNING_DIR", str(tmp_path))
+    monkeypatch.setenv("NCM2_SIGNING_FILE_FALLBACK", "1")
     from main import create_application
 
     with pytest.raises(SecurityContextUnavailableError):
@@ -238,6 +242,8 @@ def test_boot_authority_state_store_read_error_fails_closed(
     monkeypatch.setattr(AppContext, "attach_protected_entry", _spy_attach_entry)
 
     monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("NCM2_SIGNING_DIR", str(tmp_path))
+    monkeypatch.setenv("NCM2_SIGNING_FILE_FALLBACK", "1")
     from main import create_application
 
     with pytest.raises(SecurityContextUnavailableError) as exc_info:

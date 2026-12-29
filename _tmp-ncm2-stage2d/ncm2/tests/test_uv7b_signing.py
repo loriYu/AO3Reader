@@ -13,11 +13,14 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac as hmac_mod
 import json
 import multiprocessing as mp
 import os
 import secrets
 import stat
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -366,3 +369,118 @@ def test_secret_not_persisted_in_plaintext_db(tmp_path: Path) -> None:
     dumped = json.dumps({"issuer_ref": material.issuer_ref, "key_id": material.key_id})
     assert material.secret.hex() not in dumped
     del rec
+
+
+# --------------------------------------------------------------------------- #
+# 平台状态标记、生产 fail-closed、重启持久化、跨进程 HMAC 互验
+# --------------------------------------------------------------------------- #
+
+
+def test_platform_adapters_declare_honest_status() -> None:
+    from ncm2.security.signing import (
+        build_platform_store,
+        STATUS_LIVE_UNVERIFIED,
+        STATUS_NOT_IMPLEMENTED,
+        WindowsCredentialStoreAdapter,
+        KeychainStoreAdapter,
+    )
+
+    linux = build_platform_store()
+    assert linux.IMPLEMENTATION_STATUS == STATUS_LIVE_UNVERIFIED
+    assert WindowsCredentialStoreAdapter().IMPLEMENTATION_STATUS == STATUS_NOT_IMPLEMENTED
+    assert KeychainStoreAdapter().IMPLEMENTATION_STATUS == STATUS_NOT_IMPLEMENTED
+
+
+def test_production_store_fails_closed_without_fallback(tmp_path: Path, monkeypatch) -> None:
+    """生产装配：首选凭据不可用且未显式启用兜底时 fail-closed，不留临时秘密。"""
+    from ncm2.context import AppContext
+
+    monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+    ctx = AppContext()
+    with pytest.raises(SigningStoreUnavailableError):
+        ctx.attach_production_signing_store()
+    # 失败后未在缓存中留下任何临时 / 随机材料。
+    assert ctx._signing_material is None
+
+
+def test_fresh_store_reload_returns_same_material(tmp_path: Path) -> None:
+    """模拟重启：全新构造的 Store 实例重新读取持久信封，材料保持一致。"""
+    path = tmp_path / "signing.json"
+    first = FileFallbackSigningStore(path, enabled=True).load()
+    second = FileFallbackSigningStore(path, enabled=True).load()
+    assert (
+        second.secret, second.issuer_ref, second.key_id, second.format_version
+    ) == (
+        first.secret, first.issuer_ref, first.key_id, first.format_version
+    )
+
+
+def test_secret_not_in_public_config_or_argv() -> None:
+    material = SigningMaterial.generate()
+    public = {
+        "issuer_ref": material.issuer_ref,
+        "key_id": material.key_id,
+        "format_version": material.format_version,
+    }
+    dumped = json.dumps(public)
+    assert material.secret.hex() not in dumped
+    assert material.secret not in dumped.encode("utf-8")
+    argv_blob = " ".join(sys.argv)
+    assert material.secret.hex() not in argv_blob
+    assert material.secret not in argv_blob.encode("utf-8")
+
+
+def _worker_hmac(path: str, queue: mp.Queue, index: int) -> None:
+    from ncm2.security.signing import FileFallbackSigningStore
+
+    try:
+        material = FileFallbackSigningStore(Path(path), enabled=True).load()
+        tag = hmac_mod.new(
+            material.secret, b"cross-process-verify", hashlib.sha256
+        ).hexdigest()
+        queue.put({
+            "index": index,
+            "secret_hex": material.secret.hex(),
+            "issuer_ref": material.issuer_ref,
+            "key_id": material.key_id,
+            "format_version": material.format_version,
+            "tag": tag,
+        })
+    except Exception as exc:  # noqa: BLE001 - worker 收口为失败结果
+        queue.put({"index": index, "error": repr(exc)})
+
+
+def test_two_processes_share_material_and_hmac_verify(tmp_path: Path) -> None:
+    """两个独立进程读取同一持久材料，公开身份一致，HMAC 摘要可跨进程互验。"""
+    path = tmp_path / "signing.json"
+    material = FileFallbackSigningStore(path, enabled=True).load()
+
+    existing = os.environ.get("PYTHONPATH", "")
+    os.environ["PYTHONPATH"] = os.pathsep.join(
+        [str(SRC), str(TESTS_DIR)] + ([existing] if existing else [])
+    )
+
+    ctx = mp.get_context("spawn")
+    queue = ctx.Queue()
+    workers = [
+        ctx.Process(target=_worker_hmac, args=(str(path), queue, i)) for i in range(2)
+    ]
+    for p in workers:
+        p.start()
+    for p in workers:
+        p.join(timeout=10.0)
+
+    results = [queue.get(timeout=10.0) for _ in range(2)]
+    assert "error" not in results[0], results
+    assert "error" not in results[1], results
+
+    expected_tag = hmac_mod.new(
+        material.secret, b"cross-process-verify", hashlib.sha256
+    ).hexdigest()
+    for res in results:
+        assert res["secret_hex"] == material.secret.hex()
+        assert res["issuer_ref"] == material.issuer_ref
+        assert res["key_id"] == material.key_id
+        assert res["format_version"] == material.format_version
+        assert hmac_mod.compare_digest(res["tag"], expected_tag)
+    assert results[0]["tag"] == results[1]["tag"]

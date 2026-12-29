@@ -129,6 +129,8 @@ def test_app_boot_attaches_catalog_page(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, qapp
 ) -> None:
     monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("NCM2_SIGNING_DIR", str(tmp_path))
+    monkeypatch.setenv("NCM2_SIGNING_FILE_FALLBACK", "1")
     from main import create_application
 
     app: Any = create_application([])

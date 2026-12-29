@@ -23,11 +23,15 @@ from typing import Sequence
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
 
-def create_application(argv: Sequence[str] | None = None, *, seed: bool = False):
-    """构造应用装配对象（不进入事件循环）。"""
+def create_application(argv: Sequence[str] | None = None, *, seed: bool = False, signing_store=None):
+    """构造应用装配对象（不进入事件循环）。
+
+    ``signing_store`` 为受控装配注入接缝（测试 / 受控装配）；生产形态由
+    ``Ncm2Application`` 解析持久可信 Store，不默认使用进程内临时材料。
+    """
     from ncm2.ui.app import Ncm2Application
 
-    return Ncm2Application(argv, seed=seed)
+    return Ncm2Application(argv, seed=seed, signing_store=signing_store)
 
 
 def main(argv: list[str] | None = None) -> int:

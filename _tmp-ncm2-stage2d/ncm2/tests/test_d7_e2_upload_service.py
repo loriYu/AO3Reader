@@ -749,6 +749,8 @@ def test_upload_service_assembled_in_real_application(
     """真实 ``Ncm2Application`` 启动：受控上传服务已装配，复用同一闸门 / 注册表；
     生产形态不注入真实传输，且不向窗口 / 任务中心暴露云端写入口。"""
     monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("NCM2_SIGNING_DIR", str(tmp_path))
+    monkeypatch.setenv("NCM2_SIGNING_FILE_FALLBACK", "1")
     from main import create_application
 
     app = create_application([])

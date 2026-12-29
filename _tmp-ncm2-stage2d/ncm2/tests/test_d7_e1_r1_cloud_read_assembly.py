@@ -114,6 +114,8 @@ def _office_registry() -> ModeRegistry:
 def _boot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     """经真实入口 ``main.create_application`` 构造应用（不进入事件循环）。"""
     monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("NCM2_SIGNING_DIR", str(tmp_path))
+    monkeypatch.setenv("NCM2_SIGNING_FILE_FALLBACK", "1")
     from main import create_application
 
     return create_application([])

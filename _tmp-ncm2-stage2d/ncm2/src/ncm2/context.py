@@ -43,14 +43,22 @@ class AppContext:
     """依赖注入容器：按接口装配各基础层服务。"""
 
     def __init__(self, paths: Ncm2Paths | None = None,
-                 logger: logging.Logger | None = None) -> None:
+                 logger: logging.Logger | None = None, *,
+                 isolated_test: bool = False,
+                 signing_store: Any = None,
+                 signing_material: Any = None) -> None:
         self.paths: Ncm2Paths = paths or load_paths()
         self.paths.ensure_dirs()
         self.logger = logger or logging.getLogger("ncm2")
         self._services: dict[str, Any] = {}
         self._closed = False
+        self._isolated_test = isolated_test
         # 受信任装配入口统一持有一份签名材料；授权 / 确认 / 签发服务共享同一实例。
         self._signing_material: Any = None
+        if signing_material is not None:
+            self.attach_signing_material(signing_material)
+        elif signing_store is not None:
+            self.attach_signing_store(signing_store)
 
     # ---- 装配与取用 ----
 
@@ -83,8 +91,32 @@ class AppContext:
         self._signing_material = store.load()
         return self._signing_material
 
+    def attach_production_signing_store(
+        self, *, fallback_enabled: bool = False, fallback_dir: Any = None,
+    ) -> Any:
+        """生产装配：经平台持久可信 Store 读取 / 解封同一份签名材料。
+
+        首选凭据服务不可用、材料缺失、身份 / 材料校验失败、读取异常、权限不合格
+        一律由 Store 层 fail-closed；本方法不生成临时秘密、不静默退化明文兜底，
+        除非 ``fallback_enabled=True`` 显式启用文件兜底。
+        """
+        from .security.signing import build_platform_store
+
+        store = build_platform_store(
+            fallback_enabled=fallback_enabled, fallback_dir=fallback_dir,
+        )
+        return self.attach_signing_store(store)
+
     def _resolve_signing(self) -> Any:
-        """解析统一签名材料；未接入持久 Store 时落到进程内临时接缝（隔离 / 测试用）。"""
+        """解析统一签名材料。
+
+        已注入 / 已从持久 Store 读取的材料直接返回。
+
+        注意：进程内临时接缝（``EphemeralBootstrapStore``）仅供**直连容器的隔离 /
+        测试形态**使用；生产装配由 ``Ncm2Application`` 经
+        ``attach_production_signing_store`` 先接入持久可信 Store，缺失即由
+        Store 层 fail-closed，不在此落到临时秘密。
+        """
         if self._signing_material is not None:
             return self._signing_material
         from .security.signing import EphemeralBootstrapStore

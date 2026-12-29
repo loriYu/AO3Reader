@@ -237,12 +237,7 @@ class FileFallbackSigningStore(SigningSecretStore):
 
     def _write(self, material: SigningMaterial) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        envelope = {
-            "format_version": material.format_version,
-            "issuer_ref": material.issuer_ref,
-            "key_id": material.key_id,
-            "secret_hex": material.secret.hex(),
-        }
+        envelope = _envelope_dict(material)
         fd = os.open(str(self._path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -250,6 +245,16 @@ class FileFallbackSigningStore(SigningSecretStore):
         except OSError as exc:
             raise SigningStoreUnavailableError(f"兜底材料写入失败: {exc}") from exc
         self._check_permissions()
+
+
+def _envelope_dict(material: SigningMaterial) -> dict[str, object]:
+    """把一份材料序列化为可持久化信封（公开身份 + 版本 + 秘密 hex）。"""
+    return {
+        "format_version": material.format_version,
+        "issuer_ref": material.issuer_ref,
+        "key_id": material.key_id,
+        "secret_hex": material.secret.hex(),
+    }
 
 
 def _material_from_envelope(envelope: object) -> SigningMaterial:
@@ -276,52 +281,128 @@ def _material_from_envelope(envelope: object) -> SigningMaterial:
 # 平台适配（隔离）
 # --------------------------------------------------------------------------- #
 
+#: 后端实现 / 验收状态：
+#: - ``IMPLEMENTED_LIVE_UNVERIFIED``：代码按真实平台 API 落地，但当前环境无法实机验收 happy path；
+#: - ``UNVERIFIED_NOT_IMPLEMENTED``：后端未实现，当前环境不可达即 fail-closed，不得宣称已支持。
+STATUS_LIVE_UNVERIFIED = "IMPLEMENTED_LIVE_UNVERIFIED"
+STATUS_NOT_IMPLEMENTED = "UNVERIFIED_NOT_IMPLEMENTED"
 
-class _UnavailablePlatformAdapter(SigningSecretStore):
-    """占位基类：本环境未实现 / 未验收的平台首选原语。"""
+#: Secret Service 条目固定属性（公开标识，非秘密）；用于按应用取回同一安装材料。
+_SS_APPLICATION = "ncm2-signing"
+_SS_LABEL = "NCM2 SigningMaterial"
 
-    _platform_name = "未指定平台"
+
+class _UnverifiedPlatformAdapter(SigningSecretStore):
+    """未实现 / 未验收平台首选原语的诚实占位：加载即 fail-closed。"""
+
+    PLATFORM_NAME = "未指定平台"
+    IMPLEMENTATION_STATUS = STATUS_NOT_IMPLEMENTED
 
     def load(self) -> SigningMaterial:
         raise SigningStoreUnavailableError(
-            f"{self._platform_name} 首选凭据适配器未在当前 Linux 环境实现并验收；"
+            f"{self.PLATFORM_NAME} 后端未在当前环境实现并验收；"
             "不得在本环境宣称该平台已支持"
         )
 
 
-class WindowsCredentialStoreAdapter(_UnavailablePlatformAdapter):
-    """Windows DPAPI / 凭据管理器适配占位（本环境不可用，未验收）。"""
+class WindowsCredentialStoreAdapter(_UnverifiedPlatformAdapter):
+    """Windows DPAPI / 凭据管理器后端（本 Linux 环境未实现，未验收）。
 
-    _platform_name = "Windows DPAPI / 凭据管理器"
+    真实实现应经 DPAPI（`CryptProtectData` / `CredWrite`）把材料信封密封到当前用户
+    凭据上下文；当前环境无 Windows API，仅保留隔离适配分支与 fail-closed 行为，
+    不占位冒充 DPAPI 调用。
+    """
+
+    PLATFORM_NAME = "Windows DPAPI / 凭据管理器"
 
 
-class KeychainStoreAdapter(_UnavailablePlatformAdapter):
-    """macOS Keychain 适配占位（本环境不可用，未验收）。"""
+class KeychainStoreAdapter(_UnverifiedPlatformAdapter):
+    """macOS Keychain 后端（本 Linux 环境未实现，未验收）。
 
-    _platform_name = "macOS Keychain"
+    真实实现应经 Security framework（`SecKeychainAddGenericPassword` / 读取）把材料
+    信封存入当前用户 Keychain；当前环境无 macOS API，仅保留隔离适配分支与 fail-closed。
+    """
+
+    PLATFORM_NAME = "macOS Keychain"
 
 
 class LinuxSecretServiceStore(SigningSecretStore):
     """Linux Secret Service（DBus 钥匙环）适配。
 
-    本批 requirements 未接入 secretstorage / keyring 后端；首选钥匙环在当前环境不可用。
-    仅当 ``fallback_enabled=True`` 时退到显式文件兜底；否则 fail-closed。
+    经 ``secretstorage`` 访问当前用户默认钥匙环：
+
+    - 首次安装：CSPRNG 生成材料，按固定属性把材料信封写入默认钥匙环；
+    - 后续进程：按属性取回同一份材料，保证 ``issuer_ref`` / 秘密跨进程一致、
+      重启后不变；
+    - DBus 不可达、钥匙环缺失 / 锁定、后端缺失、读取 / 解封 / 材料校验任一失败，
+      一律 :class:`SigningStoreUnavailableError` fail-closed，不退回随机秘密。
+
+    诚实边界：本后端基于 ``secretstorage`` 公开 API；当前无头 Linux 环境无 DBus
+    会话总线，仅能验证"不可用即 fail-closed"，真实读写钥匙环的 happy path 未在
+    本环境验收，需在具备 gnome-keyring / kwallet 的实机复测。
+
+    兜底文件仅在 ``fallback_enabled=True`` 时使用，默认关闭；首选钥匙环不可用
+    时不静默退化到文件。
     """
+
+    PLATFORM_NAME = "Linux Secret Service"
+    IMPLEMENTATION_STATUS = STATUS_LIVE_UNVERIFIED
 
     def __init__(self, *, fallback_enabled: bool, fallback_dir: Optional[Path]) -> None:
         self._fallback_enabled = fallback_enabled
         self._fallback_dir = fallback_dir
 
     def load(self) -> SigningMaterial:
+        material = self._load_from_secret_service()
+        if material is not None:
+            return material
         if not self._fallback_enabled:
             raise SigningStoreUnavailableError(
-                "Linux Secret Service 钥匙环在当前环境不可用，且文件兜底未显式启用"
+                "Linux Secret Service 不可用，且文件兜底未显式启用；fail-closed，"
+                "不生成临时秘密放行"
             )
         if self._fallback_dir is None:
             raise SigningStoreUnavailableError("文件兜底已启用但未提供兜底目录")
         return FileFallbackSigningStore(
             self._fallback_dir / "signing_material.json", enabled=True,
         ).load()
+
+    def _load_from_secret_service(self) -> Optional[SigningMaterial]:
+        """从 Secret Service 读取 / 首次落库材料。
+
+        返回 ``None`` 表示首选钥匙环当前**不可用**（后端缺失、DBus 不可达、
+        钥匙环缺失 / 锁定），由 :meth:`load` 决定是否允许显式文件兜底；
+        材料损坏、解封失败、读写异常直接 fail-closed，不退化为兜底或随机秘密。
+        """
+        try:
+            import secretstorage  # type: ignore[import-not-found]
+        except ImportError:
+            return None  # 首选后端缺失：不可用，交兜底判定
+        try:
+            bus = secretstorage.dbus_init()
+        except Exception:  # noqa: BLE001 - DBus 不可达：首选不可用
+            return None
+        try:
+            collection = secretstorage.get_default_collection(bus)
+            if collection is None or collection.is_locked():
+                return None  # 钥匙环缺失 / 锁定：首选不可用
+            items = list(collection.search_items({"application": _SS_APPLICATION}))
+            if items:
+                secret = items[0].get_secret()
+                return _material_from_envelope(json.loads(secret.decode("utf-8")))
+            material = SigningMaterial.generate()
+            envelope = _envelope_dict(material)
+            collection.create_item(
+                _SS_LABEL, {"application": _SS_APPLICATION},
+                json.dumps(envelope).encode("utf-8"), replace=False,
+            )
+            return material
+        except SigningMaterialError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - 钥匙环读写异常 fail-closed
+            raise SigningStoreUnavailableError(
+                f"Secret Service 读写失败：{type(exc).__name__}；fail-closed"
+            ) from exc
 
 
 def build_platform_store(

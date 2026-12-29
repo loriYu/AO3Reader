@@ -114,10 +114,21 @@ class ReextractService:
         return models.PreviewResult(op_type=models.OP_SUMMARY_REEXTRACT, entries=tuple(entries))
 
     def scope(self, candidates: Sequence[ReextractCandidate]) -> dict[str, dict[str, Any]]:
-        """把已预览候选整理成回填白名单快照（旧值 / 更新时间 / 来源身份 / 新候选）。"""
+        """把已预览候选整理成回填白名单快照（旧值 / 更新时间 / 来源身份 / 新候选）。
+
+        白名单按「存在有效可写差异」独立判断简介与标签：
+        - 简介可写：``summary_status == changed``；
+        - 标签可写：``tag_status == changed``（旧标签为空）或 ``protected``（旧标签非空、
+          新标签不同，属待显式覆盖候选）。
+
+        进入白名单不等于自动覆盖：``protected`` 标签仍须在 ``apply(..., override_tags=True)``
+        明确授权后才写回；``same`` / ``empty`` 标签不产生无意义写回。简介与标签互不阻断：
+        简介 ``same`` 不阻止用户明确确认的标签覆盖。
+        """
         out: dict[str, dict[str, Any]] = {}
         for c in candidates:
-            if c.summary_status != intro_clean.JUDGE_CHANGED and c.tag_status != TAG_CHANGED:
+            tag_eligible = c.tag_status in (TAG_CHANGED, TAG_PROTECTED)
+            if c.summary_status != intro_clean.JUDGE_CHANGED and not tag_eligible:
                 continue
             out[c.book_id] = {
                 "updated_at": c.updated_at,

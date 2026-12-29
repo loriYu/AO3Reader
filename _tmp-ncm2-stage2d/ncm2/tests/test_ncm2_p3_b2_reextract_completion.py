@@ -23,7 +23,7 @@ import pytest  # noqa: E402
 from ncm2.core.hash_service import HashService  # noqa: E402
 from ncm2.core.path_guard import PathGuard  # noqa: E402
 from ncm2.db.database import Database  # noqa: E402
-from ncm2.library import models  # noqa: E402
+from ncm2.library import models, tags as tags_mod  # noqa: E402
 from ncm2.library.ingest import intro_clean  # noqa: E402
 from ncm2.library.completion_batch_service import CompletionBatchService  # noqa: E402
 from ncm2.library.completion_scan_handler import build_completion_scan_handler  # noqa: E402
@@ -52,6 +52,7 @@ CLEAN_BODY = (
 )
 LONG_BODY = "这是正文段落，铺陈情节、人物对话与场景描写，推动故事向前发展。" * 8
 AD_BODY = "加微信 vx: abcdefgh 加群领资源\nQQ群：123456789 扫码进群拿资源"
+EMPTY_TAG_BODY = "这是一段普通的剧情梗概，讲述人物在日常中的经历与选择，没有可识别的题材标签。"
 
 
 class _Paths:
@@ -352,6 +353,126 @@ def test_reextract_entry_not_assembled_fail_closed(env):
 
 
 # ==================================================================
+# P3-B-2-R1：标签覆盖白名单缺口定点修复
+# ==================================================================
+
+def _set_row(db: Database, book_id: str, *, summary: str | None = None,
+             tags: str | None = None) -> None:
+    with db.session() as s:
+        row = s.get(BookRow, book_id)
+        if summary is not None:
+            row.summary = summary
+        if tags is not None:
+            row.tags = tags
+
+
+def _tag_tokens(text: str) -> set[str]:
+    return {t["t"] for t in tags_mod.parse_tags(text)}
+
+
+def test_r1_scope_includes_protected_tag_on_same_summary(env):
+    """A. 简介 same、旧标签非空、新标签不同：scope 纳入；不覆盖授权时标签不动，
+    明确 override_tags=True 后标签才更新；简介 same 不阻断标签覆盖。"""
+    db, paths, reextract, *_ = env
+    _seed_book(db, paths, book_id=B1, original_name="现代 治愈 救赎 书.txt",
+               title="书一", author="甲")
+    base = reextract.scan([B1])[0]
+    manual = '[{"g":"其他","t":"手动标签"}]'
+    _set_row(db, B1, summary=base.new_summary, tags=manual)
+
+    cand = reextract.scan([B1])[0]
+    assert cand.summary_status == "same"
+    assert cand.tag_status == "protected"
+    scope = reextract.scope([cand])
+    assert B1 in scope  # 待显式覆盖的标签候选必须进白名单
+
+    # override_tags=False：已有非空标签严格保护，标签不写、不落成功记录
+    res = reextract.apply({B1: {"tags": cand.new_tags}}, scope=scope, override_tags=False)
+    assert res[0]["ok"] is True and res[0]["outcome"] == "skipped"
+    assert res[0]["protected_tags"] is True
+    assert _row(db, B1).tags == manual
+
+    # override_tags=True：明确授权后标签候选纳入写回
+    res2 = reextract.apply(
+        {B1: {"tags": cand.new_tags}},
+        scope=reextract.scope([cand]), override_tags=True,
+    )
+    assert res2[0]["ok"] is True
+    row_tags = _tag_tokens(_row(db, B1).tags)
+    assert _tag_tokens(cand.new_tags) <= row_tags
+
+
+def test_r1_scope_excludes_same_tags_on_same_summary(env):
+    """B. 简介 same、标签 TAG_SAME：不产生标签写回，且不进白名单。"""
+    db, paths, reextract, *_ = env
+    _seed_book(db, paths, book_id=B1, original_name="现代 治愈 救赎 书.txt",
+               title="书一", author="甲")
+    base = reextract.scan([B1])[0]
+    _set_row(db, B1, summary=base.new_summary, tags=base.new_tags)
+    cand = reextract.scan([B1])[0]
+    assert cand.summary_status == "same"
+    assert cand.tag_status == "same"
+    assert B1 not in reextract.scope([cand])
+
+
+def test_r1_scope_excludes_empty_tags_on_same_summary(env):
+    """C. 简介 same、标签 TAG_EMPTY：不得覆盖，不进白名单。"""
+    db, paths, reextract, *_ = env
+    _seed_book(db, paths, book_id=B1, original_name="普通.txt", title="书一", author="甲",
+               body=EMPTY_TAG_BODY)
+    base = reextract.scan([B1])[0]
+    assert base.new_tags == ""
+    _set_row(db, B1, summary=base.new_summary)
+    cand = reextract.scan([B1])[0]
+    assert cand.tag_status == "empty"
+    assert B1 not in reextract.scope([cand])
+
+
+def test_r1_changed_summary_protects_tags_by_default(env):
+    """D. 简介 changed、旧标签非空：默认保护标签，简介仍可正常写回。"""
+    db, paths, reextract, *_ = env
+    manual = '[{"g":"其他","t":"手动标签"}]'
+    _seed_book(db, paths, book_id=B1, original_name="现代 治愈 救赎 书.txt",
+               title="书一", author="甲", tags=manual)
+    cand = reextract.scan([B1])[0]
+    assert cand.summary_status == "changed"
+    res = reextract.apply({B1: {"summary": cand.new_summary}},
+                          scope=reextract.scope([cand]))
+    assert res[0]["ok"] is True
+    row = _row(db, B1)
+    assert row.summary == cand.new_summary
+    assert row.tags == manual  # 标签默认保护，未被简介写回顺带覆盖
+
+
+def test_r1_out_of_scope_rejected_even_with_override(env):
+    """E. scope 外资料即使传 override_tags=True 仍拒绝。"""
+    db, paths, reextract, *_ = env
+    _seed_book(db, paths, book_id=B1, original_name="现代 治愈 救赎 书.txt",
+               title="书一", author="甲")
+    cand = reextract.scan([B1])[0]
+    scope = reextract.scope([cand])
+    res = reextract.apply({B2: {"tags": cand.new_tags}}, scope=scope, override_tags=True)
+    assert res[0]["ok"] is False
+    assert "不在已确认预览范围" in res[0]["reason"]
+
+
+def test_r1_stale_old_tags_rejected(env):
+    """F. 预览后旧标签并发变化 → 标签覆盖被拒绝，要求重新预览。"""
+    db, paths, reextract, *_ = env
+    manual = '[{"g":"其他","t":"手动标签"}]'
+    _seed_book(db, paths, book_id=B1, original_name="现代 治愈 救赎 书.txt",
+               title="书一", author="甲", tags=manual)
+    cand = reextract.scan([B1])[0]
+    _set_row(db, B1, tags='[{"g":"其他","t":"另一套标签"}]')
+    res = reextract.apply(
+        {B1: {"tags": cand.new_tags}},
+        scope=reextract.scope([cand]), override_tags=True,
+    )
+    assert res[0]["ok"] is False
+    assert "旧标签已变更" in res[0]["reason"]
+
+
+# ==================================================================
 # G7 后台完结扫描任务化
 # ==================================================================
 
@@ -446,3 +567,26 @@ def test_completion_task_result_persisted_after_restart(env):
     detail2 = json.loads(result2.detail_json)
     assert detail2["results"][0]["book_id"] == B1
     db2.close()
+
+
+def test_completion_scan_handler_stops_on_cancel_request(env):
+    """G7 handler 级取消：请求取消后扫描中断、不产出候选结果。
+
+    取消 / 失败 / 重试的通用调度能力复用既有 TaskScheduler；本用例只核验 handler
+    接入的取消检查随任务状态中断，不另造平行任务系统。
+    """
+    db, paths, _, _, _, _, scan_svc = env
+    _seed_book(db, paths, book_id=B1, original_name="d.txt", title="完结书", author="甲",
+               body=LONG_BODY + "\n全文完")
+    _seed_book(db, paths, book_id=B2, original_name="u.txt", title="连载书", author="乙",
+               body=LONG_BODY + "\n未完待续")
+    repo = TaskRepository(db)
+    task = repo.create(
+        task_type="completion-scan", name="取消扫描", params={"book_ids": [B1, B2]},
+    )
+    repo.transition(task.task_id, TaskStatus.CANCEL_REQUESTED, message="取消请求")
+    handler = build_completion_scan_handler(scan_svc, repo)
+    out = handler(task, None)
+    # 循环首步即识别到取消请求，中断后续受理，结果为空。
+    assert out["counts"]["total"] == 0
+    assert out["results"] == []

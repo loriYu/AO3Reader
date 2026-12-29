@@ -101,16 +101,21 @@ def tags_equal(left: list[dict[str, str]], right: list[dict[str, str]]) -> bool:
 def merge_groups(
     old_tags: list[dict[str, str]], new_text: str
 ) -> list[dict[str, str]]:
-    """以新文本标签名为准，保留原有同名标签的分组。
+    """以新标签为准，保留原有同名标签的分组。
 
     编辑框只回填标签名、不含分组；写回时同名标签沿用旧分组，新增标签才归
     ``其他``，避免整组被无提示降级到「其他」。旧标签中未出现在新集合的条目
     被移除（与整体替换语义一致）。
+
+    ``new_text`` 兼容两种形态：标签 JSON 文本 / 列表（结构化候选），或编辑框
+    自由文本（顿号 / 空格 / 逗号分隔）；结构化输入按标签结构解析，自由文本
+    才走归一化拆分。
     """
     old_groups = {
         item["t"]: (item.get("g") or DEFAULT_GROUP) for item in old_tags
     }
-    new_list = normalize_tags_text(new_text)
+    parsed = parse_tags(new_text)
+    new_list = parsed if parsed else normalize_tags_text(new_text)
     out: list[dict[str, str]] = []
     seen: set[str] = set()
     for tag in new_list:
@@ -118,5 +123,6 @@ def merge_groups(
         if name in seen:
             continue
         seen.add(name)
-        out.append({"g": old_groups.get(name, DEFAULT_GROUP), "t": name})
+        new_group = tag.get("g") or DEFAULT_GROUP
+        out.append({"g": old_groups.get(name, new_group), "t": name})
     return out

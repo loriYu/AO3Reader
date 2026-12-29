@@ -66,6 +66,22 @@ def test_merge_groups_keeps_original_group():
     assert "云栖" not in by_name
 
 
+def test_merge_groups_parses_structured_json_tags():
+    """结构化标签 JSON 候选（标签结构）按列表解析，不被当自由文本逐字符拆分。"""
+    old = [{"g": "题材", "t": "日常"}]
+    structured = tags_mod.serialize_tags([
+        {"g": "世界观背景", "t": "现代"},
+        {"g": "文风氛围", "t": "治愈"},
+    ])
+    merged = tags_mod.merge_groups(old, structured)
+    by_name = {t["t"]: t["g"] for t in merged}
+    assert set(by_name) == {"现代", "治愈"}
+    assert by_name["现代"] == "世界观背景"
+    assert by_name["治愈"] == "文风氛围"
+    # 被移除的旧标签不保留
+    assert "日常" not in by_name
+
+
 def test_writeback_preserves_existing_group(env):
     db, _entry, writer, reader = env
     # 编辑标签：保留原「日常」，新增「古风」。

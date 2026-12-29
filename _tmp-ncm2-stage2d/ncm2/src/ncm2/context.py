@@ -49,6 +49,8 @@ class AppContext:
         self.logger = logger or logging.getLogger("ncm2")
         self._services: dict[str, Any] = {}
         self._closed = False
+        # 受信任装配入口统一持有一份签名材料；授权 / 确认 / 签发服务共享同一实例。
+        self._signing_material: Any = None
 
     # ---- 装配与取用 ----
 
@@ -60,6 +62,35 @@ class AppContext:
         db.create_all()
         self.attach("db_session", db)
         return db
+
+    # ---- 签名材料可信分发（UV-7B）----
+
+    def attach_signing_material(self, material: Any) -> Any:
+        """直接注入一份已校验的签名材料（测试 / 受控装配接缝）。"""
+        from .security.signing import SigningMaterial, SigningMaterialError
+
+        if not isinstance(material, SigningMaterial):
+            raise SigningMaterialError("material 必须为 SigningMaterial")
+        self._signing_material = material
+        return material
+
+    def attach_signing_store(self, store: Any) -> Any:
+        """经可信 Store 读取 / 解封同一份材料；失败由 Store 层 fail-closed。"""
+        from .security.signing import SigningSecretStore
+
+        if not isinstance(store, SigningSecretStore):
+            raise TypeError("store 必须为 SigningSecretStore")
+        self._signing_material = store.load()
+        return self._signing_material
+
+    def _resolve_signing(self) -> Any:
+        """解析统一签名材料；未接入持久 Store 时落到进程内临时接缝（隔离 / 测试用）。"""
+        if self._signing_material is not None:
+            return self._signing_material
+        from .security.signing import EphemeralBootstrapStore
+
+        self._signing_material = EphemeralBootstrapStore().load()
+        return self._signing_material
 
     def attach_protected_entry(self, database=None, *, isolated_test: bool = False):
         """M2/M3/M4/M5b：装配守卫/哈希/上下文/签发器，适配器由入口内部装配持有。
@@ -104,7 +135,7 @@ class AppContext:
         # D-1：安全上下文绑定可信注册表；绑定后 current()/snapshot() 一律取注册表
         # 当前快照，构造参数 local/rw 仅为隔离形态占位，不被读取。
         sec_context = SecurityContext(mode="local", authorization="rw", registry=registry)
-        issuer = PermitIssuer(sec_context)
+        issuer = PermitIssuer(sec_context, material=self._resolve_signing())
         # D4：持久化授权服务已在上方生产检查中取值，注入执行入口；写 / 副作用经其核验 / 占用。
         entry = ProtectedOperationEntry(
             guard, hash_service, issuer, sec_context, self.paths.archive,
@@ -131,7 +162,7 @@ class AppContext:
         db = database or self.get("db_session")
         if db is None:
             raise RuntimeError("授权服务装配前须先装配数据库")
-        service = GrantService(db, bus=bus)
+        service = GrantService(db, bus=bus, material=self._resolve_signing())
         # 先恢复：异常不吞、不降级；恢复失败即失败关闭。
         service.recover_after_restart()
         # 恢复成功后再挂槽位：恢复完成前槽位不可取用。
@@ -183,7 +214,7 @@ class AppContext:
 
         db = database or self.get("db_session")
         audit = self.get("audit_service")
-        service = ConfirmService(db, audit_service=audit)
+        service = ConfirmService(db, audit_service=audit, material=self._resolve_signing())
         self.attach("confirm_service", service)
         return service
 

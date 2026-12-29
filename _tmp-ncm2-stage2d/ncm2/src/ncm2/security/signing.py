@@ -1,0 +1,346 @@
+"""UV-7B：跨进程签名材料（``SigningMaterial``）可信分发抽象。
+
+设计依据：《UV-7B R1 生产跨进程 HMAC 秘密可信分发 设计与威胁分析（已通过独立设计复核）》。
+
+职责边界：
+
+- 统一一份 :class:`SigningMaterial`：``secret``（HMAC 对称秘密）、``issuer_ref``
+  （安装级稳定公开身份）、``key_id``（本版秘密标识）、``format_version``（材料格式版本）。
+- :class:`SigningSecretStore` 端口：受信任装配入口在装配授权 / 确认 / 签发服务前，
+  从同一 Store 读取同一份材料；读取失败、解封失败、材料缺项 / 不一致、格式不支持一律
+  fail-closed，不拼接部分材料、不缺省随机补身份或秘密。
+- 平台适配隔离：Windows / macOS / Linux 首选凭据原语经独立适配分支；本环境为 Linux，
+  未在 Windows DPAPI / 凭据管理器、macOS Keychain 上验收。对应适配在本环境不可用即抛
+  :class:`SigningStoreUnavailableError`，不伪造其他平台通过。
+- 文件兜底仅在显式启用时允许，默认关闭；任何读取 / 解封 / 权限 / 材料校验失败 fail-closed。
+- 秘密不进普通数据库字段、普通配置、日志、命令行参数。
+
+诚实边界（与设计稿 §15 一致）：本抽象不防御同一 OS 用户、相同权限的恶意程序；不防御
+已进入 NCM2 进程内存的执行体读取秘密；不解决跨机器 / 多端同步 / 网络分区一致性。
+"""
+
+from __future__ import annotations
+
+import abc
+import json
+import os
+import secrets
+import stat
+import sys
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+
+from .errors import PermitError
+
+#: 材料格式版本号；格式 / 算法升级时递增，旧格式按版本号解析，不支持即 fail-closed。
+SIGNING_FORMAT_VERSION = 1
+
+#: 签名秘密固定字节长度（CSPRNG 32B，HMAC-SHA256）。
+REQUIRED_SECRET_BYTES = 32
+
+
+# --------------------------------------------------------------------------- #
+# 错误类型（fail-closed）
+# --------------------------------------------------------------------------- #
+
+
+class SigningError(PermitError):
+    """签名材料 / 可信分发基类错误。"""
+
+
+class SigningMaterialError(SigningError):
+    """材料缺项、类型 / 长度 / 取值非法，或多来源材料不一致。"""
+
+
+class SigningStoreUnavailableError(SigningError):
+    """可信凭据存储不可用：首选服务不可达、兜底未显式启用、解封失败、权限不合格、
+    格式版本不支持或持久层 / OS 异常。fail-closed：不放行、不退回随机秘密。"""
+
+
+# --------------------------------------------------------------------------- #
+# 签名材料模型
+# --------------------------------------------------------------------------- #
+
+
+@dataclass(frozen=True)
+class SigningMaterial:
+    """一份安装级签名材料（不可变快照）。
+
+    - ``secret``：HMAC 对称秘密，仅在内存持有，不落库 / 不进配置 / 日志 / argv。
+    - ``issuer_ref``：安装级稳定公开签发身份，跨进程一致；非秘密。
+    - ``key_id``：本版秘密稳定标识，用于轮换归属与审计（不替代 `issuer_ref`）。
+    - ``format_version``：材料格式版本，兼容判定依据。
+    """
+
+    secret: bytes
+    issuer_ref: str
+    key_id: str
+    format_version: int
+
+    def __post_init__(self) -> None:
+        if isinstance(self.secret, (bytes, bytearray)):
+            secret = bytes(self.secret)
+        else:
+            raise SigningMaterialError("签名秘密必须为字节串")
+        if len(secret) != REQUIRED_SECRET_BYTES:
+            raise SigningMaterialError(
+                f"签名秘密长度非法: {len(secret)} != {REQUIRED_SECRET_BYTES}"
+            )
+        object.__setattr__(self, "secret", secret)
+        if not isinstance(self.issuer_ref, str) or not self.issuer_ref.strip():
+            raise SigningMaterialError("issuer_ref 必须为非空字符串")
+        if not isinstance(self.key_id, str) or not self.key_id.strip():
+            raise SigningMaterialError("key_id 必须为非空字符串")
+        if not isinstance(self.format_version, int) or self.format_version < 1:
+            raise SigningMaterialError("format_version 必须为正整数")
+
+    @classmethod
+    def generate(
+        cls,
+        *,
+        issuer_ref: Optional[str] = None,
+        key_id: Optional[str] = None,
+    ) -> "SigningMaterial":
+        """首装 / 测试用：CSPRNG 生成一份新材料。生产持久化由 Store 负责。"""
+        return cls(
+            secret=secrets.token_bytes(REQUIRED_SECRET_BYTES),
+            issuer_ref=issuer_ref or uuid.uuid4().hex,
+            key_id=key_id or uuid.uuid4().hex,
+            format_version=SIGNING_FORMAT_VERSION,
+        )
+
+    @classmethod
+    def from_parts(
+        cls, secret: bytes, issuer_ref: str, key_id: str,
+        format_version: int = SIGNING_FORMAT_VERSION,
+    ) -> "SigningMaterial":
+        return cls(
+            secret=secret, issuer_ref=issuer_ref, key_id=key_id,
+            format_version=format_version,
+        )
+
+
+@dataclass(frozen=True)
+class SigningKeySet:
+    """轮换窗口：``current`` 用于新签发；``previous`` 仅在窗口内核验既有授权。
+
+    退役 `previous` 后，旧身份未终结授权按既有状态机 / 过期规则处理，不因材料轮换复活。
+    """
+
+    current: SigningMaterial
+    previous: Optional[SigningMaterial] = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.current, SigningMaterial):
+            raise SigningMaterialError("current 必须为 SigningMaterial")
+        if self.previous is not None and not isinstance(self.previous, SigningMaterial):
+            raise SigningMaterialError("previous 必须为 SigningMaterial 或 None")
+
+    def match(self, issuer_ref: str) -> Optional[SigningMaterial]:
+        """按记录上的签发身份定位材料；未命中返回 None（由调用方 fail-closed）。"""
+        if self.current.issuer_ref == issuer_ref:
+            return self.current
+        if self.previous is not None and self.previous.issuer_ref == issuer_ref:
+            return self.previous
+        return None
+
+    def secret_for(self, issuer_ref: str) -> Optional[bytes]:
+        material = self.match(issuer_ref)
+        return material.secret if material is not None else None
+
+
+# --------------------------------------------------------------------------- #
+# Store 端口与内置实现
+# --------------------------------------------------------------------------- #
+
+
+class SigningSecretStore(abc.ABC):
+    """签名材料可信存储端口。"""
+
+    @abc.abstractmethod
+    def load(self) -> SigningMaterial:
+        """读取并解封一份材料；任何失败抛 :class:`SigningStoreUnavailableError` /
+        :class:`SigningMaterialError`，不返回部分材料。"""
+
+
+class StaticSigningStore(SigningSecretStore):
+    """静态注入 Store：持有调用方传入的固定材料（测试 / 装配注入接缝，非持久存储）。"""
+
+    def __init__(self, material: SigningMaterial) -> None:
+        if not isinstance(material, SigningMaterial):
+            raise SigningMaterialError("StaticSigningStore 只接受 SigningMaterial")
+        self._material = material
+
+    def load(self) -> SigningMaterial:
+        return self._material
+
+
+class EphemeralBootstrapStore(SigningSecretStore):
+    """进程内临时 Bootstrap（**非持久**，隔离 / 测试接缝）。
+
+    仅在装配尚未接入持久可信 Store 时于本进程内存生成并缓存一份材料；不跨进程持久化、
+    不构成生产秘密分发。生产形态必须经 :class:`SigningSecretStore` 持久实现取得同一材料。
+    """
+
+    def __init__(self) -> None:
+        self._material: Optional[SigningMaterial] = None
+
+    def load(self) -> SigningMaterial:
+        if self._material is None:
+            self._material = SigningMaterial.generate()
+        return self._material
+
+
+_FILE_MODE_MASK = 0o077
+
+
+class FileFallbackSigningStore(SigningSecretStore):
+    """显式启用的受限文件兜底：私有目录下的材料信封。
+
+    - 仅当 ``enabled=True`` 才允许构造；默认关闭，装配层不得默认选用。
+    - 信封为 JSON：``format_version / issuer_ref / key_id / secret_hex``；``secret_hex``
+      属于受保护秘密，不得写入普通库 / 配置 / 日志 / argv。
+    - 文件权限必须收紧到当前用户独占（``0o600``）；权限过宽即 fail-closed。
+    - 这是设计中的弱兜底，不隔离同用户恶意程序；仅在首选凭据服务不可用且显式启用时使用。
+    """
+
+    def __init__(self, path: Path, *, enabled: bool) -> None:
+        if not enabled:
+            raise SigningStoreUnavailableError(
+                "文件兜底未显式启用；默认关闭，不得静默落文件"
+            )
+        self._path = Path(path)
+
+    def load(self) -> SigningMaterial:
+        if self._path.exists():
+            self._check_permissions()
+            try:
+                envelope = json.loads(self._path.read_text("utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise SigningStoreUnavailableError(f"兜底材料信封读取失败: {exc}") from exc
+            return _material_from_envelope(envelope)
+        material = SigningMaterial.generate()
+        self._write(material)
+        return material
+
+    def _check_permissions(self) -> None:
+        try:
+            mode = self._path.stat().st_mode
+        except OSError as exc:
+            raise SigningStoreUnavailableError(f"兜底材料 stat 失败: {exc}") from exc
+        if mode & _FILE_MODE_MASK != 0:
+            raise SigningStoreUnavailableError(
+                f"兜底材料权限过宽: {stat.S_IMODE(mode):o}，须当前用户独占"
+            )
+
+    def _write(self, material: SigningMaterial) -> None:
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        envelope = {
+            "format_version": material.format_version,
+            "issuer_ref": material.issuer_ref,
+            "key_id": material.key_id,
+            "secret_hex": material.secret.hex(),
+        }
+        fd = os.open(str(self._path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(envelope, f)
+        except OSError as exc:
+            raise SigningStoreUnavailableError(f"兜底材料写入失败: {exc}") from exc
+        self._check_permissions()
+
+
+def _material_from_envelope(envelope: object) -> SigningMaterial:
+    if not isinstance(envelope, dict):
+        raise SigningMaterialError("兜底材料信封结构非法")
+    try:
+        format_version = int(envelope["format_version"])
+        issuer_ref = str(envelope["issuer_ref"])
+        key_id = str(envelope["key_id"])
+        secret = bytes.fromhex(str(envelope["secret_hex"]))
+    except (KeyError, ValueError, TypeError) as exc:
+        raise SigningMaterialError(f"兜底材料信封字段非法: {exc}") from exc
+    if format_version != SIGNING_FORMAT_VERSION:
+        raise SigningStoreUnavailableError(
+            f"材料格式版本不支持: {format_version} != {SIGNING_FORMAT_VERSION}"
+        )
+    return SigningMaterial.from_parts(
+        secret=secret, issuer_ref=issuer_ref, key_id=key_id,
+        format_version=format_version,
+    )
+
+
+# --------------------------------------------------------------------------- #
+# 平台适配（隔离）
+# --------------------------------------------------------------------------- #
+
+
+class _UnavailablePlatformAdapter(SigningSecretStore):
+    """占位基类：本环境未实现 / 未验收的平台首选原语。"""
+
+    _platform_name = "未指定平台"
+
+    def load(self) -> SigningMaterial:
+        raise SigningStoreUnavailableError(
+            f"{self._platform_name} 首选凭据适配器未在当前 Linux 环境实现并验收；"
+            "不得在本环境宣称该平台已支持"
+        )
+
+
+class WindowsCredentialStoreAdapter(_UnavailablePlatformAdapter):
+    """Windows DPAPI / 凭据管理器适配占位（本环境不可用，未验收）。"""
+
+    _platform_name = "Windows DPAPI / 凭据管理器"
+
+
+class KeychainStoreAdapter(_UnavailablePlatformAdapter):
+    """macOS Keychain 适配占位（本环境不可用，未验收）。"""
+
+    _platform_name = "macOS Keychain"
+
+
+class LinuxSecretServiceStore(SigningSecretStore):
+    """Linux Secret Service（DBus 钥匙环）适配。
+
+    本批 requirements 未接入 secretstorage / keyring 后端；首选钥匙环在当前环境不可用。
+    仅当 ``fallback_enabled=True`` 时退到显式文件兜底；否则 fail-closed。
+    """
+
+    def __init__(self, *, fallback_enabled: bool, fallback_dir: Optional[Path]) -> None:
+        self._fallback_enabled = fallback_enabled
+        self._fallback_dir = fallback_dir
+
+    def load(self) -> SigningMaterial:
+        if not self._fallback_enabled:
+            raise SigningStoreUnavailableError(
+                "Linux Secret Service 钥匙环在当前环境不可用，且文件兜底未显式启用"
+            )
+        if self._fallback_dir is None:
+            raise SigningStoreUnavailableError("文件兜底已启用但未提供兜底目录")
+        return FileFallbackSigningStore(
+            self._fallback_dir / "signing_material.json", enabled=True,
+        ).load()
+
+
+def build_platform_store(
+    *,
+    fallback_enabled: bool = False,
+    fallback_dir: Optional[Path] = None,
+) -> SigningSecretStore:
+    """按 ``sys.platform`` 选择首选凭据适配；平台分支互不影响。
+
+    不可用即抛 :class:`SigningStoreUnavailableError`；不得静默降级到文件兜底，
+    除非 ``fallback_enabled=True`` 且提供兜底目录。
+    """
+    system = sys.platform
+    if system == "win32":
+        return WindowsCredentialStoreAdapter()
+    if system == "darwin":
+        return KeychainStoreAdapter()
+    if system.startswith("linux"):
+        return LinuxSecretServiceStore(
+            fallback_enabled=fallback_enabled, fallback_dir=fallback_dir,
+        )
+    raise SigningStoreUnavailableError(f"未识别平台: {system!r}")

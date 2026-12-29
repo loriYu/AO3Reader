@@ -1,0 +1,73 @@
+NCM2 批次 UV-7B-IMPL · 跨进程 SigningMaterial 可信分发 · 测试记录
+======================================================================
+
+定位
+----
+- 在已通过 ChatGPT 独立设计复核的《UV-7B R1 生产跨进程 HMAC 秘密可信分发》设计内，
+  落地最小可运行实现：SigningMaterial 模型、SigningSecretStore 端口、统一受信任装配
+  入口，GrantService / PermitIssuer / ConfirmService 取得同一份材料。
+- 未改授权签发 / 消费 / 撤销状态机、HMAC 校验规则、绑定核验、模式代际、审计前置、
+  副作用前锁、ONCE / max_uses=1、D-α~D-δ 既有机制。
+- 未新增生产共享秘密存储；未宣称生产跨进程 HMAC 已整体落地；未连 N1 正式库 /
+  正式资料目录 / 真实云端；未执行真实上传 / 下载 / 删除 / 覆盖 / 迁移 / 对账 / 清理；
+  缤纷 S3 继续暂停；未启动 E1–E4。
+
+固定基线
+--------
+- UV-7A R1 功能提交: 307cd9863d7414bd87e8b47941b66c6c9e1f1316
+- UV-7A R1 Raw 留证: d8aff059e11dc45693dd4bbc9a00d4adb8992aba
+- N1 固定对照: eaa3665830a91b8944e3c68ff9f96152f7ec4eb4
+- 开工前已核对 local HEAD = origin/main = d8aff059…，tracked 工作区干净。
+- 环境: vm Linux；Python 3.12.11；pytest 9.2.0；SQLite 3.49.1；SQLAlchemy 2.1.9；
+  PySide6 6.12.1；QT_QPA_PLATFORM=offscreen；无 Windows / macOS 实机。
+
+实现口径
+--------
+- SigningMaterial(secret 32B / issuer_ref 安装级稳定身份 / key_id / format_version=1)
+  为不可变快照；缺项、类型 / 长度 / 取值非法即 SigningMaterialError。
+- SigningKeySet(current, previous) 有限窗口：current 新签发 / 当前核验，previous 仅
+  窗口内核验既有授权；退役后旧身份不被 match 命中。
+- Store 端口 load() 失败一律抛 SigningStoreUnavailableError / SigningMaterialError，
+  不返回部分材料、不退回随机秘密。
+- StaticSigningStore 为测试 / 装配注入接缝；EphemeralBootstrapStore 为进程内临时
+  Bootstrap，非持久、不构成生产分发；FileFallbackSigningStore 仅显式 enabled=True
+  允许，默认关闭；信封 JSON，权限必须 0o600，O_EXCL 创建，权限过宽 / 损坏 / 版本
+  不支持 fail-closed。
+- 平台适配隔离：win32→WindowsCredentialStoreAdapter，darwin→KeychainStoreAdapter，
+  linux→LinuxSecretServiceStore；未实现平台 load() 抛 unavailable，不在本环境宣称
+  该平台已支持。
+- 统一装配：AppContext 私有缓存一份材料，attach_signing_material / attach_signing_store
+  注入，_resolve_signing() 向签发器、GrantService、ConfirmService 注入同一实例。
+- 三服务构造注入材料时以材料为准；注入秘密 / 身份与材料不一致 fail-closed；未注入
+  材料时保留原进程内随机接缝（隔离 / 测试用）。
+
+测试用例（tests/test_uv7b_signing.py，20 例）
+--------------------------------------------
+- 材料校验：秘密长度非法、身份为空拒绝；from_parts 往返；注入秘密与材料不一致拒绝。
+- Store：静态 Store；兜底默认关闭；兜底往返同材料；0o644 权限过宽拒绝；损坏信封
+  拒绝；格式版本 999 拒绝；Linux 首选不可用且未启用兜底 fail-closed；Win/mac 适配器
+  fail-closed。
+- 多进程：spawn 双进程经文件兜底读取同一份材料（secret/issuer_ref/key_id 一致），
+  Queue 同步，不 sleep 猜竞态。
+- 装配：Context 向 grant/confirm 注入同材料；Issuer 用注入材料。
+- 不一致拒绝（CAS 前）：不同安装身份、同身份不同秘密抛 GrantIntegrityError，
+  授权仍 ISSUED/1。
+- 轮换：窗口内 previous 可核验，退役后旧身份拒绝；keyset.match 定位。
+- 秘密不落普通库：DB blob 不含 secret hex 与秘密字节；key_id 不落普通字段；
+  issuer_ref 为公开身份允许落库。
+
+结果
+----
+- 定向: 20 passed（0 failed）。
+- 相关回归（grant/confirm/entry/issuer/context/registry/policy/uv7/signing/mode 等）:
+  554 passed, 1759 deselected, 0 failed。
+- 全量回归: 2311 passed, 2 skipped, 0 failed（264.93s，107 warnings）。
+
+边界
+----
+- 持久平台 Store 的生产接入尚未在 AppContext 生产链落地；EphemeralBootstrapStore 是
+  过渡接缝。兜底文件为 0o600 明文 JSON 信封，尚未做 OS 上下文密封封装。
+- 不防御同 OS 用户同权限恶意程序；不防御已进入进程内存的执行体读取秘密；不解决
+  跨机器 / 多端同步 / 网络分区一致性。
+- Windows DPAPI / 凭据管理器、macOS Keychain 未在实机验收；Linux Secret Service
+  后端本批未接入。

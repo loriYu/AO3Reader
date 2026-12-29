@@ -33,6 +33,7 @@ from sqlalchemy import and_, update
 from . import errors, policy
 from .audit_service import EVENT_EXCEPTION_CONFIRM
 from .permit import compute_tag
+from .signing import SigningMaterial, SigningMaterialError
 
 _STATUS_ISSUED = "issued"
 _STATUS_CONSUMED = "consumed"
@@ -126,12 +127,22 @@ class ConfirmCredential:
 class ConfirmService:
     """高风险动作确认凭证的签发、核验与一次性消费服务。"""
 
-    def __init__(self, db: Any, audit_service: Any = None) -> None:
+    def __init__(
+        self, db: Any, audit_service: Any = None, *,
+        material: SigningMaterial | None = None,
+    ) -> None:
         self._db = db
         self._audit = audit_service
-        # 进程内随机秘密与签发器身份；不对外暴露、不进入凭证业务字段。
-        self._secret: bytes = secrets.token_bytes(32)
-        self._issuer_id: str = uuid.uuid4().hex
+        if material is not None:
+            if not isinstance(material, SigningMaterial):
+                raise SigningMaterialError("material 必须为 SigningMaterial")
+            # 生产形态：受信任装配入口注入同一份 SigningMaterial。
+            self._secret = material.secret
+            self._issuer_id = material.issuer_ref
+        else:
+            # 隔离 / 测试接缝：进程内随机秘密，不构成跨进程分发。
+            self._secret = secrets.token_bytes(32)
+            self._issuer_id = uuid.uuid4().hex
         self._lock = threading.RLock()
 
     # ---- 签发 ----

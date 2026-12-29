@@ -28,16 +28,26 @@ from .permit import (
     compute_tag,
 )
 from .sec_context import SecurityContext
+from .signing import SigningMaterial, SigningMaterialError
 
 
 class PermitIssuer:
     """按当前安全上下文签发许可；固化模式与授权范围，调用方不可扩大。"""
 
-    def __init__(self, context: SecurityContext) -> None:
+    def __init__(
+        self, context: SecurityContext, *, material: SigningMaterial | None = None,
+    ) -> None:
         self._context = context
-        # 进程内随机秘密与签发器身份；不对外暴露、不进入许可业务字段。
-        self._secret: bytes = secrets.token_bytes(32)
-        self._issuer_id: str = uuid.uuid4().hex
+        if material is not None:
+            if not isinstance(material, SigningMaterial):
+                raise SigningMaterialError("material 必须为 SigningMaterial")
+            # 生产形态：受信任装配入口注入同一份 SigningMaterial。
+            self._secret: bytes = material.secret
+            self._issuer_id: str = material.issuer_ref
+        else:
+            # 隔离 / 测试接缝：进程内随机秘密，不构成跨进程分发。
+            self._secret = secrets.token_bytes(32)
+            self._issuer_id = uuid.uuid4().hex
         self._revoked: set[str] = set()
         self._lock = threading.RLock()
 

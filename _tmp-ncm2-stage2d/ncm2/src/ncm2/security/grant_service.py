@@ -38,6 +38,12 @@ from sqlalchemy.exc import SQLAlchemyError
 from . import errors, policy
 from .context_events import GRANT_REVOKED, ContextEvent
 from .permit import compute_tag
+from .signing import (
+    SIGNING_FORMAT_VERSION,
+    SigningKeySet,
+    SigningMaterial,
+    SigningMaterialError,
+)
 
 # 授权侧状态常量（与 ``library.orm`` 映射同源字符串；本地副本用于解除
 # security → library 的包级导入环，ORM 行类在方法内延迟导入）。
@@ -108,6 +114,26 @@ def _ORM() -> Any:
         from ..library import orm as _orm
         _orm_cache = _orm
     return _orm_cache
+
+
+def _resolve_grant_signing(
+    *,
+    material: "SigningMaterial | None",
+    secret: bytes | None,
+    issuer_ref: str | None,
+) -> tuple["SigningMaterial | None", bytes, str]:
+    """由统一装配材料解析秘密 / 身份；多来源不一致 fail-closed。"""
+    if material is None:
+        resolved_secret = secret if secret is not None else secrets.token_bytes(32)
+        resolved_ref = issuer_ref or uuid.uuid4().hex
+        return None, resolved_secret, resolved_ref
+    if not isinstance(material, SigningMaterial):
+        raise SigningMaterialError("material 必须为 SigningMaterial")
+    if secret is not None and secret != material.secret:
+        raise SigningMaterialError("注入秘密与 SigningMaterial 不一致")
+    if issuer_ref is not None and issuer_ref != material.issuer_ref:
+        raise SigningMaterialError("注入 issuer_ref 与 SigningMaterial 不一致")
+    return material, material.secret, material.issuer_ref
 
 
 def _parse_enum(value: Any, enum_cls: type[enum.Enum]) -> Optional[enum.Enum]:
@@ -199,12 +225,23 @@ class GrantService:
         secret: bytes | None = None,
         issuer_ref: str | None = None,
         bus: Any | None = None,
+        material: SigningMaterial | None = None,
+        previous_material: SigningMaterial | None = None,
     ) -> None:
         self._db = db
         self._max_objects = max_exception_objects
-        # 进程内随机秘密与签发身份；不对外暴露、不落库、不进入业务字段 / 日志。
-        self._secret: bytes = secret if secret is not None else secrets.token_bytes(32)
-        self._issuer_ref: str = issuer_ref or uuid.uuid4().hex
+        # 统一装配材料解析：生产形态由受信任入口注入同一份 SigningMaterial；
+        # 未注入材料时的随机秘密仅为 / 测试接缝，不构成跨进程分发。
+        self._material, self._secret, self._issuer_ref = _resolve_grant_signing(
+            material=material, secret=secret, issuer_ref=issuer_ref,
+        )
+        self._keyset = SigningKeySet(
+            current=self._material or SigningMaterial.from_parts(
+                self._secret, self._issuer_ref, uuid.uuid4().hex,
+                SIGNING_FORMAT_VERSION,
+            ),
+            previous=previous_material,
+        )
         self._lock = threading.RLock()
         # 可选进程内事件总线（D-β）；撤销终态后发布通知事件。总线只做通知，
         # 不参与授权状态机定序，也不替代执行前当场核验；未注入保持既有行为。
@@ -950,10 +987,11 @@ class GrantService:
         row.integrity_tag = compute_tag(self._secret, self._integrity_payload(row, objects))
 
     def _check_integrity(self, row: _ORM().AuthGrantRow, s: Any) -> None:
-        if row.issuer_ref != self._issuer_ref:
+        match = self._keyset.match(row.issuer_ref)
+        if match is None:
             raise errors.GrantIntegrityError("授权签发身份不符 / 跨签发器复用")
         objects = self._load_objects(s, row.grant_id)
-        expected = compute_tag(self._secret, self._integrity_payload(row, objects))
+        expected = compute_tag(match.secret, self._integrity_payload(row, objects))
         if not hmac_mod.compare_digest(expected, row.integrity_tag or ""):
             raise errors.GrantIntegrityError("授权记录完整性校验失败：字段被篡改或重构造")
 

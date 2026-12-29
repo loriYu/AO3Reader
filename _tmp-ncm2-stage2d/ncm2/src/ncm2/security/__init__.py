@@ -59,6 +59,16 @@ from .audit_service import (
 )
 from .redact_ext import redact_extended, redact_structure
 from .permit import OperationKind, Permit, PermitStatus
+from .signing import (
+    EphemeralBootstrapStore,
+    FileFallbackSigningStore,
+    SigningKeySet,
+    SigningMaterial,
+    SigningMaterialError,
+    SigningSecretStore,
+    SigningStoreUnavailableError,
+    StaticSigningStore,
+)
 from .policy import (
     HIGH_RISK_ACTIONS,
     Action,
@@ -167,4 +177,12 @@ __all__ = [
     "ContextEvent",
     "ContextEventBus",
     "Subscription",
+    "SigningKeySet",
+    "SigningMaterial",
+    "SigningMaterialError",
+    "SigningSecretStore",
+    "SigningStoreUnavailableError",
+    "StaticSigningStore",
+    "EphemeralBootstrapStore",
+    "FileFallbackSigningStore",
 ]

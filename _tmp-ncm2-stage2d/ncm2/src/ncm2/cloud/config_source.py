@@ -75,6 +75,11 @@ def _validate_endpoint(endpoint: str) -> str:
         raise errors.CloudRequestFailedError(
             f"非法云端 endpoint: {endpoint!r}", kind="invalid_endpoint"
         )
+    # 非回环地址禁止明文 HTTP，防止凭据泄露；本地隔离测试端点除外。
+    if parsed.scheme == "http" and not base.endpoint_is_loopback(endpoint):
+        raise errors.CloudRequestFailedError(
+            f"非回环地址禁止明文 HTTP: {endpoint!r}", kind="invalid_endpoint"
+        )
     return endpoint.rstrip("/")
 
 

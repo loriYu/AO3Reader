@@ -8,7 +8,8 @@
 - 客户端在装配时只被构造，不主动发起网络请求；只有显式触发只读操作时才发出 GET/HEAD。
 - 默认 / 未配置后端在到达本层之前已 fail-closed，本层不处理"未配置"状态。
 - 凭据由 ``CredentialResolver`` 按引用名即时取用；明文不落在传输实例字段、配置或日志。
-- 重定向锁定到配置 endpoint 的同一主机；跳转未授权主机直接拒绝。
+- 重定向锁定到配置 endpoint 的同一主机与同一协议；禁止 HTTPS 降级 HTTP 或跳转未授权主机。
+- 非回环地址禁止明文 HTTP，避免 Bearer 凭据在链路上泄露；本地隔离测试端点除外。
 - 不自动读取环境变量、历史配置或遗留凭据。
 """
 
@@ -36,9 +37,17 @@ class HttpReadOnlyTransport:
     ) -> None:
         self._config = config
         self._resolver = credential_resolver
-        self._netloc = urllib.parse.urlparse(config.endpoint).netloc
+        parsed = urllib.parse.urlparse(config.endpoint)
+        self._scheme = parsed.scheme
+        self._netloc = parsed.netloc
+        # 非回环地址禁止明文 HTTP，防止 Bearer 凭据在链路上泄露；仅本地隔离测试放行 HTTP。
+        if self._scheme == "http" and not base.endpoint_is_loopback(config.endpoint):
+            raise errors.CloudRequestFailedError(
+                "非回环地址禁止使用明文 HTTP，拒绝装配只读传输",
+                kind="non_loopback_http_blocked",
+            )
         self._opener = urllib.request.build_opener(
-            _HostLockedRedirectHandler(self._netloc)
+            _HostLockedRedirectHandler(self._netloc, self._scheme)
         )
 
     # ------------------------------------------------------------------ 只读请求
@@ -107,6 +116,8 @@ class HttpReadOnlyTransport:
         return url
 
     def _attach_credential(self, request_headers: dict[str, str]) -> None:
+        # 不继承调用者传入的 Authorization；凭据只能由受控解析器产生。
+        request_headers.pop("Authorization", None)
         ref = self._config.credential_ref
         if not ref:
             return
@@ -115,21 +126,37 @@ class HttpReadOnlyTransport:
                 "云端凭据引用存在但未装配凭据解析器，拒绝只读请求",
                 kind="credential_resolver_missing",
             )
-        secret = self._resolver.read(ref)
-        if secret:
-            request_headers["Authorization"] = f"Bearer {secret}"
+        secret: Any
+        try:
+            secret = self._resolver.read(ref)
+        except Exception:  # noqa: BLE001 - 解析器各异常统一 fail-closed，不带回明文
+            raise errors.CloudAccessDeniedError(
+                "云端凭据取用失败，拒绝只读请求",
+                kind="credential_unavailable",
+            )
+        if secret is None or not str(secret).strip():
+            # 空字符串 / None / 空白等无效凭据一律 fail-closed，不降级为匿名请求。
+            raise errors.CloudAccessDeniedError(
+                "云端凭据解析为空或无效，拒绝只读请求",
+                kind="credential_invalid",
+            )
+        request_headers["Authorization"] = f"Bearer {str(secret).strip()}"
 
 
 class _HostLockedRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """重定向主机守卫：只允许跳回配置 endpoint 的同一 netloc。"""
+    """重定向守卫：只允许跳回配置 endpoint 的同一主机与同一协议。
 
-    def __init__(self, allowed_netloc: str) -> None:
+    禁止 HTTPS 降级到 HTTP（即使主机相同），也禁止跳到未授权主机或改变协议。
+    """
+
+    def __init__(self, allowed_netloc: str, allowed_scheme: str) -> None:
         self._netloc = allowed_netloc
+        self._scheme = allowed_scheme
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
         new = urllib.parse.urlparse(newurl)
-        if new.netloc != self._netloc:
+        if new.netloc != self._netloc or new.scheme != self._scheme:
             raise errors.CloudRequestFailedError(
-                "拒绝重定向到未授权主机", kind="redirect_blocked"
+                "拒绝重定向改变协议或跳转未授权主机", kind="redirect_blocked"
             )
         return super().redirect_request(req, fp, code, msg, headers, newurl)

@@ -16,6 +16,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Mapping, Optional, Protocol, Sequence
+from urllib.parse import urlparse
 
 from . import errors
 
@@ -151,6 +152,23 @@ class CloudTransport(Protocol):
 
 
 # ---------------------------------------------------------------- 路径 / 身份规范化
+
+
+_LOOPBACK_HOSTS = frozenset({"localhost", "ip6-localhost", "::1"})
+
+
+def is_loopback_host(host: Optional[str]) -> bool:
+    """判断主机名是否为本机回环地址（仅用于放行本地隔离 HTTP 测试）。"""
+    if not host:
+        return False
+    host = host.strip().lower().strip("[]")
+    return host in _LOOPBACK_HOSTS or host.startswith("127.")
+
+
+def endpoint_is_loopback(endpoint: str) -> bool:
+    """判断 endpoint 是否指向本机回环；解析失败按非回环处理（fail-closed）。"""
+    parsed = urlparse(endpoint)
+    return is_loopback_host(parsed.hostname)
 
 
 def normalize_object_key(raw: Any) -> str:

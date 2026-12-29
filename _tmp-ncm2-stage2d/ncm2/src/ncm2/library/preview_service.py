@@ -64,6 +64,8 @@ class PreviewService:
         self._guard = PathGuard([paths.library, paths.archive, paths.temp])
         # 试用 wide 口径下，已登记来源路径可回读；strict 口径仍走既有守卫根。
         self._read_policy = read_policy
+        # 最近一次扫描的 pending 单行缓存峰值（测试钩子；只读口径，不参与业务判定）。
+        self.last_pending_max = 0
 
     def _resolve_path(self, source_path: str) -> Path:
         if self._read_policy is not None:
@@ -162,43 +164,83 @@ class PreviewService:
         """单次打开、单次顺序扫描，返回 ``(末 20 章标题, 尾部 2000 字符, 开头样例)``。
 
         一次读取同时产出三类结果：开头受限样例（长度遵守既有 ``HEAD_CHARS`` 限制）、
-        末 20 条真实章节标题、正文尾部 2000 字符；同一本资料只经过这一个读取入口。
+        末 20 条真实章节标题、尾部 2000 字符；同一本资料只经过这一个读取入口。
         路径守卫复核 / 读取 / 编码探测 / 解码 / 扫描任一失败时返回
         ``([], "", "")``，调用方不得把空样本当作「无番外」的可信证据，也不得构造
         虚假章节标题、头部或尾部样本。
 
-        内存保留：章节标题有界保留末 20 条（FIFO 淘汰最早标题）；单行缓存有界；
-        正文只累计尾部 2000 字符与开头 ``HEAD_CHARS`` 字符，不把整本载入内存。
+        内存保留：章节标题有界保留末 20 条（FIFO 淘汰最早标题）；单行缓存严格有界，
+        超长行进入丢弃状态直到换行；正文只累计尾部 2000 字符与开头 ``HEAD_CHARS``
+        字符，不把整本载入内存。
         编码探测口径与既有受限预览一致：按头部样例经既有候选顺序探测；流内后续字节
         按探测到的编码增量解码，非法字节以替换符兜底，不改变既有编码识别语义。
         """
         p = self._guarded_file(book_id)
         if p is None:
+            self.last_pending_max = 0
             return [], "", ""
         try:
             return self._scan_one_pass(p)
         except (OSError, EncodingError, UnicodeError, LookupError):
+            self.last_pending_max = 0
             return [], "", ""
 
-    @staticmethod
-    def _scan_one_pass(p: Path) -> tuple[list[str], str, str]:
+    def _scan_one_pass(self, p: Path) -> tuple[list[str], str, str]:
         """顺序扫描一次完成章节标题收集、尾部窗口与开头样例维护；不累计完整正文。"""
         titles: deque[str] = deque(maxlen=SCAN_KEEP_TITLES)
         tail = ""
         head = ""
         pending = ""
+        discard = False
+        pending_max = 0
 
         def feed(text: str) -> None:
-            nonlocal pending, tail, head
-            pending += text
-            while "\n" in pending:
-                line, pending = pending.split("\n", 1)
-                if match_chapter_line(line):
-                    titles.append(line.strip())
-            if len(pending) > SCAN_PENDING_MAX:
-                # 超长单行：非章节标题候选，丢弃剩余内容直到下一个换行，避免单行
-                # 无换行持续撑大缓存；该行剩余部分不再参与章节判定。
-                pending = ""
+            nonlocal pending, tail, head, discard, pending_max
+            i = 0
+            n = len(text)
+            while i < n:
+                if discard:
+                    # 超长行剩余内容：整段忽略，直到真正遇到换行才退出丢弃状态。
+                    nl = text.find("\n", i)
+                    if nl == -1:
+                        i = n
+                        break
+                    discard = False
+                    i = nl + 1
+                    continue
+
+                nl = text.find("\n", i)
+                if nl == -1:
+                    # 本行在当前块内无换行：按剩余容量有界追加，不整段先入缓存。
+                    room = SCAN_PENDING_MAX - len(pending)
+                    if room <= 0:
+                        discard = True
+                        pending = ""
+                        continue
+                    take = min(room, n - i)
+                    pending += text[i:i + take]
+                    pending_max = max(pending_max, len(pending))
+                    if take < n - i:
+                        # 同一行剩余字符超出缓存上限：进入丢弃状态，后缀不再作为候选。
+                        discard = True
+                        pending = ""
+                    i = n
+                else:
+                    line_part = text[i:nl]
+                    if len(pending) + len(line_part) > SCAN_PENDING_MAX:
+                        # 本行超长：整行不作为章节候选；换行结束本超长行，退出丢弃。
+                        pending = ""
+                        discard = False
+                        i = nl + 1
+                        continue
+                    pending += line_part
+                    pending_max = max(pending_max, len(pending))
+                    line = pending
+                    pending = ""
+                    if match_chapter_line(line):
+                        titles.append(line.strip())
+                    i = nl + 1
+
             tail = (tail + text)[-SCAN_TAIL_CHARS:]
             if len(head) < HEAD_CHARS:
                 head = (head + text)[:HEAD_CHARS]
@@ -206,6 +248,7 @@ class PreviewService:
         with p.open("rb") as f:
             head_bytes = f.read(HEAD_BYTES)
             if not head_bytes:
+                self.last_pending_max = 0
                 return [], "", ""
             decoded = decode_bytes(head_bytes)
             enc = decoded.encoding or "utf-8"
@@ -217,9 +260,10 @@ class PreviewService:
                     break
                 feed(decoder.decode(chunk))
             feed(decoder.decode(b"", final=True))
-            if pending.strip() and match_chapter_line(pending):
+            if not discard and pending.strip() and match_chapter_line(pending):
                 titles.append(pending.strip())
 
+        self.last_pending_max = pending_max
         return list(titles), tail[-SCAN_TAIL_CHARS:], head
 
     def _guarded_file(self, book_id: str) -> Path | None:

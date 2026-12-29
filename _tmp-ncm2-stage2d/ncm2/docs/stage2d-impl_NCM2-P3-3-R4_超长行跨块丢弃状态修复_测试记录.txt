@@ -1,0 +1,84 @@
+NCM2-P3-3-R4 超长行跨块丢弃状态修复 · 测试记录
+======================================================
+
+基线
+----
+- P3-3-R3 功能提交: 3d9f29f8aecb53bd77bcc68f631af1f0569f9327
+- P3-3-R3 Raw 记录: d5d106ecea2543802f9b7ba56fd8af7987808bf6
+- NCM1 固定对照: eaa3665830a91b8944e3c68ff9f96152f7ec4eb4（v0.4.207 快照 parsers/txt.py）
+
+环境
+----
+- vm Linux；Python 3.12.11；pytest 9.2.0；PySide6 6.12.1；SQLAlchemy 2.1.9
+- QT_QPA_PLATFORM=offscreen；无 Windows 实机
+
+一、本批新增链路用例（test_ncm2_p3_3_r4_discard_state.py，6 例）
+--------------------------------------------------------
+- test_long_line_spanning_chunks_suffix_not_matched：超长无换行行跨多个读取块
+  （读取块压到 64 字节），末块剩余部分伪装成「第一章 伪装标题」后接换行，
+  未被识别；超长行换行后下一条真实短标题正常识别；last_pending_max ≤256。
+- test_long_line_recovers_after_boundary_newline：超长行在块边界结束、
+  下一块以换行开始，丢弃状态正确恢复，后续真实标题识别；pending 峰值 ≤256。
+- test_short_title_spanning_chunk_recognized：正常短标题跨读取块仍识别。
+- test_crlf_boundary：CRLF 行分隔符下标题识别正确。
+- test_eof_without_trailing_newline：文件末尾无换行，末行标题在 flush 时识别。
+- test_suggest_opens_file_once：统计 IdentifyService.suggest() 整体文件打开
+  次数为 1（含头部样例 / 章节标题 / 尾部样例同源产出）。
+
+二、定向回归（本批 R4 套件 + R3 资源收口 + R2 单次扫描 + P3-3 导入接线 + 五组快照）
+----------------------------------------------------------------
+命令:
+  PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q \
+    tests/test_ncm2_p3_3_r4_discard_state.py \
+    tests/test_ncm2_p3_3_r3_resource.py \
+    tests/test_ncm2_p3_3_r2_single_scan.py \
+    tests/test_ncm2_p3_3_import_wiring.py \
+    tests/test_ncm2_p3_3_txt_meta.py
+结果: 36 passed in 8.87s（0 failed）
+
+相邻套件回归:
+  tests/test_preview_service.py tests/test_ncm2_p3_2_author_body_fallback.py \
+  tests/test_b2b2_identify_service.py
+结果: 43 passed in 8.30s（0 failed）
+
+管线 / 编码 / 来源策略回归:
+  tests/test_ingest_pipeline.py tests/test_ingest_innext_a.py \
+  tests/test_source_policy_wide.py
+结果: 79 passed in 15.58s（0 failed）
+
+三、全量回归
+------------
+命令:
+  PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q
+结果: 2118 passed, 2 skipped, 107 warnings in 387.74s（0 failed）
+（P3-3-R3 基线全量 2112 passed / 2 skipped；本批新增 6 项用例）
+
+四、资源口径核对
+----------
+- 单本资料整体文件打开次数：待整理链路 1 次（scan_extra 单次打开顺序扫描）；
+  普通详情预览 preview() 为独立入口，行为未并入、未改动。
+- 章节标题最大保留数量：20（deque(maxlen=20)，FIFO 淘汰最早标题）。
+- pending 单行缓存上限：256 字符（严格上限，按剩余容量分段追加；超限进入
+  discard 丢弃状态，持续到下一换行；last_pending_max 记录扫描峰值）。
+- 正文尾部最大保留字符数：2000 字符。
+- 开头样例：800 字符（HEAD_CHARS），读取预算 64KB（HEAD_BYTES），未扩大。
+- 编码兼容：头部 64KB 走既有 decode_bytes 候选顺序；增量解码器逐块解码；
+  非法字节替换符兜底；候选顺序未改；BOM 不残留。
+- 五组规则 pattern / flags / 顺序未改；快照对照 test_ncm2_p3_3_txt_meta.py 通过。
+- 番外判定语义未变：章节标题末 20 条 ∨ 尾部 2000 字，对齐 N1 L299。
+- 章节样本 / 头部 / 尾部样例均经 PathGuard 复核后只读获取；不写库、不改业务记录；
+  失败保守返回空样本。
+- 写回链路沿用既有 preview / apply / undo、LibraryWriter、准入、乐观并发、
+  来源指纹与审计；本批未新增独立写回通道。
+
+边界
+----
+- 未重写五组正则；未改章节识别算法与优先级；未改编码探测候选顺序。
+- 未扩大普通正文预览读取范围；未做物理落盘改名 / 远端稳定名。
+- 未接云端，缤纷 S3 暂停；未解除授权 / 审计 / PolicyGate / PathGuard / fail-closed。
+- 未接触 N1 正式库、正式资料目录或真实备份。
+- 停在待 ChatGPT 独立复核；复核通过前不启动下一批。
+
+Windows 未测项
+--------------
+- 仅 vm Linux / offscreen 回归；Windows 实机、打包侧载、真机阅读链路未在本批验证。

@@ -55,4 +55,4 @@ tests/test_ingest_archive.py::test_duplicate_exact_name_rejected
     return self._open_to_write(zinfo, force_zip64=force_zip64)
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-2291 passed, 2 skipped, 107 warnings in 276.02s (0:04:36)
+2291 passed, 2 skipped, 107 warnings in 276.27s (0:04:36)

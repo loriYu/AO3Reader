@@ -1,8 +1,9 @@
 # NCM2 批次 UV-7A · 同机跨进程授权线性化 · 交付说明
 
 > 开工基线：NCM2 HEAD `00267852aa54e0157e7ab64c5dd5803b7859e3ba`（= `origin/main`，D-δ R1 Raw 留证提交；其上功能提交 `fe1b10afc9f88634d602e081b92979222a950480`）。
+> UV-7A 功能提交 `d55976e3ef55678865a3854179b0675d448699d5`，Raw 留证 `ee481e8d93f2bbc588a918e5a01307dcda1f3181`。
 > N1 固定对照：`eaa3665830a91b8944e3c68ff9f96152f7ec4eb4`。
-> 本批只收口同机跨进程授权竞争的持久层 CAS 验证与服务层 fail-closed 归类；不另造并行授权机制，不启动下一批。
+> R1：仅补齐复核指出的 D / E-A / E-B 三项多进程测试缺口，未改生产源码；不另造并行授权机制，不启动下一批。
 
 ## 一、复核范围
 
@@ -21,7 +22,7 @@
 | `src/ncm2/security/errors.py` | 新增 `GrantPersistenceUnavailableError(GrantError)`：持久层不可用 / 事务失败 fail-closed，与业务终态拒绝区分。 |
 | `src/ncm2/security/grant_service.py` | `verify()` / `consume()` 会话主体包 `GrantError` 透传 + `SQLAlchemyError → GrantPersistenceUnavailableError`；注释写明进程内 RLock 不构成跨进程互斥，跨进程线性化以持久层 CAS 为准。 |
 | `src/ncm2/security/__init__.py` | 导出新异常。 |
-| `tests/test_uv7a_cross_process.py` | 新增 7 例真实 spawn 子进程定向用例（A 双进程、B 三进程、C 持久层异常、D 持事务并发、E-A 提交前崩溃、E-B 提交后重试拒绝、HMAC 不符）。 |
+| `tests/test_uv7a_cross_process.py` | 7 例真实 spawn 子进程定向用例（A 双进程、B 三进程、C 持久层异常、D 持锁写锁等待 / 超时拒绝、E-A 真实 consume 提交前崩溃、E-B 提交后崩溃独立子进程重试拒绝、HMAC 不符）。R1 仅重写 D / E-A / E-B 三处测试，未改生产源码。 |
 
 ## 三、原子性口径（未改既有状态机）
 
@@ -46,12 +47,12 @@
 
 - UV-7A 定向：7 passed（0 failed）。
 - 安全 / 授权 / D 链相关回归：223 passed（0 failed）。
-- 全量回归：2291 passed, 2 skipped, 0 failed（276.02s，107 warnings）。
+- 全量回归：2291 passed, 2 skipped, 0 failed（276.27s，107 warnings）。
 
 ## 七、Linux / Windows 实测边界
 
 - 本批在 vm Linux（Python 3.12.11，`QT_QPA_PLATFORM=offscreen`，SQLite 3.49.1，SQLAlchemy 2.1.9，PySide6 6.12.1）执行；无 Windows 实机，未在 Windows 跑 pytest。
-- D 用例中持事务期间的写锁等待 / busy_timeout 超时拒绝行为，未在本 Linux offscreen 环境确定性复现，列入 D-WIN C1–C4 Windows 实机验收观察项；本批不宣称该子项已验证。
+- D 用例的 SQLite 写锁等待 / busy_timeout 超时拒绝已在本 Linux offscreen 环境确定性复现；Linux offscreen 结果不冒充 Windows 验收，Windows C1–C4 实机锁竞争 / 超时拒绝行为仍待 D-WIN 实测。
 
 ## 八、仍未关闭的边界（据实记录，不销账）
 

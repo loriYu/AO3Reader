@@ -97,9 +97,9 @@ def extract_meta(txt_path: Path, body: str) -> ExtractedMeta:
     completion = _scalar("completion") or "未知"
     tags = _tags_to_text(sidecar.get("tags"))
 
-    # 正文头部规则候选（NCM1 parsers/txt.py 五组规则）：仅在文件名 / sidecar 没有给出
-    # 标题 / 作者时兜底，不覆盖已有值；作者过章标题 / 书名号 / 超长 / 小标题排除核验，
-    # 无效则留空，不猜测。特定标题规则优先于下方通用首行兜底。
+    # 正文头部规则候选（NCM1 parsers/txt.py 五组规则）：标题 / 作者独立保留为候选线索，
+    # 不覆盖文件名 / sidecar 已有值；作者过章标题 / 书名号 / 超长 / 小标题排除核验，
+    # 无效则留空，不猜测。最终 ``title`` 优先级：sidecar > 文件名 > 正文规则 > 通用首行。
     body_title, body_author = txt_meta.extract_title_author(body[: txt_meta.HEAD_CHARS])
     if not title and body_title:
         title = body_title
@@ -126,6 +126,7 @@ def extract_meta(txt_path: Path, body: str) -> ExtractedMeta:
         completion=completion,
         author_pending=author_pending,
         title_from_filename=title_from_name,
+        meta_title=body_title[:255],
         normalized_title=normalize.normalize_title(title),
         normalized_author=normalize.normalize_author(author),
         normalized_platform=plat.standard[:40],

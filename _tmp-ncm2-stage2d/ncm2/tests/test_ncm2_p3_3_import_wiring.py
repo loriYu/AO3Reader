@@ -150,6 +150,44 @@ def test_import_zhu_line_author_adopted(ingest_env):
     assert it.author == "东野圭吾"
 
 
+def test_import_body_title_candidate_retained_when_sidecar_present(ingest_env):
+    db, svc, paths = ingest_env
+    body = _body("书名：正文规则抽出的书名\n")
+    _write(paths, "未命名资料.txt", body)
+    (paths.library / "未命名资料.json").write_text(
+        json.dumps({"title": "sidecar 给定书名", "author": "林晚照"}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    report = svc.import_paths([str(paths.library)])
+    it = report.items[0]
+    # sidecar 标题优先；正文规则标题作为独立候选保留，不覆盖最终 title。
+    assert it.title == "sidecar 给定书名"
+    assert it.meta_title == "正文规则抽出的书名"
+
+
+def test_import_body_title_candidate_retained_under_filename(ingest_env):
+    db, svc, paths = ingest_env
+    body = _body("书名：正文规则抽出的书名\n")
+    _write(paths, "未命名资料.txt", body)
+
+    report = svc.import_paths([str(paths.library)])
+    it = report.items[0]
+    # 文件名 stem 标题优先（对齐 N1 优先级）；正文规则标题候选保留在 meta_title。
+    assert it.title == "未命名资料"
+    assert it.meta_title == "正文规则抽出的书名"
+
+
+def test_import_no_body_title_meta_empty(ingest_env):
+    db, svc, paths = ingest_env
+    body = _body("作者：林晚照\n")
+    _write(paths, "未命名资料.txt", body)
+
+    report = svc.import_paths([str(paths.library)])
+    it = report.items[0]
+    assert it.meta_title == ""
+
+
 # --------------------------------------------------------------------------
 # 待整理链路夹具
 # --------------------------------------------------------------------------
@@ -231,3 +269,66 @@ def test_suggest_db_author_protected(suggest_env):
     sug = identify.suggest(book_ids=[B1])[0]
     assert sug.proposed_author == "已有作者"
     assert sug.author_source != "正文首段"
+
+
+def _chapter_body(chapters: list[str], tail: str) -> str:
+    parts: list[str] = []
+    for title in chapters:
+        parts.append(title)
+        parts.append("正文段落内容，铺陈情节与人物对话，推进情节发展。" * 12)
+    parts.append(tail)
+    return "\n".join(parts)
+
+
+def test_suggest_extra_in_last_20_chapters(suggest_env):
+    db, paths, identify = suggest_env
+    chapters = [f"第{i}章 开场" for i in range(1, 26)]
+    chapters[5] = "番外 短篇"  # 末 20 章（index 5..24）内
+    body = _chapter_body(chapters, "正文段落收尾，推进情节发展。" * 12)
+    _seed(db, paths, book_id=B1, original_name="未命名.txt", title="", author="", body=body)
+
+    # 真实章节标题样本来自只读章节扫描，不是最后一章重复填充。
+    titles = identify._preview.chapter_titles(B1)
+    assert len(titles) == 25
+    assert "番外 短篇" in titles
+
+    sug = identify.suggest(book_ids=[B1])[0]
+    assert sug.has_extra is True
+
+
+def test_suggest_extra_before_last_20_not_flagged(suggest_env):
+    db, paths, identify = suggest_env
+    chapters = ["番外 一"] + [f"第{i}章 开场" for i in range(2, 26)]  # index 0，末 20 章之外
+    body = _chapter_body(chapters, "正文段落收尾，推进情节发展。" * 12)
+    _seed(db, paths, book_id=B1, original_name="未命名.txt", title="", author="", body=body)
+
+    titles = identify._preview.chapter_titles(B1)
+    assert len(titles) == 25
+    assert "番外 一" in titles
+
+    sug = identify.suggest(book_ids=[B1])[0]
+    assert sug.has_extra is False
+
+
+def test_suggest_extra_in_tail(suggest_env):
+    db, paths, identify = suggest_env
+    chapters = [f"第{i}章 开场" for i in range(1, 26)]
+    body = _chapter_body(chapters, "这一段是外传桥段的收尾文字。" * 12)
+    _seed(db, paths, book_id=B1, original_name="未命名.txt", title="", author="", body=body)
+
+    sug = identify.suggest(book_ids=[B1])[0]
+    assert sug.has_extra is True
+
+
+def test_suggest_extra_preview_failure_conservative(suggest_env):
+    db, paths, identify = suggest_env
+    chapters = [f"第{i}章 开场" for i in range(1, 26)]
+    body = _chapter_body(chapters, "正文段落收尾，推进情节发展。" * 12)
+    _seed(db, paths, book_id=B1, original_name="未命名.txt", title="", author="", body=body)
+
+    # 本地文件缺失：预览失败，章节样本为空，不得伪造章节列表，也不得误报番外。
+    (paths.library / f"{B1}.txt").unlink()
+    assert identify._preview.chapter_titles(B1) == []
+
+    sug = identify.suggest(book_ids=[B1])[0]
+    assert sug.has_extra is False

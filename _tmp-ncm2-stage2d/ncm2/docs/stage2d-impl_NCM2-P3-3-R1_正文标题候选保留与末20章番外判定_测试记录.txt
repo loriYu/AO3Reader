@@ -1,0 +1,76 @@
+NCM2-P3-3-R1 正文标题候选保留 + 末20章番外判定修复 · 测试记录
+======================================================
+
+基线
+----
+- P3-3 功能提交: e938c2ffad773d223c935d612e4fb998aeffb3e9
+- P3-3 Raw 记录: 9ad177b9d293b47805941f96e886d6b92a88af94
+- NCM1 固定对照: eaa3665830a91b8944e3c68ff9f96152f7ec4eb4（v0.4.207 快照 parsers/txt.py）
+
+环境
+----
+- vm Linux；Python 3.12.11；pytest 9.2.0；PySide6 6.12.1；SQLAlchemy 2.1.9
+- QT_QPA_PLATFORM=offscreen；无 Windows 实机
+
+一、本批新增链路用例（test_ncm2_p3_3_import_wiring.py）
+--------------------------------------------------------
+导入期 IngestService：
+- test_import_body_title_candidate_retained_when_sidecar_present：sidecar 标题优先，
+  正文规则标题保留在结果 meta_title，不覆盖最终 title。
+- test_import_body_title_candidate_retained_under_filename：文件名 stem 标题优先，
+  正文规则标题保留在 meta_title。
+- test_import_no_body_title_meta_empty：无正文标题规则命中时 meta_title 为空（兼容行为）。
+
+待整理 IdentifyService：
+- test_suggest_extra_in_last_20_chapters：番外标记位于倒数第 20 章以内（非最后一章），
+  真实章节标题样本 25 条，识别 has_extra=True。
+- test_suggest_extra_before_last_20_not_flagged：番外标记位于末 20 章之外、尾部未命中，
+  has_extra=False。
+- test_suggest_extra_in_tail：25 个常规章节，尾部 2000 字命中「外传」，has_extra=True。
+- test_suggest_extra_preview_failure_conservative：本地文件缺失，chapter_titles 为空列表，
+  保守返回 has_extra=False，不伪造章节样本。
+
+二、定向回归（本批套件 + P3-2 兜底/快照 + B2-b 服务/引擎/识别 + 简介清理 + 导入管线/归档/忽略）
+------------------------------------------------------------------------------------------
+命令:
+  PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q \
+    tests/test_ncm2_p3_3_txt_meta.py \
+    tests/test_ncm2_p3_3_import_wiring.py \
+    tests/test_ncm2_p3_2_author_body_fallback.py \
+    tests/test_ncm2_p3_2_snapshot_parity.py \
+    tests/test_b2b2_identify_service.py \
+    tests/test_b2b_identify_engine.py \
+    tests/test_b2b_recognition_engine.py \
+    tests/test_b2b_intro_clean.py \
+    tests/test_ingest_pipeline.py \
+    tests/test_ingest_innext_a.py \
+    tests/test_ingest_archive.py \
+    tests/test_ingest_ignore_j1.py
+结果: 222 passed in 31.34s（0 failed）
+
+三、全量回归
+------------
+命令:
+  PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q
+结果: 2095 passed, 2 skipped, 107 warnings in 375.59s（0 failed）
+（P3-3 基线全量 2088 passed / 2 skipped；本批新增 7 项用例）
+
+四、口径核对
+----------
+- 五组规则 pattern / flags / 顺序未改；快照对照 test_ncm2_p3_3_txt_meta.py 保持通过。
+- 最终标题优先级：sidecar > 文件名 > 正文规则 > 通用首行；文件名 / sidecar / 库内已有值受保护。
+- 番外判定：真实章节标题列表（analyze_chapters 顺序）末 20 条 ∨ 正文尾部 2000 字，对齐 N1 L299。
+- 章节样本 / 尾部样例均经 PathGuard 复核后只读获取；不写库、不改动业务记录；失败保守返回空。
+- 写回链路沿用既有 preview / apply / undo、LibraryWriter、准入、乐观并发、来源指纹与审计；
+  本批未新增独立写回通道。
+
+边界
+----
+- 未重写五组正则；未改章节识别算法；未做物理落盘改名 / 远端稳定名。
+- 未接云端，缤纷 S3 暂停；未解除授权 / 审计 / PolicyGate / PathGuard / fail-closed。
+- 未接触 N1 正式库、正式资料目录或真实备份。
+- 停在待 ChatGPT 独立复核；复核通过前不启动下一批。
+
+Windows 未测项
+--------------
+- 仅 vm Linux / offscreen 回归；Windows 实机、打包侧载、真机阅读链路未在本批验证。

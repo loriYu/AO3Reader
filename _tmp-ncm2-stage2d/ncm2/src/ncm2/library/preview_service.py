@@ -22,7 +22,8 @@ from sqlalchemy import select
 from ..core.hash_service import HashError, HashService
 from ..core.path_guard import PathGuard, PathGuardError
 from ..db.database import Database
-from .ingest.encoding import DecodedText, decode_bytes
+from .ingest.completion import analyze_chapters
+from .ingest.encoding import DecodedText, EncodingError, decode_bytes
 from .ingest.source_policy import SourcePolicyError
 from .models import BookPreview
 from .orm import BookFileRow, BookVersionRow, VERSION_STATUS_CURRENT
@@ -146,6 +147,35 @@ class PreviewService:
         return {"ok": True, "sha256": sha, "size": size, "note": ""}
 
     # ---- 内部 ----
+
+    def _read_decoded(self, book_id: str) -> DecodedText | None:
+        """守卫复核后只读解码当前版本正文；任一失败返回 ``None``，不写库、不动文件。"""
+        p = self._guarded_file(book_id)
+        if p is None:
+            return None
+        try:
+            return decode_bytes(p.read_bytes())
+        except (OSError, EncodingError):
+            return None
+
+    def chapter_titles(self, book_id: str) -> list[str]:
+        """只读返回正文按出现顺序识别出的章节标题列表（末 20 章由 detect_extra 截取）。
+
+        复用既有章节扫描 :func:`analyze_chapters`；路径守卫复核 / 读取 / 解码 / 章节扫描
+        任一失败时返回空列表，调用方必须保守处理，不得把空样本当作「无番外」的可信证据。
+        """
+        decoded = self._read_decoded(book_id)
+        if decoded is None:
+            return []
+        return [e.text for e in analyze_chapters(decoded.text).evidence]
+
+    def body_tail(self, book_id: str, n: int = 2000) -> str:
+        """只读返回正文尾部 ``n`` 字符（对齐 N1 parse_txt 的尾部 2000 字番外线索窗口）。
+
+        守卫复核 / 读取 / 解码失败时返回空串，调用方不得把空尾部当作「无番外」的可信证据。
+        """
+        decoded = self._read_decoded(book_id)
+        return "" if decoded is None else decoded.text[-n:]
 
     def _guarded_file(self, book_id: str) -> Path | None:
         """守卫复核后存在的本地文件；越界 / 缺失 / 目录返回 ``None``。"""

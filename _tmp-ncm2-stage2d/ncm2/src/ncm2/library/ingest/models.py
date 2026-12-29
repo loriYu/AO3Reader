@@ -64,6 +64,9 @@ class ExtractedMeta:
     completion: str = "未知"
     author_pending: bool = False
     title_from_filename: bool = False
+    # 正文头部规则抽出的标题候选（独立于最终 ``title``，不覆盖文件名 / sidecar 标题）；
+    # 仅作可追踪候选线索，供后续识别归组 / 待整理使用。
+    meta_title: str = ""
     # A3 归一候选线索（不覆盖上面的原始值）。
     normalized_title: str = ""
     normalized_author: str = ""
@@ -105,6 +108,8 @@ class IngestItemResult:
     completion_reason: str = ""
     chapter_count: int = 0
     evidence: tuple = ()
+    # 导入期保留的正文规则标题候选（同 ExtractedMeta.meta_title）；不覆盖 ``title``。
+    meta_title: str = ""
 
 
 @dataclass(frozen=True)

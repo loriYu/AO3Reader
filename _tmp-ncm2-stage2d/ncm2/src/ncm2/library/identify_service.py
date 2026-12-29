@@ -56,6 +56,8 @@ class IdentifySuggestion:
     updated_at: str | None = None
     readable: bool = True
     note: str = ""
+    # 番外线索（对齐 N1 末 20 章标题 ∨ 尾部 2000 字判定）；只读建议，不回写库。
+    has_extra: bool = False
 
 
 @dataclass(frozen=True)
@@ -362,13 +364,19 @@ class IdentifyService:
             old_summary = row.summary or ""
             updated_at = _iso(row.updated_at)
 
-        # 只读预览通道取正文首尾样例：NCM1 五组头部规则据此补充标题 / 作者候选与
-        # 番外线索；预览服务未装配 / 不可读时保守留空，不猜测、不绕过 PathGuard。
+        # 只读预览通道取正文首尾样例与真实章节标题列表：NCM1 五组头部规则据此补充
+        # 标题 / 作者候选；番外线索对齐 N1 parse_txt 的「末 20 章标题 ∨ 尾部 2000 字」。
+        # 预览服务未装配 / 不可读时保守留空，不猜测、不绕过 PathGuard。
         preview = None
         if self._preview is not None:
             preview = self._preview.preview(row.book_id)
         preview_head = getattr(preview, "head", "") if preview is not None else ""
-        preview_tail = getattr(preview, "tail", "") if preview is not None else ""
+        # 番外线索尾部窗口对齐 N1 parse_txt 的尾部 2000 字；走只读全身体量样例，
+        # 不依赖首尾受限预览（小文件受限预览尾部为空）。
+        preview_tail = self._preview.body_tail(row.book_id) if self._preview is not None else ""
+        # 真实章节标题样本（只读，不写库）；预览服务未装配 / 读取失败时为空列表，
+        # 番外判定仅依赖尾部样例，不得用最后一章重复填充或虚构章节列表。
+        chapter_titles = self._preview.chapter_titles(row.book_id) if self._preview is not None else []
 
         meta_title, meta_author = "", ""
         if getattr(preview, "ok", False) and preview_head:
@@ -376,13 +384,14 @@ class IdentifyService:
             # 库内已有标题 / 作者受保护：正文规则候选只补空值，不覆盖已有值。
             meta_title = body_title if not old_title else ""
             meta_author = body_author if not old_author else ""
-        has_extra = txt_meta.detect_extra([stats["last_chapter"]], preview_tail)
+        has_extra = txt_meta.detect_extra(chapter_titles, preview_tail)
 
         parse = FileParse(
             ok=bool(filename),
             chars=stats["chars"],
             chapter_count=stats["chapter_count"],
             last_chapter=stats["last_chapter"],
+            chapter_titles=chapter_titles,
             head_sample=preview_head,
             meta_title=meta_title,
             meta_author=meta_author,
@@ -438,6 +447,7 @@ class IdentifyService:
             updated_at=updated_at,
             readable=bool(filename),
             note="" if filename else "无本地来源文件名，建议基于当前元数据生成",
+            has_extra=bool(ident.has_extra),
         )
 
     def _suggest_summary(self, row: BookRow) -> SummarySuggestion:

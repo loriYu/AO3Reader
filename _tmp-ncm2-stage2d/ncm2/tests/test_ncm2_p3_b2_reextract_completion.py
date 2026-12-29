@@ -1,0 +1,448 @@
+"""P3-B-2：G2 简介/标签批量重抽 + G7 后台完结扫描任务化隔离验收测试。
+
+装配隔离 SQLite + 虚构夹具，调用真实生产链路：
+- :class:`ReextractService`（只读候选 → 受控预览/应用，复用 Writer/准入/审计/乐观并发）；
+- :class:`CompletionBatchService`（只读扫描 + 委派 ``PendingService.confirm_completion``）；
+- :class:`CompletionScanService` 经任务中心 handler 落定结果并可重启回看。
+
+全程不连正式库、正式资料目录或云端；不触碰缤纷 S3；RAR/7z/EPUB 等保持 unsupported。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+from datetime import datetime
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest  # noqa: E402
+
+from ncm2.core.hash_service import HashService  # noqa: E402
+from ncm2.core.path_guard import PathGuard  # noqa: E402
+from ncm2.db.database import Database  # noqa: E402
+from ncm2.library import models  # noqa: E402
+from ncm2.library.ingest import intro_clean  # noqa: E402
+from ncm2.library.completion_batch_service import CompletionBatchService  # noqa: E402
+from ncm2.library.completion_scan_handler import build_completion_scan_handler  # noqa: E402
+from ncm2.library.completion_scan_service import CompletionScanService  # noqa: E402
+from ncm2.library.orm import BookFileRow, BookRow  # noqa: E402
+from ncm2.library.pending_service import PendingService  # noqa: E402
+from ncm2.library.preview_service import PreviewService  # noqa: E402
+from ncm2.library.reextract_service import (  # noqa: E402
+    ReextractService, TAG_PROTECTED,
+)
+from ncm2.library.writer import LibraryWriter  # noqa: E402
+from ncm2.security.audit_service import AuditService  # noqa: E402
+from ncm2.security.entry_point import ProtectedOperationEntry  # noqa: E402
+from ncm2.security.issuer import PermitIssuer  # noqa: E402
+from ncm2.security.sec_context import SecurityContext  # noqa: E402
+from ncm2.tasks import TaskRepository, TaskScheduler, TaskStatus  # noqa: E402
+
+B1 = "a10000000000000000000000000001"
+B2 = "a10000000000000000000000000002"
+B3 = "a10000000000000000000000000003"
+
+CLEAN_BODY = (
+    "第一章 开场\n"
+    "现代都市 治愈救赎 破镜重圆\n"
+    "这是一段足够长的剧情梗概，描写人物命运与故事走向，不含任何引流线索。"
+)
+LONG_BODY = "这是正文段落，铺陈情节、人物对话与场景描写，推动故事向前发展。" * 8
+AD_BODY = "加微信 vx: abcdefgh 加群领资源\nQQ群：123456789 扫码进群拿资源"
+
+
+class _Paths:
+    def __init__(self, root: Path):
+        self.root = root
+        self.library = root / "library"
+        self.archive = root / "archive"
+        self.temp = root / "temp"
+        for p in (self.library, self.archive, self.temp):
+            p.mkdir(parents=True, exist_ok=True)
+
+
+def _make_entry(tmp: Path, db: Database) -> ProtectedOperationEntry:
+    guard = PathGuard([tmp / "library", tmp / "archive", tmp / "temp"])
+    ctx = SecurityContext(mode="local", authorization="rw")
+    issuer = PermitIssuer(ctx)
+    return ProtectedOperationEntry(
+        guard, HashService(), issuer, ctx, tmp / "archive",
+        database=db, isolated_test=True,
+    )
+
+
+def _seed_book(db: Database, paths: _Paths, *, book_id: str, original_name: str,
+               title: str, author: str, summary: str = "", tags: str = "",
+               completion: str = models.COMPLETION_UNKNOWN, body: str = CLEAN_BODY) -> None:
+    fpath = paths.library / f"{book_id}.txt"
+    raw = body.encode("utf-8")
+    fpath.write_bytes(raw)
+    sha = HashService.hash_bytes(raw)
+    now = datetime.now()
+    with db.session() as s:
+        s.add(BookRow(
+            book_id=book_id, title=title, author=author, sort_title=title,
+            sort_author=author, summary=summary, tags=tags, series="",
+            completion=completion, rating=0, confirmed=True, needs_confirm=False,
+            source_platform="测试", body_cleaned=False, title_flagged=False,
+            author_pending=False, created_at=now, updated_at=now,
+        ))
+        s.add(BookFileRow(
+            file_id=f"{book_id}-f1", book_id=book_id,
+            source_path=str(fpath), sha256=sha, size=len(raw),
+            original_name=original_name, chars=len(body), chapter_count=1,
+            last_chapter="第一章", created_at=now, updated_at=now,
+        ))
+
+
+@pytest.fixture()
+def env(tmp_path: Path):
+    db = Database(tmp_path / "ncm2.db")
+    db.create_all()
+    paths = _Paths(tmp_path)
+    entry = _make_entry(tmp_path, db)
+    writer = LibraryWriter(db, entry)
+    preview = PreviewService(db, paths)
+    reextract = ReextractService(db, writer, preview_service=preview)
+    pending = PendingService(db, audit=AuditService(db))
+    scan_svc = CompletionScanService(db, paths)
+    batch = CompletionBatchService(db, pending, scan_service=scan_svc)
+    yield db, paths, reextract, pending, batch, writer, scan_svc
+    db.close()
+
+
+def _row(db: Database, book_id: str) -> BookRow:
+    with db.session() as s:
+        return s.get(BookRow, book_id)
+
+
+# ==================================================================
+# G2 只读候选
+# ==================================================================
+
+def test_reextract_scan_summary_and_tags_readonly(env):
+    db, paths, reextract, *_ = env
+    _seed_book(db, paths, book_id=B1, original_name="现代 治愈 救赎 书.txt",
+               title="书一", author="甲")
+    before = _row(db, B1)
+    candidates = reextract.scan([B1])
+    assert len(candidates) == 1
+    cand = candidates[0]
+    assert cand.readable is True
+    assert cand.summary_status == intro_clean.JUDGE_CHANGED
+    assert cand.new_summary.strip()
+    assert cand.new_tags  # 抽到标签候选
+    # 只读：扫描不写库
+    row = _row(db, B1)
+    assert row.summary == before.summary and row.tags == before.tags
+
+
+def test_reextract_scan_ad_only_default_scope(env):
+    """缺省全部范围只收旧简介仍带广告线索的书；干净简介不进候选。"""
+    db, paths, reextract, *_ = env
+    _seed_book(db, paths, book_id=B1, original_name="a.txt", title="甲", author="甲",
+               summary="旧简介干净", tags="")
+    _seed_book(db, paths, book_id=B2, original_name="b.txt", title="乙", author="乙",
+               summary="加微信 vx: abcdefgh 进群", tags="")
+    by_id = {c.book_id for c in reextract.scan([B1, B2])}
+    assert by_id == {B1, B2}  # 显式选中范围不过滤
+    all_scope = {c.book_id for c in reextract.scan()}
+    assert all_scope == {B2}
+
+
+# ==================================================================
+# G2 受控写回：简介 + 标签
+# ==================================================================
+
+def test_reextract_apply_summary_and_tags_written(env):
+    db, paths, reextract, *_ = env
+    _seed_book(db, paths, book_id=B1, original_name="现代 治愈 救赎 书.txt",
+               title="书一", author="甲")
+    cand = reextract.scan([B1])[0]
+    choices = {B1: {"summary": cand.new_summary, "tags": cand.new_tags}}
+    scope = reextract.scope([cand])
+    results = reextract.apply(choices, scope=scope)
+    assert results[0]["ok"] is True
+    row = _row(db, B1)
+    assert row.summary == cand.new_summary
+    assert row.tags  # 标签候选已落库
+
+
+def test_reextract_existing_tags_protected_by_default(env):
+    """已有非空标签默认保护，未显式覆盖时标签不写、只回填简介。"""
+    db, paths, reextract, *_ = env
+    manual = '[{"g":"其他","t":"手动标签"}]'
+    _seed_book(db, paths, book_id=B1, original_name="现代 治愈 救赎 书.txt",
+               title="书一", author="甲", tags=manual)
+    cand = reextract.scan([B1])[0]
+    assert cand.tag_status == TAG_PROTECTED
+    choices = {B1: {"summary": cand.new_summary, "tags": cand.new_tags}}
+    scope = reextract.scope([cand])
+    results = reextract.apply(choices, scope=scope)
+    assert results[0]["ok"] is True
+    assert results[0]["protected_tags"] is True
+    row = _row(db, B1)
+    assert row.summary == cand.new_summary
+    assert "手动标签" in row.tags  # 人工标签未被冲掉
+
+
+def test_reextract_override_tags_writes(env):
+    """显式选择覆盖标签时，标签候选纳入写回。"""
+    db, paths, reextract, *_ = env
+    manual = '[{"g":"其他","t":"手动标签"}]'
+    _seed_book(db, paths, book_id=B1, original_name="现代 治愈 救赎 书.txt",
+               title="书一", author="甲", tags=manual)
+    cand = reextract.scan([B1])[0]
+    choices = {B1: {"summary": cand.new_summary, "tags": cand.new_tags}}
+    scope = reextract.scope([cand])
+    results = reextract.apply(choices, scope=scope, override_tags=True)
+    assert results[0]["ok"] is True
+    row = _row(db, B1)
+    assert row.tags  # 覆盖路径下标签候选落库
+
+
+def test_reextract_same_summary_rejected(env):
+    """新简介与旧简介相同 → same，不得覆盖。"""
+    db, paths, reextract, *_ = env
+    _seed_book(db, paths, book_id=B1, original_name="现代 治愈 救赎 书.txt",
+               title="书一", author="甲", summary="占位")
+    cand = reextract.scan([B1])[0]
+    # 把旧简介改成与候选一致
+    with db.session() as s:
+        row = s.get(BookRow, B1)
+        row.summary = cand.new_summary
+    cand = reextract.scan([B1])[0]
+    assert cand.summary_status == "same"
+    choices = {B1: {"summary": cand.new_summary}}
+    scope = reextract.scope([cand])
+    results = reextract.apply(choices, scope=scope)
+    assert results[0]["ok"] is False
+    assert _row(db, B1).summary == cand.new_summary
+
+
+def test_reextract_still_ad_rejected(env):
+    """候选简介仍带广告或抽不到有效简介 → 拒绝覆盖。"""
+    db, paths, reextract, *_ = env
+    _seed_book(db, paths, book_id=B1, original_name="a.txt", title="书一", author="甲",
+               summary="旧简介", body=AD_BODY)
+    cand = reextract.scan([B1])[0]
+    assert cand.summary_status in ("still_ad", "empty")
+    choices = {B1: {"summary": cand.new_summary}}
+    scope = reextract.scope([cand])
+    results = reextract.apply(choices, scope=scope)
+    assert results[0]["ok"] is False
+    assert _row(db, B1).summary == "旧简介"
+
+
+def test_reextract_scope_missing_rejected(env):
+    db, paths, reextract, *_ = env
+    _seed_book(db, paths, book_id=B1, original_name="现代 治愈 救赎 书.txt",
+               title="书一", author="甲")
+    cand = reextract.scan([B1])[0]
+    choices = {B1: {"summary": cand.new_summary}}
+    results = reextract.apply(choices, scope=None)
+    assert results[0]["ok"] is False
+    assert "白名单" in results[0]["reason"]
+    assert _row(db, B1).summary == ""
+
+
+def test_reextract_out_of_scope_rejected(env):
+    db, paths, reextract, *_ = env
+    _seed_book(db, paths, book_id=B1, original_name="现代 治愈 救赎 书.txt",
+               title="书一", author="甲")
+    cand = reextract.scan([B1])[0]
+    choices = {B2: {"summary": cand.new_summary}}
+    scope = reextract.scope([cand])
+    results = reextract.apply(choices, scope=scope)
+    assert results[0]["ok"] is False
+    assert "不在已确认预览范围" in results[0]["reason"]
+
+
+def test_reextract_stale_old_summary_rejected(env):
+    """预览后旧简介被并发修改 → 拒绝，要求重新预览。"""
+    db, paths, reextract, *_ = env
+    _seed_book(db, paths, book_id=B1, original_name="现代 治愈 救赎 书.txt",
+               title="书一", author="甲")
+    cand = reextract.scan([B1])[0]
+    with db.session() as s:
+        s.get(BookRow, B1).summary = "被其他操作改过的简介"
+    choices = {B1: {"summary": cand.new_summary}}
+    scope = reextract.scope([cand])
+    results = reextract.apply(choices, scope=scope)
+    assert results[0]["ok"] is False
+    assert _row(db, B1).summary == "被其他操作改过的简介"
+
+
+def test_reextract_source_changed_rejected(env):
+    """预览后磁盘正文替换、指纹变化 → 拒绝使用旧候选。"""
+    db, paths, reextract, *_ = env
+    _seed_book(db, paths, book_id=B1, original_name="现代 治愈 救赎 书.txt",
+               title="书一", author="甲")
+    cand = reextract.scan([B1])[0]
+    new_body = "第二章 别的开场\n另一段完全不同的剧情梗概，换了人物与场景走向。"
+    (paths.library / f"{B1}.txt").write_bytes(new_body.encode("utf-8"))
+    choices = {B1: {"summary": cand.new_summary}}
+    scope = reextract.scope([cand])
+    results = reextract.apply(choices, scope=scope)
+    assert results[0]["ok"] is False
+    assert "来源已变化" in results[0]["reason"] or "身份" in results[0]["reason"]
+
+
+def test_reextract_partial_success(env):
+    """部分成功：一本 changed 落库，一本 still_ad 拒绝，单本失败不伪装整批成功。"""
+    db, paths, reextract, *_ = env
+    _seed_book(db, paths, book_id=B1, original_name="现代 治愈 救赎 书.txt",
+               title="书一", author="甲")
+    _seed_book(db, paths, book_id=B2, original_name="b.txt", title="书二", author="乙",
+               summary="旧简介", body=AD_BODY)
+    cands = {c.book_id: c for c in reextract.scan([B1, B2])}
+    scope = reextract.scope(list(cands.values()))
+    choices = {
+        B1: {"summary": cands[B1].new_summary},
+        B2: {"summary": cands[B2].new_summary},
+    }
+    results = {r["book_id"]: r for r in reextract.apply(choices, scope=scope)}
+    assert results[B1]["ok"] is True
+    assert results[B2]["ok"] is False
+    assert _row(db, B1).summary == cands[B1].new_summary
+    assert _row(db, B2).summary == "旧简介"
+
+
+def test_reextract_human_edited_ad_candidate_rejected(env):
+    """人工把候选改成仍含广告 → 复核拒绝，不产生成功记录。"""
+    db, paths, reextract, *_ = env
+    _seed_book(db, paths, book_id=B1, original_name="现代 治愈 救赎 书.txt",
+               title="书一", author="甲", summary="旧简介")
+    cand = reextract.scan([B1])[0]
+    choices = {B1: {"summary": "加微信 vx: abcdefgh 进群领资源 简介正文"}}
+    scope = reextract.scope([cand])
+    results = reextract.apply(choices, scope=scope)
+    assert results[0]["ok"] is False
+    assert _row(db, B1).summary == "旧简介"
+
+
+def test_reextract_apply_then_reopen_consistent(env):
+    """写回后新会话重启重读一致。"""
+    db, paths, reextract, *_ = env
+    _seed_book(db, paths, book_id=B1, original_name="现代 治愈 救赎 书.txt",
+               title="书一", author="甲")
+    cand = reextract.scan([B1])[0]
+    reextract.apply({B1: {"summary": cand.new_summary}}, scope=reextract.scope([cand]))
+    with db.session() as s:
+        r = s.get(BookRow, B1)
+        assert r.summary == cand.new_summary
+
+
+def test_reextract_entry_not_assembled_fail_closed(env):
+    """安全执行入口 / 门禁未装配时，写回必须 fail-closed，不产生任何落库。"""
+    db, paths, _, _, _, _, _ = env
+    _seed_book(db, paths, book_id=B1, original_name="现代 治愈 救赎 书.txt",
+               title="书一", author="甲")
+    preview = PreviewService(db, paths)
+    bare_writer = LibraryWriter(db, entry=None)
+    bare_reextract = ReextractService(db, bare_writer, preview_service=preview)
+    cand = bare_reextract.scan([B1])[0]
+    choices = {B1: {"summary": cand.new_summary}}
+    results = bare_reextract.apply(choices, scope=bare_reextract.scope([cand]))
+    assert results[0]["ok"] is False
+    assert _row(db, B1).summary == ""
+
+
+# ==================================================================
+# G7 后台完结扫描任务化
+# ==================================================================
+
+def test_completion_scan_readonly_three_values(env):
+    db, paths, _re, pending, batch, _w, scan_svc = env
+    _seed_book(db, paths, book_id=B1, original_name="d.txt", title="完结书", author="甲",
+               body=LONG_BODY + "\n全文完")
+    _seed_book(db, paths, book_id=B2, original_name="u.txt", title="连载书", author="乙",
+               body=LONG_BODY + "\n未完待续")
+    _seed_book(db, paths, book_id=B3, original_name="x.txt", title="无标记", author="丙",
+               body=LONG_BODY + "\n故事还在铺垫之中。")
+    before = {r.book_id: r.completion for r in [_row(db, b) for b in (B1, B2, B3)]}
+    results = batch.scan([B1, B2, B3])
+    by = {r.book_id: r.suggestion for r in results}
+    assert by[B1] == models.SCAN_SUGGEST_FINISHED
+    assert by[B2] == models.SCAN_SUGGEST_UNFINISHED
+    assert by[B3] == models.SCAN_SUGGEST_UNKNOWN
+    # 只读：扫描前后完结字段不变
+    after = {r.book_id: r.completion for r in [_row(db, b) for b in (B1, B2, B3)]}
+    assert after == before
+
+
+def test_completion_confirm_writeback_via_pending(env):
+    db, paths, _re, pending, batch, _w, scan_svc = env
+    _seed_book(db, paths, book_id=B1, original_name="x.txt", title="无标记", author="甲",
+               body=LONG_BODY + "\n故事还在铺垫之中。")
+    results = batch.apply({B1: models.COMPLETION_FINISHED}, actor="ui-local")
+    assert results[0]["ok"] is True
+    row = _row(db, B1)
+    assert row.completion == models.COMPLETION_FINISHED
+    assert row.confirmed is True
+
+
+def test_completion_override_flag_when_target_differs(env):
+    db, paths, _re, pending, batch, _w, scan_svc = env
+    # 扫描建议未完结，人工目标已完结 → 记 override，不做自动覆盖
+    _seed_book(db, paths, book_id=B1, original_name="u.txt", title="连载书", author="甲",
+               body=LONG_BODY + "\n未完待续")
+    results = batch.apply({B1: models.COMPLETION_FINISHED}, actor="ui-local")
+    assert results[0]["ok"] is True
+    assert results[0]["override"] is True
+    assert _row(db, B1).completion == models.COMPLETION_FINISHED
+
+
+def test_completion_send_to_pending_delegates(env):
+    db, paths, _re, pending, batch, _w, scan_svc = env
+    _seed_book(db, paths, book_id=B1, original_name="x.txt", title="待整理", author="甲")
+    results = batch.send_to_pending([B1], actor="ui-local", note="扫描后入待整理")
+    assert results[0]["ok"] is True
+    assert _row(db, B1).needs_confirm is True
+
+
+def test_completion_unknown_book_not_crash(env):
+    db, paths, _re, pending, batch, _w, scan_svc = env
+    results = batch.apply({"missing-id": models.COMPLETION_FINISHED}, actor="ui-local")
+    assert results[0]["ok"] is False
+
+
+def test_completion_task_result_persisted_after_restart(env):
+    """任务中心扫描结果落库，重启后可回看（结果与资料状态一致）。"""
+    db, paths, _, _, _, _, scan_svc = env
+    _seed_book(db, paths, book_id=B1, original_name="d.txt", title="完结书", author="甲",
+               body=LONG_BODY + "\n全文完")
+    repo = TaskRepository(db)
+    sched = TaskScheduler(repo)
+    sched.register("completion-scan", build_completion_scan_handler(scan_svc, repo))
+    sched.start()
+    try:
+        task = sched.submit(task_type="completion-scan", name="完结扫描",
+                            params={"book_ids": [B1]})
+        waited = 0.0
+        while waited < 3.0:
+            waited += 0.05
+            rec = repo.get(task.task_id)
+            if rec.status == TaskStatus.SUCCEEDED.value:
+                break
+            threading.Event().wait(0.05)
+        assert repo.get(task.task_id).status == TaskStatus.SUCCEEDED.value
+        result = repo.result(task.task_id)
+        assert result is not None and result.outcome == "success"
+        detail = json.loads(result.detail_json)
+        assert detail["counts"]["total"] == 1
+    finally:
+        sched.stop()
+
+    # 新会话（重启）回看任务结果
+    db.close()
+    db2 = Database(paths.root / "ncm2.db")
+    repo2 = TaskRepository(db2)
+    result2 = repo2.result(task.task_id)
+    assert result2 is not None and result2.outcome == "success"
+    detail2 = json.loads(result2.detail_json)
+    assert detail2["results"][0]["book_id"] == B1
+    db2.close()

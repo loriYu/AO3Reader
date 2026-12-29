@@ -1,0 +1,79 @@
+NCM2-P3-B-2 G2 简介/标签批量重抽编排 + G7 后台完结扫描任务化 · 测试记录
+======================================================================
+
+开工基线
+--------
+- NCM2 HEAD: e399bf3be97a0d962f6e57bf9492f6fbe8519d6e（= origin/main，fetch 核对一致）
+- NCM1 固定对照: eaa3665830a91b8944e3c68ff9f96152f7ec4eb4（v0.4.207 快照）
+- 环境: vm Linux；Python 3.12.11；pytest 9.2.0；PySide6 6.12.1；SQLAlchemy 2.1.9；
+  QT_QPA_PLATFORM=offscreen；无 Windows 实机。
+
+测试方式
+--------
+- 隔离 SQLite + 虚构夹具（tmp_path），装配真实 LibraryWriter / ProtectedOperationEntry /
+  PreviewService / PendingService / CompletionScanService / 任务中心，不连正式库、正式资料目录、云端。
+- 写回路径走真实准入 / 审计 / 乐观并发；扫描结果经任务中心 handler 落库，新会话重启回看。
+
+新增测试（tests/test_ncm2_p3_b2_reextract_completion.py）
+--------------------------------------------------------
+命令:
+  cd _tmp-ncm2-stage2d/ncm2
+  PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q \
+    tests/test_ncm2_p3_b2_reextract_completion.py
+结果: 21 passed in 7.03s（0 failed）
+
+G2 用例分组:
+1. 只读候选: 选中范围候选；缺省全部范围只收旧简介仍带广告线索的书；扫描后库内原始行不变。
+2. 受控写回: 简介 + 标签候选落库；写回后新会话重启重读一致。
+3. 标签保护: 已有非空标签默认保护，未显式覆盖时标签不写、人工标签不被冲掉；
+   显式 override_tags=True 时标签候选纳入写回。
+4. 拒绝 / 跳过: 相同候选（same）拒绝；广告残留 / 抽不到有效简介（still_ad / empty）拒绝；
+   白名单缺失拒绝；对象不在已确认范围拒绝；预览后旧简介并发变化拒绝；磁盘正文替换、
+   来源指纹变化拒绝；人工把候选改成仍含广告拒绝；门禁 / 安全入口未装配 fail-closed。
+5. 部分成功: 一本 changed 落库，一本无效拒绝，逐本结果独立，单本失败不伪装整批成功。
+
+G7 用例分组:
+1. 只读三值: 完结 / 未完结 / 未知三态建议；扫描前后完结字段与其他元数据不变。
+2. 确认写回: 逐本经 confirm_completion 落库，confirmed=True。
+3. 人工覆盖: 扫描建议与人工目标不一致时记 override=True，不做自动覆盖。
+4. 入待整理: send_to_pending 委派 mark_pending，needs_confirm=True。
+5. 健壮性: 未知 book_id 不崩溃，记失败拒绝。
+6. 任务持久化: 任务中心扫描任务终态 success，结果落库；关闭会话后新会话重读，
+   结果与资料状态一致。
+
+定向回归（既有 identify / completion / tag / writer / pending / intro 套件）
+----------------------------------------------------------------------------
+命令:
+  PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q \
+    tests/test_ncm2_p3_b2_reextract_completion.py \
+    tests/test_b2b2_identify_service.py \
+    tests/test_b2b2_identify_ui.py \
+    tests/test_completion_scan_b1.py \
+    tests/test_pending_completion_grouping_b1.py \
+    tests/test_ncm2_p3_b1_tag_platform.py \
+    tests/test_tag_recovery_writer.py \
+    tests/test_b2b_intro_clean.py
+结果: 150 passed in 34.95s（0 failed）
+
+全量回归
+--------
+命令:
+  find . -name __pycache__ -type d -prune -exec rm -rf {} +
+  PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q
+结果: 2158 passed, 2 skipped, 0 failed in 437.58s
+- 基线 B-1 全量 2137 passed / 2 skipped；本批新增 21 例，合计 2158 passed。
+- 2 skipped 为既有 Windows 专用用例，Linux 按设计跳过。
+- 既有 test_scheduler.py::test_concurrent_limit_one 时序 flaky 为已知项，本轮未复现。
+
+对照与差异统计
+--------------
+- G2 判定口径与 N1 intro_clean.py 对齐: 四态 changed/same/empty/still_ad；候选过滤
+  （非空且带广告线索）；重抽取文走 B1 迁入的 summary_of / extract_tags。
+- 既有调用方回归: tags.py 结构解析、normalize_platform、IdentifyService 简介链路、
+  PendingService 确认 / 挂起、writer 批次与快照绑定行为无回归。
+- 本批未改五组 N1 正则及快照、未改章节识别正则、N1 末 20 章判定语义、番外判定语义、
+  编码探测候选顺序。
+
+Windows 未测项
+--------------
+- 未在 Windows 实机执行 pytest；服务层无平台相关 API，Windows 差异留待后续实机回归。

@@ -76,6 +76,11 @@ class Ncm2Application:
                 fallback_enabled=fallback_enabled, fallback_dir=fallback_dir,
             )
 
+        # 生产入口来源门禁：无论材料来自调用方传入 context 持有、经 signing_store
+        # 注入，还是刚从平台持久 Store 取得，只承认 PERSISTENT_STORE；
+        # TEST_INJECTED / EPHEMERAL_TEST 在挂载数据库与装配业务服务前 fail-closed。
+        self.context.require_persistent_signing()
+
         db = self.context.attach_database()
         # D-β/D-γ：进程内共享事件总线，供注册表 / 授权服务发布通知、页面订阅刷新。
         self._bus = ContextEventBus()

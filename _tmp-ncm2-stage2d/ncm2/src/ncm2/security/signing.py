@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import abc
 import base64
+import enum
 import json
 import os
 import secrets
@@ -40,6 +41,22 @@ SIGNING_FORMAT_VERSION = 1
 
 #: 签名秘密固定字节长度（CSPRNG 32B，HMAC-SHA256）。
 REQUIRED_SECRET_BYTES = 32
+
+
+class SigningSource(str, enum.Enum):
+    """签名材料来源标记（防伪装：生产入口只承认 ``PERSISTENT_STORE``）。
+
+    - ``PERSISTENT_STORE``：经平台持久可信 Store（DPAPI / Keychain / Secret Service
+      / 显式启用的受限文件兜底）成功读取并解封的材料；生产形态唯一接受的来源。
+    - ``TEST_INJECTED``：测试 / 装配接缝直接注入的材料或 ``StaticSigningStore``；
+      不得被生产入口当作持久化生产材料。
+    - ``EPHEMERAL_TEST``：``isolated_test`` 隔离形态下进程内临时生成的材料；
+      非持久、跨进程不可用，不得进入生产链路。
+    """
+
+    PERSISTENT_STORE = "PERSISTENT_STORE"
+    TEST_INJECTED = "TEST_INJECTED"
+    EPHEMERAL_TEST = "EPHEMERAL_TEST"
 
 
 # --------------------------------------------------------------------------- #
@@ -158,7 +175,13 @@ class SigningKeySet:
 
 
 class SigningSecretStore(abc.ABC):
-    """签名材料可信存储端口。"""
+    """签名材料可信存储端口。
+
+    ``SOURCE`` 标明本 Store 产出材料的来源；生产装配只接受
+    :data:`SigningSource.PERSISTENT_STORE`。
+    """
+
+    SOURCE: SigningSource = SigningSource.TEST_INJECTED
 
     @abc.abstractmethod
     def load(self) -> SigningMaterial:
@@ -168,6 +191,8 @@ class SigningSecretStore(abc.ABC):
 
 class StaticSigningStore(SigningSecretStore):
     """静态注入 Store：持有调用方传入的固定材料（测试 / 装配注入接缝，非持久存储）。"""
+
+    SOURCE = SigningSource.TEST_INJECTED
 
     def __init__(self, material: SigningMaterial) -> None:
         if not isinstance(material, SigningMaterial):
@@ -185,12 +210,34 @@ class EphemeralBootstrapStore(SigningSecretStore):
     不构成生产秘密分发。生产形态必须经 :class:`SigningSecretStore` 持久实现取得同一材料。
     """
 
+    SOURCE = SigningSource.EPHEMERAL_TEST
+
     def __init__(self) -> None:
         self._material: Optional[SigningMaterial] = None
 
     def load(self) -> SigningMaterial:
         if self._material is None:
             self._material = SigningMaterial.generate()
+        return self._material
+
+
+class TestPersistentSigningStore(SigningSecretStore):
+    """测试专用持久 Store 接缝（**非生产 API**）。
+
+    仅供测试夹具复刻"从持久可信 Store 取得材料"的生产形态：持有固定材料并把
+    :data:`SOURCE` 标为 :data:`SigningSource.PERSISTENT_STORE`。生产装配必须经
+    :func:`build_platform_store` 取得真实平台凭据后端；本类不允许被普通生产代码引用。
+    """
+
+    SOURCE = SigningSource.PERSISTENT_STORE
+    __test__ = False
+
+    def __init__(self, material: SigningMaterial) -> None:
+        if not isinstance(material, SigningMaterial):
+            raise SigningMaterialError("TestPersistentSigningStore 只接受 SigningMaterial")
+        self._material = material
+
+    def load(self) -> SigningMaterial:
         return self._material
 
 
@@ -206,6 +253,8 @@ class FileFallbackSigningStore(SigningSecretStore):
     - 文件权限必须收紧到当前用户独占（``0o600``）；权限过宽即 fail-closed。
     - 这是设计中的弱兜底，不隔离同用户恶意程序；仅在首选凭据服务不可用且显式启用时使用。
     """
+
+    SOURCE = SigningSource.PERSISTENT_STORE
 
     def __init__(self, path: Path, *, enabled: bool) -> None:
         if not enabled:
@@ -387,6 +436,7 @@ class WindowsCredentialStoreAdapter(SigningSecretStore):
 
     PLATFORM_NAME = "Windows DPAPI（当前用户上下文）"
     IMPLEMENTATION_STATUS = STATUS_LIVE_UNVERIFIED
+    SOURCE = SigningSource.PERSISTENT_STORE
 
     _SEALED_NAME = "ncm2_signing.bin"
 
@@ -485,6 +535,7 @@ class LinuxSecretServiceStore(SigningSecretStore):
 
     PLATFORM_NAME = "Linux Secret Service"
     IMPLEMENTATION_STATUS = STATUS_LIVE_UNVERIFIED
+    SOURCE = SigningSource.PERSISTENT_STORE
 
     def __init__(self, *, fallback_enabled: bool, fallback_dir: Optional[Path]) -> None:
         self._fallback_enabled = fallback_enabled

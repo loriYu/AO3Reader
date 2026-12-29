@@ -1,0 +1,96 @@
+NCM2 批次 UV-7B-IMPL R4 · 签名材料来源标记与生产来源门禁 · 测试记录
+======================================================================
+
+定位
+----
+- 封闭 R3 复核指出的绕过：生产入口只判断材料是否存在（has_signing_material），
+  不判断材料来源；直接注入材料、StaticSigningStore、外部 context 持有测试材料
+  可能被当成持久化生产材料。
+- 新增材料来源标记（PERSISTENT_STORE / TEST_INJECTED / EPHEMERAL_TEST），
+  生产入口只承认 PERSISTENT_STORE，其余来源在挂载数据库前 fail-closed。
+- 不重做已完成的 SigningMaterial / SigningKeySet / HMAC / 三服务统一注入 / UV-7A；
+  不重做 DPAPI，不扩大到 macOS Keychain 专题。
+- 未改授权签发 / 消费 / 撤销状态机、HMAC 校验规则、绑定核验、模式代际、审计前置、
+  副作用前锁、ONCE / max_uses=1、D-α~D-δ 既有机制。
+- 未新增生产共享秘密存储；未宣称生产跨进程 HMAC 已整体落地；未连 N1 正式库 /
+  正式资料目录 / 真实云端；未执行真实上传 / 下载 / 删除 / 覆盖 / 迁移 / 对账 / 清理；
+  缤纷 S3 继续暂停；未启动 E1–E4；未解除生产写门禁。
+
+固定基线
+--------
+- R3 功能提交: 00f2d0c18b85c9e31eee87911b96fd0c5b7b22fd
+- R3 Raw 留证: 05a307ed16499b4c931446b68036b134d98db88e
+- UV-7A R1 功能基线: 307cd9863d7414bd87e8b47941b66c6c9e1f1316
+- UV-7A R1 Raw: d8aff059e11dc45693dd4bbc9a00d4adb8992aba
+- N1 固定对照: eaa3665830a91b8944e3c68ff9f96152f7ec4eb4
+- 开工前已核对 local HEAD = origin/main = 05a307e…，tracked 工作区干净。
+- 环境: vm Linux；Python 3.12.11；pytest 9.2.0；SQLite 3.49.1；SQLAlchemy 2.1.9；
+  PySide6 6.12.1；QT_QPA_PLATFORM=offscreen；无 Windows / macOS 实机。
+  secretstorage/keyring/jeepney 已装；dbus 模块缺失；DBUS_SESSION_BUS_ADDRESS 未设置。
+
+实现口径
+--------
+- signing.py: 新增 SigningSource 枚举；Store 端口带 SOURCE 标记——
+  StaticSigningStore=TEST_INJECTED，EphemeralBootstrapStore=EPHEMERAL_TEST，
+  FileFallback/Windows/Linux=PERSISTENT_STORE；新增 TestPersistentSigningStore
+  （__test__=False，测试夹具复刻持久形态，非生产 API）。
+- context.py: 容器并行持有 _signing_source；attach_signing_material 标
+  TEST_INJECTED，attach_signing_store 取 Store SOURCE；新增 signing_source() 与
+  require_persistent_signing()；生产态 _resolve_signing() 校验来源，拒绝
+  TEST_INJECTED / EPHEMERAL_TEST；隔离态仍允许注入 / 临时材料。
+- app.py: 生产入口在 attach_database() 前调用 require_persistent_signing()；
+  来源不合规即 fail-closed，数据库与业务服务不继续装配。
+- 测试接缝：生产复刻夹具由直接材料注入改为 TestPersistentSigningStore；隔离 UI
+  循环用例保持 isolated_test=True 形态。
+
+测试用例（tests/test_uv7b_signing.py；R4 新增 / 改写 8 例）
+--------------------------------------------
+新增 / 改写：
+- test_injected_material_rejected_in_production：
+  生产 AppContext 直接注入材料 → 拒绝；来源标 TEST_INJECTED。
+- test_injected_material_allowed_in_isolated：
+  isolated_test=True 仍可使用注入材料。
+- test_static_store_rejected_in_production：
+  生产 AppContext + StaticSigningStore → 拒绝。
+- test_test_persistent_store_source_is_persistent：
+  测试专用持久接缝来源为 PERSISTENT_STORE。
+- test_file_fallback_store_source_is_persistent：
+  显式启用的文件兜底属持久来源，通过生产门禁。
+- test_app_rejects_static_signing_store：
+  Ncm2Application(signing_store=StaticSigningStore) → 入口前拒绝。
+- test_app_rejects_test_injected_material_from_external_context：
+  外部 context 已持 TEST_INJECTED 材料 → 拒绝，先于数据库挂载，
+  db_session / grant_service 槽位为空。
+- 既有保留：test_passed_empty_context_does_not_bypass_production_store（持久
+  Store 故障数据库未挂载）、test_resolve_signing_isolated_allows_ephemeral
+  （隔离态可用 ephemeral）、test_resolve_signing_production_without_material_fails_closed。
+
+既有覆盖保留：材料模型校验、文件兜底默认关闭 / 往返 / 权限过宽 / 损坏信封 /
+版本不支持、Linux 首选不可用 fail-closed、mac 占位 fail-closed、spawn 双进程共享
+材料与 HMAC 互验、Context 向 grant/confirm 注入同材料、Issuer 用注入材料、
+不同身份 / 同身份不同秘密 CAS 前拒绝、轮换窗口 previous 接受 → 退役拒绝、
+keyset.match 定位、秘密不落普通库 / 配置 / argv、平台状态诚实声明。
+
+既有回归保留：HMAC 失败不进入 CAS 成功路径；current/previous 轮换与退役；进程崩溃
+恢复（UV-7A E-A/E-B）；ONCE/max_uses=1；UV-7A 多进程竞争与崩溃恢复。
+
+结果
+----
+- 定向（test_uv7b_signing.py + test_uv7a_cross_process.py）: 43 passed, 2 skipped,
+  0 failed（2 例为 Windows 实机 skipif）。
+- 相关回归（grant/confirm/entry/issuer/context/mode/gate/d4/d7/d_delta 等）:
+  106 passed, 0 failed。
+- 全量回归: 2327 passed, 4 skipped, 0 failed（2 例 Windows skipif + 2 例既有跳过）。
+
+边界
+----
+- Windows DPAPI 后端未在真实 Windows 实机验收：读写 / 重启读取 / 跨进程共享需复测；
+  非 win32 路径确定性抛 SigningStoreUnavailableError 已在本环境验证。
+- Linux Secret Service happy path 未在本无头环境验收；真实生成 / 取回 / 解信封 / 落库
+  路径需具备 gnome-keyring / kwallet 的实机复测。
+- macOS Keychain 未实现未验收；Linux 结果不代表 Win/mac 实机。
+- 兜底文件为 0o600 明文 JSON 信封，尚未做 OS 上下文密封封装；不隔离同用户恶意程序。
+- 不防御同 OS 用户同权限恶意程序；不防御已进入进程内存的执行体读取秘密；不解决
+  跨机器 / 多端同步 / 网络分区一致性。
+- 三服务 grant_service.py / issuer.py / confirm_service.py 及 D-α~D-δ 生产实现文件
+  本批未修改。

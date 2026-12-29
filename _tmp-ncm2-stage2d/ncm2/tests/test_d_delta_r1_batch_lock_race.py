@@ -44,6 +44,7 @@ from ncm2.security import (
     Outcome,
     Scope,
     SigningMaterial,
+    TestPersistentSigningStore,
     Source,
 )
 from ncm2.security.entry_point import ProtectedOperationEntry
@@ -100,7 +101,7 @@ class _RaceEntry(ProtectedOperationEntry):
 def race(tmp_path: Path) -> dict[str, Any]:
     """按生产装配顺序复刻 AppContext，入口替换为带握手钩子的测试子类。"""
     paths = _paths(tmp_path)
-    ctx = AppContext(paths=paths, signing_material=SigningMaterial.generate())
+    ctx = AppContext(paths=paths, signing_store=TestPersistentSigningStore(SigningMaterial.generate()))
     db = ctx.attach_database()
     ctx.attach_grant_service(db)
     registry = ctx.attach_mode_registry(database=db)

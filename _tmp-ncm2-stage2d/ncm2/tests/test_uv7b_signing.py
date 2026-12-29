@@ -43,6 +43,8 @@ from ncm2.security import (
     SigningStoreUnavailableError,
     Source,
     StaticSigningStore,
+    SigningSource,
+    TestPersistentSigningStore,
     FileFallbackSigningStore,
 )
 
@@ -247,8 +249,10 @@ def test_context_injects_same_material_to_grant_and_confirm(tmp_path: Path, monk
 
     ctx = AppContext()
     db = ctx.attach_database()
+    # 生产复刻夹具：经测试专用持久 Store 接缝注入（SOURCE=PERSISTENT_STORE），
+    # 不得用直接材料注入 / StaticSigningStore 冒充生产持久材料。
     material = SigningMaterial.generate()
-    ctx.attach_signing_material(material)
+    ctx.attach_signing_store(TestPersistentSigningStore(material))
     ctx.attach_grant_service(db)
     ctx.attach_confirm_service(db)
 
@@ -522,19 +526,74 @@ def test_resolve_signing_isolated_allows_ephemeral(
     ctx.close()
 
 
-def test_injected_material_ignores_isolated_flag(
+def test_injected_material_rejected_in_production(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """已注入 / 持久读取的材料直接返回，不受 ``isolated_test`` 状态影响。"""
+    """生产形态直接注入材料（TEST_INJECTED）必须被来源门禁拒绝。"""
     from ncm2.context import AppContext
 
     monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
     material = SigningMaterial.generate()
-    for flag in (False, True):
-        ctx = AppContext(isolated_test=flag)
-        ctx.attach_signing_material(material)
-        assert ctx._resolve_signing() is material
-        ctx.close()
+    ctx = AppContext()
+    ctx.attach_signing_material(material)
+    assert ctx.signing_source() is SigningSource.TEST_INJECTED
+    with pytest.raises(SigningStoreUnavailableError):
+        ctx._resolve_signing()
+    with pytest.raises(SigningStoreUnavailableError):
+        ctx.require_persistent_signing()
+    ctx.close()
+
+
+def test_injected_material_allowed_in_isolated(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """显式隔离形态（``isolated_test=True``）仍可使用注入材料 / 临时材料。"""
+    from ncm2.context import AppContext
+
+    monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+    material = SigningMaterial.generate()
+    ctx = AppContext(isolated_test=True)
+    ctx.attach_signing_material(material)
+    assert ctx._resolve_signing() is material
+    ctx.close()
+
+
+def test_static_store_rejected_in_production(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """生产形态经 ``StaticSigningStore`` 注入必须被拒绝（不得冒充持久 Store）。"""
+    from ncm2.context import AppContext
+
+    monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+    store = StaticSigningStore(SigningMaterial.generate())
+    assert store.SOURCE is SigningSource.TEST_INJECTED
+    ctx = AppContext()
+    ctx.attach_signing_store(store)
+    with pytest.raises(SigningStoreUnavailableError):
+        ctx._resolve_signing()
+    ctx.close()
+
+
+def test_test_persistent_store_source_is_persistent() -> None:
+    """测试专用持久接缝来源标记为 PERSISTENT_STORE（仅供夹具复刻生产形态）。"""
+    store = TestPersistentSigningStore(SigningMaterial.generate())
+    assert store.SOURCE is SigningSource.PERSISTENT_STORE
+
+
+def test_file_fallback_store_source_is_persistent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """显式启用的受限文件兜底属持久来源（PERSISTENT_STORE），通过生产门禁。"""
+    from ncm2.context import AppContext
+
+    monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+    store = FileFallbackSigningStore(tmp_path / "signing.json", enabled=True)
+    assert store.SOURCE is SigningSource.PERSISTENT_STORE
+    ctx = AppContext()
+    ctx.attach_signing_store(store)
+    assert ctx.signing_source() is SigningSource.PERSISTENT_STORE
+    assert ctx.require_persistent_signing() == store.load()
+    ctx.close()
 
 
 def test_passed_empty_context_does_not_bypass_production_store(
@@ -561,6 +620,45 @@ def test_passed_empty_context_does_not_bypass_production_store(
     assert ctx.has_signing_material() is False
     assert ctx.get("grant_service") is None
     assert ctx.get("db_session") is None
+
+
+def test_app_rejects_static_signing_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """生产入口传入 ``StaticSigningStore`` 必须被拒绝，不得默认为持久 Store。"""
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from ncm2.ui.app import Ncm2Application
+
+    monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("NCM2_SIGNING_FILE_FALLBACK", raising=False)
+    monkeypatch.setenv("NCM2_SIGNING_DIR", str(tmp_path))
+
+    static_store = StaticSigningStore(SigningMaterial.generate())
+    with pytest.raises(SigningStoreUnavailableError):
+        Ncm2Application(signing_store=static_store)
+
+
+def test_app_rejects_test_injected_material_from_external_context(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """外部 context 已持有 TEST_INJECTED 材料时，生产入口来源门禁拒绝。"""
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from ncm2.context import AppContext
+    from ncm2.ui.app import Ncm2Application
+
+    monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("NCM2_SIGNING_FILE_FALLBACK", raising=False)
+    monkeypatch.setenv("NCM2_SIGNING_DIR", str(tmp_path))
+
+    ctx = AppContext()
+    ctx.attach_signing_material(SigningMaterial.generate())
+    assert ctx.signing_source() is SigningSource.TEST_INJECTED
+    with pytest.raises(SigningStoreUnavailableError):
+        Ncm2Application(context=ctx)
+
+    # 拒绝先于数据库挂载：未挂数据库 / 授权槽位。
+    assert ctx.get("db_session") is None
+    assert ctx.get("grant_service") is None
 
 
 def test_secret_not_emitted_to_log(

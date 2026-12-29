@@ -32,6 +32,7 @@ from ncm2.security import (
     Scope,
     SecurityContextUnavailableError,
     SigningMaterial,
+    TestPersistentSigningStore,
     Source,
 )
 from ncm2.security.sec_context import SecurityContext
@@ -60,7 +61,7 @@ def _assemble(root: Path) -> dict[str, Any]:
     注册表经生产路径从 ``database`` 接入本地权威持久化后端；空库即权威来源
     缺失态，注册表为保守不可用。
     """
-    ctx = AppContext(paths=_paths(root), signing_material=SigningMaterial.generate())
+    ctx = AppContext(paths=_paths(root), signing_store=TestPersistentSigningStore(SigningMaterial.generate()))
     db = ctx.attach_database()
     ctx.attach_grant_service(db)
     registry = ctx.attach_mode_registry(database=db)
@@ -210,7 +211,7 @@ def test_corrupted_state_fails_closed(tmp_path: Path, bad_mode, bad_auth, bad_ve
     _force_state(seed["db"], bad_mode, bad_auth, bad_version)
     seed["ctx"].close()
 
-    ctx = AppContext(paths=_paths(tmp_path), signing_material=SigningMaterial.generate())
+    ctx = AppContext(paths=_paths(tmp_path), signing_store=TestPersistentSigningStore(SigningMaterial.generate()))
     db = ctx.attach_database()
     ctx.attach_grant_service(db)
     with pytest.raises(SecurityContextUnavailableError):
@@ -338,7 +339,7 @@ def test_all_components_share_single_authoritative_registry(tmp_path: Path):
 
 def test_isolated_path_is_explicit_not_fallback(tmp_path: Path):
     """⑨ 生产缺权威来源抛错；隔离内存形态须显式标注，不构成生产回退。"""
-    ctx = AppContext(paths=_paths(tmp_path), signing_material=SigningMaterial.generate())
+    ctx = AppContext(paths=_paths(tmp_path), signing_store=TestPersistentSigningStore(SigningMaterial.generate()))
     db = ctx.attach_database()
     ctx.attach_grant_service(db)
     # 生产形态未提供数据库权威来源：装配期拒绝。

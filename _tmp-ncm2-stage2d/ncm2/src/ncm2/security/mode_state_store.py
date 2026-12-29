@@ -1,4 +1,4 @@
-"""权威本地模式状态持久化后端（D7 批次 D · D-1）。
+"""权威本地模式状态持久化后端（D7 批次 D · D-1，D-δ 收口来源边界）。
 
 从隔离 SQLite 单行表 ``mode_state`` 加载 / 落盘当前权威模式状态，作为
 ``ModeRegistry`` 的本地可信来源：
@@ -10,50 +10,28 @@
 - :meth:`persist` 在同一短事务内 upsert 单行；失败抛错，由注册表回滚内存，
   不留下新旧模式 / 版本错配的中间态。
 
+严格校验口径复用 :mod:`authoritative_source`（D-δ 共享），任何权威后端不得
+绕过该套校验。
+
 边界：本后端只承载本地单进程权威状态；跨进程 / 跨机器分布式并发定序不在本轮。
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Optional
 
 from . import errors
-from .context_provider import normalize_authorization, normalize_mode
-
-# 单行固定主键：权威模式状态只保留当前一条。
-_STATE_KEY = "current"
-
-
-@dataclass(frozen=True)
-class PersistedModeState:
-    """从权威表恢复的不可变模式状态。"""
-
-    mode: str
-    authorization: str
-    mode_version: int
+from .authoritative_source import PersistedModeState, validate_authoritative_state
 
 
 def _validate(mode: str, authorization: str, mode_version: Any) -> tuple[str, str, int]:
-    """校验并归一化权威状态；非法即 fail-closed 抛不可用错误。"""
-    mode_enum = normalize_mode(mode)
-    if mode_enum is None:
-        raise errors.SecurityContextUnavailableError(
-            f"权威模式状态损坏：模式无法识别: {mode!r}"
-        )
-    raw_auth = (authorization or "").strip().lower()
-    auth = normalize_authorization(raw_auth)
-    if raw_auth != auth:
-        # 未知 / 空授权等级被归一化降级：视为损坏，fail-closed，不静默降级为 ro。
-        raise errors.SecurityContextUnavailableError(
-            f"权威模式状态损坏：授权等级无法识别: {authorization!r}"
-        )
-    if not isinstance(mode_version, int) or isinstance(mode_version, bool) or mode_version < 0:
-        raise errors.SecurityContextUnavailableError(
-            f"权威模式状态损坏：模式代际非法: {mode_version!r}"
-        )
-    return mode_enum.value, auth, mode_version
+    """兼容保留：转发到共享严格校验（见 :func:`validate_authoritative_state`）。"""
+    return validate_authoritative_state(mode, authorization, mode_version)
+
+
+# 单行固定主键：权威模式状态只保留当前一条。
+_STATE_KEY = "current"
 
 
 class ModeStateStore:

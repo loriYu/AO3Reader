@@ -273,10 +273,23 @@ class ProtectedOperationEntry:
             snap = self._resolve_mode_snapshot()
         try:
             with self._lock:
+                # D-δ · OI-7：整批占用前重读权威上下文快照；上下文在请求与占用之间
+                # 变化时按旧快照失效拒绝，不沿用入口 / 创建时快照占用授权。
+                fresh = self._fresh_authoritative_snapshot(snap)
+                if self._snapshot_stale(snap, fresh) or not self._version_fresh(fresh):
+                    self._record_permission_denied(
+                        operation, "", binding, None,
+                        "启动期间上下文已变化，旧版本快照失效，拒绝整批取得资格",
+                    )
+                    return None, ExecutionResult.denied(
+                        op, "",
+                        "上下文已变化，旧版本快照不得取得整批资格；未占用授权、零副作用",
+                        permit_id=None,
+                    )
                 # D6-C：高风险不可逆动作整批一次性确认凭证核验 + 消费，先于整批授权
                 #       占用；确认失败整批拒绝，不产生任何写入副作用。确认闸门仅 HOME
                 #       模式生效（R4 §5.4），非 HOME 不扩大 CONFIRMED 凭证要求。
-                if self._is_high_risk(snap.mode, binding):
+                if self._is_high_risk(fresh.mode, binding):
                     confirm_denied = self._verify_confirm(operation, binding, confirm)
                     if confirm_denied is not None:
                         self._record_permission_denied(
@@ -284,7 +297,8 @@ class ProtectedOperationEntry:
                         )
                         return None, confirm_denied
                 # 整批二次只读核验 + 原子占用一次；并发竞争 / 已占用由服务层抛错。
-                self._reverify_consume_grant(binding, snap.mode, snap.mode_version)
+                # 模式 / 代际以重读权威快照为准。
+                self._reverify_consume_grant(binding, fresh.mode, fresh.mode_version)
         except GrantError as exc:
             self._record_permission_denied(
                 operation, "", binding, None, f"整批授权占用失败: {exc}",
@@ -454,24 +468,33 @@ class ProtectedOperationEntry:
                 #     登记成功或明确失败之后释放；业务副作用分发（_dispatch）留在锁外，
                 #     不把整段执行放进全局模式锁。未装配注册表的兼容形态跳过该核对。
                 with self._mode_lock:
-                    if not self._version_fresh(snap):
+                    # D-δ · OI-7：资格登记临界区内重读权威上下文快照，不沿用入口
+                    # 快照 / 页面展示快照 / 任务创建时授权结果；重读后权威状态漂移
+                    # （代际 / 模式 / 授权等级任一变化）即按旧快照失效拒绝，零副作用。
+                    fresh = self._fresh_authoritative_snapshot(snap)
+                    if self._snapshot_stale(snap, fresh) or not self._version_fresh(fresh):
                         self._record_permission_denied(
                             operation, target_str, binding, permit,
-                            "启动期间模式已切换，旧版本快照失效，拒绝取得启动资格",
+                            "启动期间上下文已变化，旧版本快照失效，拒绝取得启动资格",
                         )
                         self._close_audit_intent(
                             audit_handle, Outcome.DENIED,
-                            "模式切换后旧版本快照失效，未取得启动资格、未占用授权",
+                            "上下文变化后旧版本快照失效，未取得启动资格、未占用授权",
                         )
                         return ExecutionResult.denied(
                             op, target_str,
-                            "模式已切换，旧版本快照不得取得启动资格；未占用授权、零副作用",
+                            "上下文已变化，旧版本快照不得取得启动资格；未占用授权、零副作用",
                             permit_id=pid,
+                        )
+                    # 授权等级覆盖在临界区内按重读快照复核：授权被缩小后旧许可不得放行。
+                    if not self._context.covers(permit.authorization, fresh.authorization):
+                        raise AuthorizationMismatchError(
+                            f"当前授权 {fresh.authorization} 不覆盖许可要求 {permit.authorization}"
                         )
                     # 5a'. D6-C：高风险不可逆动作须持有效一次性确认凭证（Source.CONFIRMED）；
                     #      核验与一次性消费在同一资格登记临界区内完成，先于授权占用 /
                     #      许可消费。确认失败即阻断，不产生副作用，也不回滚 D5 ONCE 契约。
-                    if self._is_high_risk(ctx_mode, binding):
+                    if self._is_high_risk(fresh.mode, binding):
                         confirm_denied = self._verify_confirm(operation, binding, confirm)
                         if confirm_denied is not None:
                             self._record_permission_denied(
@@ -484,9 +507,10 @@ class ProtectedOperationEntry:
                     # 5b. 副作用前二次只读核验 + 持久化记录原子占用（D4）：同一临界区内
                     #     重读记录状态 / 绑定，未被撤销 / 过期 / 漂移后再条件更新占用；
                     #     占用失败不产生副作用。已装配授权服务且携带绑定快照时执行；
-                    #     生产缺服务已在首次核验 fail-closed，不会到达此处。
+                    #     生产缺服务已在首次核验 fail-closed，不会到达此处。模式 / 代际
+                    #     以临界区重读的权威快照为准，不用入口快照。
                     if self._grant_service is not None and side_effect and binding is not None:
-                        self._reverify_consume_grant(binding, snap.mode, snap.mode_version)
+                        self._reverify_consume_grant(binding, fresh.mode, fresh.mode_version)
                     # 6. 原子消费：校验与扣减在许可自身锁内完成，并发第二次拒绝。
                     with self._lock:
                         permit.consume(datetime.now(timezone.utc))
@@ -498,7 +522,7 @@ class ProtectedOperationEntry:
                     #     单次契约，结果留待受控核查。
                     if audit_handle is not None:
                         started = self._audit_service.mark_started(
-                            audit_handle.intent_id, mode_version=str(snap.mode_version),
+                            audit_handle.intent_id, mode_version=str(fresh.mode_version),
                         )
                         if not started:
                             self._close_audit_intent(
@@ -637,19 +661,26 @@ class ProtectedOperationEntry:
                 # 整批占用，此处不重复占用。切换生效后尚未取得资格的对象不得继续
                 # 启动，也不能因整批授权已占用而绕过版本栅栏。分发留锁外。
                 with self._mode_lock:
-                    if not self._version_fresh(snap):
+                    # D-δ · OI-7：临界区内重读权威上下文快照；整批授权虽已占用，
+                    # 上下文切换 / 授权缩小后尚未取得资格的对象不得继续启动。
+                    fresh = self._fresh_authoritative_snapshot(snap)
+                    if self._snapshot_stale(snap, fresh) or not self._version_fresh(fresh):
                         self._record_permission_denied(
                             operation, target_str, binding, permit,
-                            "启动期间模式已切换，旧版本快照失效，拒绝该对象取得启动资格",
+                            "启动期间上下文已变化，旧版本快照失效，拒绝该对象取得启动资格",
                         )
                         self._close_audit_intent(
                             audit_handle, Outcome.DENIED,
-                            "模式切换后旧版本快照失效，该对象未取得启动资格",
+                            "上下文变化后旧版本快照失效，该对象未取得启动资格",
                         )
                         return ExecutionResult.denied(
                             op, target_str,
-                            "模式已切换，旧版本快照对象不得取得启动资格；未分发副作用",
+                            "上下文已变化，旧版本快照对象不得取得启动资格；未分发副作用",
                             permit_id=pid,
+                        )
+                    if not self._context.covers(permit.authorization, fresh.authorization):
+                        raise AuthorizationMismatchError(
+                            f"当前授权 {fresh.authorization} 不覆盖许可要求 {permit.authorization}"
                         )
                     # 持久化授权已在 begin_batch 整批占用；此处只消费当场单次凭证。
                     with self._lock:
@@ -657,7 +688,7 @@ class ProtectedOperationEntry:
                     # A-2：STARTED 可靠持久化成功才分发；失败阻断，许可已消费不回滚 ONCE 契约。
                     if audit_handle is not None:
                         started = self._audit_service.mark_started(
-                            audit_handle.intent_id, mode_version=str(snap.mode_version),
+                            audit_handle.intent_id, mode_version=str(fresh.mode_version),
                         )
                         if not started:
                             self._close_audit_intent(
@@ -744,11 +775,17 @@ class ProtectedOperationEntry:
     def _resolve_mode_snapshot(self) -> ContextSnapshot:
         """取当前模式快照；优先注册表，未装配回退既有安全上下文二元组。
 
-        上下文不可用 / 提供者异常抛 ``SecurityContextUnavailableError``，由上层收口
-        为保守拒绝；不把不可用状态当作放行。
+        上下文不可用 / 提供者异常 / 权威来源读取异常抛 ``SecurityContextUnavailableError``，
+        由上层收口为保守拒绝；不把不可用状态当作放行。注册表读取异常同样收敛为
+        不可用，不沿通用异常路径落到状态不确定（D-δ fail-closed）。
         """
         if self._mode_registry is not None:
-            snap = self._mode_registry.snapshot()
+            try:
+                snap = self._mode_registry.snapshot()
+            except Exception as exc:  # noqa: BLE001 - 权威来源读取失败 fail-closed
+                raise SecurityContextUnavailableError(
+                    f"权威上下文读取失败: {exc}"
+                ) from exc
             if not snap.is_available:
                 raise SecurityContextUnavailableError("当前安全上下文不可用")
             return snap
@@ -757,6 +794,37 @@ class ProtectedOperationEntry:
         return ContextSnapshot(
             mode=ctx_mode, authorization=ctx_auth, available=True,
             raw_mode=ctx_mode, mode_version=0,
+        )
+
+    def _fresh_authoritative_snapshot(self, entry_snap: ContextSnapshot) -> ContextSnapshot:
+        """资格登记临界区内重读权威快照（D-δ · OI-7 执行前权威上下文重验）。
+
+        副作用分发前在同一把注册表定序锁内重读注册表当前快照；读取异常 / 不可用 /
+        模式不可识别即 fail-closed 抛不可用错误。返回的新快照若与入口快照在代际 /
+        模式 / 授权等级上不一致，由调用方按旧快照失效处理，不得沿用入口快照放行。
+        未装配注册表的兼容 / 隔离形态原样返回入口快照，不新增权威来源。
+        """
+        if self._mode_registry is None:
+            return entry_snap
+        try:
+            fresh = self._mode_registry.snapshot()
+        except Exception as exc:  # noqa: BLE001 - 权威来源重读失败 fail-closed
+            raise SecurityContextUnavailableError(
+                f"权威上下文重读失败: {exc}"
+            ) from exc
+        if not fresh.is_available:
+            raise SecurityContextUnavailableError("当前安全上下文不可用")
+        if not self._mode_recognized(fresh):
+            raise SecurityContextUnavailableError("当前运行模式无法识别")
+        return fresh
+
+    @staticmethod
+    def _snapshot_stale(entry_snap: ContextSnapshot, fresh: ContextSnapshot) -> bool:
+        """重读快照与入口快照是否已不一致（代际 / 模式 / 授权等级任一漂移）。"""
+        return (
+            fresh.mode_version != entry_snap.mode_version
+            or fresh.mode != entry_snap.mode
+            or fresh.authorization != entry_snap.authorization
         )
 
     def _version_fresh(self, snap: ContextSnapshot) -> bool:

@@ -22,6 +22,11 @@ import threading
 from dataclasses import dataclass
 
 from .context_provider import ContextSnapshot, normalize_authorization, normalize_mode
+from .context_events import (
+    AUTHORIZATION_CHANGED,
+    ContextEvent,
+    MODE_CHANGED,
+)
 
 
 @dataclass(frozen=True)
@@ -59,6 +64,10 @@ class ModeRegistry:
         未注入为隔离测试内存形态，不构成生产回退路径。
     mode_version:
         恢复的初始模式代际（生产从权威表恢复；隔离形态默认 0）。
+    bus:
+        可选进程内事件总线（D-β）；注入后切换成功按变化类型发布通知事件。
+        总线只做通知，不参与状态定序，也不替代执行前权威复核。未注入时保持
+        既有无事件行为。
     """
 
     def __init__(
@@ -69,6 +78,7 @@ class ModeRegistry:
         available: bool = True,
         store: object | None = None,
         mode_version: int = 0,
+        bus: object | None = None,
     ) -> None:
         self._lock = threading.RLock()
         self._mode = mode
@@ -79,6 +89,7 @@ class ModeRegistry:
             mode_version if isinstance(mode_version, int) and mode_version >= 0 else 0
         )
         self._store = store
+        self._bus = bus
 
     @classmethod
     def from_store(cls, store: object) -> "ModeRegistry":
@@ -161,4 +172,26 @@ class ModeRegistry:
             # 隔离形态（无后端）沿用既有内存口径。
             self._available = True
             after = self._snapshot_locked()
+        self._publish_switch_events(before, after)
         return SwitchResult(before=before, after=after)
+
+    def _publish_switch_events(
+        self, before: ContextSnapshot, after: ContextSnapshot
+    ) -> None:
+        """切换成功后在锁外发布通知事件；总线为 None 或发布失败均不回滚状态。
+
+        事件只提示上下文已变化，订阅者须重新读取权威快照；本方法不修改任何状态。
+        """
+        if self._bus is None:
+            return
+        version = after.mode_version
+        if before.mode != after.mode:
+            self._bus.publish(ContextEvent(
+                kind=MODE_CHANGED, version=version, subject="mode",
+                mode=after.mode, authorization=after.authorization,
+            ))
+        if before.authorization != after.authorization:
+            self._bus.publish(ContextEvent(
+                kind=AUTHORIZATION_CHANGED, version=version, subject="authorization",
+                mode=after.mode, authorization=after.authorization,
+            ))

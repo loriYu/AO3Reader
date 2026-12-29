@@ -70,6 +70,15 @@ from .policy import (
     Visibility,
 )
 from .context_provider import ContextProvider, ContextSnapshot, LocalModeProvider
+from .context_events import (
+    ALL_EVENT_KINDS,
+    AUTHORIZATION_CHANGED,
+    GRANT_REVOKED,
+    MODE_CHANGED,
+    ContextEvent,
+    ContextEventBus,
+    Subscription,
+)
 from .policy_gate import PolicyDecision, PolicyGate
 from .result import ExecutionResult, Outcome
 from .sec_context import SecurityContext
@@ -150,4 +159,11 @@ __all__ = [
     "LocalModeProvider",
     "PolicyDecision",
     "PolicyGate",
+    "ALL_EVENT_KINDS",
+    "AUTHORIZATION_CHANGED",
+    "GRANT_REVOKED",
+    "MODE_CHANGED",
+    "ContextEvent",
+    "ContextEventBus",
+    "Subscription",
 ]

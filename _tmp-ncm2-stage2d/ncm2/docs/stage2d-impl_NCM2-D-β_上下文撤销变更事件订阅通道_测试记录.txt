@@ -1,0 +1,110 @@
+NCM2 批次 D-β · 上下文撤销 / 变更事件订阅通道 · 测试记录
+======================================================================
+
+开工基线
+--------
+- NCM2 HEAD: d06a71608336a433c2116977516c7bbd8f277449（= origin/main，fetch 核对一致）
+- D-α-R1 功能提交: b5e4c4275c2fc7c8d630dbeeffb3fd1313e2e788
+- NCM1 固定对照: eaa3665830a91b8944e3c68ff9f96152f7ec4eb4（v0.4.207 快照）
+- 环境: vm Linux；Python 3.12.11；pytest 9.2.0；PySide6 6.12.1；SQLAlchemy 2.1.9；
+  QT_QPA_PLATFORM=offscreen；无 Windows 实机。
+
+测试方式
+--------
+- 事件总线为进程内同步分发；隔离夹具不连正式库、正式资料目录或云端，不触发任何
+  真实上传 / 下载 / 删除 / 覆盖。
+- 授权侧用例使用 tmp_path SQLite 隔离库；注册表侧为隔离内存形态。
+- 事件仅为通知，不代替执行前权威快照读取与许可复核；测试显式复核该边界。
+- 复用既有授权服务 / 注册表装配形态，未另造平行门禁或替代状态模型。
+
+D-β 定向用例
+------------
+命令:
+  cd _tmp-ncm2-stage2d/ncm2
+  PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q \
+    tests/test_d_beta_context_events.py
+结果: 16 passed in 2.18s（0 failed）
+
+覆盖点（对应蓝图要求）:
+1. 正常订阅与事件接收（test_subscribe_receives_event）；
+2. 取消订阅后不再接收（test_unsubscribe_no_longer_receives）；
+3. 多订阅者独立接收（test_multiple_subscribers_independent）；
+4. 单个订阅者异常不影响其他（test_one_handler_failure_isolated_from_others）；
+5. 模式变化事件（test_registry_emits_mode_and_authorization_events_on_full_switch）；
+6. 授权范围变化事件（test_registry_authorization_only_switch_emits_scope_event）；
+7. 授权撤销事件（test_grant_revoked_event_carries_grant_id）；
+8. 旧版本事件不能覆盖新版本状态（test_stale_version_does_not_overwrite_newer_state）；
+9. 事件处理失败不恢复旧授权（test_handler_failure_does_not_restore_old_grant）；
+10. 无订阅者时安全发布（test_publish_with_no_subscribers_safe）；
+11. 隐私字段不进入事件载荷（test_event_payload_whitelist_excludes_sensitive_fields /
+    test_event_carries_no_secret_or_digest）；
+12. 事件通知后执行路径仍执行权威状态复核（test_execution_path_still_rechecks_authoritative_mode）；
+另含: 事件类型过滤（test_kind_filter_only_delivers_matching_types）、订阅句柄上下文管理
+（test_subscription_context_manager_closes）、未注入总线保持既有行为
+（test_registry_without_bus_keeps_legacy_no_event_behavior）。
+
+相关回归
+--------
+A. 授权 / 注册表 / 闸门 / 上下文 / D4 入口:
+  PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q \
+    tests/test_d_alpha_dependency_boundary.py \
+    tests/test_grant_service.py \
+    tests/test_d6_mode_switch.py \
+    tests/test_d6_mode_version.py \
+    tests/test_policy_gate.py \
+    tests/test_context.py \
+    tests/test_d4_grant_entry.py
+  结果: 205 passed in 34.99s（0 failed）
+
+B. 其余授权 / 审计 / 可信模式 / 启动装配:
+  PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q \
+    tests/test_d5_grant_task_chain.py \
+    tests/test_d5_r2_batch_grant.py \
+    tests/test_d7_batch_d_r2_trusted_mode.py \
+    tests/test_g0_d5_9_grant_only_deny_audit.py \
+    tests/test_grant_startup_resilience.py \
+    tests/test_source_policy_wide.py \
+    tests/test_zzz_grant_startup_wiring.py
+  结果: 57 passed in 19.99s（0 failed）
+
+C. 入口契约 / 执行入口 / 四路径绕过 / 审计闸门攻击链:
+  PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q \
+    tests/test_entry_contract.py \
+    tests/test_entry_point.py \
+    tests/test_g0_d5_10_write_bypass_four_check.py \
+    tests/test_d4_grant_entry.py \
+    tests/test_d6_entry_audit_gate.py
+  结果: 86 passed in 5.47s（0 failed）
+
+- 既有适配器拒绝、伪造 / 篡改 / 复用 / 跨签发器 / 主体操作不符 / 过期撤销 / 对象变化 /
+  直装网关 / 归档 / 自装配 / 锚点不符等用例全部继续通过，无退化。
+- D-α 依赖边界静态扫描器在真实生产源码树全量扫描仍零违规、零错误。
+
+全量回归
+--------
+命令:
+  find . -name __pycache__ -type d -prune -exec rm -rf {} +
+  PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q
+结果: 2250 passed, 2 skipped, 0 failed in 440.37s（107 warnings）
+- D-α-R1 全量基线 2234 passed / 2 skipped；本批新增 16 例，合计 2250 passed。
+- 2 skipped 为既有 Windows 专用用例，Linux 按设计跳过。
+
+既有 flaky 记录（非本批回归）
+----------------------------
+- tests/test_scheduler.py::test_concurrent_limit_one 为调度器并发门控时序 flaky
+  （gate Event + 0.05s sleep，3.0s 超时），链路不导入本批事件总线，与本批改动无耦合；
+  清陈旧 __pycache__ 后复跑全量为 0 failed。
+
+对照与差异统计
+--------------
+- 改动仅新增 context_events.py 及注册表 / 授权服务的可选 bus 注入点、对应测试；
+  未改入口 / 闸门 / 授权状态机 / 适配器 / 审计 / PathGuard / 副作用前锁 / 单次消费 /
+  HMAC / 装配锚点。
+- 未新增第三方库；总线为标准库线程锁 + 普通对象分发，无网络 / 子进程 / 写文件调用。
+- 未改授权模型、许可、执行入口、适配器实现、UI、Schema、配置；TASK/TTL、多次 / 多对象
+  授权、跨进程能力未扩展；D-γ / D-δ 未启动。
+
+Windows 未测项
+--------------
+- 未在 Windows 实机执行 pytest；总线无平台相关 API。
+- Linux offscreen 结果不冒充 Windows 通过；Windows 差异留待后续实机回归。

@@ -35,6 +35,7 @@ from typing import Any, Optional, Sequence
 from sqlalchemy import and_, select, update
 
 from . import errors, policy
+from .context_events import GRANT_REVOKED, ContextEvent
 from .permit import compute_tag
 
 # 授权侧状态常量（与 ``library.orm`` 映射同源字符串；本地副本用于解除
@@ -196,6 +197,7 @@ class GrantService:
         max_exception_objects: int = policy.DEFAULT_MAX_EXCEPTION_OBJECTS,
         secret: bytes | None = None,
         issuer_ref: str | None = None,
+        bus: Any | None = None,
     ) -> None:
         self._db = db
         self._max_objects = max_exception_objects
@@ -203,6 +205,9 @@ class GrantService:
         self._secret: bytes = secret if secret is not None else secrets.token_bytes(32)
         self._issuer_ref: str = issuer_ref or uuid.uuid4().hex
         self._lock = threading.RLock()
+        # 可选进程内事件总线（D-β）；撤销终态后发布通知事件。总线只做通知，
+        # 不参与授权状态机定序，也不替代执行前当场核验；未注入保持既有行为。
+        self._bus = bus
 
     @property
     def issuer_id(self) -> str:
@@ -390,7 +395,22 @@ class GrantService:
             row.status = status
             row.reject_reason = reason or row.reject_reason
             self._write_integrity_tag(s, row, self._load_objects(s, grant_id))
-            return self._load_record(s, grant_id)
+            record = self._load_record(s, grant_id)
+        self._publish_terminal(record)
+        return record
+
+    def _publish_terminal(self, record: GrantRecord) -> None:
+        # 撤销终态后在会话外发布通知事件；发布失败不回滚状态、不恢复旧授权。
+        # 事件只携带白名单字段（grant_id / 终态），不含凭证、摘要、路径等敏感信息。
+        # 其余终态（拒绝 / 漂移 / 过期）不属于本批撤销事件范围，保持既有静默口径。
+        if self._bus is None:
+            return
+        if record.status != STATUS_REVOKED:
+            return
+        self._bus.publish(ContextEvent(
+            kind=GRANT_REVOKED, version=0, subject=record.grant_id,
+            grant_id=record.grant_id,
+        ))
 
     def _expire_on_mode_mismatch(self, grant_id: str) -> None:
         """模式切换后适用性失效：经既有受控过期路径转 EXPIRED（写完整性标签）。

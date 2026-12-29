@@ -1,21 +1,22 @@
-"""模块依赖边界静态检查（批次 D-α）。
+"""模块依赖边界静态检查（批次 D-α / R1）。
 
 蓝图批次 D 要求：业务服务 / 任务处理器只依赖统一执行入口接口（``ProtectedEntry``），
 不得直接 import / 实例化受保护适配器（``ProtectedAdapter`` 及其 concrete 实现）。
-本模块用 AST 静态扫描生产源码的 import 关系，不执行被扫描模块，发现违规依赖即在
-自动化测试中失败，并给出具体文件、行号与导入目标。
+本模块用 AST 静态扫描生产源码的 import 关系，不执行被扫描模块；发现违规依赖或
+扫描不完整（读取 / 解码 / 解析失败）即在自动化测试中失败，并给出具体文件、
+行号与导入目标。
 
 边界口径（与 ``security/entry.py`` 契约常量一致，不另造平行规则）：
 
 - 允许：业务消费层 ──► 执行入口接口 / 许可 / 授权 / 闸门 / 审计 / 结果 / 脱敏等
   安全侧服务与契约。
-- 禁止：业务消费层 ──► 直接导入受保护副作用适配器。
+- 禁止：业务消费层 ──► 直接导入受保护副作用适配器（类或其子模块）。
 - 允许：装配层（``security``）──► 适配器（执行入口内部装配持有）。
 - 允许：适配器 / 支撑实现层（``core``）、数据访问层（``db``）内部相互依赖。
 
 受保护适配器清单（concrete 类 + 契约 Protocol）：
 
-| 类名 | 模块 | 角色 |
+| 类名 | 模块 FQN | 角色 |
 | --- | --- | --- |
 | ``LocalFileGateway`` | ``ncm2.core.local_gateway`` | 本地文件读写 / 删除 / 替换适配器 |
 | ``ArchiveStorage`` | ``ncm2.core.archive_storage`` | 归档暂存 / 回读 / 校验 / 安全替换适配器 |
@@ -24,12 +25,18 @@
 
 ``HashService`` / ``PathGuard`` / ``BackupStorage`` 等为只读计算或支撑组件，不是
 写 / 删 / 替换副作用适配器，不在本禁止清单内；规则边界以 ``entry.py`` 契约为准。
+
+R1 口径：
+- 受保护类名必须与登记的所属模块 FQN **同时匹配**才判违规；其他无关模块恰好导出
+  同名符号不误报。
+- 除类导入外，父包子模块导入（``from ncm2.core import archive_storage``）一并拦截。
+- 文件读取 / 解码 / AST 解析失败属于扫描错误，**不得**视为零违规通过。
 """
 
 from __future__ import annotations
 
 import ast
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional, Sequence
 
@@ -48,6 +55,11 @@ PROTECTED_ADAPTER_MODULES: frozenset[str] = frozenset(
     PROTECTED_ADAPTER_CLASSES.values()
 )
 
+#: 受保护模块叶子名 → 模块 FQN（父包子模块导入 ``from <pkg> import <leaf>`` 拦截）。
+PROTECTED_MODULE_LEAVES: dict[str, str] = {
+    fqn.rsplit(".", 1)[-1]: fqn for fqn in PROTECTED_ADAPTER_MODULES
+}
+
 #: 豁免层包（相对 ``ncm2`` 顶层）：装配层、实现层、数据访问层不按业务消费层约束。
 EXEMPT_PACKAGES: frozenset[str] = frozenset({"security", "core", "db"})
 
@@ -65,7 +77,7 @@ class BoundaryViolation:
     module:
         解析后的导入模块 FQN。
     name:
-        导入的受保护类名；``"*"`` 表示星号导入。
+        导入的受保护类名 / 子模块名；``"*"`` 表示星号导入。
     alias:
         ``as`` 别名；无别名为 ``None``。
     kind:
@@ -88,6 +100,52 @@ class BoundaryViolation:
         if self.alias:
             target += f" as {self.alias}"
         return f"{self.file}:{self.line}: {self.reason} -> {target}"
+
+
+@dataclass(frozen=True)
+class ScanError:
+    """单文件扫描失败记录（读取 / 解码 / 解析）。
+
+    Attributes
+    ----------
+    file:
+        被扫描文件相对包根的路径（POSIX 写法）。
+    error_type:
+        ``read_error`` / ``decode_error`` / ``parse_error`` / ``scan_error``。
+    message:
+        错误类型与原因摘要。
+    """
+
+    file: str
+    error_type: str
+    message: str
+
+    def report(self) -> str:
+        return f"{self.file}: [{self.error_type}] {self.message}"
+
+
+@dataclass(frozen=True)
+class ScanResult:
+    """一次扫描的汇总结果：违规清单 + 扫描错误清单。
+
+    只要 ``errors`` 非空，即视为扫描不完整，强制检查入口必须失败，不得按零违规通过。
+    """
+
+    violations: tuple[BoundaryViolation, ...] = field(default_factory=tuple)
+    errors: tuple[ScanError, ...] = field(default_factory=tuple)
+
+    def ok(self) -> bool:
+        return not self.violations and not self.errors
+
+    def report_lines(self) -> list[str]:
+        lines: list[str] = []
+        if self.violations:
+            lines.append("业务消费层存在受保护适配器直依赖违规：")
+            lines.extend(f"- {v.report()}" for v in self.violations)
+        if self.errors:
+            lines.append("以下文件扫描失败（扫描不完整，不得视为通过）：")
+            lines.extend(f"- {e.report()}" for e in self.errors)
+        return lines
 
 
 def _package_of_file(rel_parts: Sequence[str]) -> str:
@@ -128,13 +186,40 @@ def _relative_path(path: Path, root: Path) -> str:
         return path.as_posix()
 
 
+def _class_match(alias_name: str, module: str) -> bool:
+    """类名与登记所属模块 FQN 同时匹配才判违规。"""
+    registered = PROTECTED_ADAPTER_CLASSES.get(alias_name)
+    return registered is not None and registered == module
+
+
+def _submodule_match(alias_name: str, module: str) -> bool:
+    """父包子模块导入匹配：``from <pkg> import <protected_leaf>``。"""
+    fqn = PROTECTED_MODULE_LEAVES.get(alias_name)
+    if fqn is None:
+        return False
+    parent = fqn.rsplit(".", 1)[0]
+    return module == parent
+
+
+def _classify_error(exc: Exception) -> tuple[str, str]:
+    if isinstance(exc, UnicodeDecodeError):
+        return "decode_error", f"文件编码非 UTF-8 / 解码失败：{exc}"
+    if isinstance(exc, SyntaxError):
+        return "parse_error", f"AST 解析失败：{exc.msg}（line {exc.lineno}）"
+    if isinstance(exc, OSError):
+        return "read_error", f"文件读取失败：{exc.__class__.__name__}: {exc}"
+    return "scan_error", f"未预期扫描异常：{exc.__class__.__name__}: {exc}"
+
+
 def scan_file(
     path: Path,
     *,
     root: Optional[Path] = None,
     source_package: Optional[str] = None,
-) -> list[BoundaryViolation]:
-    """扫描单个 Python 文件的 import 违规（AST，不执行模块）。
+) -> ScanResult:
+    """扫描单个 Python 文件（AST，不执行模块）。
+
+    读取 / 解码 / 解析失败时返回带 ``ScanError`` 的结果，不抛出、不静默放行。
 
     Parameters
     ----------
@@ -147,19 +232,23 @@ def scan_file(
     """
     root = root if root is not None else path.parent
     rel = Path(_relative_path(path, root))
+    rel_path = rel.as_posix()
     dir_parts = [p for p in rel.parent.parts if p not in (".", "")]
     package = source_package or _package_of_file(dir_parts)
-    if not _is_consumer_layer(package):
-        return []
+    is_consumer = _is_consumer_layer(package)
 
     try:
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    except (OSError, UnicodeDecodeError, SyntaxError):
-        # 解析失败不属于边界检查职责；交由既有导入 / 编译测试覆盖。
-        return []
+        source_text = path.read_text(encoding="utf-8")
+        tree = ast.parse(source_text, filename=str(path))
+    except Exception as exc:  # noqa: BLE001 - 任何读取 / 解码 / 解析失败都须 fail-closed
+        error_type, message = _classify_error(exc)
+        return ScanResult(errors=(ScanError(file=rel_path, error_type=error_type, message=message),))
+
+    if not is_consumer:
+        # 豁免层不产出违规，但仍须读取 / 解析成功，错误同样计入扫描失败。
+        return ScanResult()
 
     violations: list[BoundaryViolation] = []
-    rel_path = rel.as_posix()
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -182,34 +271,40 @@ def scan_file(
                             reason="业务消费层禁止星号导入受保护适配器模块",
                         ))
                     continue
-                protected_module = PROTECTED_ADAPTER_CLASSES.get(alias.name)
-                if protected_module is not None:
+                if _class_match(alias.name, module):
                     violations.append(BoundaryViolation(
                         file=rel_path, line=node.lineno, module=module,
                         name=alias.name, alias=alias.asname, kind="from",
                         reason="业务消费层禁止直接依赖受保护适配器类",
                     ))
-    return violations
+                elif _submodule_match(alias.name, module):
+                    violations.append(BoundaryViolation(
+                        file=rel_path, line=node.lineno, module=module,
+                        name=alias.name, alias=alias.asname, kind="from",
+                        reason="业务消费层禁止父包导入受保护适配器子模块",
+                    ))
+    return ScanResult(violations=tuple(violations))
 
 
-def scan_tree(root: Path) -> list[BoundaryViolation]:
+def scan_tree(root: Path) -> ScanResult:
     """递归扫描包根下全部生产 ``.py`` 文件（不含 ``__pycache__``）。
 
-    仅扫描传入的生产源码根；测试目录不在该根内，天然排除。
+    汇总所有文件的违规与扫描错误；仅扫描传入的生产源码根，测试目录不在该根内。
     """
     root = Path(root)
     violations: list[BoundaryViolation] = []
+    errors: list[ScanError] = []
     for path in sorted(root.rglob("*.py")):
         if any(part == "__pycache__" for part in path.parts):
             continue
-        violations.extend(scan_file(path, root=root))
-    return violations
+        result = scan_file(path, root=root)
+        violations.extend(result.violations)
+        errors.extend(result.errors)
+    return ScanResult(violations=tuple(violations), errors=tuple(errors))
 
 
-def assert_no_violations(violations: Sequence[BoundaryViolation]) -> None:
-    """测试辅助：存在违规即抛 AssertionError，报告逐条文件 / 行号 / 目标。"""
-    if not violations:
+def assert_no_violations(result: ScanResult) -> None:
+    """强制检查入口：存在违规或扫描错误即抛 AssertionError，逐条报告。"""
+    if result.ok():
         return
-    lines = ["业务消费层存在受保护适配器直依赖违规："]
-    lines.extend(f"- {v.report()}" for v in violations)
-    raise AssertionError("\n".join(lines))
+    raise AssertionError("\n".join(result.report_lines()))

@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import codecs
+from collections import deque
 from pathlib import Path
 from typing import Any
 
@@ -34,9 +35,12 @@ TAIL_BYTES = 16 * 1024
 HEAD_CHARS = 800
 TAIL_CHARS = 400
 
-# 番外扫描内存保留口径：章节标题为短行元数据，末 20 章切片由 detect_extra 按 N1
-# 语义完成；正文只保留尾部 2000 字符，不累计完整正文。
+# 番外扫描内存保留口径：章节标题只保留末 20 条；正文尾部保留 2000 字符；
+# 单行缓存设上限，超长单行按正文行丢弃，不累计完整正文。
+SCAN_KEEP_TITLES = 20
 SCAN_TAIL_CHARS = 2000
+# 章节标题为短行（既有规则 ≤30 字符），256 字符留足余量；超出即视为正文长行。
+SCAN_PENDING_MAX = 256
 SCAN_READ_CHUNK = 64 * 1024
 
 
@@ -154,52 +158,59 @@ class PreviewService:
 
     # ---- 内部 ----
 
-    def scan_extra(self, book_id: str) -> tuple[list[str], str]:
-        """单次打开、单次顺序扫描，返回 ``(末 20 章标题, 尾部 2000 字符)``。
+    def scan_extra(self, book_id: str) -> tuple[list[str], str, str]:
+        """单次打开、单次顺序扫描，返回 ``(末 20 章标题, 尾部 2000 字符, 开头样例)``。
 
-        替代此前 ``chapter_titles`` / ``body_tail`` 各自完整读取、解码整本正文的
-        两遍扫描；同一本资料只经过这一个读取入口。路径守卫复核 / 读取 / 编码探测 /
-        解码 / 扫描任一失败时返回 ``([], "")``，调用方不得把空样本当作「无番外」的
-        可信证据，也不得构造虚假章节标题或尾部样本。
+        一次读取同时产出三类结果：开头受限样例（长度遵守既有 ``HEAD_CHARS`` 限制）、
+        末 20 条真实章节标题、正文尾部 2000 字符；同一本资料只经过这一个读取入口。
+        路径守卫复核 / 读取 / 编码探测 / 解码 / 扫描任一失败时返回
+        ``([], "", "")``，调用方不得把空样本当作「无番外」的可信证据，也不得构造
+        虚假章节标题、头部或尾部样本。
 
-        内存保留：章节标题为短行元数据全部保留（末 20 章切片仍由
-        :func:`detect_extra` 按 N1 语义完成）；正文只累计尾部 2000 字符，
-        不把整本正文载入内存。
+        内存保留：章节标题有界保留末 20 条（FIFO 淘汰最早标题）；单行缓存有界；
+        正文只累计尾部 2000 字符与开头 ``HEAD_CHARS`` 字符，不把整本载入内存。
         编码探测口径与既有受限预览一致：按头部样例经既有候选顺序探测；流内后续字节
         按探测到的编码增量解码，非法字节以替换符兜底，不改变既有编码识别语义。
         """
         p = self._guarded_file(book_id)
         if p is None:
-            return [], ""
+            return [], "", ""
         try:
             return self._scan_one_pass(p)
         except (OSError, EncodingError, UnicodeError, LookupError):
-            return [], ""
+            return [], "", ""
 
     @staticmethod
-    def _scan_one_pass(p: Path) -> tuple[list[str], str]:
-        """顺序扫描一次完成章节标题收集与尾部窗口维护；不累计完整正文。"""
-        titles: list[str] = []
+    def _scan_one_pass(p: Path) -> tuple[list[str], str, str]:
+        """顺序扫描一次完成章节标题收集、尾部窗口与开头样例维护；不累计完整正文。"""
+        titles: deque[str] = deque(maxlen=SCAN_KEEP_TITLES)
         tail = ""
+        head = ""
         pending = ""
 
         def feed(text: str) -> None:
-            nonlocal pending, tail
+            nonlocal pending, tail, head
             pending += text
             while "\n" in pending:
                 line, pending = pending.split("\n", 1)
                 if match_chapter_line(line):
                     titles.append(line.strip())
+            if len(pending) > SCAN_PENDING_MAX:
+                # 超长单行：非章节标题候选，丢弃剩余内容直到下一个换行，避免单行
+                # 无换行持续撑大缓存；该行剩余部分不再参与章节判定。
+                pending = ""
             tail = (tail + text)[-SCAN_TAIL_CHARS:]
+            if len(head) < HEAD_CHARS:
+                head = (head + text)[:HEAD_CHARS]
 
         with p.open("rb") as f:
-            head = f.read(HEAD_BYTES)
-            if not head:
-                return [], ""
-            decoded = decode_bytes(head)
+            head_bytes = f.read(HEAD_BYTES)
+            if not head_bytes:
+                return [], "", ""
+            decoded = decode_bytes(head_bytes)
             enc = decoded.encoding or "utf-8"
             decoder = codecs.getincrementaldecoder(enc)(errors="replace")
-            feed(decoder.decode(head))
+            feed(decoder.decode(head_bytes))
             while True:
                 chunk = f.read(SCAN_READ_CHUNK)
                 if not chunk:
@@ -209,7 +220,7 @@ class PreviewService:
             if pending.strip() and match_chapter_line(pending):
                 titles.append(pending.strip())
 
-        return titles, tail[-SCAN_TAIL_CHARS:]
+        return list(titles), tail[-SCAN_TAIL_CHARS:], head
 
     def _guarded_file(self, book_id: str) -> Path | None:
         """守卫复核后存在的本地文件；越界 / 缺失 / 目录返回 ``None``。"""

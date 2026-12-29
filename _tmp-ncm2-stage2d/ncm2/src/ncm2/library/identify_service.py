@@ -364,24 +364,19 @@ class IdentifyService:
             old_summary = row.summary or ""
             updated_at = _iso(row.updated_at)
 
-        # 只读预览通道取正文首尾样例与真实章节标题列表：NCM1 五组头部规则据此补充
-        # 标题 / 作者候选；番外线索对齐 N1 parse_txt 的「末 20 章标题 ∨ 尾部 2000 字」。
-        # 预览服务未装配 / 不可读时保守留空，不猜测、不绕过 PathGuard。
-        preview = None
-        if self._preview is not None:
-            preview = self._preview.preview(row.book_id)
-        preview_head = getattr(preview, "head", "") if preview is not None else ""
-        # 番外线索尾部窗口对齐 N1 parse_txt 的尾部 2000 字；章节标题与尾部样例来自
-        # 同一次只读流式扫描（scan_extra），同一本资料只读取一次，不重复整本解码。
-        # 预览服务未装配 / 读取失败时保守留空，不猜测、不绕过 PathGuard，也不用最后一章
-        # 重复填充或虚构章节列表。
+        # 只读扫描通道一次打开、一次顺序扫描，同时提供开头受限样例、末 20 条章节
+        # 标题与尾部 2000 字符：NCM1 五组头部规则据此补充标题 / 作者候选；番外线索
+        # 对齐 N1 parse_txt 的「末 20 章标题 ∨ 尾部 2000 字」。预览服务未装配 /
+        # 不可读时保守留空，不猜测、不绕过 PathGuard，也不用最后一章重复填充或
+        # 虚构章节列表。本服务不再额外调用 preview() 二次打开同一本文件。
         chapter_titles: list[str] = []
         preview_tail = ""
+        preview_head = ""
         if self._preview is not None:
-            chapter_titles, preview_tail = self._preview.scan_extra(row.book_id)
+            chapter_titles, preview_tail, preview_head = self._preview.scan_extra(row.book_id)
 
         meta_title, meta_author = "", ""
-        if getattr(preview, "ok", False) and preview_head:
+        if preview_head:
             body_title, body_author = txt_meta.extract_title_author(preview_head)
             # 库内已有标题 / 作者受保护：正文规则候选只补空值，不覆盖已有值。
             meta_title = body_title if not old_title else ""
@@ -410,12 +405,11 @@ class IdentifyService:
         # 通道取正文首段样例做作者兜底（对齐 NCM1 library.py 入库 / 识别兜底）。数据库
         # 已有作者时保留原值，正文首段不得覆盖；预览服务未装配、来源不可读或读取失败
         # 时同样保守保留原作者，不猜测、不绕过 PathGuard。文件名作者优先级最高。
-        if not ident.author and not old_author and preview is not None:
-            if getattr(preview, "ok", False) and preview_head:
-                body_author = author_from_body(preview_head)
-                if body_author:
-                    ident.author = body_author
-                    ident.author_source = "正文首段"
+        if not ident.author and not old_author and preview_head:
+            body_author = author_from_body(preview_head)
+            if body_author:
+                ident.author = body_author
+                ident.author_source = "正文首段"
 
         proposed_title = ident.title or old_title
         proposed_author = ident.author or old_author

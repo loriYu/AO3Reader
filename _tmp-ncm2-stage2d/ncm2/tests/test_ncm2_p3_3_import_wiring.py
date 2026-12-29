@@ -288,8 +288,8 @@ def test_suggest_extra_in_last_20_chapters(suggest_env):
     _seed(db, paths, book_id=B1, original_name="未命名.txt", title="", author="", body=body)
 
     # 真实章节标题样本来自只读章节扫描，不是最后一章重复填充。
-    titles, _ = identify._preview.scan_extra(B1)
-    assert len(titles) == 25
+    titles, _, _ = identify._preview.scan_extra(B1)
+    assert len(titles) == 20
     assert "番外 短篇" in titles
 
     sug = identify.suggest(book_ids=[B1])[0]
@@ -302,9 +302,10 @@ def test_suggest_extra_before_last_20_not_flagged(suggest_env):
     body = _chapter_body(chapters, "正文段落收尾，推进情节发展。" * 12)
     _seed(db, paths, book_id=B1, original_name="未命名.txt", title="", author="", body=body)
 
-    titles, _ = identify._preview.scan_extra(B1)
-    assert len(titles) == 25
-    assert "番外 一" in titles
+    titles, _, _ = identify._preview.scan_extra(B1)
+    assert len(titles) == 20
+    # 番外标记位于末 20 章之外，已被有界结构淘汰，不在保留标题内。
+    assert "番外 一" not in titles
 
     sug = identify.suggest(book_ids=[B1])[0]
     assert sug.has_extra is False
@@ -328,7 +329,7 @@ def test_suggest_extra_preview_failure_conservative(suggest_env):
 
     # 本地文件缺失：预览失败，章节样本为空，不得伪造章节列表，也不得误报番外。
     (paths.library / f"{B1}.txt").unlink()
-    assert identify._preview.scan_extra(B1) == ([], "")
+    assert identify._preview.scan_extra(B1) == ([], "", "")
 
     sug = identify.suggest(book_ids=[B1])[0]
     assert sug.has_extra is False

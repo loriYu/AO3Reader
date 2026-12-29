@@ -117,12 +117,15 @@ def test_scan_single_open_reads_full_body_once(scan_env, monkeypatch: pytest.Mon
 
     monkeypatch.setattr(pathlib.Path, "open", counting_open)
 
-    titles, tail = svc.scan_extra(B1)
+    titles, tail, _ = svc.scan_extra(B1)
 
     # 同一本资料只打开一次；全部字节被顺序读完，没有第二遍整本读取。
     assert opens["n"] == 1
     assert opens["bytes"] == len(body.encode("utf-8"))
-    assert len(titles) == 25
+    # 章节标题有界保留末 20 条，顺序与原文一致。
+    assert len(titles) == 20
+    assert titles[0] == "第6章 开场"
+    assert titles[-1] == "第25章 开场"
     assert "番外" not in "\n".join(titles)
     assert tail == body[-2000:]
 
@@ -133,10 +136,10 @@ def test_scan_big_file_keeps_last_20_titles_and_tail(scan_env):
     _seed(db, paths, book_id=B1, body=body)
     svc = PreviewService(db, paths)
 
-    titles, tail = svc.scan_extra(B1)
+    titles, tail, _ = svc.scan_extra(B1)
 
-    # 章节标题为短行元数据全部保留；末 20 章切片由 detect_extra 按 N1 语义完成。
-    assert len(titles) == 60
+    # 章节标题有界保留末 20 条，顺序与原文一致；末 20 章切片由 detect_extra 完成。
+    assert len(titles) == 20
     assert titles[-20] == "第41章 开场"
     assert titles[-1] == "第60章 开场"
     assert len(tail) <= 2000
@@ -149,7 +152,7 @@ def test_scan_gb18030_chapter_title_decoded(scan_env):
     _seed(db, paths, book_id=B1, body=body, encoding="gb18030")
     svc = PreviewService(db, paths)
 
-    titles, tail = svc.scan_extra(B1)
+    titles, tail, _ = svc.scan_extra(B1)
 
     assert "第一章 山河故人" in titles
     assert "故人来信" in tail
@@ -161,7 +164,7 @@ def test_scan_utf8_titles_and_tail(scan_env):
     _seed(db, paths, book_id=B1, body=body)
     svc = PreviewService(db, paths)
 
-    titles, tail = svc.scan_extra(B1)
+    titles, tail, _ = svc.scan_extra(B1)
 
     assert len(titles) == 8
     assert tail == body[-2000:]
@@ -174,7 +177,7 @@ def test_scan_missing_file_conservative(scan_env):
     (paths.library / f"{B1}.txt").unlink()
     svc = PreviewService(db, paths)
 
-    assert svc.scan_extra(B1) == ([], "")
+    assert svc.scan_extra(B1) == ([], "", "")
 
 
 def test_scan_empty_file_conservative(scan_env):
@@ -182,7 +185,7 @@ def test_scan_empty_file_conservative(scan_env):
     _seed(db, paths, book_id=B1, body="")
     svc = PreviewService(db, paths)
 
-    assert svc.scan_extra(B1) == ([], "")
+    assert svc.scan_extra(B1) == ([], "", "")
 
 
 def test_identify_service_calls_scan_extra_once(scan_env):

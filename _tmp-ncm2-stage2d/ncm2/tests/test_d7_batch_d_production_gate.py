@@ -26,6 +26,7 @@ import pytest
 
 from ncm2.config import Ncm2Paths
 from ncm2.context import AppContext
+from signing_seam import build_production_context
 from ncm2.library.ingest.handler import build_import_handler
 from ncm2.library.writer import LibraryWriter
 from ncm2.security import (
@@ -36,8 +37,6 @@ from ncm2.security import (
     Mode,
     Outcome,
     Scope,
-    SigningMaterial,
-    TestPersistentSigningStore,
     Source,
 )
 from ncm2.security.permit import OperationKind
@@ -87,7 +86,7 @@ def _issue_local(grant_tasks: GrantedTaskService, grant_service: Any,
 @pytest.fixture()
 def prod(tmp_path: Path):
     """按生产装配顺序（复刻 ``Ncm2Application``）装配，不进入 Qt 事件循环。"""
-    ctx = AppContext(paths=_paths(tmp_path), signing_store=TestPersistentSigningStore(SigningMaterial.generate()))
+    ctx = build_production_context(_paths(tmp_path), tmp_path)
     db = ctx.attach_database()
     ctx.attach_grant_service(db)
     registry = ctx.attach_mode_registry(Mode.OFFICE.value, "rw", available=True, isolated_test=True)
@@ -145,7 +144,7 @@ def test_production_assembly_is_not_isolated(prod: dict):
 
 def test_production_assembly_requires_registry(tmp_path: Path):
     """④ fail-closed：生产装配缺可信注册表，装配期拒绝，不留可放行入口。"""
-    ctx = AppContext(paths=_paths(tmp_path), signing_store=TestPersistentSigningStore(SigningMaterial.generate()))
+    ctx = build_production_context(_paths(tmp_path), tmp_path)
     db = ctx.attach_database()
     ctx.attach_grant_service(db)
     ctx.attach_audit_service(db)
@@ -157,7 +156,7 @@ def test_production_assembly_requires_registry(tmp_path: Path):
 
 def test_production_assembly_requires_audit(tmp_path: Path):
     """⑤ fail-closed：生产装配缺审计服务，装配期拒绝可落副作用入口。"""
-    ctx = AppContext(paths=_paths(tmp_path), signing_store=TestPersistentSigningStore(SigningMaterial.generate()))
+    ctx = build_production_context(_paths(tmp_path), tmp_path)
     db = ctx.attach_database()
     ctx.attach_grant_service(db)
     ctx.attach_mode_registry(Mode.OFFICE.value, "rw", isolated_test=True)
@@ -327,7 +326,7 @@ def test_recovery_recheck_wired_and_idempotent(prod: dict):
 
 def test_audit_failure_blocks_production_write(tmp_path: Path):
     """⑬ 审计三档不可用：生产装配入口写副作用阻断（执行层 fail-closed）。"""
-    ctx = AppContext(paths=_paths(tmp_path), signing_store=TestPersistentSigningStore(SigningMaterial.generate()))
+    ctx = build_production_context(_paths(tmp_path), tmp_path)
     db = ctx.attach_database()
     ctx.attach_grant_service(db)
     ctx.attach_mode_registry(Mode.OFFICE.value, "rw", isolated_test=True)
@@ -363,7 +362,7 @@ def test_writer_production_legacy_disabled(prod: dict):
 
 def test_production_grant_task_requires_trusted_source(tmp_path: Path):
     """④ 生产形态编排服务缺注册表：登记后确认签发 fail-closed，不落 ISSUED。"""
-    ctx = AppContext(paths=_paths(tmp_path), signing_store=TestPersistentSigningStore(SigningMaterial.generate()))
+    ctx = build_production_context(_paths(tmp_path), tmp_path)
     db = ctx.attach_database()
     ctx.attach_grant_service(db)
     grant_service = ctx.get("grant_service")

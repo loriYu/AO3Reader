@@ -1,0 +1,85 @@
+NCM2 批次 UV-7B-IMPL R5 · 取消可伪造 SOURCE 信任、收口生产装配入口 · 测试记录
+======================================================================
+
+定位
+----
+- 封闭 R4 独立复核指出的两个残留缺陷：
+  1. SigningSecretStore.SOURCE 是可被继承覆盖的普通类属性，attach_signing_store()
+     直接读它判定来源；自定义 / 子类覆写 SOURCE=PERSISTENT_STORE 即可伪装持久来源。
+  2. TestPersistentSigningStore 虽标注非生产 API，却留在生产 signing.py 并从
+     security/__init__.py 导出；__test__=False 不构成运行时访问限制。
+- 信任改由受控装配路径与内部可信标记判定，门禁不再读 Store 自报属性；测试专用
+  Store 移出生产包，仅留 tests 专用支持模块。
+- 不重做 HMAC / SigningMaterial / SigningKeySet / 轮换模型 / DPAPI；不扩大到
+  macOS Keychain 专题。
+- 未改授权签发 / 消费 / 撤销状态机、HMAC 校验规则、绑定核验、模式代际、审计前置、
+  副作用前锁、ONCE / max_uses=1、D-α~D-δ 既有机制。
+- 未新增生产共享秘密存储；未宣称生产跨进程 HMAC 已整体落地；未连 N1 正式库 /
+  正式资料目录 / 真实云端；未执行真实上传 / 下载 / 删除 / 覆盖 / 迁移 / 对账 / 清理；
+  缤纷 S3 继续暂停；未启动 E1–E4；未解除生产写门禁。
+
+固定基线
+--------
+- R4 功能提交: b79e6ef5adbdec2ec37ff5275e756f69dcabb634
+- R4 Raw 留证: 7de46e643f8b7eea4f3e61674821d0484002035e
+- R3 功能提交: 00f2d0c18b85c9e31eee87911b96fd0c5b7b22fd
+- R3 Raw 留证: 05a307ed16499b4c931446b68036b134d98db88e
+- UV-7A R1 功能基线: 307cd9863d7414bd87e8b47941b66c6c9e1f1316
+- UV-7A R1 Raw: d8aff059e11dc45693dd4bbc9a00d4adb8992aba
+- N1 固定对照: eaa3665830a91b8944e3c68ff9f96152f7ec4eb4
+- 开工前已核对 local HEAD = origin/main = 7de46e6…，tracked 工作区干净。
+- 环境: vm Linux；Python 3.12.11；pytest 9.2.0；SQLite 3.49.1；SQLAlchemy 2.1.9；
+  PySide6 6.12.1；QT_QPA_PLATFORM=offscreen；无 Windows / macOS 实机。
+  secretstorage/keyring/jeepney 已装；dbus 模块缺失；DBUS_SESSION_BUS_ADDRESS 未设置。
+
+实现口径
+--------
+- signing.py: 移除 Store 基类与各内置实现上的 SOURCE 类属性；删除生产模块内的
+  TestPersistentSigningStore；SigningSource 枚举仅作上下文可观测标签，不作信任判据。
+- context.py: 新增内部受控可信标记 _signing_trusted（默认 False）与工厂产物类型
+  _signing_store_type；attach_signing_material / attach_signing_store 一律置 False；
+  唯一受控工厂路径 attach_production_signing_store() 调 build_platform_store()、解封
+  后置 True；require_persistent_signing() 与生产态 _resolve_signing() 只判
+  _signing_trusted，不再等值比较 SOURCE 枚举。
+- app.py: 生产入口拒绝非 None 的 signing_store；拒绝 context 已预置材料；之后由
+  受控工厂装配 + 门禁，再 attach_database()，门禁先于数据库与业务装配。
+- __init__.py: 导入与 __all__ 撤下 TestPersistentSigningStore。
+- tests/signing_seam.py（新增，非生产 API）: TestPersistentSigningStore 固定材料假
+  持久 Store；build_production_context() 经真实工厂兜底装配可信上下文。
+
+用例与结果
+----------
+定向（tests/test_uv7b_signing.py）: 40 passed, 2 skipped, 0 failed
+  - test_custom_subclass_forging_persistent_source_rejected   伪造 SOURCE 子类拒绝
+  - test_static_subclass_forging_persistent_source_rejected   Static 子类伪造拒绝
+  - test_injected_material_rejected_in_production              直接注入材料拒绝
+  - test_app_rejects_static_signing_store                      入口拒绝 Static Store
+  - test_app_rejects_test_persistent_seam_store                入口拒绝测试接缝 Store
+  - test_app_rejects_custom_forged_persistent_store            入口拒绝任意自定义伪造 Store
+  - test_production_package_does_not_export_test_store         生产包不导出测试 Store
+  - test_file_fallback_via_production_factory_passes_gate      受控工厂兜底放行
+  - test_passed_empty_context_does_not_bypass_production_store 故障先于数据库挂载
+  - test_resolve_signing_isolated_allows_ephemeral             隔离形态 ephemeral 放行
+  - 其余材料模型 / 文件兜底 / 多进程 / 轮换 / 秘密不落库 / 日志不泄露等用例沿用 R3/R4
+
+相关回归（安全 / 授权 / 上下文 / 模式 / D 链 / 任务 / UV-7A 跨进程）:
+  523 passed, 4 skipped, 0 failed
+  - 含 test_uv7a_cross_process.py（多进程 / CAS / 崩溃恢复 / ONCE·max_uses=1 回归）
+  - 含 test_grant_service.py、test_d5_*、test_d6_*、test_d7_batch_d_*、
+    test_d_delta_*、test_context.py、test_entry_point.py、test_policy_gate.py 等
+
+全量回归: 2331 passed, 4 skipped, 0 failed（2 例 Windows skipif + 2 例既有跳过）
+
+受保护文件核验
+--------------
+- git diff HEAD 改动清单不含 grant_service.py、issuer.py、confirm_service.py，
+  不含 mode_registry / mode_state_store / audit_service / policy_gate / sec_context /
+  authoritative_source / entry_point 等 D-α~δ 生产实现文件。
+- 三服务与 D 链未发生修改。
+
+平台验收边界（据实）
+--------------------
+- Windows DPAPI 后端未在真实 Windows 实机验收；macOS Keychain 未实现；Linux Secret
+  Service happy path 未在本环境验收。Linux offscreen 结果不代表 Win/mac 实机。
+- 文件兜底为设计内弱兜底：明文 JSON 信封、权限 0o600、不隔离同用户恶意程序；默认关闭，
+  仅显式启用才使用。

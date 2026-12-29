@@ -69,7 +69,6 @@ from .signing import (
     SigningSource,
     SigningStoreUnavailableError,
     StaticSigningStore,
-    TestPersistentSigningStore,
 )
 from .policy import (
     HIGH_RISK_ACTIONS,
@@ -186,7 +185,6 @@ __all__ = [
     "SigningSource",
     "SigningStoreUnavailableError",
     "StaticSigningStore",
-    "TestPersistentSigningStore",
     "EphemeralBootstrapStore",
     "FileFallbackSigningStore",
 ]

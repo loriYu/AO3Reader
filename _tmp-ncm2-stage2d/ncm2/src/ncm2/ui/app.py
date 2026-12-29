@@ -19,6 +19,7 @@ from PySide6.QtWidgets import QApplication
 
 from ..context import AppContext
 from ..security.context_events import ContextEventBus
+from ..security.signing import SigningStoreUnavailableError
 from ..core.hash_service import HashService
 from ..core.path_guard import PathGuard
 from ..core.ui_state import UiStateStore
@@ -58,27 +59,34 @@ class Ncm2Application:
             list(argv) if argv is not None else sys.argv
         )
         self.context = context or AppContext()
-        # UV-7B：生产装配经平台持久可信 Store 取得同一份签名材料；首选凭据不可用
-        # 即 fail-closed，不生成临时秘密、不静默退化明文兜底。文件兜底仅在
-        # NCM2_SIGNING_FILE_FALLBACK 显式开启时允许（默认关闭）。
+        # UV-7B R5：生产入口不接受调用方经 signing_store 注入任意 Store，也不接受
+        # 外部 context 已预置的材料（含测试接缝 / 自定义 / 子类伪装）。持久材料只能由
+        # 下方受控平台工厂读取并解封；信任判定基于受控装配路径，不依据 Store 自报属性。
         if signing_store is not None:
-            self.context.attach_signing_store(signing_store)
-        elif not self.context.has_signing_material():
-            # 无论 context 是否由调用方传入，生产形态都必须取得持久签名材料；
-            # 不得因传入一个空 AppContext 跳过持久 Store 门禁。
-            fallback_dir = None
-            if os.environ.get("NCM2_SIGNING_DIR", "").strip():
-                fallback_dir = Path(os.environ["NCM2_SIGNING_DIR"].strip())
-            fallback_enabled = os.environ.get(
-                "NCM2_SIGNING_FILE_FALLBACK", ""
-            ).strip().lower() in ("1", "true", "yes", "on")
-            self.context.attach_production_signing_store(
-                fallback_enabled=fallback_enabled, fallback_dir=fallback_dir,
+            raise SigningStoreUnavailableError(
+                "生产入口拒绝经 signing_store 注入任意签名 Store；"
+                "持久化材料必须经受控平台工厂装配"
             )
+        if self.context.has_signing_material():
+            raise SigningStoreUnavailableError(
+                "生产入口拒绝外部 context 预置签名材料；"
+                "持久化材料必须经受控平台工厂装配，不得经空 / 注入 context 绕过"
+            )
+        # 生产装配经平台持久可信 Store 取得同一份签名材料；首选凭据不可用即
+        # fail-closed，不生成临时秘密、不静默退化明文兜底。文件兜底仅在
+        # NCM2_SIGNING_FILE_FALLBACK 显式开启时允许（默认关闭）。
+        fallback_dir = None
+        if os.environ.get("NCM2_SIGNING_DIR", "").strip():
+            fallback_dir = Path(os.environ["NCM2_SIGNING_DIR"].strip())
+        fallback_enabled = os.environ.get(
+            "NCM2_SIGNING_FILE_FALLBACK", ""
+        ).strip().lower() in ("1", "true", "yes", "on")
+        self.context.attach_production_signing_store(
+            fallback_enabled=fallback_enabled, fallback_dir=fallback_dir,
+        )
 
-        # 生产入口来源门禁：无论材料来自调用方传入 context 持有、经 signing_store
-        # 注入，还是刚从平台持久 Store 取得，只承认 PERSISTENT_STORE；
-        # TEST_INJECTED / EPHEMERAL_TEST 在挂载数据库与装配业务服务前 fail-closed。
+        # 生产入口门禁：只承认受控工厂路径取得的持久材料；其余来源在挂载数据库与
+        # 装配业务服务前 fail-closed。
         self.context.require_persistent_signing()
 
         db = self.context.attach_database()

@@ -56,6 +56,10 @@ class AppContext:
         # 受信任装配入口统一持有一份签名材料；授权 / 确认 / 签发服务共享同一实例。
         self._signing_material: Any = None
         self._signing_source: Any = None
+        # 受控可信标记：仅 attach_production_signing_store()（工厂路径）置 True；
+        # 直接注入材料 / 外部 Store 一律 False。门禁只信这个内部标记，不信 Store 自报属性。
+        self._signing_trusted: bool = False
+        self._signing_store_type: Any = None
         if signing_material is not None:
             self.attach_signing_material(signing_material)
         elif signing_store is not None:
@@ -88,20 +92,25 @@ class AppContext:
             raise SigningMaterialError("material 必须为 SigningMaterial")
         self._signing_material = material
         self._signing_source = SigningSource.TEST_INJECTED
+        self._signing_trusted = False
+        self._signing_store_type = None
         return material
 
     def attach_signing_store(self, store: Any) -> Any:
-        """经可信 Store 读取 / 解封同一份材料；失败由 Store 层 fail-closed。
+        """通用外部 Store 接缝：读取 / 解封材料，但一律视为非生产来源。
 
-        材料来源取自 Store 的 :data:`SigningSource` 标记；生产装配只承认
-        :data:`SigningSource.PERSISTENT_STORE`。
+        生产链路不得经此方法接入持久材料；信任只由受控工厂路径
+        :meth:`attach_production_signing_store` 建立。本方法不读取 Store 上任何
+        可被继承覆盖的属性来判定来源，自定义 / 子类 Store 无法借此伪装持久来源。
         """
         from .security.signing import SigningSecretStore, SigningSource
 
         if not isinstance(store, SigningSecretStore):
             raise TypeError("store 必须为 SigningSecretStore")
         self._signing_material = store.load()
-        self._signing_source = getattr(store, "SOURCE", SigningSource.TEST_INJECTED)
+        self._signing_source = SigningSource.TEST_INJECTED
+        self._signing_trusted = False
+        self._signing_store_type = type(store).__name__
         return self._signing_material
 
     def attach_production_signing_store(
@@ -113,12 +122,17 @@ class AppContext:
         一律由 Store 层 fail-closed；本方法不生成临时秘密、不静默退化明文兜底，
         除非 ``fallback_enabled=True`` 显式启用文件兜底。
         """
-        from .security.signing import build_platform_store
+        from .security.signing import SigningSource, build_platform_store
 
         store = build_platform_store(
             fallback_enabled=fallback_enabled, fallback_dir=fallback_dir,
         )
-        return self.attach_signing_store(store)
+        self._signing_material = store.load()
+        self._signing_source = SigningSource.PERSISTENT_STORE
+        # 信任依据：本方法是唯一调用受控平台工厂的装配路径；材料由工厂产物解封取得。
+        self._signing_trusted = True
+        self._signing_store_type = type(store).__name__
+        return self._signing_material
 
     def has_signing_material(self) -> bool:
         """容器是否已持有签名材料（仅表示持有，不区分来源）。"""
@@ -133,11 +147,11 @@ class AppContext:
 
         测试注入 / 进程内临时材料不得被生产入口当作持久化生产材料。
         """
-        from .security.signing import SigningSource, SigningStoreUnavailableError
+        from .security.signing import SigningStoreUnavailableError
 
-        if self._signing_source is not SigningSource.PERSISTENT_STORE:
+        if not self._signing_trusted:
             raise SigningStoreUnavailableError(
-                "生产装配拒绝测试注入 / 进程内临时签名材料；必须经平台持久可信 Store 取得持久化生产材料"
+                "生产装配拒绝测试注入 / 外部 Store / 进程内临时签名材料；必须经受控平台工厂取得持久化生产材料"
             )
         return self._signing_material
 
@@ -157,11 +171,11 @@ class AppContext:
         """
         if self._signing_material is not None:
             if not self._isolated_test:
-                from .security.signing import SigningSource, SigningStoreUnavailableError
+                from .security.signing import SigningStoreUnavailableError
 
-                if self._signing_source is not SigningSource.PERSISTENT_STORE:
+                if not self._signing_trusted:
                     raise SigningStoreUnavailableError(
-                        "生产装配拒绝测试注入 / 进程内临时签名材料；必须经平台持久可信 Store 取得持久化生产材料"
+                        "生产装配拒绝测试注入 / 外部 Store / 进程内临时签名材料；必须经受控平台工厂取得持久化生产材料"
                     )
             return self._signing_material
         if self._isolated_test:

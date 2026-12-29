@@ -23,6 +23,7 @@ import pytest
 
 from ncm2.config import Ncm2Paths
 from ncm2.context import AppContext
+from signing_seam import build_production_context
 from ncm2.security import (
     Action,
     AuthorizationBinding,
@@ -31,8 +32,6 @@ from ncm2.security import (
     OperationKind,
     Outcome,
     Scope,
-    SigningMaterial,
-    TestPersistentSigningStore,
     Source,
 )
 from ncm2.security.authoritative_source import (
@@ -59,7 +58,7 @@ def prod(tmp_path: Path) -> dict[str, Any]:
     注册表从隔离 SQLite 权威后端加载；首启为来源缺失不可用态，测试内先经
     权威切换建立 HOME/rw 可用状态。
     """
-    ctx = AppContext(paths=_paths(tmp_path), signing_store=TestPersistentSigningStore(SigningMaterial.generate()))
+    ctx = build_production_context(_paths(tmp_path), tmp_path)
     db = ctx.attach_database()
     ctx.attach_grant_service(db)
     registry = ctx.attach_mode_registry(database=db)
@@ -164,7 +163,7 @@ def test_corrupted_authoritative_record_fails_closed(tmp_path: Path):
         ))
     ctx.close()
 
-    ctx2 = AppContext(paths=_paths(tmp_path), signing_store=TestPersistentSigningStore(SigningMaterial.generate()))
+    ctx2 = build_production_context(_paths(tmp_path), tmp_path)
     db2 = ctx2.attach_database()
     ctx2.attach_grant_service(db2)
     with pytest.raises(SecurityContextUnavailableError):

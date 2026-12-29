@@ -28,6 +28,7 @@ import pytest
 
 from ncm2.db.database import Database
 from ncm2.security.issuer import PermitIssuer
+from signing_seam import TestPersistentSigningStore
 from ncm2.security import (
     Action,
     ConfirmService,
@@ -44,7 +45,6 @@ from ncm2.security import (
     Source,
     StaticSigningStore,
     SigningSource,
-    TestPersistentSigningStore,
     FileFallbackSigningStore,
 )
 
@@ -248,11 +248,12 @@ def test_context_injects_same_material_to_grant_and_confirm(tmp_path: Path, monk
     from ncm2.context import AppContext
 
     ctx = AppContext()
+    # 生产复刻：材料经受控工厂（显式文件兜底）取得，不手缝固定材料。
+    ctx.attach_production_signing_store(
+        fallback_enabled=True, fallback_dir=tmp_path,
+    )
+    material = ctx._signing_material
     db = ctx.attach_database()
-    # 生产复刻夹具：经测试专用持久 Store 接缝注入（SOURCE=PERSISTENT_STORE），
-    # 不得用直接材料注入 / StaticSigningStore 冒充生产持久材料。
-    material = SigningMaterial.generate()
-    ctx.attach_signing_store(TestPersistentSigningStore(material))
     ctx.attach_grant_service(db)
     ctx.attach_confirm_service(db)
 
@@ -566,33 +567,74 @@ def test_static_store_rejected_in_production(
 
     monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
     store = StaticSigningStore(SigningMaterial.generate())
-    assert store.SOURCE is SigningSource.TEST_INJECTED
     ctx = AppContext()
     ctx.attach_signing_store(store)
     with pytest.raises(SigningStoreUnavailableError):
         ctx._resolve_signing()
+    with pytest.raises(SigningStoreUnavailableError):
+        ctx.require_persistent_signing()
     ctx.close()
 
 
-def test_test_persistent_store_source_is_persistent() -> None:
-    """测试专用持久接缝来源标记为 PERSISTENT_STORE（仅供夹具复刻生产形态）。"""
-    store = TestPersistentSigningStore(SigningMaterial.generate())
-    assert store.SOURCE is SigningSource.PERSISTENT_STORE
-
-
-def test_file_fallback_store_source_is_persistent(
+def test_custom_subclass_forging_persistent_source_rejected(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """显式启用的受限文件兜底属持久来源（PERSISTENT_STORE），通过生产门禁。"""
+    """反例：自定义 ``SigningSecretStore`` 子类覆写来源标记为持久，仍必须被拒绝。
+
+    生产门禁只认受控工厂路径与内部可信标记，不读取 Store 上可被继承覆盖的
+    来源属性；子类伪造 ``SOURCE`` 无法绕过。
+    """
+    from ncm2.context import AppContext
+    from ncm2.security.signing import SigningSecretStore
+
+    monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+
+    class ForgedSecretStore(SigningSecretStore):
+        SOURCE = SigningSource.PERSISTENT_STORE  # 伪造：门禁不读它
+
+        def load(self) -> SigningMaterial:
+            return SigningMaterial.generate()
+
+    ctx = AppContext()
+    ctx.attach_signing_store(ForgedSecretStore())
+    with pytest.raises(SigningStoreUnavailableError):
+        ctx._resolve_signing()
+    with pytest.raises(SigningStoreUnavailableError):
+        ctx.require_persistent_signing()
+    ctx.close()
+
+
+def test_static_subclass_forging_persistent_source_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """反例：``StaticSigningStore`` 子类覆写来源标记为持久，仍必须被拒绝。"""
     from ncm2.context import AppContext
 
     monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
-    store = FileFallbackSigningStore(tmp_path / "signing.json", enabled=True)
-    assert store.SOURCE is SigningSource.PERSISTENT_STORE
+
+    class ForgedStatic(StaticSigningStore):
+        SOURCE = SigningSource.PERSISTENT_STORE  # 伪造：门禁不读它
+
     ctx = AppContext()
-    ctx.attach_signing_store(store)
+    ctx.attach_signing_store(ForgedStatic(SigningMaterial.generate()))
+    with pytest.raises(SigningStoreUnavailableError):
+        ctx.require_persistent_signing()
+    ctx.close()
+
+
+def test_file_fallback_via_production_factory_passes_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """受控工厂路径（显式文件兜底）取得的持久材料通过生产门禁。"""
+    from ncm2.context import AppContext
+
+    monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+    ctx = AppContext()
+    ctx.attach_production_signing_store(
+        fallback_enabled=True, fallback_dir=tmp_path,
+    )
     assert ctx.signing_source() is SigningSource.PERSISTENT_STORE
-    assert ctx.require_persistent_signing() == store.load()
+    assert ctx.require_persistent_signing() is ctx._signing_material
     ctx.close()
 
 
@@ -659,6 +701,56 @@ def test_app_rejects_test_injected_material_from_external_context(
     # 拒绝先于数据库挂载：未挂数据库 / 授权槽位。
     assert ctx.get("db_session") is None
     assert ctx.get("grant_service") is None
+
+
+def test_app_rejects_test_persistent_seam_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """生产入口注入测试专用持久接缝 Store 也必须被拒绝（不因夹具形态放行）。"""
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from ncm2.ui.app import Ncm2Application
+
+    monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("NCM2_SIGNING_FILE_FALLBACK", raising=False)
+    monkeypatch.setenv("NCM2_SIGNING_DIR", str(tmp_path))
+
+    seam_store = TestPersistentSigningStore(SigningMaterial.generate())
+    with pytest.raises(SigningStoreUnavailableError):
+        Ncm2Application(signing_store=seam_store)
+
+
+def test_app_rejects_custom_forged_persistent_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """生产入口传入任意自定义 / 伪造持久 Store 必须拒绝，不默认为可信后端。"""
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from ncm2.security.signing import SigningSecretStore
+    from ncm2.ui.app import Ncm2Application
+
+    monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("NCM2_SIGNING_FILE_FALLBACK", raising=False)
+    monkeypatch.setenv("NCM2_SIGNING_DIR", str(tmp_path))
+
+    class ForgedSecretStore(SigningSecretStore):
+        SOURCE = SigningSource.PERSISTENT_STORE  # 伪造：入口不读它
+
+        def load(self) -> SigningMaterial:
+            return SigningMaterial.generate()
+
+    with pytest.raises(SigningStoreUnavailableError):
+        Ncm2Application(signing_store=ForgedSecretStore())
+
+
+def test_production_package_does_not_export_test_store() -> None:
+    """测试专用 Store 不得出现在生产包导出接口 / ``__all__``。"""
+    import ncm2.security as sec
+
+    assert not hasattr(sec, "TestPersistentSigningStore")
+    assert "TestPersistentSigningStore" not in sec.__all__
+    # 生产源码包内不残留可被实例化取得持久信任的测试类。
+    import ncm2.security.signing as signing_mod
+
+    assert not hasattr(signing_mod, "TestPersistentSigningStore")
 
 
 def test_secret_not_emitted_to_log(

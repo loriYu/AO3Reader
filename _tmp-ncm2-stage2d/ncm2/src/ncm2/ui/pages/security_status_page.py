@@ -20,8 +20,10 @@
 
 from __future__ import annotations
 
+import threading
 from typing import Any, Optional
 
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
@@ -61,6 +63,11 @@ _COLUMNS = ("授权标识", "动作", "范围", "关联任务", "状态", "说�
 class SecurityStatusPage(QWidget):
     """模式 / 授权状态页：权威状态展示 + 既有模式切换入口。"""
 
+    # 跨线程刷新请求：事件回调可能在任务工作线程执行，绝不直接触碰控件；
+    # 通过 Qt 队列信号把重读请求投递到页面所属 GUI 线程执行。
+    _sig_refresh_context = Signal(int)
+    _sig_refresh_grants = Signal()
+
     def __init__(
         self,
         *,
@@ -80,6 +87,13 @@ class SecurityStatusPage(QWidget):
 
         self._subscriptions: list[Subscription] = []
         self._known_version = -1
+        self._closed = False
+        # 测试可观察：最后一次 GUI 线程刷新所在线程标识（无刷新为 None）。
+        self._last_context_thread: Optional[int] = None
+        self._last_grants_thread: Optional[int] = None
+
+        self._sig_refresh_context.connect(self._refresh_context_versioned)
+        self._sig_refresh_grants.connect(self._refresh_grants)
 
         self._build_ui()
         self._subscribe_events()
@@ -141,6 +155,10 @@ class SecurityStatusPage(QWidget):
         self._table.setColumnWidth(5, 220)
         root.addWidget(self._table)
 
+        self._grants_hint = QLabel("")
+        self._grants_hint.setObjectName("SecurityGrantHint")
+        root.addWidget(self._grants_hint)
+
     # ------------------------------------------------------------------ 事件订阅
 
     def _subscribe_events(self) -> None:
@@ -154,19 +172,22 @@ class SecurityStatusPage(QWidget):
         )
 
     def _on_context_event(self, event: Any) -> None:
-        """模式 / 范围事件：按模式代际丢弃旧事件，再重读权威状态。"""
+        """模式 / 范围事件回调（可能在发布线程执行）：只投递刷新请求，不触碰控件。
+
+        代际过滤与权威重读在 GUI 线程槽位完成；事件载荷仅为通知，不作授权凭证。
+        """
         try:
-            if event.version < self._known_version:
-                return
-            self._known_version = event.version
-            self._refresh()
-        except Exception:  # noqa: BLE001 - 页面回调异常不外泄，总线侧已隔离其他订阅者
+            self._sig_refresh_context.emit(int(event.version))
+        except Exception:  # noqa: BLE001 - 回调异常不外泄，总线侧已隔离其他订阅者
             pass
 
     def _on_revoke_event(self, event: Any) -> None:
-        """撤销事件：version=0 不与模式版本比较；按 grant_id 重读授权列表。"""
+        """撤销事件回调（可能在发布线程执行）：只投递授权列表刷新请求。
+
+        ``version=0`` 是撤销事件既定语义，不与模式代际比较；不在此触碰控件。
+        """
         try:
-            self._refresh_grants()
+            self._sig_refresh_grants.emit()
         except Exception:  # noqa: BLE001
             pass
 
@@ -176,7 +197,8 @@ class SecurityStatusPage(QWidget):
         self._subscriptions.clear()
 
     def closeEvent(self, event: Any) -> None:  # noqa: D401 - Qt 生命周期钩子
-        """页面销毁时取消订阅，避免悬空回调。"""
+        """页面销毁时取消订阅并置关闭标记；排队待执行的刷新请求不再访问控件。"""
+        self._closed = True
         self._unsubscribe_all()
         super().closeEvent(event)
 
@@ -186,7 +208,19 @@ class SecurityStatusPage(QWidget):
         self._refresh_context()
         self._refresh_grants()
 
+    def _refresh_context_versioned(self, version: int) -> None:
+        """GUI 线程槽位：模式 / 范围事件的代际过滤 + 权威重读。"""
+        if self._closed:
+            return
+        if version < self._known_version:
+            return
+        self._known_version = version
+        self._refresh_context()
+
     def _refresh_context(self) -> None:
+        if self._closed:
+            return
+        self._last_context_thread = threading.get_ident()
         if self._registry is None:
             self._mode_label.setText("未知")
             self._auth_label.setText("未知")
@@ -220,14 +254,22 @@ class SecurityStatusPage(QWidget):
         self._known_version = max(self._known_version, snap.mode_version)
 
     def _refresh_grants(self) -> None:
+        if self._closed:
+            return
+        self._last_grants_thread = threading.get_ident()
         self._table.setRowCount(0)
         if self._grants is None:
+            self._grants_hint.setText("授权服务未装配")
             return
         try:
             records = self._grants.list_grants()
-        except Exception:  # noqa: BLE001 - 读取失败不伪造空有效授权
-            self._table.setRowCount(0)
+        except Exception:  # noqa: BLE001 - 读取失败明确报错，不以空表冒充成功
+            self._grants_hint.setText("授权列表读取失败（保守呈现）")
             return
+        if not records:
+            self._grants_hint.setText("当前没有授权记录")
+            return
+        self._grants_hint.setText("")
         for record in records:
             row = self._table.rowCount()
             self._table.insertRow(row)
@@ -236,7 +278,7 @@ class SecurityStatusPage(QWidget):
             self._set_cell(row, 2, str(record.scope or "—"))
             self._set_cell(row, 3, str(record.task_id or "—"))
             self._set_cell(row, 4, _STATUS_LABELS.get(record.status, "未知"))
-            self._set_cell(row, 5, str(record.reject_reason or "—"))
+            self._set_cell(row, 5, self._safe_reason(record.reject_reason))
 
     def _set_cell(self, row: int, col: int, text: str) -> None:
         item = QTableWidgetItem(text)
@@ -268,6 +310,12 @@ class SecurityStatusPage(QWidget):
             return self._pres.error_text(str(exc))
         return "操作被阻止"
 
+    def _safe_reason(self, text: Any) -> str:
+        """拒绝原因等自由文本：经既有 PresentationController 脱敏，不另造平行机制。"""
+        if self._pres is not None:
+            return self._pres.error_text(text)
+        return str(text or "—")
+
     # ---- 测试可观察接口 ----
 
     def active_subscriptions(self) -> int:
@@ -279,3 +327,12 @@ class SecurityStatusPage(QWidget):
     def grant_status_at(self, row: int) -> str:
         item = self._table.item(row, 4)
         return item.text() if item is not None else ""
+
+    def grants_hint_text(self) -> str:
+        return self._grants_hint.text()
+
+    def last_context_thread(self) -> Optional[int]:
+        return self._last_context_thread
+
+    def last_grants_thread(self) -> Optional[int]:
+        return self._last_grants_thread

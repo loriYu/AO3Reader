@@ -9,7 +9,9 @@
 from __future__ import annotations
 
 import os
+import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -29,6 +31,7 @@ from ncm2.security import (  # noqa: E402
 from ncm2.security.context_events import ContextEventBus  # noqa: E402
 from ncm2.security.mode_registry import ModeRegistry  # noqa: E402
 from ncm2.ui.pages.security_status_page import SecurityStatusPage  # noqa: E402
+from ncm2.ui.presentation import PresentationController  # noqa: E402
 
 
 @pytest.fixture(scope="session")
@@ -291,3 +294,163 @@ def test_sensitive_fields_not_shown(qapp, tmp_path: Path):
     blob = "\n".join(all_text)
     for secret in forbidden:
         assert secret not in blob
+
+
+# ---------------------------------------------------------------------------
+# R1-1. 非 GUI 工作线程发布 MODE_CHANGED：刷新投递到 GUI 线程
+# ---------------------------------------------------------------------------
+
+
+def test_mode_changed_from_worker_thread_queued_to_gui(qapp, tmp_path: Path):
+    bus = ContextEventBus()
+    registry = ModeRegistry("home", "ro", bus=bus)
+    page = SecurityStatusPage(registry=registry, grant_service=None, bus=bus)
+    main_tid = threading.get_ident()
+    worker_tid: list[int] = []
+
+    def worker() -> None:
+        worker_tid.append(threading.get_ident())
+        registry.switch_to("office", "ro")
+
+    t = threading.Thread(target=worker)
+    t.start()
+    t.join()
+    # 队列槽位尚未执行前，不允许在发布线程直接刷控件；交回 GUI 线程事件循环处理。
+    qapp.processEvents()
+
+    assert page._mode_label.text() == "办公"
+    assert page.last_context_thread() == main_tid
+    assert worker_tid[0] != main_tid
+
+
+# ---------------------------------------------------------------------------
+# R1-2. 非 GUI 工作线程发布 GRANT_REVOKED：授权列表刷新投递到 GUI 线程
+# ---------------------------------------------------------------------------
+
+
+def test_revoke_from_worker_thread_queued_to_gui(qapp, tmp_path: Path):
+    bus = ContextEventBus()
+    db = _db(tmp_path)
+    svc = GrantService(db, bus=bus)
+    issued = _issue(svc)
+    registry = ModeRegistry("home", "ro", bus=bus)
+    page = SecurityStatusPage(registry=registry, grant_service=svc, bus=bus)
+    main_tid = threading.get_ident()
+    worker_tid: list[int] = []
+
+    def worker() -> None:
+        worker_tid.append(threading.get_ident())
+        svc.revoke(issued.grant_id, "用户撤销")
+
+    t = threading.Thread(target=worker)
+    t.start()
+    t.join()
+    qapp.processEvents()
+
+    assert page.grant_status_at(0) == "已撤销"
+    assert page.last_grants_thread() == main_tid
+    assert worker_tid[0] != main_tid
+
+
+# ---------------------------------------------------------------------------
+# R1-3. 页面关闭后，待处理刷新不访问已销毁控件
+# ---------------------------------------------------------------------------
+
+
+def test_pending_refresh_after_close_does_not_touch_widget(qapp, tmp_path: Path):
+    bus = ContextEventBus()
+    registry = ModeRegistry("home", "ro", bus=bus)
+    page = SecurityStatusPage(registry=registry, grant_service=None, bus=bus)
+
+    page.close()
+    # 模拟已排队但尚未执行的刷新请求；关闭标记应让槽位直接返回，不触碰控件。
+    page._sig_refresh_grants.emit()
+    page._sig_refresh_context.emit(1)
+    qapp.processEvents()
+
+    assert page.grant_row_count() == 0
+
+
+# ---------------------------------------------------------------------------
+# R1-4. 正常空授权列表有明确空状态
+# ---------------------------------------------------------------------------
+
+
+class _FakeGrants:
+    def __init__(self, records: list[object] | None = None, fail: bool = False):
+        self._records = list(records or [])
+        self.fail = fail
+
+    def list_grants(self) -> list[object]:
+        if self.fail:
+            raise RuntimeError("读取失败 /secret/path digest abc")
+        return list(self._records)
+
+
+def test_empty_grant_list_shows_explicit_empty_state(qapp, tmp_path: Path):
+    registry = ModeRegistry("home", "ro")
+    page = SecurityStatusPage(
+        registry=registry, grant_service=_FakeGrants([]), bus=None,
+    )
+    assert page.grant_row_count() == 0
+    assert page.grants_hint_text() == "当前没有授权记录"
+
+
+# ---------------------------------------------------------------------------
+# R1-5. list_grants() 抛异常有明确错误状态
+# ---------------------------------------------------------------------------
+
+
+def test_grant_list_failure_shows_explicit_error_state(qapp, tmp_path: Path):
+    registry = ModeRegistry("home", "ro")
+    page = SecurityStatusPage(
+        registry=registry, grant_service=_FakeGrants(fail=True), bus=None,
+    )
+    assert page.grant_row_count() == 0
+    assert page.grants_hint_text() == "授权列表读取失败（保守呈现）"
+
+
+# ---------------------------------------------------------------------------
+# R1-6. 读取失败后恢复成功，错误状态消失并展示真实记录
+# ---------------------------------------------------------------------------
+
+
+def test_grant_list_recovery_clears_error_and_shows_records(qapp, tmp_path: Path):
+    record = SimpleNamespace(
+        grant_id="g1", action="cloud_upload", scope="selected",
+        task_id="task-1", status="issued", reject_reason="—",
+    )
+    fake = _FakeGrants([record], fail=True)
+    registry = ModeRegistry("home", "ro")
+    page = SecurityStatusPage(registry=registry, grant_service=fake, bus=None)
+    assert page.grants_hint_text() == "授权列表读取失败（保守呈现）"
+
+    fake.fail = False
+    page._refresh_grants()
+
+    assert page.grants_hint_text() == ""
+    assert page.grant_row_count() == 1
+    assert page.grant_status_at(0) == "有效"
+
+
+# ---------------------------------------------------------------------------
+# R1-7. 拒绝原因自由文本经既有脱敏机制，敏感路径 / 摘要不进入界面
+# ---------------------------------------------------------------------------
+
+
+def test_reject_reason_sanitized_through_presentation(qapp, tmp_path: Path):
+    record = SimpleNamespace(
+        grant_id="g1", action="cloud_upload", scope="selected",
+        task_id="task-1", status="rejected",
+        reject_reason="/secret/upload/path digest abc123",
+    )
+    fake = _FakeGrants([record])
+    registry = ModeRegistry("home", "ro")
+    page = SecurityStatusPage(
+        registry=registry, grant_service=fake, bus=None,
+        presentation=PresentationController(privacy=True),
+    )
+    cell = page._table.item(0, 5).text()
+    assert "/secret/upload/path" not in cell
+    assert "digest" not in cell
+    assert "abc123" not in cell

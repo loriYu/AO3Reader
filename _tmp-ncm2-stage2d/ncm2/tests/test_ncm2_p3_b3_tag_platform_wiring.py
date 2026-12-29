@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 os_environ = __import__("os").environ
@@ -410,3 +411,133 @@ def test_apply_without_entry_denied(tmp_path: Path):
     assert res[0]["ok"] is False
     assert identify._writer.list_records(B1) == []
     db.close()
+
+
+# ---- R1：标签 / 平台合并写回，两份快照来源身份分别独立核验 ----
+
+def _combined(identify, book_id):
+    t = identify.suggest_tags([book_id])[0]
+    p = identify.suggest_platforms([book_id])[0]
+    return t, p, identify.tag_scope([t]), identify.platform_scope([p])
+
+
+def _tamper(snap: dict[str, Any], *, sha: str | None = None, size: int | None = None) -> dict[str, Any]:
+    out = dict(snap)
+    if sha is not None:
+        out["source_sha256"] = sha
+    if size is not None:
+        out["source_size"] = size
+    return out
+
+
+def test_meta_combined_both_fingerprints_match(env):
+    """A. 两份快照指纹都与当前文件一致 → 标签 + 平台合并写回成功。"""
+    db, paths, identify, *_ = env
+    _seed(db, paths, book_id=B1, original_name="【长佩】北山来信.txt",
+          title="北山来信", author="甲")
+    t, p, ts, ps = _combined(identify, B1)
+    res = identify.apply_meta(
+        {B1: {"tags": t.new_tags}}, {B1: {"source_platform": p.new_platform}},
+        tag_scope=ts, plat_scope=ps)
+    assert res[0]["ok"] is True, res[0]["reason"]
+    row = _row(db, B1)
+    assert {x["t"] for x in tags_mod.parse_tags(row.tags)} == {"古代", "甜文", "1V1"}
+    assert row.source_platform == "长佩"
+
+
+def test_meta_platform_snapshot_fingerprint_mismatch_denied(env):
+    """B. 标签快照指纹一致、平台快照指纹不一致 → 整本拒绝，两个字段都不写回。"""
+    db, paths, identify, *_ = env
+    _seed(db, paths, book_id=B1, original_name="【长佩】北山来信.txt",
+          title="北山来信", author="甲")
+    t, p, ts, ps = _combined(identify, B1)
+    ps_bad = {B1: _tamper(ps[B1], sha="0" * 64)}
+    res = identify.apply_meta(
+        {B1: {"tags": t.new_tags}}, {B1: {"source_platform": p.new_platform}},
+        tag_scope=ts, plat_scope=ps_bad)
+    assert res[0]["ok"] is False
+    row = _row(db, B1)
+    assert row.tags == "" and row.source_platform == ""
+
+
+def test_meta_tag_snapshot_fingerprint_mismatch_denied(env):
+    """C. 平台快照指纹一致、标签快照指纹不一致 → 整本拒绝，两个字段都不写回。"""
+    db, paths, identify, *_ = env
+    _seed(db, paths, book_id=B1, original_name="【长佩】北山来信.txt",
+          title="北山来信", author="甲")
+    t, p, ts, ps = _combined(identify, B1)
+    ts_bad = {B1: _tamper(ts[B1], sha="0" * 64)}
+    res = identify.apply_meta(
+        {B1: {"tags": t.new_tags}}, {B1: {"source_platform": p.new_platform}},
+        tag_scope=ts_bad, plat_scope=ps)
+    assert res[0]["ok"] is False
+    row = _row(db, B1)
+    assert row.tags == "" and row.source_platform == ""
+
+
+def test_meta_snapshot_missing_sha256_denied(env):
+    """D. 任一快照缺少 SHA256 → 拒绝，两个字段都不写回。"""
+    db, paths, identify, *_ = env
+    _seed(db, paths, book_id=B1, original_name="【长佩】北山来信.txt",
+          title="北山来信", author="甲")
+    t, p, ts, ps = _combined(identify, B1)
+    # 平台快照缺 SHA256
+    ps_none = {B1: _tamper(ps[B1], sha="")}
+    res = identify.apply_meta(
+        {B1: {"tags": t.new_tags}}, {B1: {"source_platform": p.new_platform}},
+        tag_scope=ts, plat_scope=ps_none)
+    assert res[0]["ok"] is False
+    assert _row(db, B1).tags == "" and _row(db, B1).source_platform == ""
+    # 标签快照缺 SHA256
+    ts_none = {B1: _tamper(ts[B1], sha="")}
+    res2 = identify.apply_meta(
+        {B1: {"tags": t.new_tags}}, {B1: {"source_platform": p.new_platform}},
+        tag_scope=ts_none, plat_scope=ps)
+    assert res2[0]["ok"] is False
+    assert _row(db, B1).tags == "" and _row(db, B1).source_platform == ""
+
+
+def test_meta_snapshot_size_mismatch_denied(env):
+    """E. 任一快照 size 不一致 → 拒绝，两个字段都不写回。"""
+    db, paths, identify, *_ = env
+    _seed(db, paths, book_id=B1, original_name="【长佩】北山来信.txt",
+          title="北山来信", author="甲")
+    t, p, ts, ps = _combined(identify, B1)
+    ps_bad = {B1: _tamper(ps[B1], size=ps[B1]["source_size"] + 1)}
+    res = identify.apply_meta(
+        {B1: {"tags": t.new_tags}}, {B1: {"source_platform": p.new_platform}},
+        tag_scope=ts, plat_scope=ps_bad)
+    assert res[0]["ok"] is False
+    assert _row(db, B1).tags == "" and _row(db, B1).source_platform == ""
+    ts_bad = {B1: _tamper(ts[B1], size=ts[B1]["source_size"] + 1)}
+    res2 = identify.apply_meta(
+        {B1: {"tags": t.new_tags}}, {B1: {"source_platform": p.new_platform}},
+        tag_scope=ts_bad, plat_scope=ps)
+    assert res2[0]["ok"] is False
+    assert _row(db, B1).tags == "" and _row(db, B1).source_platform == ""
+
+
+def test_tag_only_still_verified_against_tag_snapshot(env):
+    """F. 只写标签：仍按标签快照独立核验，平台字段保持为空。"""
+    db, paths, identify, *_ = env
+    _seed(db, paths, book_id=B1, original_name="【长佩】北山来信.txt",
+          title="北山来信", author="甲")
+    t, _, ts, _ = _combined(identify, B1)
+    res = identify.apply_tags({B1: {"tags": t.new_tags}}, scope=ts)
+    assert res[0]["ok"] is True, res[0]["reason"]
+    row = _row(db, B1)
+    assert {x["t"] for x in tags_mod.parse_tags(row.tags)} == {"古代", "甜文", "1V1"}
+    assert row.source_platform == ""
+
+
+def test_platform_only_still_verified_against_platform_snapshot(env):
+    """G. 只写平台：仍按平台快照独立核验，标签字段保持为空。"""
+    db, paths, identify, *_ = env
+    _seed(db, paths, book_id=B1, original_name="【长佩】北山来信.txt",
+          title="北山来信", author="甲")
+    _, p, _, ps = _combined(identify, B1)
+    res = identify.apply_platforms({B1: {"source_platform": p.new_platform}}, scope=ps)
+    assert res[0]["ok"] is True, res[0]["reason"]
+    row = _row(db, B1)
+    assert row.source_platform == "长佩"
+    assert row.tags == ""

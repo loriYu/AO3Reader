@@ -591,15 +591,29 @@ class IdentifyService:
                     book_id, False, "denied",
                     f"来源文件无法取得可靠指纹，拒绝回填：{current_identity['note']}"))
                 continue
-            used_snap = self._normalize_snapshot_tag(tag_snap_raw) if tag_draft is not None else (
-                self._normalize_snapshot_platform(plat_snap_raw) if plat_draft is not None else None)
-            if used_snap is not None:
-                if not used_snap.get("source_sha256"):
-                    results.append(self._result(book_id, False, "denied", "预览时来源身份不可核验，请重新预览后再确认"))
+
+            # 来源身份逐字段独立核验：标签快照、平台快照分别与当前实时来源身份比对，
+            # 任一快照缺可靠 SHA256 / size 不符 / 身份不可信，整本拒绝本次合并写回，
+            # 不得只写入其中一个字段；不允许一份快照代表另一份通过核验。
+            def _identity_matches(snap: dict[str, Any]) -> tuple[bool, str]:
+                if not snap.get("source_sha256"):
+                    return False, "预览时来源身份不可核验，请重新预览后再确认"
+                if (snap["source_sha256"] != current_identity["sha256"]
+                        or snap["source_size"] != current_identity["size"]):
+                    return False, "预览后正文来源已变化，拒绝使用旧候选"
+                return True, ""
+
+            if tag_draft is not None:
+                tag_ok, tag_reason = _identity_matches(
+                    self._normalize_snapshot_tag(tag_snap_raw))
+                if not tag_ok:
+                    results.append(self._result(book_id, False, "denied", tag_reason))
                     continue
-                if (used_snap["source_sha256"] != current_identity["sha256"]
-                        or used_snap["source_size"] != current_identity["size"]):
-                    results.append(self._result(book_id, False, "denied", "预览后正文来源已变化，拒绝使用旧候选"))
+            if plat_draft is not None:
+                plat_ok, plat_reason = _identity_matches(
+                    self._normalize_snapshot_platform(plat_snap_raw))
+                if not plat_ok:
+                    results.append(self._result(book_id, False, "denied", plat_reason))
                     continue
 
             draft: dict[str, str] = {}

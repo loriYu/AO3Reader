@@ -1,0 +1,86 @@
+NCM2-P3-B-3-R1 标签 / 平台合并写回双快照来源身份独立核验 · 测试记录
+======================================================================
+
+开工基线
+--------
+- NCM2 Raw 留证提交: 6b7aaffe7d25f08f9951fe7ed82eb65355f827c1（= origin/main，fetch 核对一致）
+- B-3 功能提交: 9d07450539f9c9daf2182f40e99ec4d5ef317691
+- NCM1 固定对照: eaa3665830a91b8944e3c68ff9f96152f7ec4eb4（v0.4.207 快照）
+- 环境: vm Linux；Python 3.12.11；pytest 9.2.0；PySide6 6.12.1；SQLAlchemy 2.1.9；
+  QT_QPA_PLATFORM=offscreen；无 Windows 实机。
+
+测试方式
+--------
+- 隔离 SQLite + 虚构夹具（tmp_path），装配真实 IdentifyService / LibraryWriter /
+  ProtectedOperationEntry / PreviewService / IdentifyPage；不连正式库、正式资料目录、云端。
+- 写回路径走真实准入 / 审计 / 乐观并发；标签按 (g, t) 集合归一比对快照与实时重扫；
+  平台按标准名比对快照与实时重扫；来源身份按实时文件 SHA256 / size 逐快照比对。
+- 所有拒绝 / 跳过用例核对数据库标签、平台两个字段最终值，确认无部分写入。
+
+R1 新增定向用例（A–G）
+----------------------
+命令:
+  cd _tmp-ncm2-stage2d/ncm2
+  PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q \
+    tests/test_ncm2_p3_b3_tag_platform_wiring.py
+结果: 28 passed in 7.45s（0 failed）
+- 既有 B-3 wiring 21 例 + R1 新增 7 例。
+
+命令:
+  PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q \
+    tests/test_ncm2_p3_b3_tag_platform_ui.py
+结果: 4 passed in 2.77s（0 failed，既有 UI 用例继续通过）
+
+R1 用例覆盖点
+--------------
+- A 两份快照指纹都与当前文件一致 → 标签 + 平台合并写回成功，两字段落库；
+- B 标签快照指纹一致、平台快照指纹不一致 → 整本拒绝，标签 / 平台两字段均不变；
+- C 平台快照指纹一致、标签快照指纹不一致 → 整本拒绝，两字段均不变；
+- D 任一快照缺少 SHA256 → 拒绝，两字段均不变（标签 / 平台两侧各一例）；
+- E 任一快照 size 不一致 → 拒绝，两字段均不变（标签 / 平台两侧各一例）；
+- F 只写标签 → 按标签快照独立核验，平台字段保持为空；
+- G 只写平台 → 按平台快照独立核验，标签字段保持为空。
+- 拒绝用例均重读数据库核对：tags 与 source_platform 最终值均未被部分写入。
+
+相关回归
+--------
+命令:
+  PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q \
+    tests/test_b2b2_identify_service.py \
+    tests/test_b2b2_identify_ui.py \
+    tests/test_writer_metadata.py \
+    tests/test_writer_metadata_edit_loop.py \
+    tests/test_tags_group_preservation.py \
+    tests/test_ui_meta_edit_loop.py \
+    tests/test_ui_import_meta_edit_loop.py \
+    tests/test_ncm2_p3_b3_tag_platform_ui.py
+结果: 85 passed in 23.06s（0 failed）
+
+命令（identify / writer / tags / 导入 / B1 / B2 关键词回归）:
+  PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q tests/ \
+    -k "ingest or metadata or reextract or b1 or b2 or tag or platform or identify or writer"
+结果: 591 passed, 1615 deselected, 0 failed in 116.64s
+- B1 纯函数 N1 快照对照、B2 简介 / 标签重抽 + G7 完结扫描既有套件继续通过。
+
+全量回归
+--------
+命令:
+  find . -name __pycache__ -type d -prune -exec rm -rf {} +
+  PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m pytest -q tests/
+结果: 2204 passed, 2 skipped, 0 failed in 431.18s
+- 上一批（B-3）全量基线 2197 passed / 2 skipped；本批新增 7 例，合计 2204 passed。
+- 2 skipped 为既有 Windows 专用用例，Linux 按设计跳过。
+
+对照与差异统计
+--------------
+- 服务改动仅 _apply_meta() 来源身份复核段：used_snap 单选 → 双快照独立闭包核验；
+  未删除平台指纹字段、未放宽 SHA256 / size 比对、未改成只校验候选内容。
+- 既有标签 / 平台候选漂移、旧值变化、updated_at 并发变化、scope 外拒绝、未授权 /
+  审计不可用 fail-closed 用例全部继续通过。
+- 规则纯函数未改: tag_taxonomy / source_platform 词表、正则、分组顺序保持不变；
+  导入链路、UI、G4/G5/G6/G8/G9 未触及。
+
+Windows 未测项
+--------------
+- 未在 Windows 实机执行 pytest；服务层无平台相关 API，Windows 差异留待后续实机回归。
+- Linux offscreen 结果不冒充 Windows 通过。

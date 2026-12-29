@@ -34,7 +34,7 @@ def _assemble(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     from ncm2.ui.main_window import MainWindow
 
     monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
-    ctx = AppContext()
+    ctx = AppContext(isolated_test=True)
     db = ctx.attach_database()
     ctx.attach_protected_entry(db, isolated_test=True)
     entry = ctx.get("entry")

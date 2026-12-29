@@ -107,22 +107,36 @@ class AppContext:
         )
         return self.attach_signing_store(store)
 
+    def has_signing_material(self) -> bool:
+        """容器是否已持有已注入 / 持久读取的签名材料。"""
+        return self._signing_material is not None
+
     def _resolve_signing(self) -> Any:
-        """解析统一签名材料。
+        """解析统一签名材料（严格门禁）。
 
-        已注入 / 已从持久 Store 读取的材料直接返回。
+        优先级：
+        1. 已注入 / 已从持久 Store 读取的材料 → 直接返回（不受 ``isolated_test``
+           影响）；
+        2. 未持有材料且 ``isolated_test=True``（明确隔离 / 测试形态）→ 允许进程内
+           临时 ``EphemeralBootstrapStore``；
+        3. 未持有材料且 ``isolated_test=False``（生产容器）→ fail-closed，
+           不自动生成临时秘密放行。
 
-        注意：进程内临时接缝（``EphemeralBootstrapStore``）仅供**直连容器的隔离 /
-        测试形态**使用；生产装配由 ``Ncm2Application`` 经
-        ``attach_production_signing_store`` 先接入持久可信 Store，缺失即由
-        Store 层 fail-closed，不在此落到临时秘密。
+        ``isolated_test`` 只能由装配方显式传入，默认 ``False``；不从环境变量、
+        运行异常或 Store 故障自动开启。
         """
         if self._signing_material is not None:
             return self._signing_material
-        from .security.signing import EphemeralBootstrapStore
+        if self._isolated_test:
+            from .security.signing import EphemeralBootstrapStore
 
-        self._signing_material = EphemeralBootstrapStore().load()
-        return self._signing_material
+            self._signing_material = EphemeralBootstrapStore().load()
+            return self._signing_material
+        from .security.signing import SigningStoreUnavailableError
+
+        raise SigningStoreUnavailableError(
+            "生产容器未取得持久签名材料；拒绝自动生成进程内临时秘密放行"
+        )
 
     def attach_protected_entry(self, database=None, *, isolated_test: bool = False):
         """M2/M3/M4/M5b：装配守卫/哈希/上下文/签发器，适配器由入口内部装配持有。

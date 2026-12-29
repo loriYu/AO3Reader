@@ -37,7 +37,7 @@ def _assemble(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     # 离线测试不弹模态消息框：warning / information 直返，避免阻塞事件循环。
     monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: None)
     monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
-    ctx = AppContext()
+    ctx = AppContext(isolated_test=True)
     db = ctx.attach_database()
     ctx.attach_protected_entry(db, isolated_test=True)
     entry = ctx.get("entry")

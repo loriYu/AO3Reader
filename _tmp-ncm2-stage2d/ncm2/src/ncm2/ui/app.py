@@ -63,7 +63,9 @@ class Ncm2Application:
         # NCM2_SIGNING_FILE_FALLBACK 显式开启时允许（默认关闭）。
         if signing_store is not None:
             self.context.attach_signing_store(signing_store)
-        elif context is None:
+        elif not self.context.has_signing_material():
+            # 无论 context 是否由调用方传入，生产形态都必须取得持久签名材料；
+            # 不得因传入一个空 AppContext 跳过持久 Store 门禁。
             fallback_dir = None
             if os.environ.get("NCM2_SIGNING_DIR", "").strip():
                 fallback_dir = Path(os.environ["NCM2_SIGNING_DIR"].strip())

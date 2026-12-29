@@ -275,7 +275,7 @@ def test_trial_wide_external_txt_folder_zip(qapp, tmp_path, monkeypatch):
 # --------------------------------------------------------------------------- #
 
 def test_production_import_failclosed(qapp, tmp_path, monkeypatch):
-    ctx = AppContext(paths=load_paths(RUNTIME_TRIAL))
+    ctx = AppContext(paths=load_paths(RUNTIME_TRIAL), isolated_test=True)
     db = ctx.attach_database()
     ctx.attach_protected_entry(db, isolated_test=True)
     reader = LibraryReader(db)

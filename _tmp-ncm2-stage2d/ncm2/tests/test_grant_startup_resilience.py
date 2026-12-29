@@ -77,7 +77,7 @@ def test_recovery_failure_preserves_original_error_and_blocks_grant_slot(
     with pytest.raises(RuntimeError, match="模拟启动恢复失败"):
         create_application([])
 
-    ctx = AppContext()
+    ctx = AppContext(isolated_test=True)
     try:
         db = ctx.attach_database()
         with pytest.raises(RuntimeError, match="模拟启动恢复失败"):

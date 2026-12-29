@@ -79,7 +79,7 @@ def _assemble(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         lambda self: QDialog.DialogCode.Accepted,
     )
 
-    ctx = AppContext()
+    ctx = AppContext(isolated_test=True)
     paths: Ncm2Paths = ctx.paths
     db = ctx.attach_database()
     ctx.attach_protected_entry(db, isolated_test=True)

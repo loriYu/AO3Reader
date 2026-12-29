@@ -105,7 +105,7 @@ def test_grant_slot_not_published_before_recovery(
     monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("NCM2_SIGNING_DIR", str(tmp_path))
     monkeypatch.setenv("NCM2_SIGNING_FILE_FALLBACK", "1")
-    ctx = AppContext()
+    ctx = AppContext(isolated_test=True)
     try:
         db = ctx.attach_database()
         state: dict[str, bool] = {}
@@ -151,7 +151,7 @@ def test_recovery_failure_fails_closed(
         create_application([])
 
     # 干净上下文复刻装配：恢复抛错后槽位未挂载，不留可用授权服务。
-    ctx = AppContext()
+    ctx = AppContext(isolated_test=True)
     try:
         db = ctx.attach_database()
         with pytest.raises(RuntimeError, match="模拟启动恢复失败"):

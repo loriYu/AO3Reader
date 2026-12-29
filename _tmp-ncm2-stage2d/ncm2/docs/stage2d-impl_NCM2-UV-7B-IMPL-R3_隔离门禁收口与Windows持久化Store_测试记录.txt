@@ -1,0 +1,91 @@
+NCM2 批次 UV-7B-IMPL R3 · isolated_test 严格门禁收口 + Windows 持久化签名 Store · 测试记录
+======================================================================
+
+定位
+----
+- 修复 R2 复核确认的两处装配缺陷：① AppContext._resolve_signing() 未真正按
+  isolated_test 门禁；② Ncm2Application 传入外部 context 时跳过持久签名 Store 门禁。
+- 把 Windows 后端从诚实占位改为按真实 DPAPI API 落地的实现（本环境未实机验收）。
+- 不重做已完成的 SigningMaterial / SigningKeySet / HMAC / 三服务统一注入 / UV-7A。
+- 未改授权签发 / 消费 / 撤销状态机、HMAC 校验规则、绑定核验、模式代际、审计前置、
+  副作用前锁、ONCE / max_uses=1、D-α~D-δ 既有机制。
+- 未新增生产共享秘密存储；未宣称生产跨进程 HMAC 已整体落地；未连 N1 正式库 /
+  正式资料目录 / 真实云端；未执行真实上传 / 下载 / 删除 / 覆盖 / 迁移 / 对账 / 清理；
+  缤纷 S3 继续暂停；未启动 E1–E4；未解除生产写门禁。
+
+固定基线
+--------
+- R2 功能提交: c1671873838e6e5b063f4a20ff683350bf56d6fd
+- R2 Raw 留证: b174bffeb8a41854d8f3d1f151acdb3c3093725b
+- UV-7A R1 功能基线: 307cd9863d7414bd87e8b47941b66c6c9e1f1316
+- UV-7A R1 Raw: d8aff059e11dc45693dd4bbc9a00d4adb8992aba
+- N1 固定对照: eaa3665830a91b8944e3c68ff9f96152f7ec4eb4
+- 开工前已核对 local HEAD = origin/main = b174bff…，tracked 工作区干净。
+- 环境: vm Linux；Python 3.12.11；pytest 9.2.0；SQLite 3.49.1；SQLAlchemy 2.1.9；
+  PySide6 6.12.1；QT_QPA_PLATFORM=offscreen；无 Windows / macOS 实机。
+  secretstorage/keyring/jeepney 已装；dbus 模块缺失；DBUS_SESSION_BUS_ADDRESS 未设置。
+
+实现口径
+--------
+- context.py: has_signing_material() 公开判定；_resolve_signing() 严格门禁——
+  已注入 / 已持久读取材料直接返回（不受 isolated_test 影响）；未持有材料且
+  isolated_test=True 才允许 EphemeralBootstrapStore；未持有材料且 isolated_test=False
+  抛 SigningStoreUnavailableError。isolated_test 默认 False，不从环境变量 / 异常 /
+  Store 故障自动开启。
+- app.py: 外部传入空 AppContext 也不能绕过持久 Store；未持有材料即经
+  attach_production_signing_store 装配，失败即停止。文件兜底仍由
+  NCM2_SIGNING_FILE_FALLBACK（1/true/yes/on）+ NCM2_SIGNING_DIR 显式开启，默认关闭。
+- signing.py: WindowsCredentialStoreAdapter 经 CryptProtectData /
+  CryptUnprotectData 密封当前用户上下文；落盘记录仅含 base64 密文，明文秘密不落
+  JSON/SQLite/配置/日志/argv；状态 STATUS_LIVE_UNVERIFIED；非 win32 直接 fail-closed。
+  macOS Keychain 保持 STATUS_NOT_IMPLEMENTED 占位；Linux Secret Service 沿用 R2。
+- 测试接缝：隔离 UI 循环用例构造 AppContext(isolated_test=True)；生产复刻夹具经
+  signing_material=SigningMaterial.generate() 受控注入，不误认为生产持久存储。
+
+测试用例（tests/test_uv7b_signing.py；R3 新增 7 例）
+--------------------------------------------
+新增：
+- test_resolve_signing_production_without_material_fails_closed：
+  isolated_test=False 无材料 → _resolve_signing() 拒绝，不残留临时材料。
+- test_resolve_signing_isolated_allows_ephemeral：
+  isolated_test=True 无材料 → 允许 ephemeral，同进程缓存同一份。
+- test_injected_material_ignores_isolated_flag：
+  已注入材料在 isolated_test 两种取值下都直接返回注入实例。
+- test_passed_empty_context_does_not_bypass_production_store：
+  生产 Ncm2Application(context=空 ctx) 兜底关闭时于持久 Store 门禁 fail-closed；
+  未留材料、未挂授权 / 数据库槽位。
+- test_secret_not_emitted_to_log：秘密不进入日志；公开身份 / key_id 可留痕。
+- test_windows_adapter_persists_same_material_across_restart（skipif 非 win32）：
+  重启后全新 Store 实例读回一致材料。
+- test_windows_two_processes_share_material（skipif 非 win32）：
+  同机两独立进程经 DPAPI 密封块读取同一材料。
+
+既有覆盖保留：材料模型校验、静态 Store、文件兜底默认关闭 / 往返 / 权限过宽 / 损坏
+信封 / 版本不支持、Linux 首选不可用 fail-closed、mac 占位 fail-closed、spawn 双进程
+共享材料与 HMAC 互验、Context 向 grant/confirm 注入同材料、Issuer 用注入材料、
+不同身份 / 同身份不同秘密 CAS 前拒绝、轮换窗口 previous 接受 → 退役拒绝、
+keyset.match 定位、秘密不落普通库 / 配置 / argv、平台状态诚实声明。
+
+既有回归保留：HMAC 失败不进入 CAS 成功路径；current/previous 轮换与退役；进程崩溃
+恢复（UV-7A E-A/E-B）；ONCE/max_uses=1；UV-7A 多进程竞争与崩溃恢复。
+
+结果
+----
+- 定向（test_uv7b_signing.py + test_uv7a_cross_process.py）: 37 passed, 2 skipped,
+  0 failed（2 例为 Windows 实机 skipif）。
+- 相关回归（grant/confirm/entry/issuer/context/mode/gate/d4/d6/d7/d_delta 等）:
+  121 passed, 0 failed。
+- 全量回归: 2321 passed, 4 skipped, 0 failed（2 例 Windows skipif + 2 例既有跳过）。
+
+边界
+----
+- Windows DPAPI 后端未在真实 Windows 实机验收：读写 / 重启读取 / 跨进程共享需复测；
+  非 win32 路径确定性抛 SigningStoreUnavailableError 已在本环境验证。
+- Linux Secret Service happy path 未在本无头环境验收；真实生成 / 取回 / 解信封 / 落库
+  路径需具备 gnome-keyring / kwallet 的实机复测。
+- macOS Keychain 未实现未验收；Linux 结果不代表 Win/mac 实机。
+- 兜底文件为 0o600 明文 JSON 信封，尚未做 OS 上下文密封封装；不隔离同用户恶意程序。
+- 不防御同 OS 用户同权限恶意程序；不防御已进入进程内存的执行体读取秘密；不解决
+  跨机器 / 多端同步 / 网络分区一致性。
+- 三服务 grant_service.py / issuer.py / confirm_service.py 及 D-α~D-δ 生产实现文件
+  本批未修改。

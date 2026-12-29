@@ -63,7 +63,7 @@ def _assemble(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *,
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.No)
 
     monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
-    ctx = AppContext()
+    ctx = AppContext(isolated_test=True)
     db = ctx.attach_database()
     ctx.attach_protected_entry(db, isolated_test=True)
     seed_sample(db)

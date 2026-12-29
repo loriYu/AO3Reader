@@ -484,7 +484,7 @@ def test_isolated_assembly_explicit_flag_allows_entry(tmp_path, monkeypatch):
     from ncm2.context import AppContext
 
     monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
-    ctx = AppContext()
+    ctx = AppContext(isolated_test=True)
     entry = ctx.attach_protected_entry(isolated_test=True)
     assert entry is not None
     ctx.close()

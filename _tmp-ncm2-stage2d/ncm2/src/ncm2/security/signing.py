@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import abc
+import base64
 import json
 import os
 import secrets
@@ -305,15 +306,152 @@ class _UnverifiedPlatformAdapter(SigningSecretStore):
         )
 
 
-class WindowsCredentialStoreAdapter(_UnverifiedPlatformAdapter):
-    """Windows DPAPI / 凭据管理器后端（本 Linux 环境未实现，未验收）。
+# --------------------------------------------------------------------------- #
+# Windows DPAPI 后端（win32；当前环境未实机验收）
+# --------------------------------------------------------------------------- #
 
-    真实实现应经 DPAPI（`CryptProtectData` / `CredWrite`）把材料信封密封到当前用户
-    凭据上下文；当前环境无 Windows API，仅保留隔离适配分支与 fail-closed 行为，
-    不占位冒充 DPAPI 调用。
+
+def _win32_dpapi_protect(plaintext: bytes) -> bytes:
+    """经 DPAPI ``CryptProtectData`` 密封当前用户上下文（仅 win32 调用）。"""
+    import ctypes
+    from ctypes import wintypes
+
+    class _DATA_BLOB(ctypes.Structure):
+        _fields_ = [
+            ("cbData", wintypes.DWORD),
+            ("pbData", ctypes.POINTER(ctypes.c_ubyte)),
+        ]
+
+    crypt32 = ctypes.WinDLL("crypt32")
+    kernel32 = ctypes.WinDLL("kernel32")
+    in_buf = ctypes.create_string_buffer(plaintext, len(plaintext))
+    in_blob = _DATA_BLOB(
+        len(plaintext), ctypes.cast(in_buf, ctypes.POINTER(ctypes.c_ubyte))
+    )
+    out_blob = _DATA_BLOB()
+    ok = crypt32.CryptProtectData(
+        ctypes.byref(in_blob), None, None, None, None, 0, ctypes.byref(out_blob)
+    )
+    if not ok:
+        raise SigningStoreUnavailableError("DPAPI CryptProtectData 失败")
+    try:
+        return ctypes.string_at(out_blob.pbData, out_blob.cbData)
+    finally:
+        kernel32.LocalFree(out_blob.pbData)
+
+
+def _win32_dpapi_unprotect(sealed: bytes) -> bytes:
+    """经 DPAPI ``CryptUnprotectData`` 解封（仅 win32 调用）；身份 / 上下文不符即失败。"""
+    import ctypes
+    from ctypes import wintypes
+
+    class _DATA_BLOB(ctypes.Structure):
+        _fields_ = [
+            ("cbData", wintypes.DWORD),
+            ("pbData", ctypes.POINTER(ctypes.c_ubyte)),
+        ]
+
+    crypt32 = ctypes.WinDLL("crypt32")
+    kernel32 = ctypes.WinDLL("kernel32")
+    in_buf = ctypes.create_string_buffer(sealed, len(sealed))
+    in_blob = _DATA_BLOB(
+        len(sealed), ctypes.cast(in_buf, ctypes.POINTER(ctypes.c_ubyte))
+    )
+    out_blob = _DATA_BLOB()
+    ok = crypt32.CryptUnprotectData(
+        ctypes.byref(in_blob), None, None, None, None, 0, ctypes.byref(out_blob)
+    )
+    if not ok:
+        raise SigningStoreUnavailableError(
+            "DPAPI CryptUnprotectData 失败：密封块不可解封 / 用户上下文或身份不一致"
+        )
+    try:
+        return ctypes.string_at(out_blob.pbData, out_blob.cbData)
+    finally:
+        kernel32.LocalFree(out_blob.pbData)
+
+
+class WindowsCredentialStoreAdapter(SigningSecretStore):
+    """Windows DPAPI 后端（当前用户上下文密封）。
+
+    材料信封 JSON 经 DPAPI ``CryptProtectData`` 密封为密文块；落盘记录只含
+    base64 密文，**明文秘密不写入**普通 JSON / SQLite / 配置 / 日志 / argv。
+    同一 Windows 用户、同一安装实例的多个进程及应用重启后，经
+    ``CryptUnprotectData`` 取回同一份 ``SigningMaterial``。
+
+    诚实边界：本后端按 win32 DPAPI 公开 API 编写；当前开发环境为无头 Linux，
+    未在真实 Windows 上执行读写 / 重启读取 / 跨进程共享，状态为
+    :data:`STATUS_LIVE_UNVERIFIED`，需在真实 Windows 环境复测。DPAPI 密封块
+    绑定当前用户上下文；不防御同用户、同权限的恶意程序。
     """
 
-    PLATFORM_NAME = "Windows DPAPI / 凭据管理器"
+    PLATFORM_NAME = "Windows DPAPI（当前用户上下文）"
+    IMPLEMENTATION_STATUS = STATUS_LIVE_UNVERIFIED
+
+    _SEALED_NAME = "ncm2_signing.bin"
+
+    def __init__(self, *, fallback_enabled: bool = False,
+                 fallback_dir: Optional[Path] = None) -> None:
+        self._fallback_enabled = fallback_enabled
+        self._fallback_dir = fallback_dir
+
+    def load(self) -> SigningMaterial:
+        if sys.platform != "win32":
+            raise SigningStoreUnavailableError(
+                "Windows DPAPI 后端仅在 win32 可用；当前非 Windows 环境，未验收"
+            )
+        sealed_path = self._sealed_path()
+        sealed = self._read_sealed(sealed_path)
+        if sealed is not None:
+            plain = _win32_dpapi_unprotect(sealed)
+            return _material_from_envelope(json.loads(plain.decode("utf-8")))
+        material = SigningMaterial.generate()
+        sealed = _win32_dpapi_protect(
+            json.dumps(_envelope_dict(material)).encode("utf-8")
+        )
+        self._write_sealed(sealed_path, sealed)
+        return material
+
+    def _state_dir(self) -> Path:
+        if self._fallback_dir is not None:
+            return Path(self._fallback_dir)
+        appdata = os.environ.get("LOCALAPPDATA", "").strip()
+        if not appdata:
+            raise SigningStoreUnavailableError(
+                "Windows 未提供 LOCALAPPDATA，无法定位密封块目录"
+            )
+        return Path(appdata) / "NCM2"
+
+    def _sealed_path(self) -> Path:
+        return self._state_dir() / self._SEALED_NAME
+
+    @staticmethod
+    def _read_sealed(path: Path) -> Optional[bytes]:
+        if not path.exists():
+            return None
+        try:
+            record = json.loads(path.read_text("utf-8"))
+            return base64.b64decode(record["sealed_b64"])
+        except (OSError, KeyError, ValueError, TypeError) as exc:
+            raise SigningStoreUnavailableError(
+                f"Windows 密封块读取失败: {exc}"
+            ) from exc
+
+    @staticmethod
+    def _write_sealed(path: Path, sealed: bytes) -> None:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            record = {
+                "format_version": SIGNING_FORMAT_VERSION,
+                "sealed_b64": base64.b64encode(sealed).decode("ascii"),
+            }
+            fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(record, f)
+        except OSError as exc:
+            raise SigningStoreUnavailableError(
+                f"Windows 密封块写入失败: {exc}"
+            ) from exc
 
 
 class KeychainStoreAdapter(_UnverifiedPlatformAdapter):
@@ -417,7 +555,9 @@ def build_platform_store(
     """
     system = sys.platform
     if system == "win32":
-        return WindowsCredentialStoreAdapter()
+        return WindowsCredentialStoreAdapter(
+            fallback_enabled=fallback_enabled, fallback_dir=fallback_dir,
+        )
     if system == "darwin":
         return KeychainStoreAdapter()
     if system.startswith("linux"):

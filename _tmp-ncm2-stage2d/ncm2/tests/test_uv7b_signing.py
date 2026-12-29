@@ -387,7 +387,7 @@ def test_platform_adapters_declare_honest_status() -> None:
 
     linux = build_platform_store()
     assert linux.IMPLEMENTATION_STATUS == STATUS_LIVE_UNVERIFIED
-    assert WindowsCredentialStoreAdapter().IMPLEMENTATION_STATUS == STATUS_NOT_IMPLEMENTED
+    assert WindowsCredentialStoreAdapter().IMPLEMENTATION_STATUS == STATUS_LIVE_UNVERIFIED
     assert KeychainStoreAdapter().IMPLEMENTATION_STATUS == STATUS_NOT_IMPLEMENTED
 
 
@@ -484,3 +484,170 @@ def test_two_processes_share_material_and_hmac_verify(tmp_path: Path) -> None:
         assert res["format_version"] == material.format_version
         assert hmac_mod.compare_digest(res["tag"], expected_tag)
     assert results[0]["tag"] == results[1]["tag"]
+
+
+# --------------------------------------------------------------------------- #
+# R3：isolated_test 严格门禁 + 外部 context 注入不绕过持久 Store
+# --------------------------------------------------------------------------- #
+
+
+def test_resolve_signing_production_without_material_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """生产容器（默认 ``isolated_test=False``）未持有材料：拒绝自动生成临时秘密。"""
+    from ncm2.context import AppContext
+
+    monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+    ctx = AppContext()
+    assert ctx.has_signing_material() is False
+    with pytest.raises(SigningStoreUnavailableError):
+        ctx._resolve_signing()
+    # fail-closed：未在缓存中留下任何临时 / 随机材料。
+    assert ctx.has_signing_material() is False
+    ctx.close()
+
+
+def test_resolve_signing_isolated_allows_ephemeral(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """显式隔离形态（``isolated_test=True``）：允许进程内临时 Bootstrap。"""
+    from ncm2.context import AppContext
+
+    monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+    ctx = AppContext(isolated_test=True)
+    m1 = ctx._resolve_signing()
+    m2 = ctx._resolve_signing()
+    # 同进程缓存同一份临时材料，不每次重新随机生成。
+    assert m1 is m2
+    ctx.close()
+
+
+def test_injected_material_ignores_isolated_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """已注入 / 持久读取的材料直接返回，不受 ``isolated_test`` 状态影响。"""
+    from ncm2.context import AppContext
+
+    monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+    material = SigningMaterial.generate()
+    for flag in (False, True):
+        ctx = AppContext(isolated_test=flag)
+        ctx.attach_signing_material(material)
+        assert ctx._resolve_signing() is material
+        ctx.close()
+
+
+def test_passed_empty_context_does_not_bypass_production_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """调用方传入空 ``AppContext`` 也不能跳过持久签名 Store 门禁。
+
+    生产装配在挂载数据库 / 装配授权服务之前先经持久 Store 取材料；首选凭据
+    不可用且文件兜底未显式启用时 fail-closed，不留下可放行的业务装配。
+    """
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from ncm2.context import AppContext
+    from ncm2.ui.app import Ncm2Application
+
+    monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("NCM2_SIGNING_FILE_FALLBACK", raising=False)
+    monkeypatch.setenv("NCM2_SIGNING_DIR", str(tmp_path))
+
+    ctx = AppContext()
+    with pytest.raises(SigningStoreUnavailableError):
+        Ncm2Application(context=ctx)
+
+    # 持久 Store 门禁先于数据库挂载与后续业务装配：未留材料、未挂授权 / 数据库槽位。
+    assert ctx.has_signing_material() is False
+    assert ctx.get("grant_service") is None
+    assert ctx.get("db_session") is None
+
+
+def test_secret_not_emitted_to_log(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """材料秘密不进入日志；公开身份 / key_id 可留痕。"""
+    import logging
+
+    material = SigningMaterial.generate()
+    logger = logging.getLogger("ncm2.test-secret-leak")
+    with caplog.at_level(logging.DEBUG, logger="ncm2.test-secret-leak"):
+        logger.debug("issuer=%s key=%s", material.issuer_ref, material.key_id)
+    blob = "\n".join(record.message for record in caplog.records)
+    assert material.secret.hex() not in blob
+    assert material.secret not in blob.encode("utf-8")
+
+
+# --------------------------------------------------------------------------- #
+# R3：Windows DPAPI 后端（仅真实 Windows 实机验收；非 win32 跳过，不冒充通过）
+# --------------------------------------------------------------------------- #
+
+_win_only = pytest.mark.skipif(
+    sys.platform != "win32", reason="需真实 Windows DPAPI / 凭据管理器实机验收",
+)
+
+
+def _worker_windows_read(sealed_dir: str, queue: mp.Queue, index: int) -> None:
+    from ncm2.security.signing import WindowsCredentialStoreAdapter
+
+    try:
+        material = WindowsCredentialStoreAdapter(
+            fallback_dir=Path(sealed_dir),
+        ).load()
+        queue.put({
+            "index": index, "secret_hex": material.secret.hex(),
+            "issuer_ref": material.issuer_ref, "key_id": material.key_id,
+            "format_version": material.format_version,
+        })
+    except Exception as exc:  # noqa: BLE001 - worker 收口为失败结果
+        queue.put({"index": index, "error": repr(exc)})
+
+
+@_win_only
+def test_windows_adapter_persists_same_material_across_restart(tmp_path: Path) -> None:
+    """应用重启（全新 Store 实例）后从同一密封块取回一致材料。"""
+    from ncm2.security.signing import WindowsCredentialStoreAdapter
+
+    first = WindowsCredentialStoreAdapter(fallback_dir=tmp_path).load()
+    second = WindowsCredentialStoreAdapter(fallback_dir=tmp_path).load()
+    assert (
+        second.secret, second.issuer_ref, second.key_id, second.format_version,
+    ) == (
+        first.secret, first.issuer_ref, first.key_id, first.format_version,
+    )
+
+
+@_win_only
+def test_windows_two_processes_share_material(tmp_path: Path) -> None:
+    """同机两个独立进程经 DPAPI 密封块读取同一材料并互验。"""
+    from ncm2.security.signing import WindowsCredentialStoreAdapter
+
+    material = WindowsCredentialStoreAdapter(fallback_dir=tmp_path).load()
+
+    existing = os.environ.get("PYTHONPATH", "")
+    os.environ["PYTHONPATH"] = os.pathsep.join(
+        [str(SRC), str(TESTS_DIR)] + ([existing] if existing else [])
+    )
+
+    ctx = mp.get_context("spawn")
+    queue = ctx.Queue()
+    workers = [
+        ctx.Process(
+            target=_worker_windows_read, args=(str(tmp_path), queue, i),
+        )
+        for i in range(2)
+    ]
+    for p in workers:
+        p.start()
+    for p in workers:
+        p.join(timeout=10.0)
+
+    results = [queue.get(timeout=10.0) for _ in range(2)]
+    assert "error" not in results[0], results
+    assert "error" not in results[1], results
+    for res in results:
+        assert res["secret_hex"] == material.secret.hex()
+        assert res["issuer_ref"] == material.issuer_ref
+        assert res["key_id"] == material.key_id
+        assert res["format_version"] == material.format_version
+    assert results[0]["issuer_ref"] == results[1]["issuer_ref"]

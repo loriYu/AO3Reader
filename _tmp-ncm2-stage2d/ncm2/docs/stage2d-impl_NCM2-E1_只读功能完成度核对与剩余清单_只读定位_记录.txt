@@ -1,0 +1,50 @@
+NCM2.0 E1 云端只读适配 · 只读功能完成度核对与剩余清单 — 记录台账
+
+一、基线
+- 基线 HEAD：32aa7f04726793fed1ef293efb4e4097884e1060（E1 R4 Raw 指纹核验记录提交）
+- origin/main：32aa7f04726793fed1ef293efb4e4097884e1060（逐位一致）
+- 远端仓库：https://github.com/loriYu/AO3Reader.git ，分支 main
+- 工程内前缀：_tmp-ncm2-stage2d/ncm2/
+- 环境：vm Linux；Python 3.12.11；pytest 9.2.0；SQLite 3.49.1；SQLAlchemy 2.1.9；PySide6 6.12.1；QT_QPA_PLATFORM=offscreen
+
+二、本轮性质
+- R2–R4 已通过 ChatGPT 独立复核并关闭；本轮为 E1 完成度只读取证，不重复施工。
+- 未改业务源码、未改测试、未新增 DB 字段；未连真实云端、未使用真实凭据、未执行任何网络读写或数据操作。
+- 缤纷 S3 继续暂停；小蓝 S4 暂停守卫保持生效；生产写门禁未解除；未启动 E2/E3/E4。
+
+三、核对结论摘要
+- 已完成（隔离层证据齐备）：统一远端对象抽象、配置与规范化纯函数、只读对账引擎、HTTP 只读传输、只读连接检查、受控本地配置源、授权收口、本地清单采集。
+- 部分完成：能力声明模型（运行时真实探测未做）；版本身份字段在但未纳入 E1 比对（归 07/E2）。
+- 接缝就位 / 占位：凭据解析端口与 Vault 包装器就位；生产装配链当前未挂载 vault_service，resolver=None，带 credential_ref 的只读调用 fail-closed。Vault 本体与挂载归 E4。
+- 未实现：云/档/备到位状态表（非 E1 链路，后续台账治理）。
+
+四、测试结果（本轮只读取证，未改源码）
+- E1 定向（cloud 六文件）：87 passed / 0 failed（16.96s）
+  · test_d7_e1_cloud_reconcile.py
+  · test_d7_e1_r1_cloud_read_assembly.py
+  · test_d7_f3_cloud_isolation_chain.py
+  · test_d7_e1_r2_http_readonly.py
+  · test_d7_e1_r3_credential_scheme.py（R3 14 例保留）
+  · test_d7_e1_r4_loopback_host.py（R4 20 例）
+- 相关回归（D 链 + 授权/审计/确认/上下文 + cloud）：542 passed / 2 skipped / 0 failed（124.05s）；本轮相关回归覆盖范围较宽，2 skipped 为既有 Windows 专用用例。
+- 全量回归：2383 passed / 4 skipped / 0 failed（539.16s），与 R4 基线一致；4 skipped 为既有 Windows 专用用例。
+- 口径区分：隔离单元反例 ≠ 内存 mock 回归 ≠ 隔离 HTTP 协议层 ≠ 真实后端验收；本轮未做真实后端验收。
+
+五、挂账真实后端联调（不属本批关闭，单独准入）
+- Cloudreve v4：真实端点路径 / 响应结构 / 字段名 / 鉴权头 / 分页游标形态核对。
+- S3：SigV4 签名未实现；真实 ListObjectsV2 XML 字段、prefix/Delimiter、HEAD 元数据头核对。
+- Vault：真实解锁凭据读取 happy path（Vault 本体归 E4；当前仅隔离脚本化解析器与接缝）。
+- 真实网络：连通、超时、限流、401/403/404 真实响应分类，隔离后端之外的验收。
+- 远端哈希能力：是否提供可比对 SHA-256；否则多数对账落元数据不全（弱校验，不冒充强校验）。
+- 能力位运行时探测：Capabilities 当前静态配置，未做真实后端探测。
+- 沿用挂账：Windows DPAPI 实机；Linux Secret Service happy path；macOS Keychain 未实现；Windows D-WIN C1–C4；UV-10 生产权威授权来源；跨机器/多端同步、网络分区一致性、悬挂 issued 回收、跨进程模式状态实时刷新。
+
+六、未触碰源码 / 测试
+- 未改 grant_service.py、issuer.py、confirm_service.py；未改 D-α 至 D-δ 生产实现。
+- 未改授权 / 审计 / 确认 / 锁定 / PathGuard / fail-closed 机制；未改 E2/E3/E4 编排与其隔离 mock 传输。
+- GET/HEAD 白名单、非空体拒绝、重定向协议主机守卫、凭据强制来源、credential_ref 空值与异常 fail-closed、S4 守卫、CLOUD_READ 授权均保持。
+
+七、下一步
+- E1 隔离实现收口完毕；当前隔离约束下无可开工的只读代码缺口。
+- 下一项为真实后端联调工作包，须真实账号/凭据/网络单独准入后启动；本轮不擅自开始源码实施。
+- 本轮停止施工，等待 ChatGPT 独立复核。

@@ -1,0 +1,55 @@
+NCM2.0 E1 云端只读适配落地 · R4 回环地址严格解析修正 — 记录台账
+
+一、基线
+- 开工 HEAD：58c09cb088e66cf8aa6a9fdcc6d6b402c5ee53fb（E1 R3 Raw 指纹核验记录提交）
+- origin/main：58c09cb088e66cf8aa6a9fdcc6d6b402c5ee53fb（逐位一致）
+- 远端仓库：https://github.com/loriYu/AO3Reader.git ，分支 main
+- 工程内前缀：_tmp-ncm2-stage2d/ncm2/
+- 环境：vm Linux；Python 3.12.11；pytest 9.2.0；SQLite 3.49.1；SQLAlchemy 2.1.9；PySide6 6.12.1；QT_QPA_PLATFORM=offscreen
+
+二、本轮性质
+- R4 单点修正：回环地址判断由字符串前缀匹配改为标准库 ipaddress 严格解析。
+- 不重构 HTTP 传输、不修改其他安全架构；装配阶段不发请求。
+- 未连真实云端、未使用真实凭据、未执行任何写操作；未连 N1 正式库 / 正式资料目录。
+- 缤纷 S3 继续暂停；小蓝 S4 暂停守卫保持生效；生产写门禁未解除；未启动 E2/E3/E4。
+
+三、测试结果（隔离单元反例 + 既有 mock 回归）
+- E1 定向（cloud 六文件）：87 passed / 0 failed（17.92s）
+  · tests/test_d7_e1_cloud_reconcile.py
+  · tests/test_d7_e1_r1_cloud_read_assembly.py
+  · tests/test_d7_f3_cloud_isolation_chain.py
+  · tests/test_d7_e1_r2_http_readonly.py
+  · tests/test_d7_e1_r3_credential_scheme.py（R3 14 例保留）
+  · tests/test_d7_e1_r4_loopback_host.py（R4 20 例）
+- 相关回归（D 链 + 授权/审计/确认/上下文 + cloud）：399 passed / 0 skipped / 0 failed（80.70s）
+- 全量回归：2383 passed / 4 skipped / 0 failed（533.47s）
+  · 较 R3 基线 2363 +20，与本批新增 20 例一致；4 skipped 为既有 Windows 专用用例。
+- 口径区分：隔离单元反例 ≠ mock 回归（内存替身）≠ 真实后端验收（本轮未做）。
+
+四、本批改动文件
+源码（修改）：
+- src/ncm2/cloud/base.py（is_loopback_host 改用 ipaddress 严格解析；名字豁免精确匹配；移除 127. 前缀匹配）
+源码（新增）：
+- tests/test_d7_e1_r4_loopback_host.py（20 例回环判定纯函数 + 传输构造边界反例）
+文档（本批）：
+- docs/stage2d-impl_NCM2-E1_云端只读适配落地_R4回环地址严格解析修正.md（交付报告）
+- docs/stage2d-impl_NCM2-E1_云端只读适配落地_R4回环地址严格解析修正_记录.txt（本记录）
+- docs/stage2d-impl_NCM2-E1_云端只读适配落地_R4回环地址严格解析修正_Raw指纹核验记录.md（Raw 留证，单独提交）
+
+五、反例覆盖
+- 放行：127.0.0.1、127.255.255.254、::1、localhost。
+- 拒绝：127.attacker.example、localhost.attacker.example、cloud.example.com、999.1.1.1（非法 IP）；纯函数层另覆盖 127.0.0.1.x、10.0.0.1、0.0.0.0、空串。
+
+六、未触碰源码 / 测试
+- 未改 grant_service.py、issuer.py、confirm_service.py。
+- 未改 D-α 至 D-δ 生产实现；未改授权 / 审计 / 确认 / 锁定 / PathGuard / fail-closed 机制。
+- 未改 HMAC、SigningMaterial、SigningKeySet、轮换模型、DPAPI、Secret Service、Keychain。
+- 未改 E2/E3/E4 编排与其隔离 mock 传输；R3 的 14 个反例测试全部保留。
+- GET/HEAD 白名单、非空体拒绝、重定向协议主机守卫、凭据强制来源、credential_ref 空值与异常 fail-closed、S4 守卫、CLOUD_READ 授权均保持。
+
+七、挂账真实联调（不在本批关闭）
+- S3 SigV4 签名未实现；真实 Cloudreve 端点 / 字段 / 鉴权头未联调；真实 Vault 解锁凭据未联调；真实网络连通 / 超时 / 分页 / 权限 / 限流待单独准入验收。
+- Windows DPAPI 实机验收；Linux Secret Service happy path；macOS Keychain 未实现；Windows D-WIN C1–C4；UV-10 生产权威授权来源；跨机器 / 多端同步、网络分区一致性、悬挂 issued 回收、跨进程模式状态实时刷新——继续挂账。
+
+八、下一步
+- 本批单点修正完成，隔离反例复验通过；真实后端联调与真实凭据使用单独准入。本轮停止施工，等待 ChatGPT 独立复核。

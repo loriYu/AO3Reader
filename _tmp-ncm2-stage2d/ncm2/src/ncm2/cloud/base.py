@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import enum
+import ipaddress
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -154,15 +155,27 @@ class CloudTransport(Protocol):
 # ---------------------------------------------------------------- 路径 / 身份规范化
 
 
-_LOOPBACK_HOSTS = frozenset({"localhost", "ip6-localhost", "::1"})
+#: 仅这些本地别名按名字精确豁免；IP 字面量一律走 ipaddress 严格解析，不做前缀匹配。
+_LOOPBACK_NAMES = frozenset({"localhost", "ip6-localhost"})
 
 
 def is_loopback_host(host: Optional[str]) -> bool:
-    """判断主机名是否为本机回环地址（仅用于放行本地隔离 HTTP 测试）。"""
+    """判断主机名是否为本机回环地址（仅用于放行本地隔离 HTTP 测试）。
+
+    - IP 字面量用标准库 :mod:`ipaddress` 严格解析，按 ``is_loopback`` 判定；
+      127.0.0.0/8 与 ``::1`` 正确识别，非法 / 无法解析的名称不视为回环。
+    - 名字豁免仅对 ``localhost`` / ``ip6-localhost`` 精确匹配，不以开头或前缀放行。
+    - 不做 DNS 解析；形如 ``127.attacker.example`` 的域名不获得回环豁免。
+    """
     if not host:
         return False
     host = host.strip().lower().strip("[]")
-    return host in _LOOPBACK_HOSTS or host.startswith("127.")
+    if host in _LOOPBACK_NAMES:
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 def endpoint_is_loopback(endpoint: str) -> bool:

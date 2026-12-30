@@ -1,0 +1,29 @@
+NCM2.0 F-4a R2 根目录归属与单组件 ID 边界收口 — 测试记录（Linux 隔离）
+基线复核失败提交：52f7cb272b5bf527ccdd0a1d29c8041b49f0cb54（R1）
+环境：Linux VM；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；QT_QPA_PLATFORM=offscreen
+命令口径：QT_QPA_PLATFORM=offscreen PYTHONPATH=src:tests python3 -m pytest <target> -q
+
+一、定向（tests/test_d7_f5_backup_restore_rollback.py）
+- 收集用例：132 例（原 94 例回归 + 新增 38 例 R2 边界收口用例）
+  · 根目录符号链接逃逸 2 例（Backup 根 / Releases 根各 1）
+  · 多段 ID 六入口参数化 36 例（6 标识 × 6 入口）
+- 结果：132 passed（31.13s），0 failed，0 error
+- 根符号链接用例在本 VM 真实创建符号链接，未 SKIP；Windows junction/reparse 实机挂账。
+
+二、相关回归（F 段 f1/f2/f2 权限/f3/f4/f5 + D6 审计链/服务/入口门禁，9 文件）
+- 结果：188 passed, 2 skipped（41.01s），0 failed
+- 2 skipped 为平台分支用例。
+
+三、全量（pytest -q 全仓）
+- 结果：2517 passed, 17 skipped, 0 failed（695.70s）
+- 17 skipped 均为平台分支 Windows-only / Linux-only 用例；与基线 skipped 数一致。
+- 基线对比：R1 全量 2479 passed / 17 skipped；本轮增量 +38（新增定向用例），无回归、无失败。
+
+四、环境区分
+- Linux 隔离：本轮实际执行，结果如上。
+- Windows 实机：未运行（Linux VM 无 Windows 环境）；junction/重解析点、D-WIN 1C-R1 继续独立挂账。
+- 真实后端：未执行；未连真实 Cloudreve/WebDAV/S3，未用真实凭据，未做真实写删/迁移/清理。
+
+五、被测文件
+- 源码：src/ncm2/core/snapshot_backup.py（修复后 1757 行）
+- 测试：tests/test_d7_f5_backup_restore_rollback.py（修复后 2201 行，132 例）

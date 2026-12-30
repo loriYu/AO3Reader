@@ -2054,3 +2054,148 @@ def test_register_release_illegal_id_does_not_delete_outside_dir(env):
     assert (outside_dir / "mark.txt").exists()
     assert _release_dirs(paths) == []
 
+
+# --------------------------------------------------------------------------- #
+# R2 根目录归属与单组件 ID 边界收口（隔离 tmp_path + 符号链接探测接缝）。
+# Linux 符号链接行为在本 VM 验证；Windows junction / reparse point 实机验收
+# 继续挂账（D-WIN 1C-R1），未运行环境不得标记通过。
+# --------------------------------------------------------------------------- #
+
+def _baseline_service(tmp_path: Path):
+    """自建基线服务（不依赖 env fixture），便于替换 Backup / Releases 根链接。"""
+    paths = _paths(tmp_path)
+    paths.ensure_dirs()
+    db = Database(paths.db_path)
+    db.create_all()
+    guard = PathGuard([paths.library, paths.archive, paths.temp])
+    hs = HashService()
+    audit = AuditService(db, isolated_test=True)
+    bid, lib = _seed(db, hs, paths)
+    svc = LocalSnapshotBackup(paths, db, guard, hs, audit=audit)
+    return paths, db, guard, hs, audit, svc, bid, lib
+
+
+def _outside_ext_store(tmp_path: Path) -> Path:
+    """在 paths.root（tmp_path）之外建立外部探针目录，返回其路径。"""
+    ext = tmp_path.parent / f"ext_store_{uuid.uuid4().hex}"
+    ext.mkdir(parents=True, exist_ok=True)
+    (ext / "ext_secret.txt").write_bytes("外部探针秘密".encode("utf-8"))
+    return ext
+
+
+def _ext_store_intact(ext: Path) -> None:
+    assert ext.exists()
+    assert (ext / "ext_secret.txt").exists()
+    assert (ext / "ext_secret.txt").read_bytes() == "外部探针秘密".encode("utf-8")
+    # 外部目录未被写入任何备份 / 发布单元实体。
+    assert [p.name for p in ext.iterdir()] == ["ext_secret.txt"]
+
+
+def _replace_root_with_symlink(link: Path, ext: Path) -> None:
+    """清空根目录并替换为指向外部目录的符号链接；权限不足由接缝 SKIP。"""
+    if link.exists() or link.is_symlink():
+        shutil.rmtree(link)
+    create_symlink_or_skip(link, ext, target_is_directory=True)
+
+
+def test_backup_root_symlink_outside_fails_closed(tmp_path):
+    """Backup 根被符号链接重定向到 paths.root 之外：构造期与 restore /
+    register_release 入口均 fail-closed；外部目录、DB、Library 与探针不动，
+    不产生成功审计。"""
+    paths, db, guard, hs, audit, svc, bid, lib = _baseline_service(tmp_path)
+    rec = svc.backup(label="基线")
+    ext = _outside_ext_store(tmp_path)
+    try:
+        _replace_root_with_symlink(paths.root / "Backup", ext)
+
+        # 构造期根归属复核即拒绝。
+        with pytest.raises(RestoreVerificationError):
+            LocalSnapshotBackup(paths, db, guard, hs, audit=audit)
+
+        # 运行时入口复核：restore / register_release 均在审计副作用前拒绝。
+        with pytest.raises(RestoreVerificationError):
+            svc.restore(rec["backup_id"])
+        with pytest.raises(RestoreVerificationError):
+            svc.register_release("v1", rec["backup_id"])
+
+        # 外部目录未被读取 / 写入 / 修改 / 删除。
+        _ext_store_intact(ext)
+        # 当前 DB 与 Library 正文不变。
+        assert len(_books(db)) == 1
+        assert lib.read_bytes() == BODY
+        # 无误报成功审计。
+        assert _query_audit_file(paths, "restore")["successes"] == 0
+        assert _query_audit_file(paths, "register_release")["successes"] == 0
+    finally:
+        shutil.rmtree(ext, ignore_errors=True)
+        db.close()
+
+
+def test_release_root_symlink_outside_fails_closed(tmp_path):
+    """Releases 根被符号链接重定向到 paths.root 之外：构造期与
+    register_release / mark_release_failed / rollback_release 入口均 fail-closed；
+    外部目录、DB、Library 与探针不动，不产生成功审计。"""
+    paths, db, guard, hs, audit, svc, bid, lib = _baseline_service(tmp_path)
+    rec = svc.backup(label="基线")
+    ext = _outside_ext_store(tmp_path)
+    try:
+        _replace_root_with_symlink(paths.root / "Releases", ext)
+
+        # 构造期根归属复核即拒绝。
+        with pytest.raises(RestoreVerificationError):
+            LocalSnapshotBackup(paths, db, guard, hs, audit=audit)
+
+        # 运行时入口复核：三个发布侧入口均在审计副作用前拒绝。
+        with pytest.raises(RestoreVerificationError):
+            svc.register_release("v1", rec["backup_id"])
+        with pytest.raises(RestoreVerificationError):
+            svc.mark_release_failed("v1")
+        with pytest.raises(RestoreVerificationError):
+            svc.rollback_release("v1")
+
+        _ext_store_intact(ext)
+        assert len(_books(db)) == 1
+        assert lib.read_bytes() == BODY
+        assert _query_audit_file(paths, "register_release")["successes"] == 0
+        assert _query_audit_file(paths, "mark_release_failed")["successes"] == 0
+        assert _query_audit_file(paths, "rollback_release")["successes"] == 0
+    finally:
+        shutil.rmtree(ext, ignore_errors=True)
+        db.close()
+
+
+#: 多段（含分隔符 / 穿越段 / 混合分隔）外部标识，五入口一律拒绝。
+_BAD_MULTI_SEG_IDS = [
+    "a/b", "a\\b", "a/../b", "a\\..\\b", "a/..\\b", "a\\../b",
+]
+
+
+@pytest.mark.parametrize("entry", [
+    "restore", "restore_software", "register_version",
+    "register_source", "mark_failed", "rollback",
+])
+@pytest.mark.parametrize("bad_id", _BAD_MULTI_SEG_IDS)
+def test_rejects_multisegment_id(env, entry, bad_id):
+    """多段路径标识（含 /、\\、穿越段、混合分隔）在五个入口均被拒绝，
+    不读取 / 修改根外内容，探针完好。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    rec = svc.backup(label="基线")
+    outside_file, outside_dir = _outside_probe(paths)
+
+    with pytest.raises((RestoreVerificationError, BackupNotFoundError)):
+        if entry == "restore":
+            svc.restore(bad_id)
+        elif entry == "restore_software":
+            svc.restore_software(bad_id)
+        elif entry == "register_version":
+            svc.register_release(bad_id, rec["backup_id"])
+        elif entry == "register_source":
+            svc.register_release("v1", bad_id)
+        elif entry == "mark_failed":
+            svc.mark_release_failed(bad_id)
+        else:
+            svc.rollback_release(bad_id)
+
+    assert len(_books(db)) == 1
+    _probe_intact(outside_file, outside_dir)
+

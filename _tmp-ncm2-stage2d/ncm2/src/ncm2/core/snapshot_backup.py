@@ -277,8 +277,12 @@ class LocalSnapshotBackup:
         self._guard = guard
         self._hash = hash_service
         self._audit = audit
+        # paths.root 先规范化解析，作为 Backup / Releases 根目录归属基准。
+        self._paths_root = Path(paths.root).resolve(strict=False)
         self._backup_root = Path(paths.root) / "Backup"
         self._release_root = Path(paths.root) / "Releases"
+        # 根目录自身归属校验先于任何目录创建 / 读取 / 复制 / 删除副作用。
+        self._ensure_root_within_paths_root()
         self._backup_root.mkdir(parents=True, exist_ok=True)
         self._release_root.mkdir(parents=True, exist_ok=True)
 
@@ -1504,17 +1508,53 @@ class LocalSnapshotBackup:
                 raise RestoreVerificationError(f"拒绝路径穿越段: {raw!r}")
         return name
 
+    @classmethod
+    def _safe_id(cls, name: str) -> str:
+        r"""外部标识专用校验：必须是单个文件名组件，不含任何路径层级。
+
+        与允许 ``library/`` 层级的清单条目相对路径 ``_safe_rel_name`` 区分：
+        backup_id / source_backup_id / version_id / previous_version_id 一律
+        不得含 ``/`` 或 ``\``，拒绝穿越段、盘符、UNC、绝对路径、NUL 与空值。
+        """
+        raw = name
+        name = (name or "").strip()
+        if not name or "\x00" in name:
+            raise RestoreVerificationError("标识为空或含 NUL")
+        if "/" in name or "\\" in name:
+            raise RestoreVerificationError(f"标识不得含路径分隔符: {raw!r}")
+        if cls._DRIVE_PREFIX.match(name):
+            raise RestoreVerificationError(f"拒绝盘符路径: {raw!r}")
+        if name in (".", ".."):
+            raise RestoreVerificationError(f"拒绝路径标识: {raw!r}")
+        return name
+
     def _safe_rel(self, rel: str) -> str:
         self._safe_rel_name(rel)
         return rel
 
-    def _resolve_within(self, root: Path, name: str, *, root_label: str) -> Path:
-        """校验外部标识为安全相对名，并把解析结果约束在指定根目录内。
+    def _ensure_root_within_paths_root(self) -> None:
+        """校验 Backup / Releases 根目录解析后仍位于 paths.root 解析根内。
 
-        除字符串分段校验外，再对最终 ``resolve`` 结果做根目录归属复核，
-        避免符号链接或路径规范化造成根目录逃逸。
+        根目录自身被符号链接 / junction / reparse point / 路径重定向带出
+        paths.root 时 fail-closed；不能只约束子目录候选。基准为规范化解析后的
+        paths.root，而非未解析的 ``Path(paths.root)``。
         """
-        self._safe_rel_name(name)
+        for root, label in (
+            (self._backup_root, "备份"), (self._release_root, "发布")):
+            root_resolved = root.resolve(strict=False)
+            if not root_resolved.is_relative_to(self._paths_root):
+                raise RestoreVerificationError(
+                    f"{label}根目录已被重定向到资料根目录之外: {root!r}")
+
+    def _resolve_within(self, root: Path, name: str, *, root_label: str) -> Path:
+        """校验外部标识为安全单组件，并把解析结果约束在指定根目录内。
+
+        入口先复核根目录归属（防根目录被重定向出 paths.root）；再做单组件
+        字符串校验；最后对最终 ``resolve`` 结果做根目录归属复核，避免符号
+        链接或路径规范化造成根目录逃逸。
+        """
+        self._ensure_root_within_paths_root()
+        self._safe_id(name)
         root_resolved = root.resolve(strict=False)
         candidate = (root / name).resolve(strict=False)
         if not candidate.is_relative_to(root_resolved):

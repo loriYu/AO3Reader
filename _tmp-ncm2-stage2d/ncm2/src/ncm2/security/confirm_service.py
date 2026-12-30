@@ -38,6 +38,15 @@ from .signing import SigningMaterial, SigningMaterialError
 _STATUS_ISSUED = "issued"
 _STATUS_CONSUMED = "consumed"
 
+# 确认语境：
+# - ``high_risk``：既有高风险不可逆动作（删除 / 批量清理 / 本地覆盖替换），走策略表
+#   ``is_high_risk_action`` 闸门；
+# - ``cloud_overwrite``：云端覆盖式上传。普通新增上传不经此通道；仅当预检发现远端
+#   同名对象、确需覆盖 / 替换时签发。动作仍为 ``CLOUD_UPLOAD``，不把 CLOUD_UPLOAD
+#   整体纳入高风险动作集合，也不复用 LOCAL_DESTRUCTIVE 类别。
+_CONTEXT_HIGH_RISK = "high_risk"
+_CONTEXT_CLOUD_OVERWRITE = "cloud_overwrite"
+
 _orm_cache: Any = None
 
 
@@ -160,15 +169,29 @@ class ConfirmService:
         target_path: str = "",
         ttl_seconds: int = 300,
         now: datetime | None = None,
+        context: str = _CONTEXT_HIGH_RISK,
     ) -> ConfirmCredential:
         """为一次高风险不可逆动作签发一次性确认凭证。
 
         绑定要素：任务 / 授权 / 操作类型 / 范围 / 对象集合摘要 / 预览摘要 / 目标。
-        非高风险动作不在此通道签发；对象集合为空 / 范围非法拒绝签发。
+
+        ``context`` 取值：
+        - ``high_risk``（默认）：既有高风险动作，必须命中策略表高风险集合；
+        - ``cloud_overwrite``：云端覆盖式上传，动作仅限 ``CLOUD_UPLOAD``，其余动作
+          拒绝签发。普通新增上传不进入本通道。
         """
         action_enum = _parse_enum(action, policy.Action)
         scope_enum = _parse_enum(scope, policy.Scope)
-        if action_enum is None or not policy.is_high_risk_action(action_enum):
+        if context not in (_CONTEXT_HIGH_RISK, _CONTEXT_CLOUD_OVERWRITE):
+            raise errors.ConfirmMismatchError(f"非法确认语境: {context!r}")
+        if action_enum is None:
+            raise errors.ConfirmMismatchError("操作类型非法，无法签发确认凭证")
+        if context == _CONTEXT_CLOUD_OVERWRITE:
+            if action_enum is not policy.Action.CLOUD_UPLOAD:
+                raise errors.ConfirmMismatchError(
+                    "云端覆盖确认语境仅允许 CLOUD_UPLOAD，不走其他动作"
+                )
+        elif not policy.is_high_risk_action(action_enum):
             raise errors.ConfirmMismatchError(
                 f"动作 {action!r} 不属于高风险确认范围，不走二次确认通道"
             )
@@ -209,7 +232,7 @@ class ConfirmService:
             task_id=task_id, grant_id=grant_id, action=action_enum.value,
             scope=scope_enum.value, subject=normalized[0]["book_id"],
             object_digest=object_digest, preview_digest=preview_digest or "",
-            target=target_path or "",
+            target=target_path or "", context=context,
         )
 
         return ConfirmCredential(
@@ -345,6 +368,7 @@ class ConfirmService:
     def _record_confirm(
         self, *, task_id: str | None, grant_id: str, action: str, scope: str,
         subject: str, object_digest: str, preview_digest: str, target: str,
+        context: str = _CONTEXT_HIGH_RISK,
     ) -> None:
         """确认留痕；审计写入失败不阻断凭证签发（审计两维分离，见 R4 §3.3）。"""
         if self._audit is None:
@@ -360,7 +384,7 @@ class ConfirmService:
                 target=target,
                 snapshot_digest=object_digest,
                 result="confirmed",
-                detail={"preview_digest": preview_digest},
+                detail={"preview_digest": preview_digest, "context": context},
             )
         except Exception:  # noqa: BLE001 - 审计补写失败不改变业务结论
             return

@@ -1,0 +1,76 @@
+NCM2.0 E2 上传补缺 · 隔离功能闭环施工 — 记录台账
+
+一、基线
+- 开工 HEAD：e335f12c9275885a433f4b7305549b22b8edca3b（E2 只读定位盘点 Raw 留证提交）
+- origin/main：e335f12c9275885a433f4b7305549b22b8edca3b（逐位一致）
+- 远端仓库：https://github.com/loriYu/AO3Reader.git ，分支 main
+- 工程内前缀：_tmp-ncm2-stage2d/ncm2/
+- 环境：vm Linux；Python 3.12.11；pytest 9.2.0；SQLite 3.49.1；SQLAlchemy 2.1.9；PySide6 6.12.1；QT_QPA_PLATFORM=offscreen
+
+二、本轮性质
+- E2 隔离功能闭环：UploadService 编排状态机 + 隔离 mock 传输贯通为可验证隔离上传闭环。
+- 接入 M6 scheduler（cloud-upload handler）、PathGuard 受控本地读取器、远端同名预检与冲突/覆盖确认、上传后远端核验、有限重试与失败恢复、失败/超限副本导出、后台进度与取消；保留 upload_tasks 与 AuditService 留痕。
+- 调度：单机后台任务模式；不建设多用户、分布式调度或跨机器队列。
+- 覆盖确认：复用 ConfirmService；普通新增走 CLOUD_UPLOAD 一次性授权，不强制确认；覆盖候选经 cloud_overwrite 语境一次性凭证确认。不复用 LOCAL_DESTRUCTIVE，不把 CLOUD_UPLOAD 整体升高风险，不动既有删除链路。
+- 未连真实云端、未使用真实凭据、未执行任何真实上传/覆盖/删除/迁移/清理；未连 N1 正式库 / 正式资料目录。
+- 缤纷 S3 继续暂停；小蓝 S4 暂停守卫保持生效；生产写门禁未解除；未启动 E3/E4。
+
+三、测试结果（隔离单元/内存替身 + 既有 mock 回归）
+- E2 定向（既有 E2 编排 26 + 本批 12 + f3 隔离链 4）：42 passed / 0 failed（13.63s）
+  · tests/test_d7_e2_upload_service.py（既有 26 例编排/安全收口）
+  · tests/test_d7_e2_r2_overwrite_scheduler.py（本批 12 例）
+  · tests/test_d7_f3_cloud_isolation_chain.py（既有 4 例隔离链）
+- 相关回归（D 链 + 授权/审计/确认/上下文 + cloud + 任务调度）：560 passed / 2 skipped / 0 failed（142.31s）
+- 全量回归：2395 passed / 4 skipped / 0 failed（546.62s）
+  · 较 E1 R4 基线 2383 +12，与本批新增 12 例一致；4 skipped 为既有 Windows 专用用例。
+- 口径区分：隔离单元/内存替身测试 ≠ mock 回归 ≠ 真实后端验收（本轮未做）。
+
+四、本批改动文件
+源码（修改）：
+- src/ncm2/library/orm.py（UploadTaskRow 新增 is_overwrite / credential_id / exported_path 三列）
+- src/ncm2/security/confirm_service.py（issue 新增 context 参数与 cloud_overwrite 放行分支；审计 detail 带 context；high_risk 闸门与 verify_and_consume 未改）
+- src/ncm2/cloud/upload_model.py（新增 overwrite_preview_digest 纯函数）
+- src/ncm2/cloud/upload_service.py（预检/覆盖确认/凭证消费/有限重试/副本导出/视图新字段；构造新增 confirm_service/export_dir/max_attempts）
+- src/ncm2/cloud/__init__.py（导出 GuardedLocalSourceReader / build_upload_handler / TASK_TYPE_CLOUD_UPLOAD）
+- src/ncm2/context.py（attach_cloud_upload_service 注入 confirm_service、GuardedLocalSourceReader、export_dir）
+- src/ncm2/ui/app.py（import 并注册 cloud-upload handler）
+- tests/test_d7_e2_upload_service.py（装配断言 reader 现为 GuardedLocalSourceReader；既有 26 例保留）
+源码（新增）：
+- src/ncm2/cloud/local_reader.py（GuardedLocalSourceReader，PathGuard 受控本地只读读取器）
+- src/ncm2/cloud/upload_handler.py（build_upload_handler + TASK_TYPE_CLOUD_UPLOAD，M6 执行消费通道）
+- tests/test_d7_e2_r2_overwrite_scheduler.py（12 例隔离闭环反例与链路测试）
+文档（本批）：
+- docs/stage2d-impl_NCM2-E2_上传补缺_隔离功能闭环.md（交付报告）
+- docs/stage2d-impl_NCM2-E2_上传补缺_隔离功能闭环_记录.txt（本记录）
+- docs/stage2d-impl_NCM2-E2_上传补缺_隔离功能闭环_Raw指纹核验记录.md（Raw 留证，单独提交）
+
+五、本批新增 12 例覆盖
+1. test_add_upload_success_no_overwrite_credential（普通新增不发覆盖凭证）
+2. test_overwrite_success_consumes_credential（覆盖成功一次性消费凭证）
+3. test_overwrite_remote_drift_before_execute_blocks_zero_put（执行前远端漂移阻断，零 put）
+4. test_overwrite_confirm_service_missing_aborts（确认服务未装配 abort confirm_unavailable）
+5. test_overwrite_forged_credential_rejected（伪造凭证拒绝）
+6. test_precheck_read_failure_not_treated_as_missing（预检读取失败不误判远端缺失）
+7. test_retry_exhausted_no_replay（达上限不再自动重放 retry_exhausted）
+8. test_failure_copy_exported_to_isolated_dir（失败副本导出隔离目录）
+9. test_pathguard_reader_allows_in_root_blocks_escape（PathGuard 根内放行、越界拒绝）
+10. test_upload_handler_runs_to_success_with_progress（handler 成功执行与进度回流）
+11. test_upload_handler_cancel_interrupts_remaining（handler 取消中断后续条目）
+12. test_cloud_overwrite_context_rejects_non_upload_action（覆盖语境拒绝非上传动作）
+
+六、未触碰源码 / 测试
+- 未改 grant_service.py、issuer.py；confirm_service.py 既有 verify_and_consume 与高风险闸门未改。
+- 未改 D-α 至 D-δ 生产实现；未改授权 / 审计 / 锁定 / PathGuard / fail-closed 机制；未动 E3 删除链路既有保护。
+- 未改 HMAC、DPAPI、Secret Service、Keychain、轮换模型；E1 只读隔离层；既有 mock 回归测试。
+- 既有 E2 编排 26 例、f3 隔离链 4 例全部保留通过。
+
+七、挂账真实联调（不在本批关闭）
+- 真实 HTTP 上传传输：Cloudreve v4 三段式直传/小片续传/单片重试；WebDAV PUT/PROPFIND/Overwrite/423 锁重试；S3 Multipart；SigV4 签名——均未实现，协议细节须对真实后端重新核对，不得照搬 N1。
+- 分片/会话续传/断点续传：仅 iter_chunks 纯函数与 checkpoint_bytes 留位；未确认真实后端能力前不做假断点续传。
+- 真实 Vault 解锁 happy path、真实凭据解析；真实网络错误分类（连通/超时/权限/限流/同步锁）；真实远端哈希能力。
+- 缤纷 S3 备份盘继续暂停，既有对象原样保留。
+- Windows DPAPI / Linux Secret Service / macOS Keychain / D-WIN 实机验收；UV-10 及跨机器一致性继续挂账。
+- 生产任务创建可信入口：handler 为执行消费通道；生产创建应经 GrantedTaskService（既有 D5 唯一可信入口），后续对接。
+
+八、下一步
+- 本批 E2 隔离功能闭环完成，隔离测试与既有回归复验通过；真实后端联调与真实凭据使用单独准入。本轮停止施工，等待 ChatGPT 独立复核。

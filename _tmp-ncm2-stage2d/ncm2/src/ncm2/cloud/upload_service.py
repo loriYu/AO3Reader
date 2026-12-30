@@ -15,9 +15,11 @@ fail-closed：生产缺闸门 / 注册表、上下文不可用、OFFICE 受控�
 
 from __future__ import annotations
 
+import os
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Optional, Protocol, Sequence
 
 from sqlalchemy import select
@@ -37,6 +39,12 @@ from ..library.orm import (
     UploadTaskRow,
 )
 from ..security import policy
+from ..security.errors import (
+    ConfirmError,
+    ConfirmExpiredError,
+    ConfirmMissingError,
+    ConfirmMismatchError,
+)
 from ..security.grant_service import GrantObject
 from ..security.result import Outcome
 from . import base, errors
@@ -45,8 +53,14 @@ from .upload_model import (
     UploadPlan,
     VerifyState,
     classify_for_upload,
+    overwrite_preview_digest,
 )
 from .upload_transport import UploadResult, UploadTransport
+
+# 覆盖确认凭证语境（与 ConfirmService 口径一致）。
+_CONTEXT_CLOUD_OVERWRITE = "cloud_overwrite"
+# 有限重试：超过该尝试次数不再自动重放，落超限失败待人工处置。
+_DEFAULT_MAX_ATTEMPTS = 3
 
 
 class LocalSourceReader(Protocol):
@@ -81,6 +95,9 @@ class UploadTaskView:
     attempts: int
     fail_reason: str
     error_kind: str
+    is_overwrite: bool
+    credential_id: str
+    exported_path: str
 
 
 class UploadService:
@@ -97,6 +114,9 @@ class UploadService:
         transports: Optional[dict[Any, UploadTransport]] = None,
         reader: Optional[LocalSourceReader] = None,
         hash_service: Any = None,
+        confirm_service: Any = None,
+        export_dir: Optional[str] = None,
+        max_attempts: int = _DEFAULT_MAX_ATTEMPTS,
     ) -> None:
         # 生产缺闸门 / 注册表即 fail-closed，不留可放行的上传服务。
         if gate is None or registry is None:
@@ -111,6 +131,9 @@ class UploadService:
         self._audit = audit
         self._reader = reader
         self._hash = hash_service
+        self._confirm = confirm_service
+        self._export_dir = export_dir
+        self._max_attempts = int(max_attempts)
         self._transports: dict[str, UploadTransport] = {}
         for key, transport in (transports or {}).items():
             self._transports[self._backend_value(key)] = transport
@@ -155,6 +178,7 @@ class UploadService:
             fail_reason="" if not candidate.needs_overwrite else "覆盖式补传，待授权与二次确认",
             error_kind="",
             attempts=0,
+            is_overwrite=candidate.needs_overwrite,
         )
         with self._db.session() as s:
             s.add(row)
@@ -218,6 +242,15 @@ class UploadService:
         if self._grant is None:
             return self._abort(row, "持久化授权服务未装配，fail-closed", "grant_unavailable")
 
+        # 远端同名预检（只读 head）：仅覆盖候选在授权前复核远端现状身份；
+        # 普通新增不产生授权前远端调用，保持既有隔离口径。读取异常 / 身份不确定阻断，
+        # 不得把"读不到"误判成远端缺失。预检不翻转 add / overwrite 分类。
+        precheck = None
+        if row.is_overwrite:
+            precheck = self._precheck_remote(row)
+        if precheck is not None:
+            return precheck
+
         # 授权前绑定具体版本身份：唯一匹配 book_versions 真实 version_id；
         # 零条 / 多条 / 字段缺失 / 版本不确定 → 阻断，不提交授权请求。
         with self._db.session() as s:
@@ -243,7 +276,7 @@ class UploadService:
             task_id=row.task_id,
             lifecycle="once",
             max_uses=1,
-            params={"kind": "cloud_upload", "needs_overwrite": bool(row.fail_reason)},
+            params={"kind": "cloud_upload", "needs_overwrite": bool(row.is_overwrite)},
         )
         record = self._grant.finalize_preview(
             record.grant_id,
@@ -265,7 +298,12 @@ class UploadService:
         return _view(row)
 
     def confirm_task(self, task_id: str) -> UploadTaskView:
-        """二次确认：用户确认预览快照后授权签发（既有 grant 确认通道）。"""
+        """二次确认：用户确认预览快照后授权签发。
+
+        普通新增上传只经既有 grant 一次性授权；覆盖式上传（预检命中远端同名对象）
+        另经 ConfirmService 云端覆盖语境签发一次性确认凭证，绑定任务 / 授权 / 远端
+        预检身份 / 目标路径 / 本地身份与版本快照。
+        """
         row = self._require(task_id)
         if not row.grant_id:
             return self._abort(row, "缺少已授权记录，无法确认", "grant_missing")
@@ -274,6 +312,33 @@ class UploadService:
             row.grant_id,
             mode_version=getattr(snapshot, "mode_version", None),
         )
+
+        if row.is_overwrite:
+            if self._confirm is None:
+                self._grant.revoke(row.grant_id, "云端覆盖确认服务未装配，fail-closed")
+                return self._abort(
+                    row, "云端覆盖确认服务未装配，拒绝覆盖上传", "confirm_unavailable",
+                )
+            scope_enum = row_scope(row)
+            objects = self._grant_objects(row)
+            preview_digest = self._overwrite_preview_digest(row)
+            try:
+                credential = self._confirm.issue(
+                    grant_id=row.grant_id,
+                    task_id=row.task_id,
+                    action=policy.Action.CLOUD_UPLOAD,
+                    scope=scope_enum,
+                    objects=objects,
+                    preview_digest=preview_digest,
+                    target_drive=row.backend,
+                    target_path=row.target_path,
+                    context=_CONTEXT_CLOUD_OVERWRITE,
+                )
+            except ConfirmError as exc:
+                self._grant.revoke(row.grant_id, "覆盖确认凭证签发失败，回收授权草稿")
+                return self._abort(row, f"覆盖确认凭证签发失败: {exc}", "confirm_issue_failed")
+            row.credential_id = credential.credential_id
+
         row.status = UPLOAD_TASK_AUTHORIZED
         row.phase = "authorized"
         self._save(row)
@@ -288,6 +353,12 @@ class UploadService:
         """
         row = self._require(task_id)
         transport = self._transport_for(row.backend)
+
+        # 有限重试：超过尝试上限不再自动重放，落超限失败待人工处置，不盲目覆盖远端。
+        if row.attempts >= self._max_attempts:
+            return self._fail(
+                row, f"已达最大尝试次数 {self._max_attempts}，停止自动重试", "retry_exhausted",
+            )
 
         # 执行前再次读取源文件，与 prepare 快照比对，防止预览后源文件变化。
         data = self._recheck_source(row)
@@ -330,6 +401,13 @@ class UploadService:
             expected_mode_version=getattr(self._registry.snapshot(), "mode_version", None),
         )
 
+        # 覆盖式上传：执行前复核远端身份未在确认后漂移，并一次性消费覆盖确认凭证；
+        # 任一绑定要素变化 / 凭证缺失或失效即 fail-closed，不触达远端写入。
+        if row.is_overwrite:
+            confirm_view = self._authorize_overwrite(row, transport, expected_objects, scope_enum)
+            if confirm_view is not None:
+                return confirm_view
+
         # 启动资格必须可靠持久化，否则阻断副作用分发。
         if self._audit is not None and not self._audit.mark_started(row.intent_id):
             return self._abort(row, "启动资格未可靠登记，阻断上传", "audit_start_unavailable")
@@ -342,11 +420,11 @@ class UploadService:
         try:
             result = self._put(transport, row, data)
         except (errors.CloudError, OSError, TimeoutError) as exc:
-            self._transport_exception_failed(row, exc, "上传")
+            self._transport_exception_failed(row, exc, "上传", data)
             raise
 
         if not result.ok:
-            return self._fail(row, f"远端回执未成功: status={result.status}", "upload_rejected")
+            return self._fail(row, f"远端回执未成功: status={result.status}", "upload_rejected", data)
 
         row.status = UPLOAD_TASK_VERIFYING
         row.phase = "verifying"
@@ -355,7 +433,7 @@ class UploadService:
         try:
             remote = transport.head_object(_normalize_backend(row.backend), row.target_path)
         except (errors.CloudError, OSError, TimeoutError) as exc:
-            self._transport_exception_failed(row, exc, "远端核验")
+            self._transport_exception_failed(row, exc, "远端核验", data)
             raise
 
         verify = self._verify_remote(row, remote)
@@ -364,7 +442,7 @@ class UploadService:
             row.verify_state = verify.value
             self._grant.revoke(row.grant_id, "远端核验身份 / 大小矛盾")
             self._complete_audit(row, Outcome.FAILED, reason="远端核验不匹配")
-            return self._fail(row, "远端核验身份 / 大小矛盾", "verify_mismatch")
+            return self._fail(row, "远端核验身份 / 大小矛盾", "verify_mismatch", data)
 
         # 占用授权（原子）。
         self._grant.consume(
@@ -410,6 +488,13 @@ class UploadService:
             rows = list(rows)
 
         for row in rows:
+            # 已达重试上限的任务不再自动重放，保持失败态待人工处置，不盲目覆盖远端。
+            if row.attempts >= self._max_attempts:
+                if row.error_kind != "retry_exhausted":
+                    row.error_kind = "retry_exhausted"
+                self._save(row)
+                views.append(_view(row))
+                continue
             transport = self._transport_for(row.backend)
             try:
                 remote = transport.head_object(_normalize_backend(row.backend), row.target_path)
@@ -499,6 +584,121 @@ class UploadService:
                 f"云端上传未被准入: {decision.reason}", status=None,
             )
 
+    # ------------------------------------------------- 远端预检 / 覆盖确认
+
+    def _precheck_remote(self, row: UploadTaskRow) -> Optional[UploadTaskView]:
+        """授权前只读 head 预检，固化远端现状身份；读取异常 / 身份不确定阻断。
+
+        读取异常不得归为"远端不存在"；预检不翻转 add / overwrite 分类。
+        返回非空视图表示任务已被阻断（ABORTED），调用方直接返回。
+        """
+        transport = self._transport_for(row.backend)
+        try:
+            remote = transport.head_object(_normalize_backend(row.backend), row.target_path)
+        except (errors.CloudError, OSError, TimeoutError) as exc:
+            self._abort(
+                row, f"远端预检读取异常: {type(exc).__name__}: {exc}", "remote_read_failed",
+            )
+            return _view(row)
+        if remote is None:
+            return None
+        if remote.identity_confidence == "uncertain":
+            return self._abort(
+                row, "远端同名对象身份不确定，不自动覆盖", "identity_uncertain",
+            )
+        row.remote_fingerprint = remote.fingerprint or ""
+        row.remote_size = remote.size
+        row.remote_etag = remote.etag or ""
+        row.fingerprint_algorithm = remote.fingerprint_algorithm or ""
+        self._save(row)
+        return None
+
+    @staticmethod
+    def _same_precheck_identity(row: UploadTaskRow, remote: base.RemoteObject) -> bool:
+        """执行前复核远端身份与预检快照是否仍一致（指纹 / 大小 / ETag）。"""
+        if remote.has_sha256():
+            if row.remote_fingerprint and remote.fingerprint and \
+                    row.remote_fingerprint.lower() != remote.fingerprint.lower():
+                return False
+        if row.remote_size is not None and remote.size is not None and remote.size != row.remote_size:
+            return False
+        if row.remote_etag and remote.etag and remote.etag != row.remote_etag:
+            return False
+        return True
+
+    def _overwrite_preview_digest(self, row: UploadTaskRow) -> str:
+        return overwrite_preview_digest(
+            backend=row.backend,
+            target_path=row.target_path,
+            local_sha256=row.local_sha256,
+            local_size=row.local_size,
+            version_snapshot=row.version_snapshot,
+            remote_fingerprint=row.remote_fingerprint,
+            remote_size=row.remote_size,
+            etag=row.remote_etag,
+        )
+
+    def _authorize_overwrite(
+        self,
+        row: UploadTaskRow,
+        transport: UploadTransport,
+        objects: list[GrantObject],
+        scope: Any,
+    ) -> Optional[UploadTaskView]:
+        """覆盖路径执行前复核远端身份 + 一次性消费覆盖确认凭证；漂移即阻断。"""
+        try:
+            remote = transport.head_object(_normalize_backend(row.backend), row.target_path)
+        except (errors.CloudError, OSError, TimeoutError) as exc:
+            self._fail(row, f"覆盖前远端复核读取异常: {type(exc).__name__}: {exc}", "remote_read_failed")
+            return _view(row)
+        if remote is None:
+            return self._abort(
+                row, "覆盖前远端对象已不存在，需重新预检与确认", "identity_changed",
+            )
+        if not self._same_precheck_identity(row, remote):
+            return self._abort(
+                row, "覆盖前远端身份与确认快照不一致，需重新确认", "identity_changed",
+            )
+
+        if self._confirm is None:
+            self._grant.revoke(row.grant_id, "云端覆盖确认服务未装配，fail-closed")
+            return self._abort(
+                row, "云端覆盖确认服务未装配，拒绝覆盖上传", "confirm_unavailable",
+            )
+        credential = self._confirm.get(row.credential_id) if row.credential_id else None
+        preview_digest = self._overwrite_preview_digest(row)
+        try:
+            self._confirm.verify_and_consume(
+                credential,
+                task_id=row.task_id,
+                grant_id=row.grant_id,
+                action=policy.Action.CLOUD_UPLOAD,
+                scope=scope,
+                objects=objects,
+                preview_digest=preview_digest,
+                target_drive=row.backend,
+                target_path=row.target_path,
+            )
+        except ConfirmError as exc:
+            self._grant.revoke(row.grant_id, "覆盖确认凭证核验失败，回收授权草稿")
+            return self._abort(row, f"覆盖确认凭证核验失败: {exc}", "confirm_mismatch")
+        return None
+
+    def _export_copy(self, row: UploadTaskRow, data: Optional[bytes]) -> None:
+        """失败 / 超限副本导出到受控隔离目录；导出失败不掩盖原始上传失败。"""
+        if self._export_dir is None or data is None:
+            return
+        try:
+            os.makedirs(self._export_dir, exist_ok=True)
+            stem = Path(row.source_path).name or row.book_id or "book"
+            name = f"{row.book_id or 'book'}-{row.local_sha256[:8]}-{stem}"
+            out_path = Path(self._export_dir) / name
+            out_path.write_bytes(data)
+            row.exported_path = str(out_path)
+        except OSError:
+            row.exported_path = ""
+
+
     def _grant_objects(self, row: UploadTaskRow) -> list[GrantObject]:
         return [GrantObject(
             book_id=row.book_id,
@@ -522,7 +722,11 @@ class UploadService:
             mode_version=getattr(self._registry.snapshot(), "mode_version", ""),
             object_summary={"book_id": row.book_id, "file_id": row.file_id, "target": row.target_path},
             preview_digest="",
-            detail={"backend": row.backend, "needs_overwrite": bool(row.fail_reason)},
+            detail={
+                "backend": row.backend,
+                "kind": "overwrite" if row.is_overwrite else "add",
+                "needs_overwrite": bool(row.is_overwrite),
+            },
         )
 
     def _complete_audit(self, row: UploadTaskRow, outcome: Outcome, *, reason: str) -> None:
@@ -589,15 +793,28 @@ class UploadService:
         self._save(row)
         return _view(row)
 
-    def _fail(self, row: UploadTaskRow, reason: str, kind: str) -> UploadTaskView:
+    def _fail(
+        self,
+        row: UploadTaskRow,
+        reason: str,
+        kind: str,
+        data: Optional[bytes] = None,
+    ) -> UploadTaskView:
         row.status = UPLOAD_TASK_FAILED
         row.phase = "failed"
         row.fail_reason = reason
         row.error_kind = kind
+        self._export_copy(row, data)
         self._save(row)
         return _view(row)
 
-    def _transport_exception_failed(self, row: UploadTaskRow, exc: Exception, stage: str) -> None:
+    def _transport_exception_failed(
+        self,
+        row: UploadTaskRow,
+        exc: Exception,
+        stage: str,
+        data: Optional[bytes] = None,
+    ) -> None:
         """传输层异常收敛：任务落明确失败 / 可恢复态，不遗留执行中（UPLOADING）非终态。
 
         纪律：不吞掉异常、不伪造成功——落库 FAILED 后由调用方重新抛出原异常；
@@ -614,7 +831,7 @@ class UploadService:
                 # 回收本身失败不掩盖原传输异常；任务已落 FAILED，授权悬挂由恢复流程处理。
                 pass
         self._complete_audit(row, Outcome.FAILED, reason=reason)
-        self._fail(row, reason, "transport_error")
+        self._fail(row, reason, "transport_error", data)
 
     def _save(self, row: UploadTaskRow) -> None:
         with self._db.session() as s:
@@ -669,6 +886,9 @@ def _view(row: UploadTaskRow) -> UploadTaskView:
         attempts=row.attempts,
         fail_reason=row.fail_reason,
         error_kind=row.error_kind,
+        is_overwrite=bool(row.is_overwrite),
+        credential_id=row.credential_id or "",
+        exported_path=row.exported_path or "",
     )
 
 

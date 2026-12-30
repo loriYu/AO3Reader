@@ -222,6 +222,33 @@ def classify_for_upload(
     )
 
 
+def overwrite_preview_digest(
+    *,
+    backend: str,
+    target_path: str,
+    local_sha256: str,
+    local_size: Optional[int],
+    version_snapshot: str,
+    remote_fingerprint: str,
+    remote_size: Optional[int],
+    etag: str,
+) -> str:
+    """覆盖式上传确认的预览摘要：绑定本地身份 + 远端预检身份 + 目标路径。
+
+    任一绑定要素（本地哈希 / 大小 / 版本快照、远端指纹 / 大小 / ETag、目标路径）
+    漂移，摘要即变化，既有覆盖确认凭证不得继续复用，须重新确认。
+    """
+    raw = "\n".join((
+        backend,
+        target_path,
+        f"{local_sha256}|{local_size if local_size is not None else 'NA'}",
+        version_snapshot or "",
+        f"{remote_fingerprint}|{remote_size if remote_size is not None else 'NA'}",
+        etag or "",
+    ))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
 def _snapshot_from_item(local: Any) -> LocalSnapshot:
     if local is None:
         return LocalSnapshot(book_id="", file_id="", source_path="", normalized_path="")

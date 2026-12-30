@@ -31,6 +31,7 @@ from ..library.completion_scan_service import CompletionScanService
 from ..library.completion_batch_service import CompletionBatchService
 from ..library.identify_service import IdentifyService
 from ..library.ingest import IngestService, build_import_handler
+from ..cloud.upload_handler import build_upload_handler
 from ..library.pending_service import PendingService
 from ..library.preview_service import PreviewService
 from ..library.reader import HistoryReader, LibraryReader
@@ -232,6 +233,12 @@ class Ncm2Application:
         self.scheduler.register(
             "completion-scan",
             build_completion_scan_handler(self.completion_scan_service, self.repo),
+        )
+
+        # E2：云端上传任务执行消费通道；授权 / 确认 / 版本复核在 UploadService 编排层完成。
+        self.scheduler.register(
+            "cloud-upload",
+            build_upload_handler(self.cloud_upload_service, self.repo),
         )
 
         # 先创建主窗口并注册各类任务 handler，再启动调度器；避免启动后入队的

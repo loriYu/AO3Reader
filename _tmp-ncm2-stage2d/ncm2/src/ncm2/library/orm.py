@@ -568,6 +568,13 @@ class UploadTaskRow(Base):
     )
     grant_id: Mapped[str] = mapped_column(String(64), default="")
     intent_id: Mapped[str] = mapped_column(String(64), default="")
+    # 覆盖式上传：预检发现远端同名对象，需经 ConfirmService 云端覆盖语境人工确认；
+    # 普通新增（远端缺失）为 False，不发覆盖确认凭证。
+    is_overwrite: Mapped[bool] = mapped_column(Boolean, default=False)
+    # 覆盖确认凭证留痕（ConfirmService 签发）；普通新增上传为空。
+    credential_id: Mapped[str] = mapped_column(String(64), default="")
+    # 失败 / 超限副本导出到隔离目录的本地路径；未导出为空。
+    exported_path: Mapped[str] = mapped_column(Text, default="")
     fail_reason: Mapped[str] = mapped_column(Text, default="")
     error_kind: Mapped[str] = mapped_column(String(32), default="")
     attempts: Mapped[int] = mapped_column(Integer, default=0)

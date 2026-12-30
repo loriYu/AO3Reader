@@ -69,6 +69,8 @@ from .upload_model import (
 )
 from .upload_transport import UploadResult, UploadTransport, iter_chunks
 from .upload_service import LocalSourceReader, UploadService, UploadTaskView
+from .local_reader import GuardedLocalSourceReader
+from .upload_handler import build_upload_handler, TASK_TYPE_CLOUD_UPLOAD
 from .delete_model import DeleteCandidate, DeleteStage, RemoteTargetSnapshot
 from .delete_transport import DeleteResult, DeleteTransport
 from .delete_service import DeleteService, DeleteTaskView
@@ -120,6 +122,9 @@ __all__ = [
     "LocalSourceReader",
     "UploadService",
     "UploadTaskView",
+    "GuardedLocalSourceReader",
+    "build_upload_handler",
+    "TASK_TYPE_CLOUD_UPLOAD",
     "DeleteCandidate",
     "DeleteStage",
     "RemoteTargetSnapshot",

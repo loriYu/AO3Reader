@@ -372,7 +372,9 @@ class AppContext:
         不在 UI / 任务中心暴露云端写入口。
         """
         from .cloud.upload_service import UploadService
+        from .cloud.local_reader import GuardedLocalSourceReader
         from .core.hash_service import HashService
+        from .core.path_guard import PathGuard
 
         registry = self.get("mode_registry")
         gate = self.get("policy_gate")
@@ -381,8 +383,12 @@ class AppContext:
                 "生产装配：可信注册表 / 策略闸门未先挂载，拒绝装配云端上传服务"
             )
         grant_service = self.get("grant_service")
+        confirm_service = self.get("confirm_service")
         audit = self.get("audit_service")
         db = database if database is not None else self.get("db_session")
+        guard = PathGuard([self.paths.library, self.paths.archive, self.paths.temp])
+        reader = GuardedLocalSourceReader(guard)
+        export_dir = self.paths.temp / "UploadFailures"
         service = UploadService(
             db,
             gate=gate,
@@ -390,8 +396,10 @@ class AppContext:
             grant_service=grant_service,
             audit=audit,
             transports=None,
-            reader=None,
+            reader=reader,
             hash_service=HashService(),
+            confirm_service=confirm_service,
+            export_dir=str(export_dir),
         )
         self.attach("cloud_upload_service", service)
         return service

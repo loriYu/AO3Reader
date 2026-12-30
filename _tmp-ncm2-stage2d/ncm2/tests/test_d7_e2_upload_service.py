@@ -42,6 +42,7 @@ from ncm2.cloud import (  # noqa: E402
     CloudBackend,
     CloudNotFoundError,
     CloudRequestFailedError,
+    GuardedLocalSourceReader,
     UploadResult,
     UploadService,
 )
@@ -761,9 +762,9 @@ def test_upload_service_assembled_in_real_application(
         # 复用既有闸门与可信注册表，不另造宽松上下文。
         assert service._gate is app.context.get("policy_gate")
         assert service._registry is app._registry
-        # 生产形态：未注入任何真实远端传输；reader 未装配（隔离边界）。
+        # 生产形态：未注入任何真实远端传输；本地读取器接 PathGuard 守卫后的受控根。
         assert service._transports == {}
-        assert service._reader is None
+        assert isinstance(service._reader, GuardedLocalSourceReader)
         # 窗口 / 任务中心不接收上传服务作为写入口。
         assert not hasattr(app.window, "cloud_upload_service")
         # 既有只读服务仍在位，互不替换。

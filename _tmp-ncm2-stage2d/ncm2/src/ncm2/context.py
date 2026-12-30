@@ -515,25 +515,53 @@ class AppContext:
         不挂生产写入口、不解除生产门禁。迁移必须经既有 Vault 加解密：Vault 未解锁时
         迁移执行 fail-closed（服务层既有口径），本接缝不绕开 Vault / 授权 / 审计机制。
 
-        缺少数据库或 Vault 即在装配期 fail-closed，不留可绕开 Vault 的迁移编排。
-        正式库 plain 凭据迁移须隔离演练通过后单独批准；本方法不使用真实凭据、
-        不执行真实迁移。
+        一致性校验（先于构造 / 挂载）：
+        - 迁移所用数据库必须与既有 Vault 所用数据库为同一实例；context 已挂载
+          ``db_session`` 时还须与其一致；不允许凭传入另一个库实例让迁移记录与凭据条目
+          分属不同数据库。
+        - 备份目录仅允许位于隔离临时目录内部的子目录；拒绝临时目录本身、临时目录外部、
+          父目录穿越与符号链接逃逸；不合规即在装配期 fail-closed，不建目录、不写文件、
+          不挂载服务。
+
+        缺少数据库 / Vault、数据库实例不一致即在装配期 fail-closed，不留可绕开 Vault 的
+        迁移编排，也不留下部分装配状态。正式库 plain 凭据迁移须隔离演练通过后单独批准；
+        本方法不使用真实凭据、不执行真实迁移。
         """
         from pathlib import Path
 
+        from .core.path_guard import PathGuard, PathGuardError
         from .security.vault_migration import VaultMigrationService
 
-        db = database if database is not None else self.get("db_session")
+        session = self.get("db_session")
         vault = self.get("vault_service")
-        if db is None:
-            raise RuntimeError("迁移服务装配前须先装配数据库")
         if vault is None:
             raise RuntimeError("迁移服务装配前须先装配 Vault；迁移不得绕开既有 Vault")
-        backup = (
-            Path(backup_dir) if backup_dir is not None
-            else self.paths.temp / "vault-migration-backup"
-        )
-        service = VaultMigrationService(db, vault, backup)
+        candidate = database if database is not None else session
+        if candidate is None:
+            raise RuntimeError("迁移服务装配前须先装配数据库")
+        if session is not None and candidate is not session:
+            raise RuntimeError("迁移服务数据库与 context 已挂载数据库不一致，fail-closed")
+        if candidate is not vault._db:  # noqa: SLF001 - 复用既有 Vault 的同一隔离库
+            raise RuntimeError("迁移服务数据库与既有 Vault 数据库不一致，fail-closed")
+
+        temp = self.paths.temp.resolve(strict=False)
+        if backup_dir is None:
+            backup = temp / "vault-migration-backup"
+        else:
+            guard = PathGuard([temp])
+            try:
+                resolved = guard.resolve(Path(backup_dir))
+            except PathGuardError as exc:
+                raise RuntimeError(
+                    f"备份目录隔离校验失败：必须位于隔离临时目录内部，拒绝越界路径: {exc}"
+                ) from exc
+            if resolved == temp or temp not in resolved.parents:
+                raise RuntimeError(
+                    "备份目录必须位于隔离临时目录内部；拒绝临时目录本身 / 外部 / 穿越 / 链接逃逸"
+                )
+            backup = resolved
+
+        service = VaultMigrationService(candidate, vault, backup)
         self.attach("vault_migration_service", service)
         return service
 

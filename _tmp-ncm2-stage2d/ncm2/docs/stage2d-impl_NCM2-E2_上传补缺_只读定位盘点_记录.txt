@@ -1,0 +1,57 @@
+NCM2.0 E2 上传补缺 · 只读定位盘点 — 记录台账
+
+一、基线
+- 基线 HEAD：c6d0d93c658387a508d7fa60433a625ca6f14f0c（E1 完成度核对 Raw 留证提交）
+- origin/main：c6d0d93c658387a508d7fa60433a625ca6f14f0c（逐位一致）
+- 远端仓库：https://github.com/loriYu/AO3Reader.git ，分支 main
+- 工程内前缀：_tmp-ncm2-stage2d/ncm2/
+- N1 对照源码：_tmp-ncm1-source-audit/source/novelcloud/
+- 环境：vm Linux；Python 3.12.11；pytest 9.2.0；SQLite 3.49.1；SQLAlchemy 2.1.9；PySide6 6.12.1；QT_QPA_PLATFORM=offscreen
+
+二、本轮性质
+- E2 开工前只读取证：未改业务源码、未改测试、未新增 DB 字段。
+- 未连真实云端、未使用真实凭据；未执行上传/下载落盘/删除/覆盖/迁移/清理。
+- 缤纷 S3 继续暂停；小蓝 S4 暂停守卫保持生效；生产写门禁未解除；未启动 E3/E4。
+- 不得以 mock 传输或页面骨架冒充功能迁移完成。
+
+三、对照结论摘要（N1 vs N2）
+- 已完成：候选分流、本地身份快照与幂等键、入队幂等查重、本地前置核验、授权链路（CLOUD_UPLOAD / ONCE / max_uses=1 / 版本身份唯一匹配）、执行前快照复核、远端核验三态、失败/不确定留痕与 recover_pending、审计闭环、upload_tasks 留痕表。
+- mock：UploadTransport 注入字典、LocalSourceReader 注入、UploadResult 内存构造；生产装配 transports=None、reader=None。
+- 占位：checkpoint_bytes 字段（未读写）、iter_chunks 纯函数、后端适配 Protocol、CloudBackend 缺 WEBDAV。
+- 未实现：真实 HTTP 上传传输（Cloudreve v4 直传 / WebDAV PUT / S3 Multipart）、分片/会话/断点续传/单片重试、进度回调与取消、scheduler handler 与异步队列消费、任务列表/未完成扫描/重试编排、冲突等待确认交互、失败/超限副本导出、通道路由选择；周边重命名/陈旧回收/归档旧副本/改稿同步归后续批次。
+
+四、D 机制复用
+- 已复用：PolicyGate CLOUD_UPLOAD、ModeRegistry 快照、GrantService ONCE/max_uses=1（verify+consume+revoke）、AuditService intent 闭环、版本身份复核、进程内 RLock 既有口径。
+- 待核对：E2 未接 ConfirmService（对照 E3 删除链路注入 confirm_service），覆盖式补传是否需复用 D6-c 高风险确认，施工前对照 D 链口径判定。
+- PathGuard 接缝在；真实本地读取接守卫时复用。
+
+五、小蓝适配缺口
+- N2 枚举无 WEBDAV；v4 API 直传与 WebDAV PUT 两条路径均未实现。
+- Cloudreve v4 会话/令牌刷新/Content-Range 分片/续传；WebDAV PROPFIND/Overwrite/超时上限/423 锁重试均未实现。
+- 凭据复用 E1 credential_ref + Vault 接缝；Vault 归 E4，当前 resolver=None，带引用 fail-closed。
+- 缤纷 S3 本阶段暂停，不纳入 E2。
+
+六、最小必要工作包（合并，单人本地原则）
+1. 本地装配补齐：reader 接 PathGuard 守卫真实只读读取。
+2. 调度口径定案：接 M6 scheduler 或固定手动触发；不遗留悬挂任务。
+3. 单一真实上传传输先行：v4 直传或 WebDAV PUT 二选一，不预建多通道路由。
+4. 冲突与确认落地：needs_overwrite 二次确认分支；核对 ConfirmService 复用；不自动覆盖。
+5. 重试与失败处置：有限重试/退避、recover_pending 触发条件、副本导出；读取失败≠远端缺失。
+6. 进度与取消（按需）：异步则补进度字段与取消标志；同步手动不强制。
+- 不纳入：重命名、陈旧回收、归档旧副本、改稿同步、缤纷 S3、多通道并发、跨机器一致性。
+
+七、测试结果（本轮只读取证，未改源码）
+- E2 定向（upload_service + f3 隔离链）：30 passed / 0 failed（9.94s）。
+- 相关回归（D 链 + 授权/审计/确认/上下文 + cloud + E2）：567 passed / 2 skipped / 1 failed（140.60s）；唯一失败 test_d5_three_paths_chain.py::test_meta_edit_object_set_drift_denied 为既有并发时序用例，清缓存单独复跑通过，全量未复现，非本轮改动引入。
+- 全量回归：2383 passed / 4 skipped / 0 failed（528.60s），与 E1 基线一致；4 skipped 为既有 Windows 专用用例。
+- 口径：隔离单元反例 ≠ 内存 mock 回归 ≠ 隔离 HTTP 协议层 ≠ 真实后端验收；本轮未做真实后端验收。
+
+八、真实后端联调后置准入
+- 凭据由 E4 Vault 解锁提供，不落配置/日志/异常/库。
+- 真实协议核对（端点/会话/分片/字段/回执）、真实网络错误分类、后端续传与哈希能力及上限核对。
+- 前置：E1 对账结论可信、版本身份可唯一匹配 book_versions。
+- 缤纷 S3 继续暂停。
+
+九、下一步
+- 开工前先定两件口径：调度形态、覆盖补传是否复用 ConfirmService。
+- 本轮停止施工，等待 ChatGPT 独立复核；复核通过后再按工作包排定 E2 施工批次。

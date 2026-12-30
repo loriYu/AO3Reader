@@ -293,15 +293,57 @@ if ($LASTEXITCODE -ne 0) {
 & $venvPy -m pip list --format=freeze | Out-File -FilePath (Join-Path $RunLogDir 'venv-packages.txt') -Encoding UTF8
 
 # ---------------------------------------------------------------------------
-# 4. 隔离环境变量（临时库/离屏 Qt；不注入任何云端凭据）
+# 4. 隔离环境变量（临时库 / 试用根 / 签名状态目录 / 离屏 Qt；不注入任何云端凭据）
 # ---------------------------------------------------------------------------
 Ensure-Dir $DataDir
+
+# 试用根、签名状态目录、用户态状态目录全部落在本轮 WorkRoot 内；任一注入路径
+# 规范化后越出隔离根即 fail-closed（退出码 6），不回退真实用户目录 / 生产根。
+# 注意：试用根必须与生产根不相交（不能互为父子），故与 $DataDir 同级平铺，不嵌套。
+$TrialDir  = Join-Path $WorkRoot 'trial'
+$SigningDir = Join-Path $WorkRoot 'signing'
+$AppDataDir = Join-Path $WorkRoot 'appdata'
+
+function Assert-PathUnderWorkRoot {
+    param([string]$Path, [string]$Label)
+    $norm = Get-NormPath $Path
+    $root = Get-NormPath $WorkRoot
+    if ([string]::IsNullOrWhiteSpace($norm) -or $norm -eq $root) { return }
+    $prefix = $root + [System.IO.Path]::DirectorySeparatorChar
+    if (-not $norm.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+        Write-Warn2 ("隔离路径越界: {0} -> {1}（必须位于隔离根 {2} 内，拒绝回退真实用户目录）" -f $Label, $norm, $root)
+        exit 6
+    }
+}
+
+Ensure-Dir $TrialDir
+Ensure-Dir $SigningDir
+Ensure-Dir $AppDataDir
+Assert-PathUnderWorkRoot $TrialDir  'trial 根'
+Assert-PathUnderWorkRoot $SigningDir '签名状态目录'
+Assert-PathUnderWorkRoot $AppDataDir '用户态状态目录(LOCALAPPDATA)'
+
 $env:NCM2_DATA_DIR = $DataDir
+# 试用根只读 NCM2_TRIAL_DATA_DIR（不读 NCM2_DATA_DIR）；显式指向隔离 trial 目录，
+# 避免缺省回落真实用户目录 ~/data_ncm2_trial。
+$env:NCM2_TRIAL_DATA_DIR = $TrialDir
+# 签名材料状态目录：app.py 装配链经 NCM2_SIGNING_DIR 注入 Windows DPAPI 后端目录；
+# 未显式注入目录时后端回落 LOCALAPPDATA/NCM2，故把进程内 LOCALAPPDATA 一并
+# 重定向到隔离根内，兜底直连构造 / 未传目录的装配，禁止写入真实用户 AppData。
+$env:NCM2_SIGNING_DIR = $SigningDir
+$env:LOCALAPPDATA = $AppDataDir
 $env:QT_QPA_PLATFORM = 'offscreen'
 $env:PYTHONPATH = (Join-Path $ProjectRoot 'src')
 foreach ($cred in @('NCM_CLOUD_TOKEN','NCM_BARE_TOKEN','ONEDRIVE_TOKEN','BIFENGLY_SECRET','WEBDAV_PASSWORD')) {
     if (Test-Path "Env:$cred") { Remove-Item "Env:$cred" -ErrorAction SilentlyContinue }
 }
+
+# 隔离路径解析结果落环境记录（只读留证，不代表业务测试通过）。
+"隔离根: $WorkRoot" | Out-File -FilePath $envLog -Append -Encoding UTF8
+"生产数据根(NCM2_DATA_DIR): $DataDir" | Out-File -FilePath $envLog -Append -Encoding UTF8
+"试用根(NCM2_TRIAL_DATA_DIR): $TrialDir" | Out-File -FilePath $envLog -Append -Encoding UTF8
+"签名状态目录(NCM2_SIGNING_DIR): $SigningDir" | Out-File -FilePath $envLog -Append -Encoding UTF8
+"用户态状态目录(LOCALAPPDATA): $AppDataDir" | Out-File -FilePath $envLog -Append -Encoding UTF8
 
 # 本轮专属日志/结果目录：清空本轮自己的子目录，不触碰其他轮次的 logs/results。
 Ensure-Dir $RunLogDir

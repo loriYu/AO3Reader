@@ -1,0 +1,51 @@
+NCM2.0 D-WIN 批次 0 — 验收运行环境完整隔离修复 — 记录台账
+
+一、基线
+- 开工 HEAD：e8944c8502a4defe58e27d793e0050851cf16d25（本机 HEAD = origin/main，tracked 干净）
+- 固定业务基线：187313be4e2c7be64955b1cfcf20fa1ad0ad11e9（对象存在，commit）
+- 远端仓库：https://github.com/loriYu/AO3Reader.git ，分支 main
+- 工程内前缀：_tmp-ncm2-stage2d/ncm2/
+- 验证环境：Linux VM（Python 3.12.11）路径解析探针 + 文本/静态检查；VM 无 pwsh，AST 解析与 PowerShell 行为回归标注未完成，不冒充 Windows 实测通过。
+
+二、本轮性质
+- 只修验收运行环境隔离（验收工具链脚本 + 静态检查），不改业务源码、不改测试。
+- R1 定位的其余 27 failed / 6 errors 不在本批范围；E3/E4 未启动。
+- 业务安全策略未改；未跳过测试掩盖隔离问题；未清理之前失败现场。
+
+三、隔离缺口与修复
+1. trial 根未隔离：脚本只设 NCM2_DATA_DIR，未设 NCM2_TRIAL_DATA_DIR；装配链缺省回落 ~/data_ncm2_trial。
+   修复：注入 NCM2_TRIAL_DATA_DIR=<WorkRoot>/trial；trial 根与生产根同级平铺、不相交（_check_trial_disjoint 拒绝父子嵌套）。
+2. DPAPI 密封块未隔离：未注入目录时 WindowsCredentialStoreAdapter 回落 LOCALAPPDATA/NCM2。
+   修复：注入 NCM2_SIGNING_DIR=<WorkRoot>/signing（app.py 链）；进程内 LOCALAPPDATA 重定向到 <WorkRoot>/appdata，兜底直连/无参装配回落路径。
+3. 新增 Assert-PathUnderWorkRoot：三个隔离状态目录规范化后必须位于 WorkRoot 内，越界即 exit 6，不回退真实用户目录。
+
+四、写入路径 × 隔离机制
+- data/Database/ncm2.db、data/Library|Archive|Temp|logs、ui_state.json、cloud_settings.json、UploadFailures/、ad_clean-backup/、审计 journal(paths.temp)：随 NCM2_DATA_DIR 隔离。
+- trial/Database/ncm2_trial.db、trial/Library|Archive|Temp|logs：随 NCM2_TRIAL_DATA_DIR 隔离。
+- signing/ncm2_signing.bin：随 NCM2_SIGNING_DIR 隔离。
+- appdata/NCM2/ncm2_signing.bin：LOCALAPPDATA 重定向兜底。
+- 云端凭据：脚本清除残留 token/secret 环境变量；不装配真实传输，不连真实云端。
+- 盘点确认：源码未用 QSettings / APPDATA(Roaming) / 桌面 / 文档位置；lru_cache 内存态；tempfile 落守卫目录；唯一读取的用户目录环境变量为 LOCALAPPDATA（signing.py）。
+
+五、探针验证（路径解析层，未开库、未触 DPAPI）
+- 生产根/生产库落在 data/ 内：PASS
+- 试用根/试用库落在 trial/ 内：PASS
+- 注入 fallback_dir 状态目录 = signing/：PASS
+- 无参后端回落状态目录 = appdata/NCM2：PASS
+- 试用/生产重叠 → TrialPathConflictError fail-closed：PASS
+- 解析路径不以真实 HOME / 真实 LOCALAPPDATA 为前缀：PASS
+- 反证：不注入 NCM2_TRIAL_DATA_DIR 时缺省试用根回退 ~/data_ncm2_trial（记录在案，证明必须显式注入）
+
+六、未触碰证据
+- 真实 trial 库 ncm2_trial.db、既有 ncm2_signing.bin：未打开、未复制、未覆盖、未删除；未执行 SQL/PRAGMA/checkpoint；仅沿用 R1 只读元信息，未读内容。
+- N1 正式库/正式资料、既有隔离库 F:\NCM\data_ncm2、真实 trial 库、真实云端：未访问、未修改；未使用真实凭据；未执行上传/下载/删除/覆盖/迁移/对账/清理。
+
+七、静态检查
+- 文本/清单级：基线 SHA、分组覆盖、pytest 调用形式、危险动作、隔离变量、越界校验、结果隔离、工作区完整性、清理边界等新增断言全部 PASS。
+- py_compile 通过；两脚本保持 LF 行尾，无行尾规范化 churn。
+- AST 解析（三脚本）与 PowerShell 行为回归：VM 无 pwsh，标注未完成，需 Windows 本机复核。
+
+八、改动文件
+- scripts/Run-WindowsVerify.ps1：隔离环境变量段补齐 trial/signing/appdata 注入、越界校验、环境记录留证。
+- scripts/check_windows_script_static.py：A5 补充 NCM2_TRIAL_DATA_DIR / NCM2_SIGNING_DIR / LOCALAPPDATA 重定向 / 隔离子目录 / 越界 fail-closed 静态断言。
+- src/、tests/ 未动。

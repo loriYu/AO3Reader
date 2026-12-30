@@ -123,8 +123,19 @@ def main() -> int:
 
     # A5. 隔离变量
     for var, label in [("NCM2_DATA_DIR", "隔离临时数据根"), ("QT_QPA_PLATFORM", "Qt 离屏"),
-                       ("PYTHONPATH", "src 路径注入")]:
+                       ("PYTHONPATH", "src 路径注入"),
+                       ("NCM2_TRIAL_DATA_DIR", "隔离试用根"),
+                       ("NCM2_SIGNING_DIR", "签名状态目录")]:
         check(f"设置 {label} ({var})", f"$env:{var}" in text, f"含 {var}")
+    check("进程内 LOCALAPPDATA 重定向到隔离根内（兜底 DPAPI 密封块回落）",
+          "$env:LOCALAPPDATA" in text and "$AppDataDir" in text,
+          "未显式注入目录的后端不得回落真实用户 AppData")
+    check("试用根 / 签名目录 / AppData 目录均为隔离根子目录",
+          all(k in text for k in ("$TrialDir", "$SigningDir", "$AppDataDir")),
+          "隔离状态目录随 WorkRoot 建立")
+    check("注入路径越界 fail-closed 校验",
+          "function Assert-PathUnderWorkRoot" in text and "exit 6" in text,
+          "路径越出隔离根即阻断，不回退真实用户目录")
     check("显式清除云端凭据环境变量", 'Remove-Item "Env:' in text, "清除残留 token/secret 变量")
 
     # B1. 结果隔离 / 身份分离

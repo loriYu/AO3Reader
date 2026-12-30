@@ -8,6 +8,8 @@
 |---|---|
 | 开工基线 HEAD | `e8944c8502a4defe58e27d793e0050851cf16d25`（本机 HEAD = origin/main，tracked 干净） |
 | 固定业务基线 | `187313be4e2c7be64955b1cfcf20fa1ad0ad11e9`（对象存在，commit） |
+| 本批功能提交 | `02089fad71776715ced3bc836faab5fffb102377`（main，已 push） |
+| push 后 `origin/main` | `02089fad71776715ced3bc836faab5fffb102377`（本地 HEAD 与远端平齐，无未推送差异） |
 | 远端仓库 | `https://github.com/loriYu/AO3Reader.git`，分支 `main` |
 | 工程内前缀 | `_tmp-ncm2-stage2d/ncm2/` |
 | 验证环境 | Linux VM（Python 3.12.11）路径解析探针 + 文本/静态检查；无 pwsh，AST 解析与 PowerShell 行为回归在 VM 标注未完成，不冒充 Windows 实测 |

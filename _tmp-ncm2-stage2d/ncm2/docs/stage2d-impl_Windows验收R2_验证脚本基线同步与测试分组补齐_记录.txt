@@ -1,0 +1,65 @@
+NCM2.0 Windows 实机验收准备 R2 — 验证脚本基线同步与测试分组补齐 — 记录台账
+
+一、基线
+- 开工 HEAD：187313be4e2c7be64955b1cfcf20fa1ad0ad11e9（E2 R1 Raw 留证提交）
+- 本批功能提交：3d375283f45aa22ed81a75372cfa23ee382a3b05（main，已 push）
+- push 后 origin/main：3d375283f45aa22ed81a75372cfa23ee382a3b05（本地平齐，无未推送差异）
+- 远端仓库：https://github.com/loriYu/AO3Reader.git ，分支 main
+- 工程内前缀：_tmp-ncm2-stage2d/ncm2/
+- 环境：Windows 11 专业版 Build 22000 x64；KEFIRA\Lori 非管理员；PowerShell 7.6.4；git 2.56.1.windows.1；Python 3.13.16（sandbox base，标准库）；py launcher 3.14。
+- 业务依赖：本机既有隔离根 .venv 为空，PySide6 / SQLAlchemy / cryptography / pytest 尚未在本机安装；requirements 下限 SA>=2.0 / PySide6>=6.7 / cryptography>=42。
+
+二、本轮性质
+- 只修验收工具链脚本，不改 NCM2 业务源码。
+- 固定基线 1be266b65994f04c499dcf83f216d40d58144ac5 → 187313be4e2c7be64955b1cfcf20fa1ad0ad11e9。
+- 158 个 test_*.py 补齐 G0-G4 定向分组；G5 全量兜底保留；A2 清单强制 158/158，不放宽、不跳过新测试。
+- 本机 git 凭据 kefira0605 push 403（无 loriYu 写权限），本机无 gh CLI；经云主机 VM（gh 登录 loriYu，push=true）提交推送。VM 基线 blob 与本机一致，应用补丁后两脚本 blob 与本机改后版逐字节一致。
+
+三、静态检查结果（Windows 普通用户会话，check_windows_script_static.py）
+- 退出码 0；全部 [PASS]。
+- A1 基线：期望 187313be4e2c7be64955b1cfcf20fa1ad0ad11e9，实测一致。
+- A2 分组：缺失 []，多余 []；实际 tests/test_*.py = 158，listed = 158。
+- AST：主脚本 / 公共模块 / 回归脚本 0 parse errors。
+- 隔离变量、凭据清除、RunId/RootId、结果隔离、危险动作等静态项均 PASS。
+
+四、隔离行为回归结果（test_windows_verify_isolation.ps1）
+- 汇总：PASS=253 FAIL=0 SKIP=9，回归退出码 0。
+- 拒绝覆盖：基线不匹配、脏仓库（含未跟踪 ??）、非法 WorkRoot（磁盘根/主目录/工程目录/LOCALAPPDATA/非专用 TEMP 子目录）、repo 为 Junction、data 子目录 symlink、内部嵌套链接、祖先链链接、根身份不符、结构不符，均拒绝。
+- W1 两个 [FAIL] 为故障注入替身预期用例（T3 恢复失败、T4 清理失败），属三态分流设计内预期失败，非真实回归失败；全局退出码 0。
+- 本轮未运行 Run-WindowsVerify 完整业务流程，未执行业务 pytest，未安装依赖，未创建或修改既有数据库。
+
+五、分组计数
+- G0_d5_d6_security：32
+- G1_d7_a_to_f：88
+- G2_production_gate：6
+- G3_g0_new：4
+- G4_qt_ui：30
+- 唯一文件 158；跨组重叠 2：test_d6_entry_audit_gate（G0+G2）、test_d5_three_paths_chain（G0+G4）。
+- G5_full_suite：全量兜底（tests/）。
+
+六、symlink / Junction 实机实况
+- Junction（真实创建 + 拒绝通过）：C3 repo 为 Junction 拒绝；C10-P TEMP 上级 Junction 拒绝；外部 keeper 可读、SHA-256 未变。
+- Symlink（如实 SKIP，未 mock）：C2 / C4 / C5 / C10 祖先链 symlink 均 SKIP，原因 Administrator privilege required for this operation。普通用户无 SeCreateSymbolicLinkPrivilege，开发者模式未开启。
+- 未提权，未开启开发者模式；SKIP 不冒充通过。
+
+七、DPAPI 现状（未验收）
+- signing.py 含 win32 DPAPI 后端（ctypes→crypt32 CryptProtectData/CryptUnprotectData），IMPLEMENTATION_STATUS=IMPLEMENTED_LIVE_UNVERIFIED。
+- vault.py 走 PBKDF2-HMAC-SHA256 + Fernet，不经 DPAPI。
+- 本机无 pywin32；DPAPI 密封/解封未实机验证，挂账，不得标记通过。
+
+八、本批改动文件
+- scripts/Run-WindowsVerify.ps1（基线 2 行 + G0/G1/G2/G4 分组补齐）
+- scripts/check_windows_script_static.py（EXPECTED_BASELINE 1 行）
+- docs/stage2d-impl_Windows验收R2_验证脚本基线同步与测试分组补齐.md（交付报告）
+- docs/stage2d-impl_Windows验收R2_验证脚本基线同步与测试分组补齐_记录.txt（本记录）
+- docs/stage2d-impl_Windows验收R2_验证脚本基线同步与测试分组补齐_Raw指纹核验记录.md（Raw 留证，单独提交）
+
+九、边界
+- 未触碰 N1 正式库/正式资料；未触碰 F:\NCM\data_ncm2 与 trial 库。
+- 未连真实云端、未用真实凭据；未执行上传/覆盖/删除/迁移/清理；生产写门禁未解除。
+- 缤纷 S3 暂停；小蓝 S4 暂停守卫保持；未启动 E3/E4；未改业务源码与 D 链既有安全机制。
+
+十、挂账
+- 本机业务依赖 venv 建装与完整业务 pytest（G0-G4 + G5）Windows/NTFS 实跑。
+- DPAPI 实机密封/解封复测；symlink 防护分支在具备特权环境下实测。
+- docs 历史台账与 windows-verify-delivery 冻结附件包旧基线/旧字节 SHA，待下一轮附件包重打包时回填。

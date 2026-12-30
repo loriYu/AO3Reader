@@ -29,7 +29,7 @@ PS1 = ROOT / "scripts" / "Run-WindowsVerify.ps1"
 COMMON = ROOT / "scripts" / "verify_common.ps1"
 REGRESS = ROOT / "scripts" / "test_windows_verify_isolation.ps1"
 TESTS = ROOT / "tests"
-EXPECTED_BASELINE = "1be266b65994f04c499dcf83f216d40d58144ac5"
+EXPECTED_BASELINE = "187313be4e2c7be64955b1cfcf20fa1ad0ad11e9"
 
 DANGER = [
     "lansod", "bifen", "pan.lansod", "onedrive_token",

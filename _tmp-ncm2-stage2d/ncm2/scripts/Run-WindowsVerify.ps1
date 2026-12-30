@@ -19,14 +19,14 @@
     本脚本不需要管理员权限；所有产物落在用户 TEMP 下的独立临时目录。
 
 .NOTES
-    固定基线：1be266b65994f04c499dcf83f216d40d58144ac5
+    固定基线：187313be4e2c7be64955b1cfcf20fa1ad0ad11e9
     请勿在本脚本内添加云端凭据、正式书库路径或生产写路径。
 #>
 
 [CmdletBinding()]
 param(
     # 必须精确校验的基线提交 SHA；校验不一致即停止，不使用旧副本结果。
-    [string]$BaselineSha = '1be266b65994f04c499dcf83f216d40d58144ac5',
+    [string]$BaselineSha = '187313be4e2c7be64955b1cfcf20fa1ad0ad11e9',
 
     # 仓库地址（只读克隆，不向其推送）。
     [string]$RepoUrl = 'https://github.com/loriYu/AO3Reader.git',
@@ -334,7 +334,18 @@ $Groups = [ordered]@{
         'test_hash_service.py',
         'test_context.py',
         'test_grant_startup_resilience.py',
-        'test_zzz_grant_startup_wiring.py'
+        'test_zzz_grant_startup_wiring.py',
+        # D5 三路径授权写收口（MainWindow offscreen 闭环同时在 G4 覆盖）
+        'test_d5_three_paths_chain.py',
+        # 隔离边界 / 依赖边界 / 权威上下文 / 锁竞态 / 策略来源 / 跨进程授权与签名分发
+        'test_config_trial_isolation.py',
+        'test_d_alpha_dependency_boundary.py',
+        'test_d_beta_context_events.py',
+        'test_d_delta_authoritative_context.py',
+        'test_d_delta_r1_batch_lock_race.py',
+        'test_source_policy_wide.py',
+        'test_uv7a_cross_process.py',
+        'test_uv7b_signing.py'
     )
     'G1_d7_a_to_f' = @(
         'test_archive.py',
@@ -382,14 +393,72 @@ $Groups = [ordered]@{
         'test_versions_c1.py',
         'test_writer_batch_scope.py',
         'test_writer_batch_task.py',
-        'test_writer_metadata.py'
+        'test_writer_metadata.py',
+        # 归档/历史来源探测与遗留来源接入
+        'test_a26_r7_archive_source_probe.py',
+        'test_a26_r8_legacy_sources.py',
+        # 任务动作 / 识别命名 / 简介清洗 / 识别服务
+        'test_b2_task_action.py',
+        'test_b2b_identify_engine.py',
+        'test_b2b_intro_clean.py',
+        'test_b2b_recognition_engine.py',
+        'test_b2b2_identify_service.py',
+        # 广告扫描受控清洗 / 完结扫描
+        'test_c2c5_ad_clean_service.py',
+        'test_completion_scan_b1.py',
+        # 云 E1 只读 / 凭据方案 / 回环主机 / E2 覆盖调度
+        'test_d7_e1_r2_http_readonly.py',
+        'test_d7_e1_r3_credential_scheme.py',
+        'test_d7_e1_r4_loopback_host.py',
+        'test_d7_e2_r2_overwrite_scheduler.py',
+        # 摄入忽略清单 / 只读阅读器层
+        'test_ingest_ignore_j1.py',
+        'test_library_reader_d82.py',
+        # C1 规则词库持久化与适用范围
+        'test_ncm2_c1_rule_store.py',
+        'test_ncm2_c1_target_scope.py',
+        # 规则目录浏览 / 区间筛选服务规则
+        'test_ncm2_d85_r2_rules_catalog.py',
+        # P1-B 广告识别诊断纯函数 / 数据 / 服务 / 候选建议
+        'test_ncm2_p1b_ad_diagnosis.py',
+        'test_ncm2_p1b_engine.py',
+        'test_ncm2_p1b_rules_data.py',
+        'test_ncm2_p1b_service.py',
+        'test_ncm2_p1b_suggestion.py',
+        # P2 废行识别 / P3-2 作者兜底与快照一致
+        'test_ncm2_p2_r2_junk_line.py',
+        'test_ncm2_p3_2_author_body_fallback.py',
+        'test_ncm2_p3_2_snapshot_parity.py',
+        # P3-3 导入接线 / 单次扫描 / 资源 / 丢弃状态 / TXT 元数据
+        'test_ncm2_p3_3_import_wiring.py',
+        'test_ncm2_p3_3_r2_single_scan.py',
+        'test_ncm2_p3_3_r3_resource.py',
+        'test_ncm2_p3_3_r4_discard_state.py',
+        'test_ncm2_p3_3_txt_meta.py',
+        # 标签平台识别 / 重抽完结 / 接线
+        'test_ncm2_p3_b1_tag_platform.py',
+        'test_ncm2_p3_b2_reextract_completion.py',
+        'test_ncm2_p3_b3_tag_platform_wiring.py',
+        # 历史标题标签恢复调研 / 服务 / 受控回填
+        'test_ncm2_tag_recovery_investigation.py',
+        'test_tag_recovery_service.py',
+        'test_tag_recovery_writer.py',
+        # 待整理分组 / 待整理服务 / 预览服务 / 原因归类
+        'test_pending_completion_grouping_b1.py',
+        'test_pending_service.py',
+        'test_preview_service.py',
+        'test_reasons_b1.py',
+        # 元数据编辑服务层闭环
+        'test_writer_metadata_edit_loop.py'
     )
     'G2_production_gate' = @(
         'test_d7_batch_d_production_gate.py',
         'test_d5_r3_empty_change_production.py',
         'test_d6_entry_audit_gate.py',
         'test_d7_batch_d_r2_application_boot.py',
-        'test_d7_batch_d_r2_trusted_mode.py'
+        'test_d7_batch_d_r2_trusted_mode.py',
+        # 真实应用装配链路集成（create_application 启动装配）
+        'test_ncm2_c1_app_integration.py'
     )
     'G3_g0_new' = @(
         'test_g0_d5_6_delete_identity_recheck.py',
@@ -407,7 +476,35 @@ $Groups = [ordered]@{
         'test_d6_d_ui_presentation.py',
         'test_d6_d_privacy_leak_closure.py',
         'test_d6_d_privacy_platform_search.py',
-        'test_d5_three_paths_chain.py'
+        'test_d5_three_paths_chain.py',
+        # 书架多选 / 详情隐私展示
+        'test_b2_library_multiselect.py',
+        'test_b2_r1_detail_privacy.py',
+        # 识别/简介/完结扫描 UI 闭环
+        'test_b2b2_identify_ui.py',
+        'test_c2c5_r3_ui_loop.py',
+        # 授权交互界面 / 详情预览 UI
+        'test_d_gamma_security_status_ui.py',
+        'test_detail_preview_ui.py',
+        # 规则词库管理页 / 诊断预览 UI
+        'test_ncm2_c1_rule_ui.py',
+        'test_ncm2_p1b_ui.py',
+        # 标签平台建议 UI / 区间筛选控件
+        'test_ncm2_p3_b3_tag_platform_ui.py',
+        'test_ncm2_d88_range_filter.py',
+        # 标签恢复只读预览 UI
+        'test_tag_recovery_ui.py',
+        # 归档浏览 / 本地导入 / 元数据编辑闭环 / 书架页
+        'test_ui_archive_d85.py',
+        'test_ui_import_d83.py',
+        'test_ui_import_meta_edit_loop.py',
+        'test_ui_library_d82.py',
+        'test_ui_meta_edit_loop.py',
+        # 待整理页闭环 / 扫描建议 / 试用导入闭环
+        'test_ui_pending_completion_e2e_b1.py',
+        'test_ui_pending_scan_b1.py',
+        'test_ui_pending.py',
+        'test_ui_trial_import_loop.py'
     )
 }
 

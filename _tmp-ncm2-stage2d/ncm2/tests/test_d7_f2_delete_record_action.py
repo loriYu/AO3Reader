@@ -50,6 +50,7 @@ class _FakeAudit:
         self._persisted = persisted
         self._started_ok = started_ok
         self.begin_calls = 0
+        self.mark_started_calls = 0
         self.complete_calls = 0
 
     def begin_intent(self, **kwargs):
@@ -62,6 +63,7 @@ class _FakeAudit:
         )
 
     def mark_started(self, intent_id: str, **kwargs) -> bool:
+        self.mark_started_calls += 1
         return self._started_ok
 
     def complete_intent(self, intent_id: str, outcome, reason: str = "") -> str:
@@ -205,6 +207,7 @@ def test_delete_record_intent_persisted_false_fail_closed(tmp_path: Path):
     assert _snapshot_children(db, finished_id) == before
     # 持久化门禁即阻断，未进入启动 / 闭环环节。
     assert audit.begin_calls == 1
+    assert audit.mark_started_calls == 0
     assert audit.complete_calls == 0
 
 
@@ -225,4 +228,5 @@ def test_delete_record_mark_started_false_fail_closed(tmp_path: Path):
     assert _snapshot_children(db, finished_id) == before
     # 已开意图但启动校验失败，不进入闭环。
     assert audit.begin_calls == 1
+    assert audit.mark_started_calls == 1
     assert audit.complete_calls == 0

@@ -33,6 +33,7 @@ _SLOTS: tuple[str, ...] = (
     "cloud_upload_service",  # E2：受控云端上传编排服务（装配不开放入口；隔离传输）
     "cloud_delete_service",  # E3：受控云端删除编排服务（装配不开放入口；隔离传输）
     "vault_service",      # E4：受控凭据 Vault（未解锁 fail-closed）
+    "vault_migration_service",  # E4：plain→encrypted 隔离迁移演练编排（复用既有 Vault，不挂生产写入口）
     "clean_service",      # E4 A06：本地清洗闭环编排（隔离 reader/Adapter 待注入）
     "review_service",     # E4 A07：人工复核服务层（不接 UI）
     "rule_store",         # C1：动态广告规则词库持久化仓储（隔离库）
@@ -505,6 +506,35 @@ class AppContext:
         db = database if database is not None else self.get("db_session")
         service = VaultService(db)
         self.attach("vault_service", service)
+        return service
+
+    def attach_vault_migration_service(self, database=None, backup_dir=None):
+        """E4：受控装配 plain→encrypted 隔离迁移演练编排（仅供隔离迁移演练编排）。
+
+        复用既有 ``VaultService`` 与隔离数据库，备份落隔离临时目录；不接生产凭据库、
+        不挂生产写入口、不解除生产门禁。迁移必须经既有 Vault 加解密：Vault 未解锁时
+        迁移执行 fail-closed（服务层既有口径），本接缝不绕开 Vault / 授权 / 审计机制。
+
+        缺少数据库或 Vault 即在装配期 fail-closed，不留可绕开 Vault 的迁移编排。
+        正式库 plain 凭据迁移须隔离演练通过后单独批准；本方法不使用真实凭据、
+        不执行真实迁移。
+        """
+        from pathlib import Path
+
+        from .security.vault_migration import VaultMigrationService
+
+        db = database if database is not None else self.get("db_session")
+        vault = self.get("vault_service")
+        if db is None:
+            raise RuntimeError("迁移服务装配前须先装配数据库")
+        if vault is None:
+            raise RuntimeError("迁移服务装配前须先装配 Vault；迁移不得绕开既有 Vault")
+        backup = (
+            Path(backup_dir) if backup_dir is not None
+            else self.paths.temp / "vault-migration-backup"
+        )
+        service = VaultMigrationService(db, vault, backup)
+        self.attach("vault_migration_service", service)
         return service
 
     def attach_clean_service(self, database=None):

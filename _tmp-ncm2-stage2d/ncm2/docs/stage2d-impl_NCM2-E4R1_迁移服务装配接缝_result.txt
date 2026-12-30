@@ -1,0 +1,74 @@
+# 批次: NCM2.0 主线 E4-R1（VaultMigrationService 装配接缝收口）
+# 环境: Linux；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；cryptography 51.0.1；QT_QPA_PLATFORM=offscreen
+# 基线: 远端 main eb665c5558897c0b3ed02530987a7e4132271e07（E4 主线收口核对已关闭；E1/E2/E3 已关闭）
+# 范围: 仅补齐 VaultMigrationService 的 context 槽位与 attach 装配方法；不重写已通过的 Vault、
+#       A06/A07、A25 业务逻辑；不接生产凭据库，不挂生产写入口，不解除生产门禁；不使用真实凭据、
+#       不执行真实迁移；不启动 F/G，不连接真实云端。
+# 口径: 隔离库 / tmp_path / offscreen；复用既有 Vault、授权、审计与 fail-closed 机制，不另造平行执行通道。
+
+# ============ 一、复核缺口与改动 ============
+#
+# 缺口（E4 收口唯一未完成项）：VaultMigrationService 未进 context 槽位，也无 attach 装配方法；
+# 对照 cloud_read/upload/delete 与 vault/clean/review 的预留接缝。
+#
+# 改动（仅装配接缝，服务层业务逻辑未改）：
+# 1. context.py _SLOTS 新增槽位 vault_migration_service。
+# 2. context.py 新增 attach_vault_migration_service(database=None, backup_dir=None)：
+#    - 数据库取 database 或既有 db_session；Vault 取既有 vault_service；两者任一缺失即在装配期
+#      fail-closed（RuntimeError），不留可绕开既有 Vault 的迁移编排。
+#    - 复用既有 VaultService 实例（不另造 Vault），备份目录默认落隔离临时目录
+#      paths.temp/vault-migration-backup，可显式传 backup_dir；装配不解锁 Vault、不执行迁移。
+#    - 接口风格与既有 attach_vault_service / attach_clean_service / attach_review_service 一致；
+#      重复装配覆盖旧实例，槽位指向最新实例（与既有服务口径一致，迁移为一次性编排，无共享状态泄漏）。
+# 3. 生产装配链（ui/app.py、ui/trial_app.py）不调用本方法；迁移接缝仅供隔离迁移演练编排使用。
+#
+# 安全边界：
+# - 迁移必须经既有 Vault 加解密；Vault 未解锁时迁移执行 fail-closed（服务层既有口径，未改动）。
+# - 不绕过现有 Vault、授权、审计与 fail-closed 机制；装配期不接入真实凭据 / 正式库。
+# - 正式库 plain 凭据迁移仍须隔离演练通过后单独批准；本批不使用真实凭据、不执行真实迁移。
+
+# ============ 二、蓝图条目对应 ============
+#
+# 08-3 plain→encrypted 迁移流程（备份 / 逐条校验 / 中断恢复 / 失败回滚）：
+#      服务层 vault_migration.py 已落地并经既有 5 例隔离测试覆盖；本批仅补装配接缝，
+#      使迁移编排可经 context 受控取得，装配不解锁、不挂生产入口。
+#      对应测试：tests/test_d7_e4r1_vault_migration_assembly.py 7 例。
+
+# ============ 三、测试结果（Linux offscreen） ============
+#
+# 命令: QT_QPA_PLATFORM=offscreen PYTHONPATH=src:tests python3 -m pytest <targets> -q
+#
+# 1. E4 定向（test_d7_e4*.py + test_c2c5_ad_clean_service.py）：173 passed
+#    （原服务层 166 + 本批新增装配接缝 7）
+# 2. E1/E2/E3 + D 批次相关回归：570 passed / 2 skipped
+#    （2 skipped 为 test_d6_audit_service.py 两条 Windows 目录同步缺口 fail-closed 专用路径，平台分支）
+# 3. A25 UI 闭环：25 passed
+# 4. 全量：2423 passed / 17 skipped / 0 failed（17 skipped 均为平台分支
+#    Windows-only / Linux-only 用例，非业务未覆盖）；全量较基线 2416 增 7 例为本批装配测试。
+
+# ============ 四、新增装配测试覆盖 ============
+#
+# - 未装配：vault_migration_service 槽位为 None，容器不擅自构造迁移服务。
+# - 正确装配：取得 VaultMigrationService，复用同一 Vault / 隔离库实例，备份目录落隔离临时目录；
+#   装配不解锁 Vault（unlocked=False）。
+# - 显式 backup_dir 透传。
+# - 缺数据库：装配期 RuntimeError，槽位保持 None。
+# - 缺 Vault：装配期 RuntimeError，槽位保持 None。
+# - 重复装配：覆盖旧实例，槽位指向最新实例。
+# - 既有 Vault 槽位与 E1/E2/E3 槽位名不受影响，既有装配方式未被破坏。
+
+# ============ 五、隔离边界与未验收项（如实挂账，不伪报） ============
+#
+# - 未接真实云端、未用真实凭据、无真实上传 / 下载 / 删除 / 覆盖 / 迁移 / 清理；缤纷 S3 暂停、
+#   既有对象未触碰；小蓝维持隔离；未解除生产写门禁。
+# - 迁移服务未挂生产写入口；生产链仍由 D4-D7 既有授权 / 确认 / 审计 / 执行前复核 / 闸门约束。
+# - 仍未验收：真实 Cloudreve v4 / S3 链路、真实凭据与轮换、正式库 plain 凭据受控迁移
+#   （须隔离演练通过后单独批准）、Windows 本机实测、旧版 crypto.py 密文兼容性。
+# - 本批为隔离 Mock 装配接缝收口；隔离测试通过不代表真实后端 / 正式迁移验收通过。
+
+# ============ 六、改动文件 ============
+#
+# src/ncm2/context.py                                        （槽位 + attach_vault_migration_service）
+# tests/test_d7_e4r1_vault_migration_assembly.py            （新增 7 例装配测试）
+#
+# 未修改：Vault、clean_service、review_service、ad_clean_service、E1/E2/E3 服务及既有测试。

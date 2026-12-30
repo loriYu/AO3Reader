@@ -2,7 +2,7 @@
 
 > 本台账登记 D-WIN（Windows 实机加固）各批次的关闭状态、提交链与未验证项。
 > 口径：只登记已落地并经独立复核的结论；未实际执行的验证一律如实标记 BLOCKED / 未验证，不伪报通过。
-> 源码基线：1C 功能提交 `b2f836bd3ce331981e3e4ff030d89de9679030d0`（main，已 push）；本台账写入时 tracked 工作区干净，无未推送差异。
+> 源码基线：1C 功能提交 `b2f836bd3ce331981e3e4ff030d89de9679030d0`，Raw 留证提交 `ecf66224378470c9dd0d8b4efdf2f4aa742e02e3`（main，已 push）；本台账写入时 tracked 工作区干净，无未推送差异。
 
 ## 一、批次状态总表
 
@@ -11,7 +11,7 @@
 | 批次0 | 验收隔离：隔离子目录身份校验 fail-closed、重解析点防护（仅脚本/环境） | 已关闭 | `74023f7…` | `6ae260c…` | 已通过 |
 | 批次1A | Windows 测试平台分支修正：symlink 能力探测 SKIP、NTFS POSIX 位分支、审计 fail-closed 降级断言、file URL 规范化比较 | 已关闭 | `7a5f872ade1c2606407cd825a412a440f7aacdff` | `ca73a04efcb6702761d09988d33c7c01d4ea2514` | 已通过 |
 | 批次1B | FileFallbackSigningStore Windows NTFS ACL/DACL 独占保护（时序收口 + 创建句柄不共享） | **已关闭** | R4 `df2d581a47462d2335ba0a0b889fcbbe9059c3cf`；R5 `3a342b11792ad86434fd9a40ba0700649f0ab51b` | R4 `21f375de12fa9a63664e2e38706abd6c810d145d`；R5 `db62863b43b6978bff0083e8e431ca7d10125bb1` | **PASS，正式关闭** |
-| 批次1C | DPAPI 密封块 ACL、WindowsCredentialStoreAdapter 兜底接缝、装配层后端可信状态 fail-closed 门禁（口径 B） | **已交付，待独立复核** | `b2f836bd3ce331981e3e4ff030d89de9679030d0` | 见本批 Raw 留证提交 | 待 ChatGPT 复核 |
+| 批次1C | DPAPI 密封块 ACL、WindowsCredentialStoreAdapter 兜底接缝、装配层后端可信状态 fail-closed 门禁（口径 B） | **已交付，待独立复核** | `b2f836bd3ce331981e3e4ff030d89de9679030d0` | `ecf66224378470c9dd0d8b4efdf2f4aa742e02e3` | 待 ChatGPT 复核 |
 
 ## 二、批次1B 关闭依据（ChatGPT 独立复核结论：PASS）
 

@@ -1,6 +1,6 @@
-# 批次: NCM2.0 主线 F-2（后台记录清理入口 delete_record 隔离行为核查补测）
+# 批次: NCM2.0 主线 F-2 R1（后台记录清理入口 delete_record 隔离行为核查补测）
 # 环境: Linux；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；cryptography 51.0.1；QT_QPA_PLATFORM=offscreen
-# 基线: 远端 main e0a70f677e3bae6208d2393f5ffa8b38e886f097（F-1 Raw 留证；E1/E2/E3/E4 与 F-1 已关闭）
+# 基线: 远端 main 96dd0552972f76c4db4c82537ccf9aada2d44ad3（F-2 首版 Raw 留证；E1/E2/E3/E4 与 F-1 已关闭）
 # 范围: 批次 F 内部，对既有 TaskActionService.delete_record 单条记录清理入口补齐隔离行为测试；
 #       不新增业务实现，不改 service / 装配链 / 生产 app.py，不接通真实云端。
 # 口径: 隔离库 / tmp_path / offscreen；复用既有授权、确认、审计与 fail-closed 机制，不另造平行执行通道；
@@ -24,11 +24,19 @@
 #     不接线、不开放新的写入口。
 #
 # 本批改动（测试层，src 零改动）：
-#   - 新增 tests/test_d7_f2_delete_record_action.py，4 例：
-#       1) 已结束记录删除成功：记录及子表行移除、未结束记录保留、审计意图闭环 success/recorded；
+#   - tests/test_d7_f2_delete_record_action.py，6 例（R1 复核补测后口径）：
+#       1) 已结束记录删除成功：主记录 + 事件 / 日志 / 结果三种子表行移除、未结束记录及其
+#          子表行保留、审计意图闭环 success/recorded；
 #       2) 未结束记录拒绝：记录保留，未开审计意图；
 #       3) 审计未装配 fail-closed：已结束记录删除被拒，记录保留，无审计意图残留；
-#       4) 空任务标识拒绝：抛 ValueError。
+#       4) 空任务标识拒绝：抛 ValueError；
+#       5) R1：begin_intent 返回 persisted=False → 删除被拒，主记录与三种子表保持原样，
+#          不进入启动 / 闭环环节；
+#       6) R1：mark_started 返回 False → 删除被拒，主记录与三种子表保持原样，不闭环。
+#
+# R1 复核补测说明：按独立复核意见，成功用例补查 TaskEvent / TaskLog / TaskResult 三种子表
+# 清理；审计 fail-closed 补 persisted=False 与 mark_started=False 两个独立分支（受控 stub 审计，
+# 不连真实审计外部系统）。断言落到数据库最终状态（主记录 + 三种子表行数快照前后一致）。
 #
 # 未改动证据：
 #   - git status 仅新增上述测试文件；src/ncm2/tasks/、src/ncm2/ui/、src/ncm2/context.py
@@ -39,7 +47,7 @@
 # 批次 F（专题 10：九类后台入口行为核查）：
 #   - 既有后台动作编排入口的隔离行为逐类核查；未结束拒绝、审计缺失 fail-closed、闭环留痕
 #     以数据库最终态 + 审计意图两维断言，不只看返回值。对应测试：
-#     tests/test_d7_f2_delete_record_action.py 4 例。
+#     tests/test_d7_f2_delete_record_action.py 6 例。
 # 02-④（任务处理器动作经既有审计门禁）：
 #   - 动作侧写（取消 / 重试 / 清理记录）必须经 AuditService 意图持久化 / STARTED 校验，
 #     审计不可用在副作用前 fail-closed；本批沿用该既有口径，未新增第二套门禁。
@@ -51,10 +59,10 @@
 #
 # 命令: QT_QPA_PLATFORM=offscreen PYTHONPATH=src:tests python3 -m pytest <targets> -q
 #
-# 1. 本批新测试（test_d7_f2_delete_record_action.py）：4 passed
+# 1. 本批测试（test_d7_f2_delete_record_action.py）：6 passed
 # 2. 任务 / 后台相关回归（test_b2_task_action / f2_permission / f4 / recovery /
-#    task_recovery_runtime / scheduler / tasks）：58 passed
-# 3. 全量：2440 passed / 17 skipped / 0 failed（全量较基线 2436 增 4 例为本批新测试；
+#    task_recovery_runtime / scheduler / tasks）：60 passed
+# 3. 全量：2442 passed / 17 skipped / 0 failed（全量较 F-2 首版基线 2440 增 2 例为 R1 新增；
 #    17 skipped 均为平台分支 Windows-only / Linux-only 用例）。
 #
 # 补充核对（既有隔离证据，非本轮新增）：

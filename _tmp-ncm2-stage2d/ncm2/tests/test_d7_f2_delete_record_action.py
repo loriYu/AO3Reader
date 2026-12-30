@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import types
 from pathlib import Path
 
 import pytest
@@ -31,6 +32,41 @@ from ncm2.tasks import (
     TaskScheduler,
     TaskStatus,
 )
+from ncm2.tasks.models import TaskEvent, TaskLog, TaskResult
+
+
+def _child_count(s, model, task_id: str) -> int:
+    """统计某任务在指定子表（事件 / 日志 / 结果）的行数。"""
+    return s.query(model).filter_by(task_id=task_id).count()
+
+
+class _FakeAudit:
+    """受控 stub 审计：隔离构造意图持久化 / STARTED 失败两种 fail-closed 分支。
+
+    不连真实审计外部系统；只记录调用次数，返回预置的持久化 / 启动校验结果。
+    """
+
+    def __init__(self, *, persisted: bool = True, started_ok: bool = True) -> None:
+        self._persisted = persisted
+        self._started_ok = started_ok
+        self.begin_calls = 0
+        self.complete_calls = 0
+
+    def begin_intent(self, **kwargs):
+        self.begin_calls += 1
+        return types.SimpleNamespace(
+            persisted=self._persisted,
+            intent_id="stub-intent" if self._persisted else "",
+            medium="stub",
+            audit_state="missing",
+        )
+
+    def mark_started(self, intent_id: str, **kwargs) -> bool:
+        return self._started_ok
+
+    def complete_intent(self, intent_id: str, outcome, reason: str = "") -> str:
+        self.complete_calls += 1
+        return "recorded"
 
 
 def _services(tmp_path: Path, audit="default"):
@@ -61,14 +97,33 @@ def test_delete_record_removes_finished_record_and_closes_audit(tmp_path: Path):
     db, repo, _, svc = _services(tmp_path)
     finished_id = _make_succeeded(repo)
     active_id = _make_active(repo)
+    # 显式补一条日志，确保事件 / 日志 / 结果三种子表在删除前均有行。
+    repo.add_log(finished_id, level="info", stage="done", message="终态日志")
+    repo.add_log(active_id, level="info", stage="queue", message="排队日志")
+
+    # 删除前：两条任务主记录与各自子表行均在位。
+    with db.session() as s:
+        assert _child_count(s, TaskEvent, finished_id) >= 1
+        assert _child_count(s, TaskLog, finished_id) >= 1
+        assert _child_count(s, TaskResult, finished_id) >= 1
+        assert _child_count(s, TaskEvent, active_id) >= 1
+        assert _child_count(s, TaskLog, active_id) >= 1
 
     res = svc.delete_record(finished_id)
     assert res["ok"] is True
 
-    # 已结束记录及其子表行已删除；未结束记录保留。
+    # 已结束记录及事件 / 日志 / 结果三种子表行均已删除；未结束记录及其子表行保留。
     with pytest.raises(TaskNotFoundError):
         repo.get(finished_id)
     assert repo.get(active_id).status == TaskStatus.QUEUED.value
+
+    with db.session() as s:
+        assert _child_count(s, TaskEvent, finished_id) == 0
+        assert _child_count(s, TaskLog, finished_id) == 0
+        assert _child_count(s, TaskResult, finished_id) == 0
+        # 另一条未结束任务的数据未被触碰。
+        assert _child_count(s, TaskEvent, active_id) >= 1
+        assert _child_count(s, TaskLog, active_id) >= 1
 
     # 审计意图闭环落库：success / recorded，未遗留 STARTED。
     with db.session() as s:
@@ -122,3 +177,52 @@ def test_delete_record_empty_id_rejected(tmp_path: Path):
     _, repo, _, svc = _services(tmp_path)
     with pytest.raises(ValueError):
         svc.delete_record("")
+
+
+def _snapshot_children(db, task_id: str) -> dict[str, int]:
+    with db.session() as s:
+        return {
+            "event": _child_count(s, TaskEvent, task_id),
+            "log": _child_count(s, TaskLog, task_id),
+            "result": _child_count(s, TaskResult, task_id),
+        }
+
+
+def test_delete_record_intent_persisted_false_fail_closed(tmp_path: Path):
+    audit = _FakeAudit(persisted=False, started_ok=False)
+    db, repo, _, svc = _services(tmp_path, audit=audit)
+    finished_id = _make_succeeded(repo)
+    repo.add_log(finished_id, level="info", stage="done", message="终态日志")
+
+    before = _snapshot_children(db, finished_id)
+    assert before["event"] >= 1 and before["log"] >= 1 and before["result"] >= 1
+
+    with pytest.raises(TaskActionDeniedError):
+        svc.delete_record(finished_id)
+
+    # 意图未持久化：副作用未发生，主记录与三种子表保持原样。
+    assert repo.get(finished_id).status == TaskStatus.SUCCEEDED.value
+    assert _snapshot_children(db, finished_id) == before
+    # 持久化门禁即阻断，未进入启动 / 闭环环节。
+    assert audit.begin_calls == 1
+    assert audit.complete_calls == 0
+
+
+def test_delete_record_mark_started_false_fail_closed(tmp_path: Path):
+    audit = _FakeAudit(persisted=True, started_ok=False)
+    db, repo, _, svc = _services(tmp_path, audit=audit)
+    finished_id = _make_succeeded(repo)
+    repo.add_log(finished_id, level="info", stage="done", message="终态日志")
+
+    before = _snapshot_children(db, finished_id)
+    assert before["event"] >= 1 and before["log"] >= 1 and before["result"] >= 1
+
+    with pytest.raises(TaskActionDeniedError):
+        svc.delete_record(finished_id)
+
+    # STARTED 未持久化：副作用未发生，主记录与三种子表保持原样。
+    assert repo.get(finished_id).status == TaskStatus.SUCCEEDED.value
+    assert _snapshot_children(db, finished_id) == before
+    # 已开意图但启动校验失败，不进入闭环。
+    assert audit.begin_calls == 1
+    assert audit.complete_calls == 0

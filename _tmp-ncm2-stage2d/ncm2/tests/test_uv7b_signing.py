@@ -141,12 +141,18 @@ def test_file_fallback_roundtrip_same_material(tmp_path: Path) -> None:
     first = FileFallbackSigningStore(path, enabled=True).load()
     second = FileFallbackSigningStore(path, enabled=True).load()
     assert first == second
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    if sys.platform != "win32":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
 def test_file_fallback_rejects_overwide_permissions(tmp_path: Path) -> None:
     path = tmp_path / "signing.json"
     FileFallbackSigningStore(path, enabled=True).load()
+    if sys.platform == "win32":
+        pytest.skip(
+            "POSIX chmod 0o644 不映射 NTFS ACE；Windows ACL 越权反例见 "
+            "test_windows_file_acl.py"
+        )
     os.chmod(path, 0o644)
     with pytest.raises(SigningStoreUnavailableError):
         FileFallbackSigningStore(path, enabled=True).load()
@@ -155,6 +161,8 @@ def test_file_fallback_rejects_overwide_permissions(tmp_path: Path) -> None:
 def test_file_fallback_rejects_corrupt_envelope(tmp_path: Path) -> None:
     path = tmp_path / "signing.json"
     path.write_text("{not-json", encoding="utf-8")
+    if sys.platform == "win32":
+        pytest.skip("手写文件无独占 ACL 夹具；内容损坏拒绝由 POSIX 平台覆盖")
     os.chmod(path, 0o600)
     with pytest.raises(SigningStoreUnavailableError):
         FileFallbackSigningStore(path, enabled=True).load()
@@ -167,6 +175,8 @@ def test_file_fallback_rejects_unsupported_format(tmp_path: Path) -> None:
         "secret_hex": secrets.token_bytes(32).hex(),
     }
     path.write_text(json.dumps(envelope), encoding="utf-8")
+    if sys.platform == "win32":
+        pytest.skip("手写文件无独占 ACL 夹具；格式版本拒绝由 POSIX 平台覆盖")
     os.chmod(path, 0o600)
     with pytest.raises(SigningStoreUnavailableError):
         FileFallbackSigningStore(path, enabled=True).load()

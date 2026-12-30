@@ -36,6 +36,17 @@ from typing import Optional
 
 from .errors import PermitError
 
+if sys.platform == "win32":  # pragma: no cover - win32 专属，Linux 不进入该分支
+    from .win_acl import (
+        WindowsAclError,
+        assert_windows_owner_exclusive_acl,
+        close_secret_file,
+        discard_partial_file,
+        open_exclusive_secret_file,
+        verify_or_restrict_exclusive_acl_handle,
+        write_secret_file,
+    )
+
 #: 材料格式版本号；格式 / 算法升级时递增，旧格式按版本号解析，不支持即 fail-closed。
 SIGNING_FORMAT_VERSION = 1
 
@@ -229,7 +240,9 @@ class FileFallbackSigningStore(SigningSecretStore):
     - 仅当 ``enabled=True`` 才允许构造；默认关闭，装配层不得默认选用。
     - 信封为 JSON：``format_version / issuer_ref / key_id / secret_hex``；``secret_hex``
       属于受保护秘密，不得写入普通库 / 配置 / 日志 / argv。
-    - 文件权限必须收紧到当前用户独占（``0o600``）；权限过宽即 fail-closed。
+    - 文件权限必须收紧到当前用户独占：POSIX 平台为 ``0o600``；Windows NTFS 以真实
+      DACL 判定（所有者 + Administrators，去除 Users / 其他主体，隔离继承）。权限
+      过宽或 ACL 边界无法核验即 fail-closed。
     - 这是设计中的弱兜底，不隔离同用户恶意程序；仅在首选凭据服务不可用且显式启用时使用。
     """
 
@@ -253,6 +266,14 @@ class FileFallbackSigningStore(SigningSecretStore):
         return material
 
     def _check_permissions(self) -> None:
+        if sys.platform == "win32":  # pragma: no cover - win32 专属判定
+            try:
+                assert_windows_owner_exclusive_acl(str(self._path))
+            except WindowsAclError as exc:
+                raise SigningStoreUnavailableError(
+                    f"兜底材料 NTFS ACL 不满足当前用户独占边界: {exc}"
+                ) from exc
+            return
         try:
             mode = self._path.stat().st_mode
         except OSError as exc:
@@ -265,6 +286,10 @@ class FileFallbackSigningStore(SigningSecretStore):
     def _write(self, material: SigningMaterial) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         envelope = _envelope_dict(material)
+        payload = json.dumps(envelope).encode("utf-8")
+        if sys.platform == "win32":  # pragma: no cover - win32 专属落地
+            self._write_windows(payload)
+            return
         fd = os.open(str(self._path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -272,6 +297,56 @@ class FileFallbackSigningStore(SigningSecretStore):
         except OSError as exc:
             raise SigningStoreUnavailableError(f"兜底材料写入失败: {exc}") from exc
         self._check_permissions()
+
+    def _write_windows(self, payload: bytes) -> None:
+        """win32 创建路径：先在创建句柄上完成 ACL 收紧与复核，通过后才写入秘密信封。
+
+        时序（R4）：CREATE_NEW 空文件 → 创建句柄存活期内 ACL 复核 + 收紧兜底 →
+        复核通过后才写秘密 → 关闭句柄。ACL 阶段不写入任何秘密字节；任一环节失败即
+        关闭句柄、清除半成品并 fail-closed，不留可被误用的文件。
+        """
+        path = str(self._path)
+        try:
+            handle = open_exclusive_secret_file(path)
+        except WindowsAclError as exc:
+            discard_partial_file(path)
+            raise SigningStoreUnavailableError(
+                f"兜底材料受控文件创建失败: {exc}"
+            ) from exc
+        try:
+            # ACL 收紧 + 复核（复用创建句柄，避免 close 后按路径重开 TOCTOU）。
+            # 此步通过之前，不调用 write_secret_file，秘密字节不落盘。
+            try:
+                verify_or_restrict_exclusive_acl_handle(handle)
+            except WindowsAclError as exc:
+                close_secret_file(handle)
+                handle = None
+                discard_partial_file(path)
+                raise SigningStoreUnavailableError(
+                    f"兜底材料 NTFS ACL 未满足独占边界: {exc}"
+                ) from exc
+            # 复核通过后才写入秘密信封。
+            try:
+                write_secret_file(handle, payload)
+            except WindowsAclError as exc:
+                close_secret_file(handle)
+                handle = None
+                discard_partial_file(path)
+                raise SigningStoreUnavailableError(
+                    f"兜底材料写入失败: {exc}"
+                ) from exc
+            close_secret_file(handle)
+            handle = None
+        except SigningStoreUnavailableError:
+            if handle is not None:
+                close_secret_file(handle)
+            discard_partial_file(path)
+            raise
+        except BaseException:
+            if handle is not None:
+                close_secret_file(handle)
+            discard_partial_file(path)
+            raise
 
 
 def _envelope_dict(material: SigningMaterial) -> dict[str, object]:

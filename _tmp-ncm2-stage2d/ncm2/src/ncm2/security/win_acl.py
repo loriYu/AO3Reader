@@ -96,6 +96,8 @@ FILE_SHARE_READ = 0x00000001
 FILE_SHARE_WRITE = 0x00000002
 FILE_SHARE_DELETE = 0x00000004
 FILE_SHARE_RWX = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
+#: 创建秘密文件时不共享：ACL 收紧与复核完成前，禁止其他进程打开 / 修改 / 删除。
+FILE_SHARE_NONE = 0x00000000
 OPEN_EXISTING = 3
 INVALID_HANDLE_VALUE = wintypes.HANDLE(-1).value
 
@@ -596,7 +598,7 @@ def open_exclusive_secret_file(path: str) -> wintypes.HANDLE:
     handle = kernel32.CreateFileW(
         ctypes.c_wchar_p(path),
         GENERIC_READ | GENERIC_WRITE | WRITE_DAC,
-        FILE_SHARE_RWX,
+        FILE_SHARE_NONE,
         ctypes.byref(sa),
         CREATE_NEW,
         0,

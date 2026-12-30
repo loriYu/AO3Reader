@@ -124,3 +124,36 @@ def test_handle_closed_when_acl_rejected(monkeypatch, tmp_path: Path) -> None:
     with pytest.raises(SigningStoreUnavailableError):
         FileFallbackSigningStore(path, enabled=True).load()
     assert calls["close"] == 1
+
+
+@_win_only
+def test_create_file_uses_no_share_mode(monkeypatch, tmp_path: Path) -> None:
+    """创建阶段 CreateFileW share mode 必须为 0（不共享）：ACL 收紧与复核完成前，
+    禁止其他进程打开、修改或删除该空文件。其余 OpenExisting 夹具不在本断言范围。
+    """
+    import ncm2.security.win_acl as win_acl_mod
+
+    real_kernel = win_acl_mod._kernel32()
+    captured: list[dict] = []
+
+    class _FakeKernel:
+        def __init__(self, real: object) -> None:
+            self._real = real
+
+        def CreateFileW(self, path, access, share, sa, disp, flags, tmpl):
+            captured.append(
+                {"access": access, "share": share, "sa": sa, "disp": disp}
+            )
+            return self._real.CreateFileW(path, access, share, sa, disp, flags, tmpl)
+
+        def __getattr__(self, name: str):
+            return getattr(self._real, name)
+
+    monkeypatch.setattr(win_acl_mod, "_KERNEL32", _FakeKernel(real_kernel))
+
+    path = tmp_path / "signing.json"
+    FileFallbackSigningStore(path, enabled=True).load()
+
+    creates = [c for c in captured if c["disp"] == win_acl_mod.CREATE_NEW]
+    assert len(creates) == 1, f"预期 1 次 CREATE_NEW，实际 {len(creates)}"
+    assert creates[0]["share"] == win_acl_mod.FILE_SHARE_NONE == 0

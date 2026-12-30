@@ -12,6 +12,7 @@
 | 批次1A | Windows 测试平台分支修正：symlink 能力探测 SKIP、NTFS POSIX 位分支、审计 fail-closed 降级断言、file URL 规范化比较 | 已关闭 | `7a5f872ade1c2606407cd825a412a440f7aacdff` | `ca73a04efcb6702761d09988d33c7c01d4ea2514` | 已通过 |
 | 批次1B | FileFallbackSigningStore Windows NTFS ACL/DACL 独占保护（时序收口 + 创建句柄不共享） | **已关闭** | R4 `df2d581a47462d2335ba0a0b889fcbbe9059c3cf`；R5 `3a342b11792ad86434fd9a40ba0700649f0ab51b` | R4 `21f375de12fa9a63664e2e38706abd6c810d145d`；R5 `db62863b43b6978bff0083e8e431ca7d10125bb1` | **PASS，正式关闭** |
 | 批次1C | DPAPI 密封块 ACL、WindowsCredentialStoreAdapter 兜底接缝、装配层后端可信状态 fail-closed 门禁（口径 B） | **已交付，待独立复核** | `b2f836bd3ce331981e3e4ff030d89de9679030d0` | `ecf66224378470c9dd0d8b4efdf2f4aa742e02e3` | 待 ChatGPT 复核 |
+| 批次1C-R1 | 装配门禁先判后端状态后持久化（未验收首选被拒前不 load、零持久化副作用）、Linux Secret Service 兜底一致性（只读探测 / 损坏 fail-closed / 来源不混淆） | **已交付，待独立复核** | `66d4b39245d3e555da91ff700dbd05dc2a6f518e` | `b67fecb4497bc96d96828343fbf0fa0eea2bc340` | 待 ChatGPT 复核 |
 
 ## 二、批次1B 关闭依据（ChatGPT 独立复核结论：PASS）
 
@@ -68,6 +69,13 @@
 
 - 未改 DPAPI 之外适配器、既有 D4-D7 授权 / 审计 / 执行前复核门禁、`app.py` 源码；未增加第二用户测试或企业级安全模型。
 - 未触碰真实 signing.bin、trial DB、N1 正式库、既有隔离库、真实云端；未运行完整 G0-G5。
+
+### 3.5 批次1C-R1 复核修复（门禁时序 + Linux SS 兜底一致性）
+
+- **问题一 · 装配门禁顺序**：原 `attach_production_signing_store` 先 `store.load()` 后判后端状态，`LIVE_UNVERIFIED` 后端在被拒前可能已自建 / 写入持久凭据。R1 改为先确定本次实际采用后端及其可信状态，再执行持久化装配；未验收首选被拒前不调 `load()`（零持久化读取 / 写入）。
+- **问题二 · Linux SS 兜底一致性**：`LinuxSecretServiceStore.load()` 在 SS 返回材料时直接返回，显式兜底也可能不进兜底。R1 拆出只读 `read_existing()`（不 `create_item`）；既有材料损坏 / 身份校验失败 fail-closed，不静默兜底掩盖；未兜底首次落库拆入 `_provision_first_time()`；生效来源按实际后端标记，SS 与 FileFallback 不混淆。
+- **测试结果**：Linux signing+context **64 passed / 2 skipped**；D4-D7 邻近 **665 passed / 2 skipped**；app 集成 + context + 隔离 **69 passed**；全量 **2409 passed / 17 skipped / 0 failed（494.50s）**。Windows 定向回归**待补跑**（施工窗口设备离线），未伪报通过。
+- **提交链**：功能 `66d4b39245d3e555da91ff700dbd05dc2a6f518e`；Raw 留证 `b67fecb4497bc96d96828343fbf0fa0eea2bc340`（3 文件 BAD 0）。
 
 ## 四、边界与红线（1B / 1C 继续生效）
 

@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sqlite3
 import uuid
@@ -381,13 +382,14 @@ class LocalSnapshotBackup:
         保护副本 → 分阶段受控切换 → 重新打开核对关键表 / 身份摘要；任一阶段发生
         变更后失败，从已验证的保护副本完整回退 DB + Library。
         """
-        source_dir = self._backup_root / backup_id
+        source_dir = self._backup_dir(backup_id)
         if not source_dir.exists():
             raise BackupNotFoundError(f"备份不存在: {backup_id}")
 
         manifest = self._parse_manifest_raw(source_dir)
         if manifest is None:
             raise RestoreVerificationError(f"备份清单无效或缺失: {backup_id}")
+        self._verify_unit_identity(manifest, backup_id)
 
         if manifest.schema_version != self._current_schema_version():
             raise IncompatibleVersionError(
@@ -406,13 +408,14 @@ class LocalSnapshotBackup:
         用于软件发布 / 规则配置回滚：用户新增或更新的正文文件保持不变；
         仅替换受控 DB，失败从 DB 保护副本回退。软件单元清单不含正文条目。
         """
-        source_dir = self._backup_root / backup_id
+        source_dir = self._backup_dir(backup_id)
         if not source_dir.exists():
             raise BackupNotFoundError(f"备份不存在: {backup_id}")
 
         manifest = self._parse_manifest_raw(source_dir)
         if manifest is None:
             raise RestoreVerificationError(f"备份清单无效或缺失: {backup_id}")
+        self._verify_unit_identity(manifest, backup_id)
         if manifest.unit not in (UNIT_SOFTWARE, UNIT_FULL):
             raise RestoreVerificationError(
                 f"该备份非软件单元，不能用于软件独立回滚: {backup_id}")
@@ -669,13 +672,12 @@ class LocalSnapshotBackup:
         登记属于有文件系统副作用的操作：执行前必须取得可靠审计意图，STARTED
         未持久化前不复制文件、不创建发布单元；失败 / 中断清理半成品发布目录。
         """
-        version_id = self._safe_rel_name(version_id)
+        dst_dir = self._release_dir(version_id)
+        src_dir = self._backup_dir(source_backup_id)
         audit_handle = self._begin_audit(
             action="register_release", label=version_id, ref=source_backup_id)
         self._audit_ready(audit_handle)
-        dst_dir = self._release_root / version_id
         try:
-            src_dir = self._backup_root / source_backup_id
             if not src_dir.exists():
                 raise BackupNotFoundError(f"源备份快照不存在: {source_backup_id}")
             if dst_dir.exists():
@@ -684,6 +686,7 @@ class LocalSnapshotBackup:
             src_manifest = self._load_manifest(src_dir, require_files=True)
             if src_manifest is None:
                 raise RestoreVerificationError(f"源备份快照清单无效: {source_backup_id}")
+            self._verify_unit_identity(src_manifest, source_backup_id)
 
             # 破坏性复制前推进 STARTED：未可靠持久化则拒绝创建发布单元，
             # 不先复制文件再补审计。
@@ -714,9 +717,11 @@ class LocalSnapshotBackup:
                         "source_backup_id": source_backup_id})
             return self._record_from_manifest(new_manifest)
         except Exception as exc:
-            # 清理半成品发布目录，不留被误认为有效的发布单元。
-            if dst_dir.exists():
-                shutil.rmtree(dst_dir, ignore_errors=True)
+            # 清理半成品发布目录；清理前再次复核目标确实位于 Releases 根内，
+            # 绝不能因非法 version_id 清理根目录之外的目录。
+            cleanup_dir = self._safe_release_cleanup_dir(version_id)
+            if cleanup_dir is not None and cleanup_dir.exists():
+                shutil.rmtree(cleanup_dir, ignore_errors=True)
             # 失败闭环单独容错：闭环本身不可靠时不叠加新异常掩盖原始业务
             # 失败原因；意图保留待 D6 受控核对后幂等补写，不伪造审计成功。
             try:
@@ -730,10 +735,12 @@ class LocalSnapshotBackup:
 
     def mark_release_failed(self, version_id: str) -> dict[str, Any]:
         """标记发布单元失败（留痕，不做回滚动作）。"""
+        release_dir = self._release_dir(version_id)
         manifest = self._load_manifest(
-            self._release_root / version_id, require_files=False)
+            release_dir, require_files=False)
         if manifest is None:
             raise BackupNotFoundError(f"发布单元不存在: {version_id}")
+        self._verify_unit_identity(manifest, version_id)
         self._audit_event(action="release_failed", ref=version_id,
                           success=False, detail={"version_id": version_id})
         return self._record_from_manifest(manifest)
@@ -748,7 +755,7 @@ class LocalSnapshotBackup:
         软件单元回滚（``unit=software``）只替换受控 DB，不覆盖用户新增或更新的
         Library 正文；完整批次（``full``）按同一快照编号连同正文一并恢复。
         """
-        target_dir = self._release_root / previous_version_id
+        target_dir = self._release_dir(previous_version_id)
         if not target_dir.exists():
             raise BackupNotFoundError(
                 f"回滚目标发布单元不存在: {previous_version_id}")
@@ -757,6 +764,7 @@ class LocalSnapshotBackup:
             raise RestoreVerificationError(
                 f"回滚目标清单损坏 / 缺失 / 哈希不符: {previous_version_id}"
             )
+        self._verify_unit_identity(manifest, previous_version_id)
         if manifest.schema_version != self._current_schema_version():
             raise IncompatibleVersionError(
                 f"回滚目标结构版本 {manifest.schema_version} 与当前 "
@@ -1471,21 +1479,67 @@ class LocalSnapshotBackup:
     # 内部：路径安全 / 审计 / 清理
     # ------------------------------------------------------------------ #
 
-    @staticmethod
-    def _safe_rel_name(name: str) -> str:
+    # 盘符前缀（Windows 驱动器，如 C: / D:）；隔离语义下一律拒绝。
+    _DRIVE_PREFIX = re.compile(r"^[A-Za-z]:")
+    # POSIX 与 Windows 两类分隔符都作为分段依据。
+    _SEG_SPLIT = re.compile(r"[/\\]")
+
+    @classmethod
+    def _safe_rel_name(cls, name: str) -> str:
+        raw = name
         name = (name or "").strip()
         if not name or "\x00" in name:
             raise RestoreVerificationError("条目名称为空或含 NUL")
-        if Path(name).is_absolute() or name.startswith("/") or name.startswith("\\"):
-            raise RestoreVerificationError(f"拒绝绝对路径: {name}")
+        # 绝对路径、UNC（\\server\share）、Windows 根（\）一律拒绝。
+        if name.startswith("/") or name.startswith("\\"):
+            raise RestoreVerificationError(f"拒绝绝对 / UNC 路径: {raw!r}")
+        # 盘符路径（C:/x、C:\x、C:x）一律拒绝。
+        if cls._DRIVE_PREFIX.match(name):
+            raise RestoreVerificationError(f"拒绝盘符路径: {raw!r}")
+        parts = [p for p in cls._SEG_SPLIT.split(name) if p != ""]
+        if not parts:
+            raise RestoreVerificationError(f"拒绝空路径: {raw!r}")
+        for part in parts:
+            if part in (".", ".."):
+                raise RestoreVerificationError(f"拒绝路径穿越段: {raw!r}")
         return name
 
     def _safe_rel(self, rel: str) -> str:
         self._safe_rel_name(rel)
-        parts = Path(rel).parts
-        if ".." in parts:
-            raise RestoreVerificationError(f"拒绝路径穿越: {rel}")
         return rel
+
+    def _resolve_within(self, root: Path, name: str, *, root_label: str) -> Path:
+        """校验外部标识为安全相对名，并把解析结果约束在指定根目录内。
+
+        除字符串分段校验外，再对最终 ``resolve`` 结果做根目录归属复核，
+        避免符号链接或路径规范化造成根目录逃逸。
+        """
+        self._safe_rel_name(name)
+        root_resolved = root.resolve(strict=False)
+        candidate = (root / name).resolve(strict=False)
+        if not candidate.is_relative_to(root_resolved):
+            raise RestoreVerificationError(f"拒绝{root_label}目录逃逸: {name!r}")
+        return candidate
+
+    def _backup_dir(self, backup_id: str) -> Path:
+        return self._resolve_within(self._backup_root, backup_id, root_label="备份")
+
+    def _release_dir(self, version_id: str) -> Path:
+        return self._resolve_within(self._release_root, version_id, root_label="发布")
+
+    def _safe_release_cleanup_dir(self, version_id: str) -> Optional[Path]:
+        """失败清理兜底：仅当标识可约束在 Releases 根内时返回安全目录；非法返回 None。"""
+        try:
+            return self._resolve_within(self._release_root, version_id, root_label="发布")
+        except SnapshotError:
+            return None
+
+    @staticmethod
+    def _verify_unit_identity(manifest: BackupManifest, expected_id: str) -> None:
+        """目录标识必须与清单内 backup_id 一致，拒绝借目录别名加载其他单元。"""
+        if manifest.backup_id != expected_id:
+            raise RestoreVerificationError(
+                f"目录标识与清单身份不符: 目录 {expected_id!r} / 清单 {manifest.backup_id!r}")
 
     def _record_from_manifest(self, manifest: BackupManifest) -> dict[str, Any]:
         return {

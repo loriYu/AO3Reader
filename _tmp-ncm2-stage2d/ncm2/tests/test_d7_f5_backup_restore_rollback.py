@@ -1874,3 +1874,183 @@ def test_rollback_release_intent_closed_with_event_link(env):
     rollback_events = {e["event_id"] for e in audit.list_events(
         event_type="EXEC_SUCCESS") if e["action"] == "release_rollback"}
     assert intent["event_id"] in rollback_events
+
+
+# --------------------------------------------------------------------------- #
+# 路径边界收口：外部标识（backup_id / version_id / source_backup_id /
+# previous_version_id）统一在拼接目录前校验；最终解析结果约束在 Backup /
+# Releases 根内；目录标识与清单 backup_id 必须一致。断言落到最终文件系统
+# 与数据库状态，不只检查抛异常。
+# --------------------------------------------------------------------------- #
+
+_BAD_ESCAPE_IDS = [
+    "../x", "../../x", "..\\..\\x", "a/../../b",
+    "/abs/x", "C:/x", "C:\\x", "\\\\server\\share\\x",
+    ".", "..",
+]
+
+
+def _outside_probe(paths: Ncm2Paths) -> tuple[Path, Path]:
+    """在 Backup / Releases 根之外建立探针文件与目录，用于核对逃逸未触碰。"""
+    outside_file = paths.root / "outside_secret.txt"
+    outside_file.write_bytes("探针秘密".encode("utf-8"))
+    outside_dir = paths.root / "outside_probe_dir"
+    outside_dir.mkdir(parents=True, exist_ok=True)
+    (outside_dir / "mark.txt").write_bytes(b"mark")
+    return outside_file, outside_dir
+
+
+def _probe_intact(outside_file: Path, outside_dir: Path) -> None:
+    assert outside_file.exists()
+    assert outside_file.read_bytes() == "探针秘密".encode("utf-8")
+    assert outside_dir.exists()
+    assert (outside_dir / "mark.txt").exists()
+    assert (outside_dir / "mark.txt").read_bytes() == b"mark"
+
+
+@pytest.mark.parametrize("bad_id", _BAD_ESCAPE_IDS)
+def test_restore_rejects_escape_backup_id(env, bad_id):
+    """restore(backup_id)：路径逃逸标识在读取/修改前被拒绝，根外探针不动。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    rec = svc.backup(label="基线")
+    outside_file, outside_dir = _outside_probe(paths)
+
+    with pytest.raises((RestoreVerificationError, BackupNotFoundError)):
+        svc.restore(bad_id)
+
+    assert [r["backup_id"] for r in svc.list_backups()] == [rec["backup_id"]]
+    assert len(_books(db)) == 1
+    _probe_intact(outside_file, outside_dir)
+
+
+def test_restore_software_rejects_escape_backup_id(env):
+    """restore_software(backup_id)：反斜杠路径逃逸被拒绝，现状与探针保留。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    rec = svc.backup_software(label="软件基线")
+    outside_file, outside_dir = _outside_probe(paths)
+
+    with pytest.raises(RestoreVerificationError):
+        svc.restore_software("..\\..\\escape")
+
+    assert [r["backup_id"] for r in svc.list_backups()] == [rec["backup_id"]]
+    assert len(_books(db)) == 1
+    _probe_intact(outside_file, outside_dir)
+
+
+@pytest.mark.parametrize("bad_version",
+                         ["../x", "../../x", "..\\..\\x", "/v", "C:/v", "\\\\s\\v"])
+def test_register_release_rejects_escape_version_id(env, bad_version):
+    """register_release：version_id 逃逸被拒绝，不留半成品发布目录。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    rec = svc.backup(label="基线")
+    outside_file, outside_dir = _outside_probe(paths)
+
+    with pytest.raises(RestoreVerificationError):
+        svc.register_release(bad_version, rec["backup_id"])
+
+    assert _release_dirs(paths) == []
+    assert len(_books(db)) == 1
+    _probe_intact(outside_file, outside_dir)
+
+
+@pytest.mark.parametrize("bad_source", ["../x", "..\\x", "../../x", "/s", "C:/s"])
+def test_register_release_rejects_escape_source_backup_id(env, bad_source):
+    """register_release：source_backup_id 逃逸被拒绝，不复制、不清理根外。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    rec = svc.backup(label="基线")
+    outside_file, outside_dir = _outside_probe(paths)
+
+    with pytest.raises(RestoreVerificationError):
+        svc.register_release("v1", bad_source)
+
+    assert _release_dirs(paths) == []
+    _probe_intact(outside_file, outside_dir)
+
+
+@pytest.mark.parametrize("bad_version", ["../x", "..\\x", "/v", "C:/v", "\\\\s\\v"])
+def test_mark_release_failed_rejects_escape_version_id(env, bad_version):
+    """mark_release_failed：version_id 逃逸被拒绝，不写留痕、不碰根外。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    svc.backup(label="基线")
+    outside_file, outside_dir = _outside_probe(paths)
+
+    with pytest.raises((RestoreVerificationError, BackupNotFoundError)):
+        svc.mark_release_failed(bad_version)
+
+    assert _release_dirs(paths) == []
+    _probe_intact(outside_file, outside_dir)
+
+
+@pytest.mark.parametrize("bad_previous",
+                         ["../x", "..\\x", "../../x", "/v", "C:/v", "\\\\s\\v"])
+def test_rollback_release_rejects_escape_previous_id(env, bad_previous):
+    """rollback_release：previous_version_id 逃逸被拒绝，当前数据与探针不动。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    svc.backup(label="基线")
+    outside_file, outside_dir = _outside_probe(paths)
+
+    with pytest.raises((RestoreVerificationError, BackupNotFoundError)):
+        svc.rollback_release(bad_previous)
+
+    assert len(_books(db)) == 1
+    _probe_intact(outside_file, outside_dir)
+
+
+def test_restore_rejects_directory_alias(env):
+    """目录别名加载被拒绝：目录名与清单 backup_id 不一致时 fail-closed。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    rec = svc.backup(label="基线")
+    src = paths.root / "Backup" / rec["backup_id"]
+    alias = paths.root / "Backup" / uuid.uuid4().hex
+    shutil.copytree(src, alias)
+
+    with pytest.raises(RestoreVerificationError):
+        svc.restore(alias.name)
+
+    assert len(_books(db)) == 1
+
+
+def test_register_release_rejects_source_alias(env):
+    """登记源别名被拒绝：源目录名与源清单 backup_id 不一致时 fail-closed。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    rec = svc.backup(label="基线")
+    src = paths.root / "Backup" / rec["backup_id"]
+    alias = paths.root / "Backup" / uuid.uuid4().hex
+    shutil.copytree(src, alias)
+    outside_file, outside_dir = _outside_probe(paths)
+
+    with pytest.raises(RestoreVerificationError):
+        svc.register_release("v1", alias.name)
+
+    assert _release_dirs(paths) == []
+    _probe_intact(outside_file, outside_dir)
+
+
+def test_valid_uuid_backup_and_semver_register_rollback(env):
+    """合法 UUID 备份 + 合法语义版本号登记与回滚仍正常闭环（合法路径回归）。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    rec = svc.backup(label="基线")
+    assert len(rec["backup_id"]) == 32  # uuid.hex
+
+    svc.register_release("v1.0.0", rec["backup_id"])
+    assert _release_dirs(paths) == ["v1.0.0"]
+
+    svc.rollback_release("v1.0.0")
+    assert len(_books(db)) == 1
+
+
+def test_register_release_illegal_id_does_not_delete_outside_dir(env):
+    """非法 version_id 失败清理不得删除 Releases 根之外的目录。"""
+    paths, db, guard, hs, audit, svc, bid, lib = env
+    rec = svc.backup(label="基线")
+    outside_dir = paths.root / "outside_probe_dir"
+    outside_dir.mkdir(parents=True, exist_ok=True)
+    (outside_dir / "mark.txt").write_bytes(b"mark")
+
+    with pytest.raises(RestoreVerificationError):
+        svc.register_release("../outside_probe_dir", rec["backup_id"])
+
+    assert outside_dir.exists()
+    assert (outside_dir / "mark.txt").exists()
+    assert _release_dirs(paths) == []
+

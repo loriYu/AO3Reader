@@ -1,0 +1,26 @@
+NCM2.0 F-4a R1 外部标识路径边界收口 — 测试记录（Linux 隔离）
+基线复核失败提交：f870cd59151384684330e70fe6412212809d4b5b
+环境：Linux VM；Python 3.12.11；pytest 9.2.0；QT_QPA_PLATFORM=offscreen
+命令口径：QT_QPA_PLATFORM=offscreen PYTHONPATH=src:tests python3 -m pytest <target> -q
+
+一、定向（tests/test_d7_f5_backup_restore_rollback.py）
+- 收集用例：94 例（原 57 例回归 + 新增 37 例路径边界收口用例）
+- 结果：94 passed（21.75s），0 failed，0 error
+
+二、相关回归（F 段 f1/f2/f2 权限/f3/f4/f_batch/f_trial + D6 审计链/服务/入口门禁，10 文件）
+- 结果：68 passed, 2 skipped（12.85s），0 failed
+- 2 skipped 为平台分支用例。
+
+三、全量（pytest -q 全仓）
+- 结果：2479 passed, 17 skipped, 0 failed（420.36s）
+- 17 skipped 均为平台分支 Windows-only / Linux-only 用例；与基线 skipped 数一致。
+- 基线对比：上一轮全量 2442 passed / 17 skipped；本轮增量 +37（新增定向用例），无回归、无失败。
+
+四、环境区分
+- Linux 隔离：本轮实际执行，结果如上。
+- Windows 实机：未运行（Linux VM 无 Windows 环境）；junction/重解析点、D-WIN 1C-R1 继续独立挂账。
+- 真实后端：未执行；未连真实 Cloudreve/WebDAV/S3，未用真实凭据，未做真实写删/迁移/清理。
+
+五、被测文件
+- 源码：src/ncm2/core/snapshot_backup.py（修复后 1717 行）
+- 测试：tests/test_d7_f5_backup_restore_rollback.py（修复后 2056 行，94 例）

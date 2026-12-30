@@ -1,0 +1,83 @@
+# 批次: NCM2.0 主线 F-2（后台记录清理入口 delete_record 隔离行为核查补测）
+# 环境: Linux；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；cryptography 51.0.1；QT_QPA_PLATFORM=offscreen
+# 基线: 远端 main e0a70f677e3bae6208d2393f5ffa8b38e886f097（F-1 Raw 留证；E1/E2/E3/E4 与 F-1 已关闭）
+# 范围: 批次 F 内部，对既有 TaskActionService.delete_record 单条记录清理入口补齐隔离行为测试；
+#       不新增业务实现，不改 service / 装配链 / 生产 app.py，不接通真实云端。
+# 口径: 隔离库 / tmp_path / offscreen；复用既有授权、确认、审计与 fail-closed 机制，不另造平行执行通道；
+#       不使用真实凭据，不执行真实上传 / 下载 / 删除 / 覆盖 / 迁移 / 对账修复 / 清理。
+
+# ============ 一、阶段核对与缺口核对 ============
+#
+# 阶段核对（对照《NCM2.0_第二阶段业务实施顺序.md》105-111 行）：
+#   F-1（试用链 E4 接线）已关闭；本轮仍在批次 F「集成测试与发布回滚验收」内部，不提前 G，
+#   不重开 E1/E2/E3/E4 与 F-1。
+#
+# 既有现状（源码 + 测试只读核对证据）：
+#   - TaskActionService 公开动作：cancel / retry_failed / clear_finished / delete_record / detail。
+#     cancel / retry_failed / clear_finished / detail 既有 test_b2_task_action.py 覆盖；
+#     delete_record 在补测前零用例（grep tests/ 无命中）。
+#   - delete_record 行为（src/ncm2/tasks/action_service.py:145-161）：
+#       未结束 / 待恢复记录在开审计意图之前即拒绝；已结束记录经既有审计门禁（意图持久化 →
+#       mark_started → 删除主表及事件 / 日志 / 结果 → 闭环 SUCCESS）；不触碰书库文件与正文。
+#   - 装配现状：UI / 装配链当前只接 clear_finished（tasks_page._clear_finished）；
+#     delete_record 尚未在 UI / trial_app / app.py 暴露。本轮仅补隔离行为测试固化其门禁，
+#     不接线、不开放新的写入口。
+#
+# 本批改动（测试层，src 零改动）：
+#   - 新增 tests/test_d7_f2_delete_record_action.py，4 例：
+#       1) 已结束记录删除成功：记录及子表行移除、未结束记录保留、审计意图闭环 success/recorded；
+#       2) 未结束记录拒绝：记录保留，未开审计意图；
+#       3) 审计未装配 fail-closed：已结束记录删除被拒，记录保留，无审计意图残留；
+#       4) 空任务标识拒绝：抛 ValueError。
+#
+# 未改动证据：
+#   - git status 仅新增上述测试文件；src/ncm2/tasks/、src/ncm2/ui/、src/ncm2/context.py
+#     生产 / 试用装配链均未出现在 diff；未调整 resolver 顺序，未挂新云端服务。
+
+# ============ 二、蓝图条目对应 ============
+#
+# 批次 F（专题 10：九类后台入口行为核查）：
+#   - 既有后台动作编排入口的隔离行为逐类核查；未结束拒绝、审计缺失 fail-closed、闭环留痕
+#     以数据库最终态 + 审计意图两维断言，不只看返回值。对应测试：
+#     tests/test_d7_f2_delete_record_action.py 4 例。
+# 02-④（任务处理器动作经既有审计门禁）：
+#   - 动作侧写（取消 / 重试 / 清理记录）必须经 AuditService 意图持久化 / STARTED 校验，
+#     审计不可用在副作用前 fail-closed；本批沿用该既有口径，未新增第二套门禁。
+#
+# 本批不涉及：真实云端连通、跨进程 / 跨机器线性化、发布验收报告、程序版本标记、
+#   定时周期检查 / 监控目录 / 拆分子任务等后台入口（未实现类别，继续挂账）。
+
+# ============ 三、测试结果（Linux offscreen） ============
+#
+# 命令: QT_QPA_PLATFORM=offscreen PYTHONPATH=src:tests python3 -m pytest <targets> -q
+#
+# 1. 本批新测试（test_d7_f2_delete_record_action.py）：4 passed
+# 2. 任务 / 后台相关回归（test_b2_task_action / f2_permission / f4 / recovery /
+#    task_recovery_runtime / scheduler / tasks）：58 passed
+# 3. 全量：2440 passed / 17 skipped / 0 failed（全量较基线 2436 增 4 例为本批新测试；
+#    17 skipped 均为平台分支 Windows-only / Linux-only 用例）。
+#
+# 补充核对（既有隔离证据，非本轮新增）：
+#   - UV-9 依赖边界静态专项：src/ncm2/security/dependency_boundary.py 扫描器 +
+#     tests/test_d_alpha_dependency_boundary.py 20 例；绕过路径四查
+#     tests/test_g0_d5_10_write_bypass_four_check.py 5 例；合计 27 passed。
+#     该项隔离实现已有，待独立复核；未自行销账，仍挂 UV-9。
+
+# ============ 四、隔离边界与未完成事项 ============
+#
+# 已遵守：
+#   - 未连真实 Cloudreve / WebDAV / S3；未使用真实凭据；未执行真实上传 / 下载 / 删除 / 覆盖 /
+#     迁移 / 对账修复 / 清理；缤纷 S3 继续暂停，既有对象未触碰；小蓝 Cloudreve/WebDAV 维持隔离。
+#   - 保留 ONCE / max_uses=1、执行前复核、审计阻断与既有隔离边界；未另造绕过既有门禁的执行通道。
+#   - 生产写入在 UV-10（生产可信权威来源）未解决前继续 fail-closed；本批未解除生产写门禁。
+#
+# 未完成 / 真实环境限制（继续挂账，不自行销账）：
+#   - delete_record 尚未在 UI / 装配链暴露；本轮未接线，开放入口属后续专题，未在本批扩大范围。
+#   - 后台定时周期检查 / 失败自动重试 / 续跑 / 监控目录 / 拆分子任务等入口未实现（UV-6）。
+#   - 真实云端连通、上传-回读-核验-补缺真实远端沙箱（UV-2）；真实删除远端演练（UV-3）；
+#     Vault 真实凭据存取 / 锁定解锁 / 迁移真实演练（UV-4）；真实备份损坏可恢复性（UV-5）。
+#   - 跨进程 / 跨机器线性化（UV-7）；FTS / 百万级性能（UV-8）；生产可信链端到端（UV-10 / 挂账①）。
+#   - 发布验收报告可追溯、程序版本标记、回滚到上一可用版本的真实发布链路：挂账① / 部署专题阻断。
+#   - Windows 本机实测（含 junction / 重解析点实机覆盖）、旧版 crypto.py 密文兼容性未验证。
+#   - 本批为隔离演练；隔离测试通过不代表真实后端验收通过，不宣布 NCM 2.0 正式可用。
+#   - 本批收口结论待 ChatGPT 独立源码复核；复核通过前不进入 F 发布与回滚验收后续项。

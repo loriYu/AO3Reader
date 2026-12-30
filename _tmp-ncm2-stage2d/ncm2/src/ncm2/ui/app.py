@@ -32,6 +32,7 @@ from ..library.completion_batch_service import CompletionBatchService
 from ..library.identify_service import IdentifyService
 from ..library.ingest import IngestService, build_import_handler
 from ..cloud.upload_handler import build_upload_handler
+from ..cloud.delete_handler import build_delete_handler
 from ..library.pending_service import PendingService
 from ..library.preview_service import PreviewService
 from ..library.reader import HistoryReader, LibraryReader
@@ -239,6 +240,13 @@ class Ncm2Application:
         self.scheduler.register(
             "cloud-upload",
             build_upload_handler(self.cloud_upload_service, self.repo),
+        )
+
+        # E3：云端删除任务执行消费通道；授权 / 确认 / 执行前身份复核在 DeleteService
+        # 编排层完成。本轮不接真实传输 / 凭据，不向 MainWindow 暴露删除入口。
+        self.scheduler.register(
+            "cloud-delete",
+            build_delete_handler(self.cloud_delete_service, self.repo),
         )
 
         # 先创建主窗口并注册各类任务 handler，再启动调度器；避免启动后入队的

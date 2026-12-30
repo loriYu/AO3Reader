@@ -1,0 +1,138 @@
+# 批次: D7 批次 E3（云端删除工作流 · 候选分流 + 批量执行通道补齐）Linux offscreen 实测
+# 环境: Linux；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；QT_QPA_PLATFORM=offscreen
+# 基线: 远端 main ae5ec2272ccb533817bf18c291949f278b7960af（D-WIN 1C-R1 台账回填；E3 主体 + R1/R2 已在 main）
+# 取证时间: 2026-12-30 18:42:57 +0800
+# 范围: 只补齐 E3 既有单任务编排链之外的两项缺口——云端删除候选只读分流、批量执行
+#       handler；不重做 E3 主体，不改 E1/E2/D4-D7 已验收机制，不进入 E4/F。
+# 口径: 全部远端交互经注入内存 MemoryDeleteTransport（mock transport），隔离库 / tmp_path / offscreen；
+#       不连真实小蓝云盘 / 缤纷云 / 小蓝 S4，不使用真实凭据，无真实上传 / 下载 / 删除 / 覆盖 / 移动 /
+#       复制 / 迁移；不触碰约三万本正式资料；不改 ORM 既有表结构；不扩大为第二用户 / 多用户 / 企业级模型。
+
+# ============ 一、现状核对与差距表 ============
+#
+# 1. NCM1 v0.4.207 删除行为（只读证据：docs/NCM2.0_第二阶段专题覆盖矩阵.md 138-140 行、
+#    docs/NCM2.0_新旧功能映射表.md 29/49 行；本轮 N1 源码 / 正式库 / 资料目录不可达，未触碰）：
+#    - trash_book(library.py:3426)：本地移入回收站 + 记 deleted_at，云端不动；
+#    - restore_book(3555)：本地挪回、清 deleted_at，云端经回调，云端失败不影响本地；
+#    - purge_book(3620)：删本地 → 可选云端回调 → 删 candidates/books → 剔归档索引；purge_all_trash 遍历逐本。
+#    - N1 既有薄弱点：手动删除无快照 / 不登记 sha/size/file_id/版本；云端删除不比对 remote_id/etag/版本；
+#      云端失败不挡本地与 DB；备份盘失败仅 warning；批量逐本 try/catch 入 failed，无整体事务、不回滚已删本。
+#
+# 2. NCM2 E1/E2/D4-D7 既有实现（源码逐行核对）：
+#    - E1 reconcile：MatchStatus 七类（MATCHED/REMOTE_MISSING/LOCAL_MISSING/IDENTITY_MISMATCH/
+#      INCOMPLETE_METADATA/IDENTITY_CONFLICT/REMOTE_READ_FAILED），只读、带判定依据；
+#    - E2 upload_service：单任务编排（build_plan 分流 → enqueue → prepare → 授权 → 确认 → 执行 → 复核），
+#      build_upload_handler 多任务逐条执行 + 进度回流 + 取消中断 + 部分成功汇总；
+#    - D 链：PolicyGate / GrantService(ONCE, max_uses=1) / ConfirmService(一次性凭证) / AuditService(意图持久化/
+#      mark_started/结果闭环) / ModeRegistry 快照；执行前重读远端身份并与授权/确认绑定摘要核验。
+#
+# 3. E3 既有代码（HEAD 已跟踪，46 例基线绿）：
+#    delete_model.py（状态机/RemoteTargetSnapshot/DeleteCandidate/compute_preview_digest）、
+#    delete_service.py（enqueue→preview→request_authorization→confirm_task→execute→recover_pending）、
+#    delete_transport.py（DeleteResult/DeleteTransport）。身份三元组 SHA-256|size|version_snapshot；
+#    ETag 不冒充哈希；None 不折算 0；不确定性 / 冲突 / 读取失败 fail-closed；删除回执不凭成功标完成。
+#
+# 4. 差距表（任务书功能范围 / 安全要求逐条对照）：
+#    ┌ 功能范围 ───────────────────────────────────────┬ 现状 ────────────────────────────┬ 本轮处置 ─┐
+#    │ 1 候选识别：孤立/失效/重复/明确指定              │ 仅支持调用方明确指定；无对账报告  │ 补只读分流│
+#    │                                                │ →删除候选的只读分流              │ 见 A 段   │
+#    │ 2 删除预览：后端/路径/身份/关联/版本/任务/原因  │ DeleteTaskView 已含后端/键/书档/ │ 满足，未改│
+#    │                                                │ 指纹/大小/etag/版本/范围/阶段/复核│           │
+#    │ 3 单项 + 蓝图范围内批量删除                     │ 单任务闭环；无批量执行通道        │ 补 handler│
+#    │ 4 独立确认 + 高风险授权                         │ Grant ONCE + 一次性确认凭证       │ 满足，未改│
+#    │ 5 本地/远端/任务/版本/历史一致性处理           │ 执行前复核 + 版本快照绑定 + 复核态│ 满足，未改│
+#    │ 6 失败/部分成功/未知/远端已不存在              │ 单任务三态；批量部分成功汇总缺失 │ 随 handler│
+#    │ 7 审计 + 可恢复，失败/未知不误标成功            │ 审计意图闭环 + recover_pending    │ 满足，未改│
+#    ├ 安全要求 ───────────────────────────────────────┼──────────────────────────────────┼───────────┤
+#    │ 1 复用既有授权/确认/闸门/审计/执行前复核/锁定  │ 复用；云端对象键经 base 规范化，  │ 满足，未改│
+#    │                                                │ 不涉本地文件路径（PathGuard 作用域）│          │
+#    │ 2 独立 CLOUD_DELETE 授权，不复用 UPLOAD/READ   │ Action.CLOUD_DELETE 固定          │ 满足，未改│
+#    │ 3 授权绑定后端/路径/身份快照/任务范围           │ GrantObject + target_drive/path +  │ 满足，未改│
+#    │                                                │ version_snapshot + scope           │           │
+#    │ 4 执行前及锁定后重核身份/授权/确认范围         │ _recheck_remote + grant.verify +  │ 满足，未改│
+#    │                                                │ confirm.verify_and_consume         │           │
+#    │ 5 身份变化/确认过期/授权失效/审计不可用/身份不可│ 既有 fail-closed 链路             │ 满足，未改│
+#    │   确认 fail-closed                             │                                  │           │
+#    │ 6 不得仅凭本地无记录认定远端可删               │ 预览/execute 均 head 复核；分流   │ 分流层明示│
+#    │                                                │ LOCAL_MISSING 仅入预览            │ 不自动删  │
+#    │ 7 不扩大确认范围，不复用旧授权                 │ 一次性 grant/凭证；ALL 硬拒       │ 满足，未改│
+
+# ============ 0. 编译 / 导入检查 ============
+# 命令: PYTHONPATH=src python3 -m py_compile delete_model.py delete_service.py delete_handler.py __init__.py app.py
+# py_compile: OK（PYCOMPILE_OK）；import: OK（ncm2.cloud 可导入；TASK_TYPE_CLOUD_DELETE / build_delete_handler /
+#        classify_for_delete / DeletePlan / ExcludedDeleteCandidate 可见；context 懒加载无循环导入）
+
+# ============ A. E3 定向（服务层既有 46 + 本轮新增 7 = 53 例）============
+# 命令: QT_QPA_PLATFORM=offscreen PYTHONPATH=src:tests python3 -m pytest
+#       tests/test_d7_e3_delete_service.py tests/test_d7_e3_delete_handler.py -q
+# 结果: 53 passed in 8.99s（0 failed）
+#
+# A1. 既有服务层 46 例（R1/R2 保持未删未放宽）：HOME 闭环、OFFICE 拒绝零删除、上下文/授权/确认/审计
+#     缺失 fail-closed、凭证缺失/重放/对象明细不符拒绝、身份/大小/读取失败中止、入队幂等、重复执行不二次删、
+#     超时不确定不重放、复核仍存在不标成功、ALL 硬拒、并发竞态隔离、SELECTED 单对象、执行审计强制、
+#     None/0 区分、执行前未知大小/版本身份不足阻断。
+#
+# A2. 本轮新增 7 例（tests/test_d7_e3_delete_handler.py）：
+#   1  test_classify_local_missing_identity_complete_eligible   远端孤立身份充分 → 预览候选；book/file 留空；
+#                                                               basis 可追溯；不硬挂本地书档
+#   2  test_classify_local_missing_insufficient_identity_excluded 缺版本身份/置信度不确定/大小未知无 SHA → 排除
+#   3  test_classify_other_statuses_excluded_with_reason         六类对账结论排除并各记依据（一致/上传补缺/
+#                                                               身份不符/元数据不全/冲突/读取失败）
+#   4  test_build_delete_plan_service_wrapper                   服务层 build_delete_plan 复用同一纯函数分流
+#   5  test_delete_handler_runs_to_success_with_progress        cloud-delete 单条闭环 + 进度回流 1/1 + gone
+#   6  test_delete_handler_partial_success_not_masqueraded       部分成功如实汇总 成功 1/2；未授权确认任务 fail-
+#                                                               closed 中止、不触达删除传输；不伪装闭环
+#   7  test_delete_handler_cancel_interrupts_remaining           取消请求中断后续条目，结果为空、删除零调用
+
+# ============ B. E1/E2 既有回归（未改只读适配层 / 对账引擎 / 上传编排）============
+# 命令: QT_QPA_PLATFORM=offscreen PYTHONPATH=src:tests python3 -m pytest
+#       tests/test_d7_e1_cloud_reconcile.py tests/test_d7_e1_r1_cloud_read_assembly.py
+#       tests/test_d7_e2_upload_service.py tests/test_d7_e2_r2_overwrite_scheduler.py -q
+# 结果: 81 passed in 11.61s（0 failed；E1 27 + E1-R1 11 + E2 26 + E2-R2 17）
+
+# ============ C. D 批次生产门禁定向回归（未重写 D5/D6）============
+# 命令: pytest tests/test_d7_batch_d_production_gate.py tests/test_d7_batch_d_r2_application_boot.py
+#       tests/test_d7_batch_d_r2_trusted_mode.py -q
+# 结果: 40 passed in 7.05s（0 failed）
+
+# ============ D. 全量回归 ============
+# 命令: QT_QPA_PLATFORM=offscreen PYTHONPATH=src:tests python3 -m pytest tests/ -q
+# 结果: 2416 passed, 17 skipped, 107 warnings in 321.59s（0 真实失败）
+# 警告: 既有 zipfile 重复名 UserWarning（test_ingest_archive / a26 legacy）与 SQLAlchemy 连接属性弃用告警，
+#       非本轮引入，沿用既有观察项。
+
+# ============ 本轮改动文件清单 ============
+# 新增:
+#   src/ncm2/cloud/delete_handler.py          cloud-delete 任务执行消费通道（逐条执行/进度回流/取消中断/汇总）
+#   tests/test_d7_e3_delete_handler.py        分流 + handler 隔离测试 7 例
+# 修改:
+#   src/ncm2/cloud/delete_model.py            ExcludedDeleteCandidate / DeletePlan / classify_for_delete 纯函数
+#   src/ncm2/cloud/delete_service.py          build_delete_plan 只读分流封装 + execute_authorized 执行通道
+#   src/ncm2/cloud/__init__.py                导出新增符号
+#   src/ncm2/ui/app.py                        对称注册 cloud-delete handler（不暴露 MainWindow 删除入口）
+# 未改: context.py 装配门禁、DPAPI、WindowsCredentialStoreAdapter、E1/E2 服务与适配层、ORM 表结构、
+#       既有 46 例断言。
+
+# ============ 安全口径如何由代码与测试保证 ============
+# 1. 候选分流是纯只读函数：不持有/不调用删除传输；LOCAL_MISSING 候选仅进入预览清单，授权 / 确认 /
+#    执行前身份复核仍走 DeleteService 后续链；测试断言分流不产生任何远端调用。
+# 2. 独立 CLOUD_DELETE：授权动作仍固定 Action.CLOUD_DELETE；分流候选 scope 记 SINGLE，未借上传/读授权。
+# 3. 执行通道不拼装凭证：execute_authorized 按任务落库 credential_id 从 ConfirmService 取回凭证，再复用
+#    execute 既有 grant.verify / confirm.verify_and_consume / audit.mark_started / _recheck_remote 链路；
+#    凭证缺失 / 确认服务未装配 / 凭证已不存在均 fail-closed 中止，零删除传输调用。
+# 4. 批量通道不放宽门禁：handler 逐条执行服务层任务；单条异常不阻断其余，但失败 / 仍存在 / 不确定 /
+#    待核验一律 ok=False，仅 completed/gone 记成功；取消请求中断后续条目，不补删。
+# 5. 身份证据不足不入队：缺权威版本快照 / 置信度 uncertain / 大小未知且无 SHA-256 的远端对象进排除清单，
+#    不进入可删队列。
+# 6. 本地无记录不构成删除依据：远端孤立对象（LOCAL_MISSING）仍须预览 head 复核、执行前重读远端比对、
+#    授权与一次性二次确认；既有服务层 46 例覆盖身份漂移 / 读取失败 / 凭证重放等阻断路径。
+
+# ============ 未覆盖 / 挂账沿用 ============
+# - 真实 HTTP 删除传输（Cloudreve v4 / S3 删除接口）未接入；本轮全部 mock transport，隔离 mock 通过不代表
+#   真实云端删除链路可用。
+# - 远端内部重复去重（同哈希 / 同名多份在远端的重复识别）与远端对象损坏（失效）判定：E1 对账不产出该类
+#   结论，本轮分流不臆造扫描；归后续批次。
+# - 本地回收站 / 待删区 / 待删队列语义拆分、彻底删除 / 清空 / 批量清除入口属蓝图后置准入；本轮未做，
+#   未向 MainWindow / 任务中心暴露删除按钮，未接真实凭据。
+# - Windows 本机实测本轮未执行；PySide6 / audit journal 目录句柄 / 软链等既有平台挂账沿用不销。
+# - E3 主体历史 R1/R2 三轮为隔离 Mock 演练；本轮补齐项仍待 ChatGPT 独立源码复核，复核通过前不宣布生产可用。

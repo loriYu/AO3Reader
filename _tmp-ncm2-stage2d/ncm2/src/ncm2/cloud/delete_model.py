@@ -32,7 +32,8 @@ from ..library.orm import (
     DELETE_VERIFY_UNCERTAIN,
     DELETE_VERIFY_UNVERIFIED,
 )
-from . import base
+from ..security import policy
+from . import base, reconcile
 
 
 class DeleteStage(str, enum.Enum):
@@ -186,3 +187,117 @@ def compute_preview_digest(
         snapshot.identity_fingerprint(),
     ))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True)
+class ExcludedDeleteCandidate:
+    """未进入删除队列的远端对象及排除依据（不臆测、不静默丢弃）。
+
+    云端删除候选只做只读分流：被排除对象保留远端现状，记录排除原因与来源对账
+    结论，供后续复核；不在此发起任何远端读取或删除。
+    """
+
+    remote_key: str
+    source_status: str
+    basis: str
+    book_id: str = ""
+    file_id: str = ""
+
+
+@dataclass(frozen=True)
+class DeletePlan:
+    """删除候选分流结果：合格预览候选 + 排除清单（各带判定依据）。
+
+    ``eligible`` 仅表示"进入预览候选"，不代表已授权、已确认或可删除；每个候选
+    仍须经服务层预览 head 复核、独立高风险授权与一次性二次确认，执行前再重核
+    远端身份。仅凭本地无记录不构成删除依据。
+    """
+
+    eligible: tuple[DeleteCandidate, ...]
+    excluded: tuple[ExcludedDeleteCandidate, ...]
+    backend: str
+
+
+def _reconcile_status(item: Any) -> str:
+    return getattr(item.status, "value", getattr(item.status, "value", str(item.status)))
+
+
+def classify_for_delete(
+    report: Any,
+    backend: base.CloudBackend,
+) -> DeletePlan:
+    """把 E1 只读对账报告分流为云端删除预览候选与排除清单（纯只读，不触达传输）。
+
+    合格（``eligible``）：
+    - ``LOCAL_MISSING``：远端存在、本地无记录（远端孤立对象）。仅在远端身份三元组
+      充分（版本快照 / 大小或 SHA-256 齐备、置信度非 uncertain）时进入预览候选；
+      它仍不是可删除对象，删除前须 head 复核、授权与二次确认。
+
+    排除（``excluded``，各记依据）：
+    - ``MATCHED``：两边身份已一致；
+    - ``REMOTE_MISSING``：本地存在、远端缺失，属上传补缺，不属云端删除；
+    - ``IDENTITY_MISMATCH``：路径相同但身份 / 内容不一致，归属不明，不自动删除；
+    - ``INCOMPLETE_METADATA``：元数据不足，无法判定身份；
+    - ``IDENTITY_CONFLICT``：同名多对象 / 身份冲突，身份不确定；
+    - ``REMOTE_READ_FAILED``：远端读取失败，结果不完整，不得误判为缺失或可删；
+    - ``LOCAL_MISSING`` 但远端描述为空 / 身份证据不足：身份不可对齐，暂不入队。
+
+    本函数不做远端内部重复去重、不判定远端对象损坏；这两类识别归后续批次，不在
+    本轮隔离范围内。
+    """
+    eligible: list[DeleteCandidate] = []
+    excluded: list[ExcludedDeleteCandidate] = []
+    target = backend
+
+    for item in getattr(report, "items", []):
+        status = _reconcile_status(item)
+        local = getattr(item, "local", None)
+        remote = getattr(item, "remote", None)
+        remote_key = getattr(remote, "key", "") if remote is not None else ""
+        book_id = getattr(local, "book_id", "") or ""
+        file_id = getattr(local, "file_id", "") or ""
+
+        if status == reconcile.MatchStatus.LOCAL_MISSING.value:
+            if remote is None:
+                excluded.append(ExcludedDeleteCandidate(
+                    remote_key=remote_key, source_status=status,
+                    basis="对账标记本地缺失但远端描述为空，身份不可对齐，暂不入队",
+                    book_id=book_id, file_id=file_id,
+                ))
+                continue
+            snap = RemoteTargetSnapshot.from_remote(
+                target, remote, book_id=book_id, file_id=file_id,
+            )
+            if not snap.identity_complete():
+                excluded.append(ExcludedDeleteCandidate(
+                    remote_key=remote_key, source_status=status,
+                    basis="远端对象身份证据不足（版本身份 / 大小 / 哈希不全或置信度不确定），暂不入队",
+                    book_id=book_id, file_id=file_id,
+                ))
+                continue
+            eligible.append(DeleteCandidate(
+                snapshot=snap,
+                scope=policy.Scope.SINGLE,
+                object_count=1,
+                basis="远端存在、本地无记录（对账 LOCAL_MISSING）；仅入预览候选，删除前仍须 head 复核、独立授权与二次确认，不凭本地无记录自动删除",
+            ))
+            continue
+
+        reason = {
+            reconcile.MatchStatus.MATCHED.value: "两边身份已一致，无需删除",
+            reconcile.MatchStatus.REMOTE_MISSING.value: "本地存在、远端缺失，属上传补缺，不属云端删除",
+            reconcile.MatchStatus.IDENTITY_MISMATCH.value: "路径相同但身份 / 内容不一致，归属不明，不自动删除",
+            reconcile.MatchStatus.INCOMPLETE_METADATA.value: "元数据不足，无法判定身份，暂不入队",
+            reconcile.MatchStatus.IDENTITY_CONFLICT.value: "同名多对象 / 身份冲突，身份不确定，不自动删除",
+            reconcile.MatchStatus.REMOTE_READ_FAILED.value: "远端读取失败，结果不完整，不得误判为缺失或可删",
+        }.get(status, f"对账状态 {status} 不在本轮云端删除范围")
+        excluded.append(ExcludedDeleteCandidate(
+            remote_key=remote_key, source_status=status, basis=reason,
+            book_id=book_id, file_id=file_id,
+        ))
+
+    return DeletePlan(
+        eligible=tuple(eligible),
+        excluded=tuple(excluded),
+        backend=target.value,
+    )

@@ -71,9 +71,17 @@ from .upload_transport import UploadResult, UploadTransport, iter_chunks
 from .upload_service import LocalSourceReader, UploadService, UploadTaskView
 from .local_reader import GuardedLocalSourceReader
 from .upload_handler import build_upload_handler, TASK_TYPE_CLOUD_UPLOAD
-from .delete_model import DeleteCandidate, DeleteStage, RemoteTargetSnapshot
+from .delete_model import (
+    DeleteCandidate,
+    DeletePlan,
+    DeleteStage,
+    ExcludedDeleteCandidate,
+    RemoteTargetSnapshot,
+    classify_for_delete,
+)
 from .delete_transport import DeleteResult, DeleteTransport
 from .delete_service import DeleteService, DeleteTaskView
+from .delete_handler import build_delete_handler, TASK_TYPE_CLOUD_DELETE
 
 __all__ = [
     "Capabilities",
@@ -126,10 +134,15 @@ __all__ = [
     "build_upload_handler",
     "TASK_TYPE_CLOUD_UPLOAD",
     "DeleteCandidate",
+    "DeletePlan",
     "DeleteStage",
+    "ExcludedDeleteCandidate",
+    "classify_for_delete",
     "RemoteTargetSnapshot",
     "DeleteResult",
     "DeleteTransport",
     "DeleteService",
     "DeleteTaskView",
+    "build_delete_handler",
+    "TASK_TYPE_CLOUD_DELETE",
 ]

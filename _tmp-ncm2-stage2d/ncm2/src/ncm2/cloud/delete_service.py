@@ -49,7 +49,9 @@ from . import base, errors
 from .delete_model import (
     RECOVERABLE_STAGES,
     DeleteCandidate,
+    DeletePlan,
     RemoteTargetSnapshot,
+    classify_for_delete,
     compute_preview_digest,
 )
 from .delete_transport import (
@@ -123,6 +125,18 @@ class DeleteService:
             self._transports[self._backend_value(key)] = transport
 
     # ---------------------------------------------------------------- 入队
+
+    @staticmethod
+    def build_delete_plan(
+        report: Any,
+        backend: Any,
+    ) -> DeletePlan:
+        """从 E1 只读对账报告分流云端删除预览候选（只读，不授权、不触达传输）。
+
+        返回的 eligible 仅为预览候选；授权 / 确认 / 执行前身份复核仍走后续编排链。
+        """
+        target = _normalize_backend(backend)
+        return classify_for_delete(report, target)
 
     def enqueue(self, candidate: DeleteCandidate) -> DeleteTaskView:
         """入队一个明确选定的删除候选；身份不完整 / 选定依据不明即落中止留痕，不入授权。
@@ -461,6 +475,24 @@ class DeleteService:
         self._save(row)
         self._complete_audit(row, Outcome.UNCERTAIN, reason="删除后复核读取失败，待远端核验")
         return _view(row)
+
+    def execute_authorized(self, task_id: str) -> DeleteTaskView:
+        """后台执行通道：对已预览、已授权、已二次确认的任务取回一次性凭证并执行。
+
+        供删除任务 handler 调用；handler 不在其内部拼装授权对象或凭证——凭证由本
+        服务按任务落库的 ``credential_id`` 从 ConfirmService 取回，再复用 ``execute``
+        既有授权 / 确认 / 执行前身份复核与审计链路。任一前置不符仍由 ``execute``
+        fail-closed，本方法不放宽任何门禁。
+        """
+        row = self._require(task_id)
+        if self._confirm is None:
+            return self._abort(row, "高风险确认服务未装配，阻断删除", "confirm_unavailable")
+        if not row.credential_id:
+            return self._abort(row, "缺少已签发确认凭证，阻断删除", "confirm_missing")
+        credential = self._confirm.get(row.credential_id)
+        if credential is None:
+            return self._abort(row, "确认凭证已不存在，阻断删除", "confirm_missing")
+        return self.execute(task_id, credential)
 
     # ------------------------------------------------------------ 重启恢复
 

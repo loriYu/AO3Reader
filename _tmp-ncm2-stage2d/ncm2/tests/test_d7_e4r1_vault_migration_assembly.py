@@ -68,6 +68,7 @@ def test_assemble_migration_service_reuses_vault_and_db(tmp_path: Path) -> None:
         assert mig._db is db  # noqa: SLF001
         # 备份目录默认落在隔离临时目录内部，未指向正式库 / 正式资料目录。
         assert Path(mig._backup_dir).parent == ctx.paths.temp  # noqa: SLF001
+        assert Path(mig._backup_dir).name == "vault-migration-backup"  # noqa: SLF001
         assert vault.unlocked is False  # 装配不解锁 Vault。
     finally:
         ctx.close()
@@ -138,6 +139,26 @@ def test_backup_dir_symlink_escape_rejected(tmp_path: Path) -> None:
         with pytest.raises(RuntimeError, match="隔离临时目录"):
             ctx.attach_vault_migration_service(backup_dir=link)
         assert ctx.get("vault_migration_service") is None
+    finally:
+        ctx.close()
+
+
+def test_default_backup_dir_symlink_escape_rejected(tmp_path: Path) -> None:
+    """默认备份目录已是指向 temp 外的符号链接：跟随解析后越界，装配期 fail-closed。"""
+    ctx, _, _ = _assembled(tmp_path)
+    target = tmp_path / "default-link-outside"
+    target.mkdir()
+    default_link = ctx.paths.temp / "vault-migration-backup"
+    try:
+        os.symlink(target, default_link)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"当前环境不支持创建符号链接: {exc}")
+    try:
+        with pytest.raises(RuntimeError, match="隔离临时目录"):
+            ctx.attach_vault_migration_service()  # 不传 backup_dir，走默认路径
+        assert ctx.get("vault_migration_service") is None
+        # 外部目标未被装配创建 / 写入任何文件。
+        assert list(target.iterdir()) == []
     finally:
         ctx.close()
 

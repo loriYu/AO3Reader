@@ -1,66 +1,63 @@
-# 批次: NCM2.0 主线 E4-R1.1（迁移服务装配接缝：路径隔离 + 数据库一致性复核整改）
+# 批次: NCM2.0 主线 E4-R1.2（迁移装配接缝：默认备份路径统一隔离校验定点修复）
 # 环境: Linux；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；cryptography 51.0.1；QT_QPA_PLATFORM=offscreen
-# 基线: 远端 main fe2d927ec6765297e4da85100752c5e99e0bf970（E4-R1 装配接缝首版；E1/E2/E3 已关闭）
-# 范围: 仅修复 context 装配接缝的两个复核问题；不重写 VaultMigrationService，不改 Vault、
+# 基线: 远端 main de6d167380ef812bbacce630ab2b9da10f7886a3（E4-R1.1 路径边界 + 库一致性整改；E1/E2/E3 已关闭）
+# 范围: 定点修复默认备份路径未走隔离校验的遗漏；不重写 VaultMigrationService，不改 Vault、
 #       A06/A07、A25 业务逻辑与既有测试；不接生产凭据库，不挂生产写入口，不解除生产门禁；
 #       不使用真实凭据、不执行真实迁移；不启动 F/G，不连接真实云端。
 # 口径: 隔离库 / tmp_path / offscreen；复用既有 Vault、授权、审计与 fail-closed 机制，不另造平行执行通道。
 
 # ============ 一、复核问题与改动 ============
 #
-# 问题一：自定义备份目录缺少隔离边界校验。
-#   修复：显式 backup_dir 先经 PathGuard 规范化解析（expanduser / resolve 归一为绝对路径），
-#   根限定为 self.paths.temp；仅允许位于 temp 内部的子目录。拒绝：
-#   - temp 目录本身（resolved == temp）；
-#   - temp 外部目录；
-#   - 父目录穿越（../ 归一后越界）；
-#   - 符号链接 / 重解析点逃逸（PathGuard 跟随链接解析后做根边界，并逐级扫描链接中间件）；
-#   - 绝对路径 / 相对路径 / 别名（~）统一解析后比较，不保留绕过空间。
-#   不合规即在构造服务 / 挂载槽位前 fail-closed；不创建目录、不写文件、不挂载服务。
+# 遗漏：attach_vault_migration_service() 显式 backup_dir 经 PathGuard 校验，但 backup_dir is None
+#       时默认路径 temp/"vault-migration-backup" 未走相同校验；若该默认目录已是指向 temp 外部的
+#       符号链接 / junction / 重解析点，默认装配可能接受越界备份路径。
 #
-# 问题二：数据库与 Vault 实例缺少一致性校验。
-#   修复：先取既有 db_session 与 vault_service；迁移所用候选库 = 传入 database 否则 db_session。
-#   - 候选库缺失 → fail-closed；
-#   - context 已挂载 db_session 时，候选库必须与其为同一实例（is）；
-#   - 候选库必须与既有 Vault 所用数据库（vault._db）为同一实例（is）；
-#   - 任一不一致 / Vault 不存在即装配期 fail-closed，不重新创建 Vault、不切换数据库、
-#     不留部分装配状态（校验全部通过后才构造服务并 attach）。
+# 修复（默认路径与显式路径统一处理）：
+#   - 构造 PathGuard([temp])，raw = 显式 backup_dir 否则 temp/"vault-migration-backup"；
+#   - 两者统一经 guard.resolve() 规范化解析（expanduser / resolve 归一绝对路径，跟随符号链接 /
+#     重解析点）并做根边界与逐级链接逃逸校验；
+#   - 默认目录已存在且指向 temp 外部的链接 / junction / 重解析点，resolve 归一到外部后即拒绝；
+#   - 拒绝 temp 本身 / 外部 / 父目录穿越 / 链接逃逸；不合规在构造服务 / 挂载槽位前 fail-closed，
+#     不创建外部目录、不写文件、不挂载服务。
+#   - 数据库实例一致性校验保持不变（同 Vault 库、同 session 库）。
 #
-# 改动文件：src/ncm2/context.py（attach_vault_migration_service 接缝内补上述两类校验）；
-#           tests/test_d7_e4r1_vault_migration_assembly.py（装配测试增补）。
+# 改动文件：src/ncm2/context.py（attach_vault_migration_service 默认/显式路径统一过 PathGuard）；
+#           tests/test_d7_e4r1_vault_migration_assembly.py（装配测试增补默认目录逃逸用例）。
 # 生产装配链（ui/app.py、ui/trial_app.py）仍不调用本接缝，不解除生产门禁。
 
 # ============ 二、蓝图条目对应 ============
 #
 # 08-3 plain→encrypted 迁移流程（备份 / 逐条校验 / 中断恢复 / 失败回滚）：
-#      服务层 vault_migration.py 已落地；本批仅收紧装配接缝的路径边界与数据库一致性，
+#      服务层 vault_migration.py 已落地；本批仅补齐装配接缝默认备份路径的隔离校验，
 #      不改动服务层加解密 / 备份 / 回滚行为。
-#      对应测试：tests/test_d7_e4r1_vault_migration_assembly.py 13 例。
+#      对应测试：tests/test_d7_e4r1_vault_migration_assembly.py 14 例。
 
 # ============ 三、测试结果（Linux offscreen） ============
 #
 # 命令: QT_QPA_PLATFORM=offscreen PYTHONPATH=src:tests python3 -m pytest <targets> -q
 #
-# 1. E4 定向（test_d7_e4*.py + test_c2c5_ad_clean_service.py）：179 passed
-#    （原服务层 166 + 装配接缝 13）
+# 1. E4 定向（test_d7_e4*.py + test_c2c5_ad_clean_service.py）：180 passed
+#    （原服务层 166 + 装配接缝 14）
 # 2. E1/E2/E3 + D 批次相关回归：570 passed / 2 skipped
 #    （2 skipped 为 test_d6_audit_service.py 两条 Windows 目录同步缺口 fail-closed 专用路径，平台分支）
 # 3. A25 UI 闭环：25 passed
-# 4. 全量：2429 passed / 17 skipped / 0 failed（17 skipped 均为平台分支
-#    Windows-only / Linux-only 用例，非业务未覆盖）；全量较基线 2423 增 6 例为本批新增边界 / 一致性用例。
+# 4. 全量：2430 passed / 17 skipped / 0 failed（17 skipped 均为平台分支
+#    Windows-only / Linux-only 用例，非业务未覆盖）；全量较基线 2429 增 1 例为本批默认目录逃逸用例。
 
-# ============ 四、装配测试覆盖（13 例，原 7 例保留） ============
+# ============ 四、装配测试覆盖（14 例，前序用例全部保留） ============
 #
 # 基础装配：
 # - 未装配：槽位为 None，不擅自构造服务。
-# - 正确装配：取得 VaultMigrationService，复用同一 Vault / 隔离库实例；备份目录落隔离临时目录；
-#   装配不解锁 Vault（unlocked=False）。
+# - 正确装配（默认路径）：取得 VaultMigrationService，复用同一 Vault / 隔离库实例；备份目录为
+#   默认名 vault-migration-backup 且位于隔离临时目录内部；装配不解锁 Vault（unlocked=False）。
 # - 显式备份目录位于 temp 内部：放行并透传解析后路径。
 # 备份目录边界：
 # - temp 外部目录拒绝，槽位 None，未创建目录；
 # - temp 本身拒绝；
 # - 父目录穿越拒绝，槽位 None，未越界落盘；
-# - 符号链接逃逸拒绝（Linux 实机执行；环境不支持创建符号链接时如实 skip）。
+# - 显式路径符号链接逃逸拒绝（Linux 实机执行；环境不支持创建符号链接时如实 skip）；
+# - 默认备份目录已是指向 temp 外部的符号链接：不传 backup_dir 走默认路径，拒绝；槽位 None；
+#   外部目标未产生任何文件。
 # 数据库一致性：
 # - 传入另一库实例与既有 Vault 库不一致 → 拒绝，槽位 None；
 # - 传入与 context db_session 不一致的库 → 拒绝，槽位 None；
@@ -73,12 +70,13 @@
 #   既有对象未触碰；小蓝维持隔离；未解除生产写门禁。
 # - 迁移服务未挂生产写入口；生产链仍由 D4-D7 既有授权 / 确认 / 审计 / 执行前复核 / 闸门约束。
 # - 仍未验收：真实 Cloudreve v4 / S3 链路、真实凭据与轮换、正式库 plain 凭据受控迁移
-#   （须隔离演练通过后单独批准）、Windows 本机实测、旧版 crypto.py 密文兼容性。
+#   （须隔离演练通过后单独批准）、Windows 本机实测（含 junction / 重解析点实机覆盖）、
+#   旧版 crypto.py 密文兼容性。
 # - 本批为隔离 Mock 装配接缝收口；隔离测试通过不代表真实后端 / 正式迁移验收通过。
 
 # ============ 六、改动文件 ============
 #
-# src/ncm2/context.py                                        （attach_vault_migration_service：路径边界 + 库实例一致性校验）
-# tests/test_d7_e4r1_vault_migration_assembly.py            （13 例装配测试）
+# src/ncm2/context.py                                        （默认/显式备份路径统一过 PathGuard 边界校验）
+# tests/test_d7_e4r1_vault_migration_assembly.py            （14 例装配测试）
 #
 # 未修改：Vault、vault_migration.py、clean_service、review_service、ad_clean_service、E1/E2/E3 服务及既有测试。

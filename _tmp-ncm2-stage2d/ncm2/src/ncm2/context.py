@@ -519,9 +519,11 @@ class AppContext:
         - 迁移所用数据库必须与既有 Vault 所用数据库为同一实例；context 已挂载
           ``db_session`` 时还须与其一致；不允许凭传入另一个库实例让迁移记录与凭据条目
           分属不同数据库。
-        - 备份目录仅允许位于隔离临时目录内部的子目录；拒绝临时目录本身、临时目录外部、
-          父目录穿越与符号链接逃逸；不合规即在装配期 fail-closed，不建目录、不写文件、
-          不挂载服务。
+        - 备份目录仅允许位于隔离临时目录内部的子目录；默认路径
+          ``paths.temp/vault-migration-backup`` 与显式 ``backup_dir`` 统一经 PathGuard
+          解析与边界校验。拒绝临时目录本身、临时目录外部、父目录穿越与符号链接 /
+          重解析点逃逸；默认目录已存在且指向 temp 外部的链接 / junction 同样 fail-closed。
+          不合规即在装配期 fail-closed，不建目录、不写文件、不挂载服务。
 
         缺少数据库 / Vault、数据库实例不一致即在装配期 fail-closed，不留可绕开 Vault 的
         迁移编排，也不留下部分装配状态。正式库 plain 凭据迁移须隔离演练通过后单独批准；
@@ -545,21 +547,22 @@ class AppContext:
             raise RuntimeError("迁移服务数据库与既有 Vault 数据库不一致，fail-closed")
 
         temp = self.paths.temp.resolve(strict=False)
-        if backup_dir is None:
-            backup = temp / "vault-migration-backup"
-        else:
-            guard = PathGuard([temp])
-            try:
-                resolved = guard.resolve(Path(backup_dir))
-            except PathGuardError as exc:
-                raise RuntimeError(
-                    f"备份目录隔离校验失败：必须位于隔离临时目录内部，拒绝越界路径: {exc}"
-                ) from exc
-            if resolved == temp or temp not in resolved.parents:
-                raise RuntimeError(
-                    "备份目录必须位于隔离临时目录内部；拒绝临时目录本身 / 外部 / 穿越 / 链接逃逸"
-                )
-            backup = resolved
+        guard = PathGuard([temp])
+        raw = (
+            Path(backup_dir) if backup_dir is not None
+            else temp / "vault-migration-backup"
+        )
+        try:
+            resolved = guard.resolve(raw)
+        except PathGuardError as exc:
+            raise RuntimeError(
+                f"备份目录隔离校验失败：必须位于隔离临时目录内部，拒绝越界路径: {exc}"
+            ) from exc
+        if resolved == temp or temp not in resolved.parents:
+            raise RuntimeError(
+                "备份目录必须位于隔离临时目录内部；拒绝临时目录本身 / 外部 / 穿越 / 链接逃逸"
+            )
+        backup = resolved
 
         service = VaultMigrationService(candidate, vault, backup)
         self.attach("vault_migration_service", service)

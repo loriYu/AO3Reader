@@ -26,6 +26,11 @@ from typing import Any
 
 import pytest
 
+from ncm2.security.signing import (
+    STATUS_LIVE_UNVERIFIED,
+    STATUS_LIVE_VERIFIED,
+    STATUS_NOT_IMPLEMENTED,
+)
 from ncm2.db.database import Database
 from ncm2.security.issuer import PermitIssuer
 from signing_seam import TestPersistentSigningStore
@@ -44,6 +49,7 @@ from ncm2.security import (
     SigningStoreUnavailableError,
     Source,
     StaticSigningStore,
+    SigningSecretStore,
     SigningSource,
     FileFallbackSigningStore,
 )
@@ -182,6 +188,7 @@ def test_file_fallback_rejects_unsupported_format(tmp_path: Path) -> None:
         FileFallbackSigningStore(path, enabled=True).load()
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux Secret Service 不可用 / 无兜底假设专属")
 def test_linux_platform_store_unavailable_without_fallback() -> None:
     from ncm2.security.signing import build_platform_store
 
@@ -195,10 +202,14 @@ def test_unimplemented_platform_adapters_fail_closed() -> None:
         WindowsCredentialStoreAdapter,
     )
 
-    with pytest.raises(SigningStoreUnavailableError):
-        WindowsCredentialStoreAdapter().load()
+    # Keychain 后端未实现，恒 fail-closed。
     with pytest.raises(SigningStoreUnavailableError):
         KeychainStoreAdapter().load()
+    # Windows DPAPI 仅在非 win32 环境抛平台不可用；win32 上归 DPAPI 未验收门禁另测，
+    # 不在本用例把两类状态语义不同的后端混为一口径。
+    if sys.platform != "win32":
+        with pytest.raises(SigningStoreUnavailableError):
+            WindowsCredentialStoreAdapter().load()
 
 
 # --------------------------------------------------------------------------- #
@@ -395,15 +406,98 @@ def test_platform_adapters_declare_honest_status() -> None:
     from ncm2.security.signing import (
         build_platform_store,
         STATUS_LIVE_UNVERIFIED,
+        STATUS_LIVE_VERIFIED,
         STATUS_NOT_IMPLEMENTED,
         WindowsCredentialStoreAdapter,
         KeychainStoreAdapter,
+        FileFallbackSigningStore,
     )
 
-    linux = build_platform_store()
-    assert linux.IMPLEMENTATION_STATUS == STATUS_LIVE_UNVERIFIED
+    backend = build_platform_store()
+    assert backend.IMPLEMENTATION_STATUS == STATUS_LIVE_UNVERIFIED
     assert WindowsCredentialStoreAdapter().IMPLEMENTATION_STATUS == STATUS_LIVE_UNVERIFIED
     assert KeychainStoreAdapter().IMPLEMENTATION_STATUS == STATUS_NOT_IMPLEMENTED
+    assert FileFallbackSigningStore(Path("unused"), enabled=True).IMPLEMENTATION_STATUS == STATUS_LIVE_VERIFIED
+
+
+class _FakeSigningBackend(SigningSecretStore):
+    """门禁专项假后端：固定材料；验收状态由各子类类属性给定（非生产 API）。"""
+
+    IMPLEMENTATION_STATUS = STATUS_LIVE_UNVERIFIED
+
+    def __init__(self, material: SigningMaterial) -> None:
+        self._material = material
+
+    def load(self) -> SigningMaterial:
+        return self._material
+
+
+class _NotImplFake(_FakeSigningBackend):
+    IMPLEMENTATION_STATUS = STATUS_NOT_IMPLEMENTED  # type: ignore[valid-type]
+
+
+class _VerifiedFake(_FakeSigningBackend):
+    IMPLEMENTATION_STATUS = STATUS_LIVE_VERIFIED  # type: ignore[valid-type]
+
+
+class _UnknownStatusFake(_FakeSigningBackend):
+    IMPLEMENTATION_STATUS = "NOT_A_REAL_STATUS"  # type: ignore[valid-type]
+
+
+def _attach_with_fake(monkeypatch, fake: SigningSecretStore):
+    from ncm2.context import AppContext
+
+    monkeypatch.setattr(
+        "ncm2.security.signing.build_platform_store", lambda **kw: fake
+    )
+    return AppContext()
+
+
+def test_gate_rejects_unverified_backend(monkeypatch) -> None:
+    """未验收的平台首选后端直接成功，不得挂为可信生产凭据。"""
+    fake = _FakeSigningBackend(SigningMaterial.generate())
+    ctx = _attach_with_fake(monkeypatch, fake)
+    with pytest.raises(SigningStoreUnavailableError):
+        ctx.attach_production_signing_store()
+    assert ctx.has_signing_material() is False
+    assert ctx._signing_trusted is False
+
+
+def test_gate_rejects_not_implemented_backend(monkeypatch) -> None:
+    fake = _NotImplFake(SigningMaterial.generate())
+    ctx = _attach_with_fake(monkeypatch, fake)
+    with pytest.raises(SigningStoreUnavailableError):
+        ctx.attach_production_signing_store()
+    assert ctx.has_signing_material() is False
+
+
+def test_gate_rejects_unrecognized_status(monkeypatch) -> None:
+    """未识别 / 异常状态保守 fail-closed，不放宽门禁放行。"""
+    fake = _UnknownStatusFake(SigningMaterial.generate())
+    ctx = _attach_with_fake(monkeypatch, fake)
+    with pytest.raises(SigningStoreUnavailableError):
+        ctx.attach_production_signing_store()
+
+
+def test_gate_admits_verified_backend(monkeypatch) -> None:
+    """已验收本地后端放行：PERSISTENT_STORE 来源 + 可信标记 + 类型标记。"""
+    material = SigningMaterial.generate()
+    fake = _VerifiedFake(material)
+    ctx = _attach_with_fake(monkeypatch, fake)
+    ctx.attach_production_signing_store()
+    assert ctx.signing_source() is SigningSource.PERSISTENT_STORE
+    assert ctx.require_persistent_signing() is material
+    assert ctx._signing_store_type == "_VerifiedFake"
+    ctx.close()
+
+
+def test_gate_ignores_instance_status_overwrite(monkeypatch) -> None:
+    """实例上覆写验收状态不能伪装已验收；门禁只读后端类上的状态属性。"""
+    fake = _FakeSigningBackend(SigningMaterial.generate())
+    fake.IMPLEMENTATION_STATUS = STATUS_LIVE_VERIFIED  # type: ignore[valid-type]  # 实例覆写，不应被采信
+    ctx = _attach_with_fake(monkeypatch, fake)
+    with pytest.raises(SigningStoreUnavailableError):
+        ctx.attach_production_signing_store()
 
 
 def test_production_store_fails_closed_without_fallback(tmp_path: Path, monkeypatch) -> None:
@@ -645,6 +739,8 @@ def test_file_fallback_via_production_factory_passes_gate(
     )
     assert ctx.signing_source() is SigningSource.PERSISTENT_STORE
     assert ctx.require_persistent_signing() is ctx._signing_material
+    # 退化到本地兜底时，类型标记必须是兜底 Store，不伪标为 DPAPI / Secret Service。
+    assert ctx._signing_store_type == "FileFallbackSigningStore"
     ctx.close()
 
 

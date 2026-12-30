@@ -116,22 +116,55 @@ class AppContext:
     def attach_production_signing_store(
         self, *, fallback_enabled: bool = False, fallback_dir: Any = None,
     ) -> Any:
-        """生产装配：经平台持久可信 Store 读取 / 解封同一份签名材料。
+        """生产装配：经平台持久可信 Store 读取 / 解封同一份签名材料（口径 B 状态门禁）。
+
+        状态门禁（临时验收要求，非永久禁止 Win/Linux 生产运行）：
+        - ``NOT_IMPLEMENTED``：后端未实现，拒绝挂载为可信生产凭据；
+        - ``LIVE_UNVERIFIED``：平台首选后端未实机验收，不得直接作为可信生产凭据；
+          仅当显式启用文件兜底且已退化到已验收本地兜底时，才按兜底来源放行；
+        - ``LIVE_VERIFIED``：本地受控后端已完成权限 / ACL 收口验收，放行。
 
         首选凭据服务不可用、材料缺失、身份 / 材料校验失败、读取异常、权限不合格
         一律由 Store 层 fail-closed；本方法不生成临时秘密、不静默退化明文兜底，
-        除非 ``fallback_enabled=True`` 显式启用文件兜底。
+        除非 ``fallback_enabled=True`` 显式启用文件兜底。门禁只认后端类上的验收
+        状态属性，不采信实例可覆写伪装；未识别状态按 fail-closed 处理。
         """
-        from .security.signing import SigningSource, build_platform_store
+        from .security.signing import (
+            STATUS_LIVE_UNVERIFIED,
+            STATUS_LIVE_VERIFIED,
+            STATUS_NOT_IMPLEMENTED,
+            SigningSource,
+            SigningStoreUnavailableError,
+            build_platform_store,
+        )
 
         store = build_platform_store(
             fallback_enabled=fallback_enabled, fallback_dir=fallback_dir,
         )
-        self._signing_material = store.load()
+        material = store.load()
+        # 生效后端：首选后端内部退化到兜底时，装配层按兜底 Store 的验收状态判定，
+        # 不把兜底材料伪标为 DPAPI / Secret Service 已验收。
+        effective = getattr(store, "_effective_store", store)
+        status = getattr(type(effective), "IMPLEMENTATION_STATUS", STATUS_NOT_IMPLEMENTED)
+        if status == STATUS_NOT_IMPLEMENTED:
+            raise SigningStoreUnavailableError(
+                "生产装配拒绝未实现后端作为可信凭据来源；不得在本环境宣称该平台已支持"
+            )
+        if status == STATUS_LIVE_UNVERIFIED:
+            raise SigningStoreUnavailableError(
+                "生产装配拒绝未实机验收的平台首选后端作为可信凭据；需退化到显式启用"
+                "且自检通过的已验收本地兜底后才允许装配"
+            )
+        if status != STATUS_LIVE_VERIFIED:
+            # 未识别 / 异常状态保守 fail-closed，不放宽门禁放行。
+            raise SigningStoreUnavailableError(
+                f"生产装配拒绝验收状态未识别的后端: {status!r}"
+            )
+        self._signing_material = material
         self._signing_source = SigningSource.PERSISTENT_STORE
         # 信任依据：本方法是唯一调用受控平台工厂的装配路径；材料由工厂产物解封取得。
         self._signing_trusted = True
-        self._signing_store_type = type(store).__name__
+        self._signing_store_type = type(effective).__name__
         return self._signing_material
 
     def has_signing_material(self) -> bool:

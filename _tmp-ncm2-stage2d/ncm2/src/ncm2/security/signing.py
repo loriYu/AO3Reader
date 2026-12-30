@@ -231,6 +231,16 @@ class EphemeralBootstrapStore(SigningSecretStore):
         return self._material
 
 
+#: 后端实现 / 验收状态（口径 B 生产装配门禁）：
+#: - ``STATUS_NOT_IMPLEMENTED``：后端未实现，不可达即 fail-closed，不得宣称已支持；
+#: - ``STATUS_LIVE_UNVERIFIED``：代码按真实平台 API 落地，但当前环境未实机验收 happy
+#:   path；不得作为可信生产凭据直接挂载，只能在显式启用文件兜底且退化成功时放行；
+#: - ``STATUS_LIVE_VERIFIED``：本地受控后端已完成权限 / ACL 收口验收，可作为可信
+#:   持久来源装配。
+STATUS_NOT_IMPLEMENTED = "UNVERIFIED_NOT_IMPLEMENTED"
+STATUS_LIVE_UNVERIFIED = "IMPLEMENTED_LIVE_UNVERIFIED"
+STATUS_LIVE_VERIFIED = "LIVE_VERIFIED"
+
 _FILE_MODE_MASK = 0o077
 
 
@@ -244,7 +254,12 @@ class FileFallbackSigningStore(SigningSecretStore):
       DACL 判定（所有者 + Administrators，去除 Users / 其他主体，隔离继承）。权限
       过宽或 ACL 边界无法核验即 fail-closed。
     - 这是设计中的弱兜底，不隔离同用户恶意程序；仅在首选凭据服务不可用且显式启用时使用。
+
+    验收状态：本地受控文件，POSIX 0o600 与 Windows NTFS 独占 DACL 已由批次 1B 收口
+    验收，记 :data:`STATUS_LIVE_VERIFIED`；装配层据此承认其为已验收本地兜底来源。
     """
+
+    IMPLEMENTATION_STATUS = STATUS_LIVE_VERIFIED
 
     def __init__(self, path: Path, *, enabled: bool) -> None:
         if not enabled:
@@ -383,12 +398,6 @@ def _material_from_envelope(envelope: object) -> SigningMaterial:
 # 平台适配（隔离）
 # --------------------------------------------------------------------------- #
 
-#: 后端实现 / 验收状态：
-#: - ``IMPLEMENTED_LIVE_UNVERIFIED``：代码按真实平台 API 落地，但当前环境无法实机验收 happy path；
-#: - ``UNVERIFIED_NOT_IMPLEMENTED``：后端未实现，当前环境不可达即 fail-closed，不得宣称已支持。
-STATUS_LIVE_UNVERIFIED = "IMPLEMENTED_LIVE_UNVERIFIED"
-STATUS_NOT_IMPLEMENTED = "UNVERIFIED_NOT_IMPLEMENTED"
-
 #: Secret Service 条目固定属性（公开标识，非秘密）；用于按应用取回同一安装材料。
 _SS_APPLICATION = "ncm2-signing"
 _SS_LABEL = "NCM2 SigningMaterial"
@@ -494,7 +503,10 @@ class WindowsCredentialStoreAdapter(SigningSecretStore):
     def __init__(self, *, fallback_enabled: bool = False,
                  fallback_dir: Optional[Path] = None) -> None:
         self._fallback_enabled = fallback_enabled
-        self._fallback_dir = fallback_dir
+        self._fallback_dir = Path(fallback_dir) if fallback_dir is not None else None
+        # 生效持久来源：默认首选后端；显式退化到文件兜底时指向兜底 Store。
+        # 装配门禁据此判定实际生效后端的验收状态，不把兜底材料伪标为 DPAPI 已验收。
+        self._effective_store: SigningSecretStore = self
 
     def load(self) -> SigningMaterial:
         if sys.platform != "win32":
@@ -504,13 +516,29 @@ class WindowsCredentialStoreAdapter(SigningSecretStore):
         sealed_path = self._sealed_path()
         sealed = self._read_sealed(sealed_path)
         if sealed is not None:
+            # 既有密封块：解封失败（身份 / 上下文不符 / 损坏）直接 fail-closed，
+            # 不静默退化兜底绕过坏密封块。
             plain = _win32_dpapi_unprotect(sealed)
+            self._effective_store = self
             return _material_from_envelope(json.loads(plain.decode("utf-8")))
+        # 首选无既有密封块：显式启用文件兜底时退化到已验收本地兜底；
+        # 未启用兜底则由后端 DPAPI 自建密封块（UNVERIFIED，装配门禁不认作可信）。
+        if self._fallback_enabled:
+            if self._fallback_dir is None:
+                raise SigningStoreUnavailableError(
+                    "文件兜底已启用但未提供兜底目录"
+                )
+            fallback = FileFallbackSigningStore(
+                Path(self._fallback_dir) / "signing_material.json", enabled=True,
+            )
+            self._effective_store = fallback
+            return fallback.load()
         material = SigningMaterial.generate()
         sealed = _win32_dpapi_protect(
             json.dumps(_envelope_dict(material)).encode("utf-8")
         )
         self._write_sealed(sealed_path, sealed)
+        self._effective_store = self
         return material
 
     def _state_dir(self) -> Path:
@@ -538,21 +566,73 @@ class WindowsCredentialStoreAdapter(SigningSecretStore):
                 f"Windows 密封块读取失败: {exc}"
             ) from exc
 
-    @staticmethod
-    def _write_sealed(path: Path, sealed: bytes) -> None:
+    def _write_sealed(self, path: Path, sealed: bytes) -> None:
+        record = {
+            "format_version": SIGNING_FORMAT_VERSION,
+            "sealed_b64": base64.b64encode(sealed).decode("ascii"),
+        }
+        payload = json.dumps(record).encode("utf-8")
+        if sys.platform == "win32":  # pragma: no cover - win32 专属落地
+            self._write_sealed_windows(path, payload)
+            return
+        # 非 win32 保留 0o600（DPAPI 后端在非 win32 不可达，此分支仅为代码兜底）。
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            record = {
-                "format_version": SIGNING_FORMAT_VERSION,
-                "sealed_b64": base64.b64encode(sealed).decode("ascii"),
-            }
             fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(record, f)
+                f.write(payload.decode("utf-8"))
         except OSError as exc:
             raise SigningStoreUnavailableError(
                 f"Windows 密封块写入失败: {exc}"
             ) from exc
+
+    def _write_sealed_windows(self, path: Path, payload: bytes) -> None:
+        """win32 密封块落地：创建句柄存活期内完成 ACL 复核 + 收紧，通过后才写密封记录。
+
+        时序复用批次 1B 文件兜底收口：CREATE_NEW 独占句柄 → ACL 复核 / 收紧兜底 →
+        复核通过后写密封记录 → 关闭句柄。ACL 阶段不写入任何字节；任一环节失败即
+        关闭句柄、清除半成品并 fail-closed，不留可被后续误用的文件。
+        """
+        target = str(path)
+        handle = None
+        try:
+            try:
+                handle = open_exclusive_secret_file(target)
+            except WindowsAclError as exc:
+                discard_partial_file(target)
+                raise SigningStoreUnavailableError(
+                    f"DPAPI 密封块受控文件创建失败: {exc}"
+                ) from exc
+            try:
+                verify_or_restrict_exclusive_acl_handle(handle)
+            except WindowsAclError as exc:
+                close_secret_file(handle)
+                handle = None
+                discard_partial_file(target)
+                raise SigningStoreUnavailableError(
+                    f"DPAPI 密封块 NTFS ACL 未满足独占边界: {exc}"
+                ) from exc
+            try:
+                write_secret_file(handle, payload)
+            except WindowsAclError as exc:
+                close_secret_file(handle)
+                handle = None
+                discard_partial_file(target)
+                raise SigningStoreUnavailableError(
+                    f"DPAPI 密封块写入失败: {exc}"
+                ) from exc
+            close_secret_file(handle)
+            handle = None
+        except SigningStoreUnavailableError:
+            if handle is not None:
+                close_secret_file(handle)
+            discard_partial_file(target)
+            raise
+        except BaseException:
+            if handle is not None:
+                close_secret_file(handle)
+            discard_partial_file(target)
+            raise
 
 
 class KeychainStoreAdapter(_UnverifiedPlatformAdapter):
@@ -589,11 +669,14 @@ class LinuxSecretServiceStore(SigningSecretStore):
 
     def __init__(self, *, fallback_enabled: bool, fallback_dir: Optional[Path]) -> None:
         self._fallback_enabled = fallback_enabled
-        self._fallback_dir = fallback_dir
+        self._fallback_dir = Path(fallback_dir) if fallback_dir is not None else None
+        # 生效持久来源：默认首选钥匙环；退化到文件兜底时指向兜底 Store。
+        self._effective_store: SigningSecretStore = self
 
     def load(self) -> SigningMaterial:
         material = self._load_from_secret_service()
         if material is not None:
+            self._effective_store = self
             return material
         if not self._fallback_enabled:
             raise SigningStoreUnavailableError(
@@ -602,9 +685,11 @@ class LinuxSecretServiceStore(SigningSecretStore):
             )
         if self._fallback_dir is None:
             raise SigningStoreUnavailableError("文件兜底已启用但未提供兜底目录")
-        return FileFallbackSigningStore(
+        fallback = FileFallbackSigningStore(
             self._fallback_dir / "signing_material.json", enabled=True,
-        ).load()
+        )
+        self._effective_store = fallback
+        return fallback.load()
 
     def _load_from_secret_service(self) -> Optional[SigningMaterial]:
         """从 Secret Service 读取 / 首次落库材料。

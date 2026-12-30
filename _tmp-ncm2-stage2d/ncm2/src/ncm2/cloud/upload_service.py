@@ -615,15 +615,38 @@ class UploadService:
 
     @staticmethod
     def _same_precheck_identity(row: UploadTaskRow, remote: base.RemoteObject) -> bool:
-        """执行前复核远端身份与预检快照是否仍一致（指纹 / 大小 / ETag）。"""
-        if remote.has_sha256():
-            if row.remote_fingerprint and remote.fingerprint and \
-                    row.remote_fingerprint.lower() != remote.fingerprint.lower():
+        """执行前复核远端身份与预检快照是否仍一致。
+
+        fail-closed 口径：预检时已经取得的身份字段（指纹 / 指纹算法 / 大小 / ETag），
+        执行前若缺失、变化或算法变化，一律判定身份变化；不得把字段缺失解释成
+        "无法比较，因此一致"。预检未取得的字段不要求执行前一定具备。
+        """
+        # 指纹：预检已取得指纹，执行前必须仍在且取值一致。
+        pre_fp = (row.remote_fingerprint or "").strip().lower()
+        if pre_fp:
+            cur_fp = (remote.fingerprint or "").strip().lower()
+            if not cur_fp or cur_fp != pre_fp:
                 return False
-        if row.remote_size is not None and remote.size is not None and remote.size != row.remote_size:
-            return False
-        if row.remote_etag and remote.etag and remote.etag != row.remote_etag:
-            return False
+
+        # 指纹算法：预检已取得算法，执行前必须仍在且未发生变化。
+        pre_alg = (row.fingerprint_algorithm or "").strip().lower()
+        if pre_alg:
+            cur_alg = (remote.fingerprint_algorithm or "").strip().lower()
+            if not cur_alg or cur_alg != pre_alg:
+                return False
+
+        # 大小：预检已取得大小，执行前不得缺失或变化。
+        if row.remote_size is not None:
+            if remote.size is None or remote.size != row.remote_size:
+                return False
+
+        # ETag：预检已取得 ETag，执行前不得缺失或变化。
+        pre_etag = (row.remote_etag or "").strip().lower()
+        if pre_etag:
+            cur_etag = (remote.etag or "").strip().lower()
+            if not cur_etag or cur_etag != pre_etag:
+                return False
+
         return True
 
     def _overwrite_preview_digest(self, row: UploadTaskRow) -> str:
@@ -654,6 +677,11 @@ class UploadService:
         if remote is None:
             return self._abort(
                 row, "覆盖前远端对象已不存在，需重新预检与确认", "identity_changed",
+            )
+        if remote.identity_confidence == "uncertain":
+            return self._abort(
+                row, "覆盖前远端身份置信度变为 uncertain，需重新预检与确认",
+                "identity_changed",
             )
         if not self._same_precheck_identity(row, remote):
             return self._abort(

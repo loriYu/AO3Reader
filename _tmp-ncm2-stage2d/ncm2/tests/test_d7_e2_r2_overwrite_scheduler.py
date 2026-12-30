@@ -41,7 +41,7 @@ from ncm2.cloud.reconcile import (  # noqa: E402
 from ncm2.core.path_guard import PathGuard, PathGuardError  # noqa: E402
 from ncm2.db.database import Database  # noqa: E402
 from ncm2.core.hash_service import HashService  # noqa: E402
-from ncm2.library.orm import UploadTaskRow  # noqa: E402
+from ncm2.library.orm import ConfirmCredentialRow, UploadTaskRow  # noqa: E402
 from ncm2.security import (  # noqa: E402
     Action,
     AuditService,
@@ -459,3 +459,117 @@ def test_cloud_overwrite_context_rejects_non_upload_action(tmp_path: Path) -> No
             scope=Scope.SINGLE, objects=[{"book_id": "b1", "file_id": "f1"}],
             preview_digest="x", context="cloud_overwrite",
         )
+
+
+# ------------------------------------------------- 7. R1：身份降级不得绕过复核
+
+
+def _run_overwrite_with_degraded_remote(
+    tmp_path: Path, data: bytes, first: RemoteObject, second: RemoteObject,
+) -> tuple[Any, Any, str, UploadTaskView, MemoryUploadTransport]:
+    """走完整授权 + 确认流程，预检取 ``first``，执行前复核切换到 ``second``。"""
+    sha = HashService.hash_bytes(data)
+    transport = MemoryUploadTransport()
+    transport.head_override = lambda key: first
+    reader = MemoryReader({"src/a.txt": data})
+    db, svc, _, _, confirm_svc = _make(tmp_path, transport, reader=reader)
+    _seed_version(db, book_id="b1", sha256=sha, size=len(data))
+
+    local = _local("b1", "f1", "src/a.txt", sha, len(data))
+    plan = svc.build_plan(
+        _report([_identity_mismatch_report(local, first)]), CloudBackend.CLOUDREVE,
+    )
+    view = svc.enqueue(plan.eligible[0])
+    view = svc.prepare(view.task_id)
+    view = svc.request_authorization(view.task_id, source=Source.DEFAULT, scope=Scope.SINGLE)
+    view = svc.confirm_task(view.task_id)
+    credential_id = view.credential_id
+
+    # 确认后、执行前远端身份降级 / 漂移。
+    transport.head_override = lambda key: second
+    view = svc.execute(view.task_id)
+    return db, confirm_svc, credential_id, view, transport
+
+
+def _assert_blocked_zero_put(db: Any, confirm_svc: Any, credential_id: str,
+                             view: UploadTaskView, transport: MemoryUploadTransport) -> None:
+    assert view.stage == "aborted"
+    assert view.error_kind == "identity_changed"
+    # 身份降级 / 漂移：零远端写入。
+    assert transport.puts == []
+    # 覆盖确认凭证未被消费（仍 issued，剩余次数 1）。
+    with db.session() as s:
+        row = s.get(ConfirmCredentialRow, credential_id)
+    assert row is not None
+    assert row.status == "issued" and row.uses_remaining == 1
+
+
+def test_r1_fingerprint_disappears_blocks_overwrite(tmp_path: Path) -> None:
+    data = "R1 指纹从有变无正文".encode("utf-8")
+    fp = "1" * 64
+    first = _remote("src/a.txt", size=len(data), fingerprint=fp,
+                    algorithm="sha256", etag="old-etag", confidence="high")
+    # 执行前指纹消失（算法随之消失），大小 / ETag 仍在。
+    second = _remote("src/a.txt", size=len(data), fingerprint="",
+                     algorithm="", etag="old-etag", confidence="high")
+    db, confirm_svc, credential_id, view, transport = _run_overwrite_with_degraded_remote(
+        tmp_path, data, first, second,
+    )
+    _assert_blocked_zero_put(db, confirm_svc, credential_id, view, transport)
+
+
+def test_r1_etag_disappears_blocks_overwrite(tmp_path: Path) -> None:
+    data = "R1 ETag 从有变无正文".encode("utf-8")
+    fp = "1" * 64
+    first = _remote("src/a.txt", size=len(data), fingerprint=fp,
+                    algorithm="sha256", etag="old-etag", confidence="high")
+    # 指纹 / 大小保留，仅 ETag 消失。
+    second = _remote("src/a.txt", size=len(data), fingerprint=fp,
+                     algorithm="sha256", etag="", confidence="high")
+    db, confirm_svc, credential_id, view, transport = _run_overwrite_with_degraded_remote(
+        tmp_path, data, first, second,
+    )
+    _assert_blocked_zero_put(db, confirm_svc, credential_id, view, transport)
+
+
+def test_r1_fingerprint_algorithm_change_blocks_overwrite(tmp_path: Path) -> None:
+    data = "R1 指纹算法变化正文".encode("utf-8")
+    fp = "1" * 64
+    first = _remote("src/a.txt", size=len(data), fingerprint=fp,
+                    algorithm="sha256", etag="old-etag", confidence="high")
+    # 指纹值保留，但指纹算法由 sha256 变为 etag。
+    second = _remote("src/a.txt", size=len(data), fingerprint=fp,
+                     algorithm="etag", etag="old-etag", confidence="high")
+    db, confirm_svc, credential_id, view, transport = _run_overwrite_with_degraded_remote(
+        tmp_path, data, first, second,
+    )
+    _assert_blocked_zero_put(db, confirm_svc, credential_id, view, transport)
+
+
+def test_r1_size_disappears_blocks_overwrite(tmp_path: Path) -> None:
+    data = "R1 大小从有变无正文".encode("utf-8")
+    fp = "1" * 64
+    first = _remote("src/a.txt", size=len(data), fingerprint=fp,
+                    algorithm="sha256", etag="old-etag", confidence="high")
+    # 指纹 / ETag 保留，大小缺失。
+    second = _remote("src/a.txt", size=None, fingerprint=fp,
+                     algorithm="sha256", etag="old-etag", confidence="high")
+    db, confirm_svc, credential_id, view, transport = _run_overwrite_with_degraded_remote(
+        tmp_path, data, first, second,
+    )
+    _assert_blocked_zero_put(db, confirm_svc, credential_id, view, transport)
+
+
+def test_r1_confidence_uncertain_blocks_overwrite(tmp_path: Path) -> None:
+    data = "R1 置信度变 uncertain 正文".encode("utf-8")
+    fp = "1" * 64
+    first = _remote("src/a.txt", size=len(data), fingerprint=fp,
+                    algorithm="sha256", etag="old-etag", confidence="high")
+    # 字段取值不变，但身份置信度变为 uncertain。
+    second = _remote("src/a.txt", size=len(data), fingerprint=fp,
+                     algorithm="sha256", etag="old-etag", confidence="uncertain")
+    db, confirm_svc, credential_id, view, transport = _run_overwrite_with_degraded_remote(
+        tmp_path, data, first, second,
+    )
+    _assert_blocked_zero_put(db, confirm_svc, credential_id, view, transport)
+

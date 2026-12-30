@@ -22,6 +22,7 @@ from ncm2.config import (  # noqa: E402
     load_paths,
     validate_trial_paths,
 )
+from symlink_seam import create_symlink_or_skip  # noqa: E402
 
 
 @pytest.fixture(scope="session")
@@ -67,7 +68,7 @@ def test_symlink_overlap_rejected(tmp_path, monkeypatch):
     prod = tmp_path / "prod"
     prod.mkdir()
     link = tmp_path / "trial_link"
-    link.symlink_to(prod, target_is_directory=True)
+    create_symlink_or_skip(link, prod, target_is_directory=True)
     monkeypatch.setenv("NCM2_DATA_DIR", str(prod))
     monkeypatch.setenv("NCM2_TRIAL_DATA_DIR", str(link))
     with pytest.raises(TrialPathConflictError):
@@ -143,7 +144,7 @@ def test_validate_symlink_escape_rejected(tmp_path, monkeypatch):
     trial_root.mkdir()
     monkeypatch.setenv("NCM2_TRIAL_DATA_DIR", str(trial_root))
     lib_link = trial_root / "Library"
-    lib_link.symlink_to(outside, target_is_directory=True)
+    create_symlink_or_skip(lib_link, outside, target_is_directory=True)
     paths = Ncm2Paths(
         root=trial_root, library=lib_link, archive=trial_root / "Archive",
         temp=trial_root / "Temp", db_dir=trial_root / "Database",
@@ -182,7 +183,7 @@ def test_injected_symlink_to_config_root_allowed(tmp_path, monkeypatch):
     trial_root.mkdir()
     monkeypatch.setenv("NCM2_TRIAL_DATA_DIR", str(trial_root))
     link = tmp_path / "trial_link"
-    link.symlink_to(trial_root, target_is_directory=True)
+    create_symlink_or_skip(link, trial_root, target_is_directory=True)
     paths = _paths(link, "ncm2_trial.db")
     validate_trial_paths(paths)  # 软链解析后指向同一实际目录，允许通过
 
@@ -196,7 +197,7 @@ def test_injected_symlink_to_other_root_rejected(tmp_path, monkeypatch):
     other.mkdir()
     monkeypatch.setenv("NCM2_TRIAL_DATA_DIR", str(trial_root))
     link = tmp_path / "other_link"
-    link.symlink_to(other, target_is_directory=True)
+    create_symlink_or_skip(link, other, target_is_directory=True)
     paths = _paths(link, "ncm2_trial.db")
     with pytest.raises(TrialPathConflictError):
         validate_trial_paths(paths)

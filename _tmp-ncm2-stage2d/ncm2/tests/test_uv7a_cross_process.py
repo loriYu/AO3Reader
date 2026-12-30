@@ -19,6 +19,7 @@ import os
 import secrets
 import multiprocessing as mp
 import stat
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +45,12 @@ ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src"
 TESTS_DIR = Path(__file__).resolve().parent
 
+# NTFS 不强制 POSIX owner/group/other 位：0o600 模式位在 Windows 不可由 stat
+# 表达。本套件的 POSIX 位独占断言仅在非 Windows 平台生效；秘密文件仍必须存在、
+# 可读且内容匹配（见 worker 读取与 fixture 载荷校验），Windows ACL 独占判定属
+# 后续独立批次的源码适配，本批不删除秘密文件保护断言。
+IS_WIN32 = sys.platform == "win32"
+
 
 # --------------------------------------------------------------------------- #
 # 子进程 worker（spawn 按 ``module:qualname`` 重新导入，必须为模块顶层函数）
@@ -51,11 +58,12 @@ TESTS_DIR = Path(__file__).resolve().parent
 
 
 def _read_secret_file(path: str) -> tuple[bytes, str]:
-    """读取 0o600 秘密文件；权限过宽 / 读取失败抛错（由 worker 记为 setup_error）。"""
+    """读取秘密文件；权限过宽 / 读取失败抛错（由 worker 记为 setup_error）。"""
     p = Path(path)
-    mode = p.stat().st_mode
-    if mode & 0o077 != 0:
-        raise RuntimeError(f"秘密文件权限过宽: {stat.S_IMODE(mode):o}")
+    if not IS_WIN32:
+        mode = p.stat().st_mode
+        if mode & 0o077 != 0:
+            raise RuntimeError(f"秘密文件权限过宽: {stat.S_IMODE(mode):o}")
     data = json.loads(p.read_text("utf-8"))
     return bytes.fromhex(data["secret"]), data["issuer_ref"]
 
@@ -377,7 +385,8 @@ def shared_grant(tmp_path: Path):
     fd = os.open(str(secret_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump({"secret": secret.hex(), "issuer_ref": issuer_ref}, f)
-    assert stat.S_IMODE(secret_path.stat().st_mode) == 0o600
+    if not IS_WIN32:
+        assert stat.S_IMODE(secret_path.stat().st_mode) == 0o600
 
     payload = {
         "grant_id": rec.grant_id,

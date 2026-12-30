@@ -73,6 +73,15 @@ def test_db_failure_journal_ok_is_equivalent_pre_audit(tmp_path: Path):
         task_id="t-2", grant_id="g-2", action="metadata_write",
         object_summary=["b2"],
     )
+    if sys.platform == "win32":
+        # Windows 普通用户态无可证明的目录项持久化机制：journal 判不可靠，
+        # 执行前审计 fail-closed，不伪造持久化成功，也不期待可恢复意图。
+        assert handle.persisted is False
+        assert handle.medium == "unavailable"
+        assert handle.intent_id == ""
+        assert audit.mark_started(handle.intent_id, mode_version="1") is False
+        return
+
     assert handle.persisted is True
     assert handle.medium == "journal"
     assert (journal / "audit_intents.jsonl").exists()
@@ -99,6 +108,13 @@ def test_two_dimensions_separated_success_not_downgraded_on_audit_failure(tmp_pa
     """审计写入失败：业务 SUCCESS 不被降为 UNCERTAIN，审计状态 PENDING_REPAIR。"""
     audit = AuditService(None, journal_dir=tmp_path / "journal")  # 无库 → 执行后审计不可用
     handle = audit.begin_intent(task_id="t-4", grant_id="g-4", action="metadata_write")
+    if sys.platform == "win32":
+        # journal 不可靠：执行前审计 fail-closed，无有效意图，不进入后续结果记账。
+        assert handle.persisted is False
+        assert handle.medium == "unavailable"
+        assert handle.intent_id == ""
+        return
+
     assert handle.persisted is True  # 意图经 journal 可靠持久化
 
     state = audit.complete_intent(handle.intent_id, Outcome.SUCCESS)
@@ -197,6 +213,14 @@ def test_journal_append_only_keeps_prior_snapshot_after_update(tmp_path: Path):
     journal = tmp_path / "journal"
     audit = AuditService(None, journal_dir=journal)
     handle = audit.begin_intent(task_id="j-1", action="metadata_write")
+    if sys.platform == "win32":
+        # journal 不可靠：fail-closed，STARTED 无法登记，不读取追加 journal 行。
+        assert handle.persisted is False
+        assert handle.medium == "unavailable"
+        assert handle.intent_id == ""
+        assert audit.mark_started(handle.intent_id, mode_version="1") is False
+        return
+
     assert handle.persisted
 
     ok = audit.mark_started(handle.intent_id, mode_version="1")
@@ -325,6 +349,15 @@ def test_journal_recovers_prior_intent_after_corrupted_tail(tmp_path: Path):
     journal = tmp_path / "journal"
     audit = AuditService(None, journal_dir=journal)
     handle = audit.begin_intent(task_id="j-2", action="metadata_write")
+    if sys.platform == "win32":
+        # journal 不可靠：fail-closed，不存在可恢复意图；不得伪造持久化条目。
+        assert handle.persisted is False
+        assert handle.medium == "unavailable"
+        assert handle.intent_id == ""
+        reopened = AuditService(None, journal_dir=journal)
+        pending = reopened.list_pending_repair()
+        assert all(p["intent_id"] != handle.intent_id for p in pending)
+        return
 
     # 模拟崩溃时半写的损坏尾行（JSON 未闭合）。
     with open(journal / "audit_intents.jsonl", "a", encoding="utf-8") as f:
@@ -356,6 +389,14 @@ def test_mark_started_falls_back_to_journal_when_db_unavailable(tmp_path: Path):
     journal = tmp_path / "journal"
     audit = AuditService(_BrokenDB(), journal_dir=journal)
     handle = audit.begin_intent(task_id="s-2", action="metadata_write")
+    if sys.platform == "win32":
+        # 库不可用且 journal 不可靠：fail-closed，STARTED 不冒充已登记。
+        assert handle.persisted is False
+        assert handle.medium == "unavailable"
+        assert handle.intent_id == ""
+        assert audit.mark_started(handle.intent_id, mode_version="1") is False
+        return
+
     assert handle.persisted and handle.medium == "journal"
 
     assert audit.mark_started(handle.intent_id, mode_version="1") is True

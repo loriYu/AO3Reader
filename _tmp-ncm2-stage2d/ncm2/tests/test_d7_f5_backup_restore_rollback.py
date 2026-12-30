@@ -35,6 +35,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from ncm2.config import Ncm2Paths
 from ncm2.core.hash_service import HashService
 from ncm2.core.path_guard import PathGuard
+from symlink_seam import create_symlink_or_skip  # noqa: E402
 from ncm2.core.snapshot_backup import (
     BackupConflictError,
     BackupNotFoundError,
@@ -319,7 +320,7 @@ def test_restore_rejects_symlink_escape(env):
     assert listed_lib
     target = listed_lib[0]
     target.unlink()
-    target.symlink_to(outside)
+    create_symlink_or_skip(target, outside)
 
     with pytest.raises(RestoreVerificationError):
         svc.restore(rec["backup_id"])

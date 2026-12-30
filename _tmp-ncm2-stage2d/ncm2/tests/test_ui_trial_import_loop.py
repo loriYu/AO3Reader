@@ -34,6 +34,7 @@ from ncm2.tasks.grant_task_service import GrantTaskError  # noqa: E402
 from ncm2.ui.dialogs import EditBookDialog  # noqa: E402
 from ncm2.ui.pages.import_page import IMPORT_TASK_TYPE  # noqa: E402
 from ncm2.ui.trial_app import build_trial_application  # noqa: E402
+from symlink_seam import create_symlink_or_skip  # noqa: E402
 
 BODY_A = "北山来信，铺陈情节与人物对话。" * 30 + "全文完"
 BODY_B = "南山来信，另一组人物与情节。" * 30 + "全文完"
@@ -188,7 +189,7 @@ def test_trial_isolation_guards(qapp, tmp_path, monkeypatch):
 
         # 3.2 软链逃逸：库内软链指向库外，必须拒绝不跟随（path_blocked）。
         link = paths.library / "逃逸软链"
-        link.symlink_to(outside, target_is_directory=True)
+        create_symlink_or_skip(link, outside, target_is_directory=True)
 
         # 3.3 非支持格式（EPUB / RAR）必须拒绝（format_unsupported）。
         epub = paths.library / "电子书.epub"

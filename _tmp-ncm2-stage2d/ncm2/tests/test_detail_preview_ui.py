@@ -17,6 +17,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtCore import QUrl  # noqa: E402
 
 from ncm2.db.database import Database  # noqa: E402
 from ncm2.library.models import BookDetail, BookSummary  # noqa: E402
@@ -245,11 +246,14 @@ def test_open_source_file_and_dir_opens_local(tmp_path: Path, qapp: QApplication
         lambda url: (opened.append(url.toString()) or True),
     )
 
+    expected_file = QUrl.fromLocalFile(str(fixture)).toString()
+    expected_dir = QUrl.fromLocalFile(str(fixture.parent)).toString()
+
     page._open_source_file()
-    assert opened == [f"file://{fixture}"]
+    assert opened == [expected_file]
 
     page._open_source_dir()
-    assert opened[-1] == f"file://{fixture.parent}"
+    assert opened[-1] == expected_dir
 
 
 def test_privacy_on_disables_open_buttons(tmp_path: Path, qapp: QApplication) -> None:

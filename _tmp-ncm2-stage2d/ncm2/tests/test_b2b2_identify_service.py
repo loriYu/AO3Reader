@@ -25,6 +25,7 @@ os_environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from ncm2.core.hash_service import HashService  # noqa: E402
 from ncm2.core.path_guard import PathGuard  # noqa: E402
+from symlink_seam import create_symlink_or_skip  # noqa: E402
 from ncm2.db.database import Database  # noqa: E402
 from ncm2.library.completion_batch_service import CompletionBatchService  # noqa: E402
 from ncm2.library.identify_service import IdentifyService  # noqa: E402
@@ -485,7 +486,7 @@ def test_package_path_strict_ancestor(env, tmp_path: Path):
     # 类型异常 / 解析异常一律安全拒绝，不扩大单包范围
     assert identify._is_within_package(123, str(root)) is False  # type: ignore[arg-type]
     link = root / "escape"
-    link.symlink_to(other, target_is_directory=True)
+    create_symlink_or_skip(link, other, target_is_directory=True)
     assert identify._is_within_package(str(link), str(root)) is False
 
 

@@ -21,6 +21,7 @@ from ncm2.config import Ncm2Paths
 from ncm2.core.hash_service import HashService
 from ncm2.core.path_guard import PathGuard
 from ncm2.db.database import Database
+from symlink_seam import create_symlink_or_skip  # noqa: E402
 from ncm2.library.ingest import IngestService
 from ncm2.library.ingest.models import (
     REJECT_ACCESS_DENIED,
@@ -145,7 +146,7 @@ def test_path_blocked_symlink_unc_device_excluded(env):
     target = ext / "真实正文.txt"
     target.write_text(BODY, encoding="utf-8")
     link = ext / "软链正文.txt"
-    link.symlink_to(target)
+    create_symlink_or_skip(link, target)
 
     prod = tmp / "prod"
     prod.mkdir()
@@ -213,7 +214,7 @@ def test_snapshot_rejects_reparse_after_snapshot(env, tmp_path: Path):
     f.write_text(BODY, encoding="utf-8")
     snap = policy.snapshot(policy.resolve_source(f))
     f.unlink()
-    f.symlink_to(target)
+    create_symlink_or_skip(f, target)
     with pytest.raises(SourcePolicyError):
         policy.verify(f, snap)
 

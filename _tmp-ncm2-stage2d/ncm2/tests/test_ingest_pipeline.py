@@ -20,6 +20,7 @@ from ncm2.config import Ncm2Paths
 from ncm2.core.hash_service import HashService
 from ncm2.core.path_guard import PathGuard
 from ncm2.db.database import Database
+from symlink_seam import create_symlink_or_skip  # noqa: E402
 from ncm2.library.ingest import (
     STATE_CANDIDATE,
     STATE_DUPLICATE,
@@ -317,7 +318,7 @@ def test_symlink_file_to_outside_root_rejected(env, tmp_path: Path):
     (outside / "外来.txt").write_bytes(_body().encode("utf-8"))
 
     link = paths.library / "指向外部.txt"
-    link.symlink_to(outside / "外来.txt")
+    create_symlink_or_skip(link, outside / "外来.txt")
 
     report = svc.import_paths([str(paths.library)])
     assert report.ingested == 0
@@ -335,7 +336,7 @@ def test_symlink_dir_to_outside_not_recursed(env, tmp_path: Path):
     (outside / "外部章节.txt").write_bytes(_body().encode("utf-8"))
 
     linkdir = paths.library / "外链目录"
-    linkdir.symlink_to(outside, target_is_directory=True)
+    create_symlink_or_skip(linkdir, outside, target_is_directory=True)
 
     report = svc.import_paths([str(paths.library)])
     assert report.ingested == 0

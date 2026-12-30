@@ -130,7 +130,7 @@
 # 4-4 并发版本锁定：分布式并发版本锁在 ingest/versioning.py:8 显式标注后置；本地单人桌面场景以 DB 事务 + 入口
 #      目标串行锁约束，不引入分布式锁。
 
-# ============ 五、测试结果（Linux offscreen，当前 HEAD 494f4c4） ============
+# ============ 五、测试结果（Linux offscreen；开工基线 494f4c4，本轮未改源码，结果在当前 main HEAD 复跑） ============
 #
 # 命令: QT_QPA_PLATFORM=offscreen PYTHONPATH=src:tests python3 -m pytest <targets> -q
 #
@@ -138,9 +138,10 @@
 #    - crypto_vault 21 / vault_migration 5 / identity 18 / clean_service 14 / review_service 11 /
 #      redact_ext 11 / e4r1_vault_unlock 13 / e4r1_clean_identity 6 / e4r1_review_gate 6 /
 #      e4r1_redact_wiring 4 / e4r1_1 7 / e4r1_2 12 / e4r1_3 11 / c2c5_ad_clean_service 27
-# 2. E1/E2/E3 + D 批次相关回归：284 passed
+# 2. E1/E2/E3 + D 批次相关回归：570 passed / 2 skipped
 #    （E1 只读 / 装配 / HTTP 只读 / 凭据方案 / 回环主机；E2 上传 / 覆盖调度；E3 删除服务 / handler；
-#      D4 授权入口 / D5 任务链 / D6 审计链 / 确认 / 入口审计闸门 / 生产闸门）
+#      D4 授权入口 / D5 任务链 / D6 审计链 / 确认 / 入口审计闸门 / 生产闸门；
+#      2 skipped 为 test_d6_audit_service.py 两条 Windows 目录同步缺口 fail-closed 专用路径，平台分支）
 # 3. A25 UI 闭环：test_c2c5_r3_ui_loop.py 25 passed
 # 4. 全量：2416 passed / 17 skipped / 0 failed（沿用当前 HEAD 全量复跑；17 skipped 均为平台分支
 #    Windows-only / Linux-only 用例，非 E4 业务未覆盖）

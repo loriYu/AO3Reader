@@ -1,0 +1,173 @@
+# 批次: NCM2.0 主线 E4（凭据 Vault 与清洗闭环）· 主线收口核对
+# 环境: Linux；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；cryptography 51.0.1；QT_QPA_PLATFORM=offscreen
+# 基线: 远端 main 494f4c4aec4d4764b784b0bdf0ff0bfa54d96028（E3 候选分流与批量执行通道 Raw 留证；E1/E2/E3 已关闭）
+# 取证时间: 2026-12-30 19:16:32 +0800
+# 范围: 只读核对 E4 前置条件与既有实现，逐条对照蓝图（《NCM2.0_第二阶段业务实施顺序.md》99–103 行、
+#       专题矩阵 07/08/A25），列本批实际缺口并复跑定向 / 相关回归 / 全量；本轮不新增、不改写源码与测试，
+#       不重开 E1/E2/E3 与 D4–D7 已验收机制，不进入 F 集成发布。
+# 口径: 全部远端 / 写回交互经注入内存 reader / Mock Adapter；隔离库 / tmp_path / offscreen；隔离测试只使用专门
+#       生成的假凭据；不连真实小蓝云盘 / 缤纷云 / 小蓝 S4，不使用真实凭据，无真实上传 / 下载 / 删除 / 覆盖 /
+#       移动 / 复制 / 迁移；不碰正式资料目录与既有隔离库；不扩大为第二用户 / 多用户 / 企业级模型。
+
+# ============ 一、前置条件核对 ============
+#
+# 1. 批次 D（04 提供者 / 持久化 / 临时授权 / 三类测试 / 三态脱敏）已在主线落地并通过回归：
+#    PolicyGate、GrantService（ONCE, max_uses=1）、ConfirmService（一次性凭证）、AuditService（意图持久化 /
+#    mark_started / 结果闭环）、ModeRegistry 快照均在 284 例 D 批次回归内绿。
+# 2. E1 云端只读适配、E2 上传补缺、E3 删除工作流已在主线关闭并保留既有机制；E4 复用同一凭据 / 授权 / 确认 /
+#    审计 / 路径守卫 / 执行前复核骨架，不另造平行执行通道。
+# 3. 08 正式凭据迁移在隔离演练通过后单独批准（顺序文档 103 行）；本轮不触发正式迁移，不接触真实凭据库。
+
+# ============ 二、蓝图 E4 条目对照表（源码逐行核对） ============
+#
+# 08 · 密码库凭据（矩阵 182–201 行）
+# ─────────────────────────────────────────────────────────────────────────────
+# 条目 | 实现位置 | 关键行为 | 测试 | 状态
+# 08-1 Vault 密钥派生 / Fernet 加解密 / 锁定状态 / 会话内存清理 / 日志脱敏登记
+#      | src/ncm2/core/crypto.py、src/ncm2/security/vault.py
+#      | PBKDF2-HMAC-SHA256（默认 600,000 轮）+ Fernet；版本化密文包（版本 / 算法 / 轮次 / salt / 密文）；
+#        unlock 后口令仅持内存，lock 释放引用并尽力清理；解密失败 / 口令错误 / 密钥不可用 / 密文损坏 fail-closed，
+#        不降级明文、不持久化派生密钥；空口令拒绝；不承诺 Python 内所有内存副本物理清零。
+#      | test_d7_e4_crypto_vault.py 21、test_d7_e4r1_vault_unlock.py 13
+#      | 已落地
+# 08-2 凭据条目模型与加密存储（后端 / 账户 / 用途隔离，轮换 / 终态历史共存）
+#      | src/ncm2/library/orm.py CredentialEntryRow / VaultMetaRow、src/ncm2/security/vault.py
+#      | 新条目只存 encrypted_payload，plain_payload 仅迁移演练遗留；同范围至多一条 active，冲突拒绝不覆盖；
+#        轮换置旧 rotated、新条目 version_no 递增并经 prev_credential_id 追溯；吊销 / 过期终态不可经更新复活；
+#        视图 / 异常不回显密钥。
+#      | crypto_vault 内隔离 / 冲突 / 终态 / 不可复活用例
+#      | 已落地（条目类型账户 / 百度 / 压缩包密码当前由 scheme/purpose 自由串承载，未做枚举细分，见四-2）
+# 08-3 plain→encrypted 迁移流程（备份 / 逐条校验 / 中断恢复 / 失败回滚）
+#      | src/ncm2/security/vault_migration.py VaultMigrationService
+#      | 迁移前导出备份 JSON；逐条加密后回读解密校验与原明文一致才清空明文；检查点记录已迁移清单；
+#        stop_after 模拟中断后可从检查点恢复（先回读已迁移条目可解密再续跑）；失败可从备份回滚并逐字段核对；
+#        verify_consistency 统计备份与当前一致性；成功 / 失败 / 中断 / 恢复 / 回滚在 credential_migration_runs 留痕。
+#      | test_d7_e4_vault_migration.py 5（真实隔离库 + 临时文件操作，非 mock 返回值）
+#      | 已落地（演练编排由测试 / 受控入口构造；未进 context 槽位、未挂生产写入口，见四-3）
+# 08-4 敏感参数脱敏：payload / 日志 / 异常 / 缓存不落明文
+#      | src/ncm2/security/redact_ext.py（独立扩展层，先调 D6 既有 redact，再补 Authorization 头 / URL query 敏感
+#        参数 / Token/Secret/Password/API Key/Signature 等字段）；不改 D6 事件结构 / 授权判断 / 审计机制。
+#      | test_d7_e4_redact_ext.py 11、test_d7_e4r1_redact_wiring.py 4
+#      | 已落地
+# 08-5 凭据读取接入执行入口与业务；锁定态拒绝受保护操作
+#      | src/ncm2/cloud/credentials.py CredentialResolver / VaultCredentialResolver / ScriptedCredentialResolver；
+#        src/ncm2/cloud/http_transport.py 取用接缝
+#      | 生产 resolver 包装 VaultService；resolver 缺失 / 引用为空 / 条目不存在 / 终态 / 解密失败统一 fail-closed，
+#        不回退明文配置 / 默认凭据 / 历史遗留凭据；异常消息只留分类与引用名，不带回解密明文。
+#      | test_d7_e1_r3_credential_scheme.py（E1-R3 凭据方案）
+#      | 已落地（生产链有意未挂 vault，隔离形态 resolver 为 None，命中需凭据后端即阻断，见四-3）
+#
+# 07 · 清洗版本一致性（矩阵 155–180 行）
+# ─────────────────────────────────────────────────────────────────────────────
+# 07-1 五级身份模型与不可变版本标识
+#      | src/ncm2/library/identity.py
+#      | 资料 / 文件 / 版本 / 副本 / 远端对象五级快照；指纹只认原始字节 SHA-256 / 大小 / 规范化标识；ETag / 文件名 /
+#        目录路径不得冒充内容哈希；远端 present=False 明确不存在，不伪造字段；快照往返后重新核验。
+#      | test_d7_e4_identity.py 18、test_d7_e4r1_clean_identity.py 6
+#      | 已落地
+# 07-2 原始版本留痕 / 当前版本状态推进 / 冲突停止 / 失败留场
+#      | src/ncm2/library/clean_service.py、src/ncm2/library/ingest/versioning.py
+#      | 清洗前后指纹 / 大小 / 规则版本与摘要留痕；同内容不重复建行；内容变化生成新版本、父子链追溯；
+#        多候选不确定 / 身份缺失 / 指纹大小矛盾停止待人工；历史行不物理删除。
+#      | test_d7_e4_clean_service.py 14、identity 冲突判定用例
+#      | 已落地
+# 07-3 清洗闭环 A06（候选发现 / 预览 / 受控写回 / 回读核验 / 失败恢复）
+#      | src/ncm2/library/clean_service.py CleanService
+#      | 幂等键（路径 + 原始 SHA-256 + 大小 + 规则版本）；身份不完整预览前中止；预览固化清洗前快照与清洗后指纹；
+#        规则版本 / 摘要变化不沿用旧预览；审计门禁（未持久化 / 异常阻断写回）；写回前重读原始对象身份；写回后经
+#        Adapter 回读实际写入结果核对 SHA-256 / 大小，回读失败 / 不符不标完成；缺 Adapter fail-closed；原始对象不被覆盖；
+#        recover_pending 重读原始身份核验后再定，不盲目重放。
+#      | test_d7_e4_clean_service.py 14、test_d7_e4r1_2_remote_link_reverify.py 12、
+#        test_d7_e4r1_3_remote_version_authority.py 11
+#      | 已落地
+# 07-4 远端身份关联快照与重传后重核验
+#      | clean_service.reverify_remote_link、RemoteIdentityLinkRow
+#      | 仅已完成写回任务可核验；核验重读本地权威当前版本（不读入队 / 旧快照冒充当前）；远端身份来自 Adapter 实际返回；
+#        指纹算法强制 sha256、非空且为合法 64 位十六进制、与清洗产物一致；远端 local_version_id 显式提供且与本地当前
+#        版本一致，缺键 / 空值不回退本地值；读取失败 / 对象缺失 / 指纹不符 / 大小不符 / 版本不一致 fail-closed；
+#        snapshot_version 递增、旧快照保留，旧快照不冒充当前事实。
+#      | test_d7_e4r1_2 12、test_d7_e4r1_3 11（含 R1.3.1 唯一 current 版本替换场景修正）
+#      | 已落地
+# 07-5 人工复核 A07（候选 / 逐项勾选 / 人工结论 / 隔离写回 / 旧本清单）
+#      | src/ncm2/library/review_service.py ReviewService
+#      | 候选登记前后快照递归脱敏；逐项勾选可单独追溯；零明细 / 仍有 pending 明细拒绝提交结论；服务不把 approved
+#        自动推断为 confirmed；非 confirmed 拒绝写回；写回经隔离 Adapter；旧本只记清单、Adapter 不提供删除方法、默认
+#        不自动删旧本；结论落库含操作者 / 时间 / 对象身份 / 快照；持久化入口写库前脱敏。
+#      | test_d7_e4_review_service.py 11、test_d7_e4r1_review_gate.py 6、
+#        test_d7_e4r1_1_review_persist_redact.py 7
+#      | 已落地
+#
+# A25 · 广告清洗闭环（矩阵 177 行；C2–C5 落地）
+# ─────────────────────────────────────────────────────────────────────────────
+# A25 只读重扫 / 预览对照 / 取消 / 单本·批量确认受控写回 / 备份保护与还原 / 逐本结果
+#      | src/ncm2/library/ad_clean_service.py AdCleanService、src/ncm2/ui/pages/ad_clean_page.py
+#      | scan_books 单本 / 批量只读重扫；preview 差异对照；cancel 取消不写入；confirm 单本、confirm_batch 批量，
+#        逐本独立结果（written 成功 / failed 失败 / rejected 跳过拒绝；恢复结果区分 FAILED / UNCERTAIN）；
+#        写回前备份，写回失败补偿还原并回读核验；restore 按备份原件还原；批量确认维护已预览白名单，未预览整批拒绝、
+#        scope 与勾选集一致；复用既有 writer / entry / grant / 审计骨架，不另造平行写回体系。
+#      | test_c2c5_ad_clean_service.py 27、test_c2c5_r3_ui_loop.py 25
+#      | 已落地（生产写入门禁挂账①未解除，见六-1）
+
+# ============ 三、本批实际缺口核对结论 ============
+#
+# 经源码与测试逐项核对：E4 蓝图三大块（08 Vault / 07 五级身份与清洗闭环 / A25 广告清洗闭环）的服务层
+# 实现与隔离测试在主线已落地，E4 定向 166 例、相关回归与全量均通过；未发现证据确凿、属 E4 服务层范围、
+# 且未被后置条款覆盖的新增功能缺口。本轮据此不新增 / 不改写源码与测试，不重开已通过机制。
+#
+# 候选后续项（非本轮施工，待主线复核 / 单独批准后再定，见四与六）：
+# - 装配接线与真实云端链路属 F 集成 / 后续批次范围，不在 E4 服务层内提前接线。
+# - 条目类型枚举、迁移入口装配等为可选收口项，是否纳入后续切片待复核拍板。
+
+# ============ 四、候选后续项（待确认，本轮未改动） ============
+#
+# 4-1 条目类型细分：CredentialEntryRow 的 scheme/purpose 当前为自由串；N1 三类条目（账户 / 百度分享 / 压缩包解压
+#      密码）在 NCM2 尚未落枚举约束。正式凭据迁移后置，本批不细分。
+# 4-2 迁移服务装配接缝：VaultMigrationService 未进 context 槽位、无 attach 装配方法（对照 cloud_read/upload/
+#      delete 与 vault/clean/review 的预留接缝）。迁移为一次性编排，D7 设计由受控入口 / 测试构造；是否补预留装配
+#      方法属集成收口判断，本轮不擅补。
+# 4-3 生产链有意未挂 vault/clean/review：context 已预留槽位与 attach 方法，app.py 生产 / 试用链当前未调用；
+#      resolver 在 vault 未装配时为 None，命中需凭据后端即阻断。该形态与 E4 隔离口径一致，接线后置到集成批次。
+# 4-4 并发版本锁定：分布式并发版本锁在 ingest/versioning.py:8 显式标注后置；本地单人桌面场景以 DB 事务 + 入口
+#      目标串行锁约束，不引入分布式锁。
+
+# ============ 五、测试结果（Linux offscreen，当前 HEAD 494f4c4） ============
+#
+# 命令: QT_QPA_PLATFORM=offscreen PYTHONPATH=src:tests python3 -m pytest <targets> -q
+#
+# 1. E4 定向（test_d7_e4*.py + test_c2c5_ad_clean_service.py）：166 passed
+#    - crypto_vault 21 / vault_migration 5 / identity 18 / clean_service 14 / review_service 11 /
+#      redact_ext 11 / e4r1_vault_unlock 13 / e4r1_clean_identity 6 / e4r1_review_gate 6 /
+#      e4r1_redact_wiring 4 / e4r1_1 7 / e4r1_2 12 / e4r1_3 11 / c2c5_ad_clean_service 27
+# 2. E1/E2/E3 + D 批次相关回归：284 passed
+#    （E1 只读 / 装配 / HTTP 只读 / 凭据方案 / 回环主机；E2 上传 / 覆盖调度；E3 删除服务 / handler；
+#      D4 授权入口 / D5 任务链 / D6 审计链 / 确认 / 入口审计闸门 / 生产闸门）
+# 3. A25 UI 闭环：test_c2c5_r3_ui_loop.py 25 passed
+# 4. 全量：2416 passed / 17 skipped / 0 failed（沿用当前 HEAD 全量复跑；17 skipped 均为平台分支
+#    Windows-only / Linux-only 用例，非 E4 业务未覆盖）
+#
+# 说明: 本轮未改动源码 / 测试，上述定向与回归结果为当前 HEAD 基线复跑；既有 zipfile 重名 UserWarning 与
+#       SQLAlchemy 弃用告警非本轮引入。
+
+# ============ 六、未完成事项与真实环境限制（如实挂账，不伪报） ============
+#
+# 6-1 生产写入门禁挂账①未解除：ModeRegistry / 上下文提供者 / PolicyGate 生产装配未定型；隔离试用内存提供者
+#     豁免仅限隔离试用形态，不作为生产口径。E4 服务未开放真实云端写入口。
+# 6-2 真实云端链路未验收：Cloudreve v4 / S3 上传 / 删除 / 备份盘写入、真实凭据与真实轮换均未在真实小蓝云盘 /
+#     缤纷云 / 小蓝 S4 验证；隔离 mock 通过不代表真实链路可用。缤纷 S3 继续暂停，既有对象未触碰。
+# 6-3 真实凭据 Vault 未接正式库：N1 正式库 accounts / baidu_accounts / password_entries 全部 plain 形态，
+#     尚未经受控迁移进入 NCM2 Vault；正式迁移须隔离演练通过后单独批准。
+# 6-4 Windows 本机实测本轮未执行（本环境为 Linux VM）；PySide6 未装、audit journal 目录句柄 Errno 13、
+#     软链 WinError 1314 等既有平台挂账沿用不销，不以 Linux 结果冒充 Windows 通过。
+# 6-5 旧版 core/crypto.py 源码不在仓内，不声称与旧版密文格式兼容；PBKDF2 解锁耗时在目标生产环境部署前实测复核。
+# 6-6 规则误判反馈回流、词典增删、规则导入导出、测试实验室沿用 C1 遗留口径，不在 E4 范围。
+
+# ============ 七、沿用历史提交链（E4 服务层，未在本轮改动） ============
+#
+# ccd70f3ff37abb135bd09b2f77aeade5a0a16f75  E4 初版：Vault(PBKDF2+Fernet)、五级身份、A06/A07、脱敏扩展层与装配槽位
+# 5501877f1ef97188998f59dd5c77606aa7ea310a  E4-R1：脱敏五出口接线 / Vault 口令验证与初始化 / A07 全明细闸门 / A06 写回前后身份核验与回读
+# 3edeac524bb59bb958cf3bc1e191a61b0d1ea01d  E4-R1.1：review_service 持久化入口接 redact_ext
+# 60e7555b897e2a4e33b4e53bd9d6949a5fd9b6fc  E4-R1.2：Mock 重传后远端快照重核验（snapshot_version 递增、旧快照不冒充当前）
+# c02ad4f18da27158a5fce669920c2d028c97d00f  E4-R1.3：重读权威当前版本；远端指纹 / 版本 ID 强校验，缺键不回退本地值
+#
+# 隔离边界：本批为隔离 Mock 复核收口；真实云端删除 / 上传 / 凭据 / 生产写入门禁仍全部未验收，复核通过前不宣布
+# E4 生产可用，不进入 F 集成发布。

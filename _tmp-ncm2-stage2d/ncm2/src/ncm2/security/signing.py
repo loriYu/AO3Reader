@@ -199,6 +199,20 @@ class SigningSecretStore(abc.ABC):
         """读取并解封一份材料；任何失败抛 :class:`SigningStoreUnavailableError` /
         :class:`SigningMaterialError`，不返回部分材料。"""
 
+    def read_existing(self) -> Optional[SigningMaterial]:
+        """只读探测既有持久材料；**不新建、不落库、不产生持久化副作用**。
+
+        - 既有材料存在且解封 / 身份校验通过 → 返回该材料；
+        - 既有材料损坏、身份不符、读取 / 解封异常 → 抛 :class:`SigningStoreUnavailableError` /
+          :class:`SigningMaterialError` fail-closed，不退化为兜底；
+        - 无既有材料，或首选后端当前不可用（后端缺失、服务不可达、锁定等）→ 返回 ``None``。
+
+        装配门禁在调用任何可能触发自建落库的 :meth:`load` 之前，先经本接缝判定是否存在
+        遗留材料：既不允许未验收后端在被拒绝前产生持久化写入，也不允许借兜底掩盖既有
+        材料错误。默认实现视为无既有材料 / 不支持只读探测。
+        """
+        return None
+
 
 class StaticSigningStore(SigningSecretStore):
     """静态注入 Store：持有调用方传入的固定材料（测试 / 装配注入接缝，非持久存储）。
@@ -508,19 +522,30 @@ class WindowsCredentialStoreAdapter(SigningSecretStore):
         # 装配门禁据此判定实际生效后端的验收状态，不把兜底材料伪标为 DPAPI 已验收。
         self._effective_store: SigningSecretStore = self
 
+    def read_existing(self) -> Optional[SigningMaterial]:
+        """只读探测既有 DPAPI 密封块；不新建、不写密封块。
+
+        非 win32 视为首选不可用（返回 None）；既有密封块解封失败（身份 / 上下文不符 /
+        损坏）直接 fail-closed，不退化为兜底掩盖坏密封块。
+        """
+        if sys.platform != "win32":
+            return None
+        sealed = self._read_sealed(self._sealed_path())
+        if sealed is None:
+            return None
+        plain = _win32_dpapi_unprotect(sealed)
+        return _material_from_envelope(json.loads(plain.decode("utf-8")))
+
     def load(self) -> SigningMaterial:
         if sys.platform != "win32":
             raise SigningStoreUnavailableError(
                 "Windows DPAPI 后端仅在 win32 可用；当前非 Windows 环境，未验收"
             )
-        sealed_path = self._sealed_path()
-        sealed = self._read_sealed(sealed_path)
-        if sealed is not None:
-            # 既有密封块：解封失败（身份 / 上下文不符 / 损坏）直接 fail-closed，
-            # 不静默退化兜底绕过坏密封块。
-            plain = _win32_dpapi_unprotect(sealed)
+        existing = self.read_existing()
+        if existing is not None:
+            # 既有密封块：解封 / 身份校验通过，材料来自首选后端。
             self._effective_store = self
-            return _material_from_envelope(json.loads(plain.decode("utf-8")))
+            return existing
         # 首选无既有密封块：显式启用文件兜底时退化到已验收本地兜底；
         # 未启用兜底则由后端 DPAPI 自建密封块（UNVERIFIED，装配门禁不认作可信）。
         if self._fallback_enabled:
@@ -537,7 +562,7 @@ class WindowsCredentialStoreAdapter(SigningSecretStore):
         sealed = _win32_dpapi_protect(
             json.dumps(_envelope_dict(material)).encode("utf-8")
         )
-        self._write_sealed(sealed_path, sealed)
+        self._write_sealed(self._sealed_path(), sealed)
         self._effective_store = self
         return material
 
@@ -673,35 +698,16 @@ class LinuxSecretServiceStore(SigningSecretStore):
         # 生效持久来源：默认首选钥匙环；退化到文件兜底时指向兜底 Store。
         self._effective_store: SigningSecretStore = self
 
-    def load(self) -> SigningMaterial:
-        material = self._load_from_secret_service()
-        if material is not None:
-            self._effective_store = self
-            return material
-        if not self._fallback_enabled:
-            raise SigningStoreUnavailableError(
-                "Linux Secret Service 不可用，且文件兜底未显式启用；fail-closed，"
-                "不生成临时秘密放行"
-            )
-        if self._fallback_dir is None:
-            raise SigningStoreUnavailableError("文件兜底已启用但未提供兜底目录")
-        fallback = FileFallbackSigningStore(
-            self._fallback_dir / "signing_material.json", enabled=True,
-        )
-        self._effective_store = fallback
-        return fallback.load()
+    def read_existing(self) -> Optional[SigningMaterial]:
+        """只读探测既有 Secret Service 条目；不创建、不写入钥匙环。
 
-    def _load_from_secret_service(self) -> Optional[SigningMaterial]:
-        """从 Secret Service 读取 / 首次落库材料。
-
-        返回 ``None`` 表示首选钥匙环当前**不可用**（后端缺失、DBus 不可达、
-        钥匙环缺失 / 锁定），由 :meth:`load` 决定是否允许显式文件兜底；
-        材料损坏、解封失败、读写异常直接 fail-closed，不退化为兜底或随机秘密。
+        后端缺失、DBus 不可达、钥匙环缺失 / 锁定 → 返回 ``None``（首选不可用）；既有条目
+        损坏、解封 / 身份校验失败 → fail-closed，不退化为兜底掩盖错误。
         """
         try:
             import secretstorage  # type: ignore[import-not-found]
         except ImportError:
-            return None  # 首选后端缺失：不可用，交兜底判定
+            return None  # 首选后端缺失：不可用，交门禁兜底判定
         try:
             bus = secretstorage.dbus_init()
         except Exception:  # noqa: BLE001 - DBus 不可达：首选不可用
@@ -711,22 +717,54 @@ class LinuxSecretServiceStore(SigningSecretStore):
             if collection is None or collection.is_locked():
                 return None  # 钥匙环缺失 / 锁定：首选不可用
             items = list(collection.search_items({"application": _SS_APPLICATION}))
-            if items:
-                secret = items[0].get_secret()
-                return _material_from_envelope(json.loads(secret.decode("utf-8")))
-            material = SigningMaterial.generate()
-            envelope = _envelope_dict(material)
+            if not items:
+                return None
+            secret = items[0].get_secret()
+            return _material_from_envelope(json.loads(secret.decode("utf-8")))
+        except SigningMaterialError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - 钥匙环读取异常 fail-closed
+            raise SigningStoreUnavailableError(
+                f"Secret Service 读取失败：{type(exc).__name__}；fail-closed"
+            ) from exc
+
+    def load(self) -> SigningMaterial:
+        existing = self.read_existing()
+        if existing is not None:
+            self._effective_store = self
+            return existing
+        if not self._fallback_enabled:
+            # 首选无既有条目且未显式启用兜底：按旧策略由后端首次落库；该首选后端状态为
+            # LIVE_UNVERIFIED，生产装配门禁不认作可信，此路径仅供适配器直连 / 兼容使用。
+            self._effective_store = self
+            return self._provision_first_time()
+        if self._fallback_dir is None:
+            raise SigningStoreUnavailableError("文件兜底已启用但未提供兜底目录")
+        fallback = FileFallbackSigningStore(
+            self._fallback_dir / "signing_material.json", enabled=True,
+        )
+        self._effective_store = fallback
+        return fallback.load()
+
+    def _provision_first_time(self) -> SigningMaterial:
+        """首选钥匙环首次落库（仅未启用兜底、适配器直连场景；生产门禁不走此路）。"""
+        material = SigningMaterial.generate()
+        envelope = _envelope_dict(material)
+        try:
+            import secretstorage  # type: ignore[import-not-found]
+            bus = secretstorage.dbus_init()
+            collection = secretstorage.get_default_collection(bus)
             collection.create_item(
                 _SS_LABEL, {"application": _SS_APPLICATION},
                 json.dumps(envelope).encode("utf-8"), replace=False,
             )
-            return material
         except SigningMaterialError:
             raise
-        except Exception as exc:  # noqa: BLE001 - 钥匙环读写异常 fail-closed
+        except Exception as exc:  # noqa: BLE001 - 钥匙环写入异常 fail-closed
             raise SigningStoreUnavailableError(
-                f"Secret Service 读写失败：{type(exc).__name__}；fail-closed"
+                f"Secret Service 写入失败：{type(exc).__name__}；fail-closed"
             ) from exc
+        return material
 
 
 def build_platform_store(

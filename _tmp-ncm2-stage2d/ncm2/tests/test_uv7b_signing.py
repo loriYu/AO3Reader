@@ -22,7 +22,7 @@ import secrets
 import stat
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 import pytest
 
@@ -425,11 +425,28 @@ class _FakeSigningBackend(SigningSecretStore):
 
     IMPLEMENTATION_STATUS = STATUS_LIVE_UNVERIFIED
 
-    def __init__(self, material: SigningMaterial) -> None:
+    def __init__(
+        self,
+        material: SigningMaterial,
+        *,
+        existing: Optional[SigningMaterial] = None,
+        existing_error: Optional[Exception] = None,
+    ) -> None:
         self._material = material
+        self._existing = existing
+        self._existing_error = existing_error
+        self.load_calls = 0
+        self.read_existing_calls = 0
 
     def load(self) -> SigningMaterial:
+        self.load_calls += 1
         return self._material
+
+    def read_existing(self) -> Optional[SigningMaterial]:
+        self.read_existing_calls += 1
+        if self._existing_error is not None:
+            raise self._existing_error
+        return self._existing
 
 
 class _NotImplFake(_FakeSigningBackend):
@@ -461,6 +478,8 @@ def test_gate_rejects_unverified_backend(monkeypatch) -> None:
         ctx.attach_production_signing_store()
     assert ctx.has_signing_material() is False
     assert ctx._signing_trusted is False
+    # 门禁先于持久化读取：被拒绝前首选后端不得 load（零持久化读取 / 写入）。
+    assert fake.load_calls == 0
 
 
 def test_gate_rejects_not_implemented_backend(monkeypatch) -> None:
@@ -469,6 +488,7 @@ def test_gate_rejects_not_implemented_backend(monkeypatch) -> None:
     with pytest.raises(SigningStoreUnavailableError):
         ctx.attach_production_signing_store()
     assert ctx.has_signing_material() is False
+    assert fake.load_calls == 0
 
 
 def test_gate_rejects_unrecognized_status(monkeypatch) -> None:
@@ -477,6 +497,7 @@ def test_gate_rejects_unrecognized_status(monkeypatch) -> None:
     ctx = _attach_with_fake(monkeypatch, fake)
     with pytest.raises(SigningStoreUnavailableError):
         ctx.attach_production_signing_store()
+    assert fake.load_calls == 0
 
 
 def test_gate_admits_verified_backend(monkeypatch) -> None:
@@ -498,6 +519,67 @@ def test_gate_ignores_instance_status_overwrite(monkeypatch) -> None:
     ctx = _attach_with_fake(monkeypatch, fake)
     with pytest.raises(SigningStoreUnavailableError):
         ctx.attach_production_signing_store()
+    assert fake.load_calls == 0
+
+
+def test_gate_rejects_preferred_with_existing_material(monkeypatch) -> None:
+    """首选遗留材料存在但未验收：fail-closed，不退化兜底，也不加载首选。"""
+    existing = SigningMaterial.generate()
+    fake = _FakeSigningBackend(SigningMaterial.generate(), existing=existing)
+    ctx = _attach_with_fake(monkeypatch, fake)
+    with pytest.raises(SigningStoreUnavailableError):
+        ctx.attach_production_signing_store()
+    assert fake.read_existing_calls == 1
+    assert fake.load_calls == 0
+    assert ctx.has_signing_material() is False
+
+
+def test_gate_propagates_existing_probe_failure(monkeypatch) -> None:
+    """既有材料探测抛错（损坏 / 身份不符）透传 fail-closed，不借兜底掩盖。"""
+    probe_error = SigningStoreUnavailableError("既有密封块损坏")
+    fake = _FakeSigningBackend(
+        SigningMaterial.generate(), existing_error=probe_error,
+    )
+    ctx = _attach_with_fake(monkeypatch, fake)
+    with pytest.raises(SigningStoreUnavailableError, match="既有密封块损坏"):
+        ctx.attach_production_signing_store()
+    assert fake.read_existing_calls == 1
+    assert fake.load_calls == 0
+    assert ctx.has_signing_material() is False
+
+
+def test_gate_unverified_prefers_file_fallback_when_enabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """未验收首选后端 + 显式兜底：装配层不加载首选，退化到已验收兜底并按兜底标记。"""
+    from ncm2.context import AppContext
+
+    fake = _FakeSigningBackend(SigningMaterial.generate())
+    monkeypatch.setenv("NCM2_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "ncm2.security.signing.build_platform_store", lambda **kw: fake
+    )
+    ctx = AppContext()
+    ctx.attach_production_signing_store(
+        fallback_enabled=True, fallback_dir=tmp_path,
+    )
+    # 首选未验收，装配层只读探测首选（无既有材料），不加载首选后端；材料来自 FileFallback。
+    assert fake.read_existing_calls == 1
+    assert fake.load_calls == 0
+    assert ctx._signing_store_type == "FileFallbackSigningStore"
+    assert ctx.signing_source() is SigningSource.PERSISTENT_STORE
+    assert ctx.require_persistent_signing() is ctx._signing_material
+    ctx.close()
+
+
+def test_gate_fallback_enabled_without_dir_fails_closed(monkeypatch) -> None:
+    """兜底已启用但未提供目录：fail-closed，且不读取首选后端。"""
+    fake = _FakeSigningBackend(SigningMaterial.generate())
+    ctx = _attach_with_fake(monkeypatch, fake)
+    with pytest.raises(SigningStoreUnavailableError):
+        ctx.attach_production_signing_store(fallback_enabled=True, fallback_dir=None)
+    assert fake.load_calls == 0
+    assert ctx.has_signing_material() is False
 
 
 def test_production_store_fails_closed_without_fallback(tmp_path: Path, monkeypatch) -> None:

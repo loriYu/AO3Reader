@@ -133,33 +133,59 @@ class AppContext:
             STATUS_LIVE_UNVERIFIED,
             STATUS_LIVE_VERIFIED,
             STATUS_NOT_IMPLEMENTED,
+            FileFallbackSigningStore,
             SigningSource,
             SigningStoreUnavailableError,
             build_platform_store,
         )
+        from pathlib import Path
 
         store = build_platform_store(
             fallback_enabled=fallback_enabled, fallback_dir=fallback_dir,
         )
-        material = store.load()
-        # 生效后端：首选后端内部退化到兜底时，装配层按兜底 Store 的验收状态判定，
-        # 不把兜底材料伪标为 DPAPI / Secret Service 已验收。
-        effective = getattr(store, "_effective_store", store)
-        status = getattr(type(effective), "IMPLEMENTATION_STATUS", STATUS_NOT_IMPLEMENTED)
-        if status == STATUS_NOT_IMPLEMENTED:
-            raise SigningStoreUnavailableError(
-                "生产装配拒绝未实现后端作为可信凭据来源；不得在本环境宣称该平台已支持"
+        # 门禁先于任何持久化读取：未验收 / 未实现首选后端在被拒绝前不调用 load，
+        # 避免产生 DPAPI 自建密封块 / Secret Service 首次落库等持久化副作用。
+        preferred_status = getattr(
+            type(store), "IMPLEMENTATION_STATUS", STATUS_NOT_IMPLEMENTED
+        )
+        if preferred_status == STATUS_LIVE_VERIFIED:
+            effective = store
+        else:
+            if preferred_status not in (
+                STATUS_LIVE_UNVERIFIED,
+                STATUS_NOT_IMPLEMENTED,
+            ):
+                # 未识别 / 异常状态保守 fail-closed，不放宽门禁放行。
+                raise SigningStoreUnavailableError(
+                    f"生产装配拒绝验收状态未识别的后端: {preferred_status!r}"
+                )
+            # 只读探测首选既有材料（不新建、不落库）：既有材料损坏 / 身份不符在此由
+            # 后端接缝抛错 fail-closed；既有材料校验通过但首选未验收的，也不得借兜底
+            # 绕过——遗留未验收材料不作为可信生产凭据装配。
+            existing = store.read_existing()
+            if existing is not None:
+                raise SigningStoreUnavailableError(
+                    "首选后端存在遗留材料但验收状态未通过，fail-closed；不退化兜底绕过"
+                )
+            if not fallback_enabled:
+                raise SigningStoreUnavailableError(
+                    "生产装配拒绝未实机验收的平台首选后端作为可信凭据；文件兜底未显式启用，"
+                    "fail-closed，不生成临时秘密或静默退化明文兜底"
+                )
+            if fallback_dir is None:
+                raise SigningStoreUnavailableError("文件兜底已启用但未提供兜底目录")
+
+            effective = FileFallbackSigningStore(
+                Path(fallback_dir) / "signing_material.json", enabled=True,
             )
-        if status == STATUS_LIVE_UNVERIFIED:
-            raise SigningStoreUnavailableError(
-                "生产装配拒绝未实机验收的平台首选后端作为可信凭据；需退化到显式启用"
-                "且自检通过的已验收本地兜底后才允许装配"
-            )
-        if status != STATUS_LIVE_VERIFIED:
-            # 未识别 / 异常状态保守 fail-closed，不放宽门禁放行。
-            raise SigningStoreUnavailableError(
-                f"生产装配拒绝验收状态未识别的后端: {status!r}"
-            )
+            if getattr(
+                type(effective), "IMPLEMENTATION_STATUS", STATUS_NOT_IMPLEMENTED
+            ) != STATUS_LIVE_VERIFIED:
+                raise SigningStoreUnavailableError("兜底后端未通过验收状态门禁，fail-closed")
+
+        material = effective.load()
+        # 按实际采用后端标记来源：不把兜底材料伪标为 DPAPI / Secret Service，
+        # 也不把首选材料误标为兜底。
         self._signing_material = material
         self._signing_source = SigningSource.PERSISTENT_STORE
         # 信任依据：本方法是唯一调用受控平台工厂的装配路径；材料由工厂产物解封取得。

@@ -11,10 +11,10 @@
 |---|---|---|---|---|---|---|
 | `scripts/Run-WindowsVerify.ps1` | 200 | 35308 | 35308 | 35308 | `0cc80d6294b6` | OK |
 | `scripts/check_windows_script_static.py` | 200 | 22224 | 22224 | 22224 | `aadfad3345b2` | OK |
-| `docs/stage2d-impl_D-WIN批次0_验收环境隔离修复_交付说明.md` | 200 | 7821 | 7821 | 7821 | `c8f278814a2a` | OK |
-| `docs/stage2d-impl_D-WIN批次0_验收环境隔离修复_记录.txt` | 200 | 4131 | 4131 | 4131 | `e5182b974cd0` | OK |
+| `docs/stage2d-impl_D-WIN批次0_验收环境隔离修复_交付说明.md` | 200 | 8036 | 8036 | 8036 | `679354bfd0d6` | OK |
+| `docs/stage2d-impl_D-WIN批次0_验收环境隔离修复_记录.txt` | 200 | 4321 | 4321 | 4321 | `cae28d546391` | OK |
 
-> 路径前缀：`_tmp-ncm2-stage2d/ncm2/`。
+> 路径前缀：`_tmp-ncm2-stage2d/ncm2/`。分支 `main` URL 在 push 后存在 CDN 缓存滞后（返回功能提交旧快照）；核验改用 commit SHA `511e37f…` 固定 URL 取同一提交内容，blob 与 `git cat-file` 逐字节一致。
 
 ## 核验留痕
 

@@ -1,0 +1,75 @@
+# 批次: NCM2.0 主线 F-1（隔离试用链 E4 服务接线闭环）
+# 环境: Linux；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；cryptography 51.0.1；QT_QPA_PLATFORM=offscreen
+# 基线: 远端 main 1aa30e698a3011621aa89894e72529daaa171958（E4-R1.2 已关闭；E1/E2/E3/E4 经独立复核关闭）
+# 范围: 按批次 F 集成收口，将 E4 已验收服务（Vault / 迁移演练编排 / 本地清洗 / 人工复核）
+#       经既有 context 接缝接入隔离试用链 build_trial_application；生产装配链 ui/app.py 保持不变。
+# 口径: 隔离库 / tmp_path / offscreen；复用既有 Vault、授权、确认、审计与 fail-closed 机制，
+#       不另造平行执行通道；Vault 保持未解锁，不使用真实凭据，不连接真实云端。
+
+# ============ 一、阶段核对与改动 ============
+#
+# 阶段核对（对照《NCM2.0_第二阶段业务实施顺序.md》105-111 行）：
+#   E4 之后第一个正式阶段为批次 F「集成测试与发布回滚验收」，前置 E1–E4 落地（已满足）。
+#   本轮不提前 G，不重开 E1/E2/E3/E4。
+#
+# 既有现状（只读核对证据）：
+#   - E4 服务层（Vault / VaultMigrationService / CleanService / ReviewService）已落地并通过独立复核；
+#     context 预留槽位与 attach 接缝齐备（test_d7_e4r1_vault_migration_assembly.py 14 例）。
+#   - E4 台账 4-3：Vault / clean / review 在 app.py 生产链、trial_app 试用链当前均未调用，
+#     接线后置到集成批次。
+#   - 试用链 trial_app 已装配 db / protected_entry / audit / rule_store / 广告诊断；未挂 E4 服务。
+#
+# 本批改动（最小接线，不改业务逻辑）：
+#   - src/ncm2/ui/trial_app.py：在既有 audit 装配之后，经既有 context 接缝依次装配
+#       attach_vault_service(db) → attach_vault_migration_service(db) →
+#       attach_clean_service(db) → attach_review_service(db)。
+#     迁移服务复用既有 Vault 与同一隔离库；清洗 / 复核复用既有 audit；装配不解锁 Vault。
+#   - tests/test_d7_f_trial_e4_assembly.py：试用链装配验证 6 例（槽位就位 / 复用同一 Vault 与库 /
+#     共享既有审计 / 未解锁 fail-closed / 装配不留迁移备份 / 试用链不挂云端写入口）。
+#
+# 生产链未改变证据：
+#   - git diff --name-only 仅含 src/ncm2/ui/trial_app.py 与新增测试；src/ncm2/ui/app.py 生产装配链
+#     未出现在 diff，未调整生产 resolver 顺序，未挂 E4 服务。
+#   - 试用链 context 中 cloud_read_service / cloud_upload_service / cloud_delete_service 均为 None。
+
+# ============ 二、蓝图条目对应 ============
+#
+# 批次 F（专题 10：端到端隔离环境测试 / 集成接线闭环）：
+#   - 隔离试用形态下把 E4 已验收服务纳入同一装配链，验证装配就位、依赖一致、复用既有安全门禁。
+#     对应测试：tests/test_d7_f_trial_e4_assembly.py 6 例。
+# 顺序文档 133 行（08 Vault × 05 云端适配器凭据读取对接）：
+#   - Vault 未就绪前云端账户保持隔离占位；本批试用链不接云端适配器，cloud_read/upload/delete 均 None，
+#     与该口径一致；正式凭据迁移后置，本批不执行真实迁移。
+#
+# 本批不涉及：云端沙箱真实连通、并发跨进程线性化、发布回滚验收报告、版本标记、定时/监控目录后台入口。
+
+# ============ 三、测试结果（Linux offscreen） ============
+#
+# 命令: QT_QPA_PLATFORM=offscreen PYTHONPATH=src:tests python3 -m pytest <targets> -q
+#
+# 1. E4 定向（test_d7_e4*.py）：153 passed
+# 2. A25 广告清洗 UI（test_c2c5_ad_clean_service.py）：27 passed
+# 3. 本批新 F 装配验证（test_d7_f_trial_e4_assembly.py）：6 passed
+# 4. E1/E2/E3 定向（test_d7_e1_*.py / e2_*.py / e3_*.py）：179 passed
+# 5. D5/D6/D7 批次相关回归（test_d5_*.py / test_d6_*.py / test_d7_batch_d_*.py）：241 passed / 2 skipped
+#    （2 skipped 为 Windows 目录同步缺口 fail-closed 专用路径，平台分支）
+# 6. 全量：2436 passed / 17 skipped / 0 failed（17 skipped 均为平台分支 Windows-only / Linux-only 用例；
+#    全量较基线 2430 增 6 例为本批新 F 装配验证）。
+
+# ============ 四、隔离边界与未完成事项 ============
+#
+# 已遵守：
+#   - 未连真实 Cloudreve / WebDAV / S3；未使用真实凭据；未执行真实上传 / 下载 / 删除 / 覆盖 / 迁移 /
+#     对账修复 / 清理；缤纷 S3 继续暂停，既有对象未触碰；小蓝 Cloudreve/WebDAV 维持隔离。
+#   - 保留 ONCE / max_uses=1、执行前复核、审计阻断与既有隔离边界；未另造绕过既有门禁的执行通道。
+#   - 生产写入在 UV-10（生产可信权威来源）未解决前继续 fail-closed；本批未解除生产写门禁。
+#
+# 未完成 / 真实环境限制（继续挂账，不自行销账）：
+#   - 生产装配链 app.py 仍未接 E4 服务：挂账①/UV-10 生产可信链未解除前保持 fail-closed。
+#   - 真实云端连通、上传-回读-核验-补缺真实远端沙箱（UV-2）；真实删除远端演练（UV-3）；
+#     Vault 真实凭据存取 / 锁定解锁 / 迁移真实演练（UV-4）；真实备份损坏可恢复性（UV-5）。
+#   - 后台定时检查 / 监控目录 / 拆分子任务等入口未实现（UV-6）；跨进程 / 跨机器线性化（UV-7）；
+#     FTS / 百万级性能（UV-8）；依赖边界静态专项（UV-9）。
+#   - Windows 本机实测（含 junction / 重解析点实机覆盖）、旧版 crypto.py 密文兼容性未验证。
+#   - 本批为隔离试用形态演练；隔离测试通过不代表真实后端验收通过，不宣布 NCM 2.0 正式可用。
+#   - 本批收口结论待 ChatGPT 独立源码复核；复核通过前不进入 F 发布与回滚验收后续项。

@@ -115,6 +115,15 @@ def build_trial_application(
         source_read_mode="wide",
     )
 
+    # E4：隔离试用形态经既有 context 接缝装配凭据 Vault、迁移演练编排、本地清洗与
+    # 人工复核服务。Vault 保持未解锁、不使用真实凭据、不连接真实云端；迁移服务复用
+    # 既有 Vault 与同一隔离库，备份落隔离 Temp。这些服务不向 UI / 任务中心开放云端写
+    # 入口；生产可信链仍受挂账①阻断，本形态不绕过授权 / 确认 / 审计 / fail-closed 机制。
+    ctx.attach_vault_service(db)
+    ctx.attach_vault_migration_service(db)
+    ctx.attach_clean_service(db)
+    ctx.attach_review_service(db)
+
     # C2-C5：试用形态装配广告诊断 / 受控清洗服务，复用既有 writer / entry / 审计骨架；
     # 诊断服务与规则词库仓储同源；试用链不传生产 grant_tasks。
     rule_store = ctx.attach_rule_store(db)

@@ -295,33 +295,43 @@ if ($LASTEXITCODE -ne 0) {
 # ---------------------------------------------------------------------------
 # 4. 隔离环境变量（临时库 / 试用根 / 签名状态目录 / 离屏 Qt；不注入任何云端凭据）
 # ---------------------------------------------------------------------------
-Ensure-Dir $DataDir
-
-# 试用根、签名状态目录、用户态状态目录全部落在本轮 WorkRoot 内；任一注入路径
-# 规范化后越出隔离根即 fail-closed（退出码 6），不回退真实用户目录 / 生产根。
-# 注意：试用根必须与生产根不相交（不能互为父子），故与 $DataDir 同级平铺，不嵌套。
-$TrialDir  = Join-Path $WorkRoot 'trial'
+# 隔离子目录：生产根 + 试用根 + 签名状态目录 + 用户态状态目录，全部必须严格位于
+# WorkRoot 内部、非重解析点、身份可读。试用根与生产根同级平铺、不相交（配置层
+# _check_trial_disjoint 拒绝父子嵌套）。
+$TrialDir   = Join-Path $WorkRoot 'trial'
 $SigningDir = Join-Path $WorkRoot 'signing'
 $AppDataDir = Join-Path $WorkRoot 'appdata'
 
-function Assert-PathUnderWorkRoot {
-    param([string]$Path, [string]$Label)
-    $norm = Get-NormPath $Path
-    $root = Get-NormPath $WorkRoot
-    if ([string]::IsNullOrWhiteSpace($norm) -or $norm -eq $root) { return }
-    $prefix = $root + [System.IO.Path]::DirectorySeparatorChar
-    if (-not $norm.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) {
-        Write-Warn2 ("隔离路径越界: {0} -> {1}（必须位于隔离根 {2} 内，拒绝回退真实用户目录）" -f $Label, $norm, $root)
+$isolatedDirs = @(
+    @{ Label = '生产数据根';     Dir = $DataDir },
+    @{ Label = '试用根';         Dir = $TrialDir },
+    @{ Label = '签名状态目录';   Dir = $SigningDir },
+    @{ Label = '用户态状态目录'; Dir = $AppDataDir }
+)
+
+# 创建前校验：空路径 / 规范化失败 / 等于隔离根 / 越出隔离根 / 祖先链重解析点 / 身份
+# 不可读一律 fail-closed（退出码 6）。目录尚不存在时仅校验现存祖先链，不提前创建。
+foreach ($entry in $isolatedDirs) {
+    $pre = Test-IsolatedChildDir -WorkRoot $WorkRoot -Child $entry.Dir
+    if (-not $pre.Ok) {
+        Write-Warn2 ("隔离目录创建前校验失败: {0} -> {1}" -f $entry.Label, $pre.Reason)
+        Write-Warn2 "未继续创建目录；拒绝回退真实用户目录 / 生产根，退出码 6。"
         exit 6
     }
 }
 
-Ensure-Dir $TrialDir
-Ensure-Dir $SigningDir
-Ensure-Dir $AppDataDir
-Assert-PathUnderWorkRoot $TrialDir  'trial 根'
-Assert-PathUnderWorkRoot $SigningDir '签名状态目录'
-Assert-PathUnderWorkRoot $AppDataDir '用户态状态目录(LOCALAPPDATA)'
+foreach ($entry in $isolatedDirs) { Ensure-Dir $entry.Dir }
+
+# 创建后二次校验（缩小 TOCTOU 窗口；复用隔离根时目录已存在，Present 分支抓链接替换 /
+# 非目录 / 不可访问 / 身份不确定，不跟随链接目标）。
+foreach ($entry in $isolatedDirs) {
+    $post = Test-IsolatedChildDir -WorkRoot $WorkRoot -Child $entry.Dir
+    if (-not $post.Ok) {
+        Write-Warn2 ("隔离目录创建后校验失败: {0} -> {1}" -f $entry.Label, $post.Reason)
+        Write-Warn2 "保留现场，退出码 6。"
+        exit 6
+    }
+}
 
 $env:NCM2_DATA_DIR = $DataDir
 # 试用根只读 NCM2_TRIAL_DATA_DIR（不读 NCM2_DATA_DIR）；显式指向隔离 trial 目录，

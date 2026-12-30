@@ -360,6 +360,80 @@ function Test-AncestorPathLinks {
     return @{ Ok = $true; Links = @(); Reason = '祖先路径链无链接/重解析点' }
 }
 
+function Test-IsolatedChildDir {
+    # 校验候选隔离子目录严格位于 WorkRoot 内部，且现存条目 / 祖先链无重解析点、身份可读。
+    # 与 Test-AncestorPathLinks / Test-AncestorPathPresence / Test-ReparseEntry 复用同一套
+    # 身份四态与重解析判定，不另造弱化版。
+    # 身份四态：Missing=待创建叶子段（创建前校验允许）；Present=普通目录且非链接；
+    # Inaccessible / Indeterminate 一律 fail-closed 拒绝。不跟随链接目标。
+    # 可选测试钩子透传公共判定函数；生产路径不传，行为不变。
+    param(
+        [string]$WorkRoot,
+        [string]$Child,
+        [scriptblock]$ItemLookup,
+        [scriptblock]$AttrReader,
+        [scriptblock]$LinkTypeReader
+    )
+
+    # 1. WorkRoot 规范化与空值 fail-closed。
+    $wr = ''
+    try { $wr = Get-NormPath $WorkRoot } catch {
+        return @{ Ok = $false; Reason = "WorkRoot 规范化失败: $($_.Exception.Message)"; State = 'Indeterminate'; Links = @() }
+    }
+    if ([string]::IsNullOrWhiteSpace($wr)) {
+        return @{ Ok = $false; Reason = 'WorkRoot 路径为空'; State = 'Indeterminate'; Links = @() }
+    }
+
+    # 2. 子目录规范化与空值 fail-closed。
+    $ch = ''
+    try { $ch = Get-NormPath $Child } catch {
+        return @{ Ok = $false; Reason = "子目录规范化失败: $($_.Exception.Message)"; State = 'Indeterminate'; Links = @() }
+    }
+    if ([string]::IsNullOrWhiteSpace($ch)) {
+        return @{ Ok = $false; Reason = '子目录路径为空'; State = 'Indeterminate'; Links = @() }
+    }
+
+    # 3. 严格内部：等于 WorkRoot 拒绝；段边界前缀仅作层级语法，身份 / 链接由下面条目与祖先链判定。
+    if ([string]::Equals($ch, $wr, [System.StringComparison]::OrdinalIgnoreCase)) {
+        return @{ Ok = $false; Reason = "子目录等于隔离根本身: $ch"; State = 'Present'; Links = @() }
+    }
+    $prefix = $wr + [System.IO.Path]::DirectorySeparatorChar
+    if (-not $ch.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+        return @{ Ok = $false; Reason = "子目录越出隔离根: $ch（父级 $wr）"; State = 'Present'; Links = @() }
+    }
+
+    # 4. 祖先链（磁盘根到子目录现存链）重解析点 / 身份四态检查，复用公共祖先链实现。
+    $anc = Test-AncestorPathLinks -WorkRoot $ch -ItemLookup $ItemLookup
+    if (-not $anc.Ok) {
+        return @{ Ok = $false; Reason = "祖先链校验: $($anc.Reason)"; State = 'Indeterminate'; Links = $anc.Links }
+    }
+
+    # 5. 叶子条目身份四态：Missing 待创建放行；Present 必须普通目录非链接；其余 fail-closed。
+    $presence = Test-AncestorPathPresence -Path $ch -ItemLookup $ItemLookup
+    switch ($presence.State) {
+        'Missing' {
+            return @{ Ok = $true; Reason = '待创建叶子目录，祖先链无链接'; State = 'Missing'; Links = @() }
+        }
+        'Present' {
+            $probe = Test-ReparseEntry -Entry $presence.Item -AttrReader $AttrReader -LinkTypeReader $LinkTypeReader
+            if ($probe.IsLink) {
+                return @{ Ok = $false; Reason = "隔离子目录为链接/$($probe.LinkType): $ch"; State = 'Present';
+                         Links = @([pscustomobject]@{ Path = $ch; LinkType = $probe.LinkType }) }
+            }
+            if (-not $presence.Item.PSIsContainer) {
+                return @{ Ok = $false; Reason = "隔离子目录不是目录: $ch"; State = 'Present'; Links = @() }
+            }
+            return @{ Ok = $true; Reason = '隔离子目录存在且为普通目录'; State = 'Present'; Links = @() }
+        }
+        'Inaccessible' {
+            return @{ Ok = $false; Reason = "隔离子目录不可访问: $($presence.Reason)"; State = 'Inaccessible'; Links = @() }
+        }
+        default {
+            return @{ Ok = $false; Reason = "隔离子目录身份不可确认: $($presence.Reason)"; State = 'Indeterminate'; Links = @() }
+        }
+    }
+}
+
 function Read-RoundResults {
     # 收集本轮 results 目录内的分组 JSON（排除 summary/cleanup 汇总文件）。
     # 只读传入目录本身，不向上或跨目录读取其他轮次结果。

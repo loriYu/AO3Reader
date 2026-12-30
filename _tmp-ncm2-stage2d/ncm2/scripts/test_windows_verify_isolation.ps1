@@ -36,6 +36,9 @@
          可控替身覆盖 ItemNotFound/UnauthorizedAccess/IOException/DirectoryNotFound/未返回对象；
          端到端 Links 替身验证拒绝、原因、未建根、未写标记、外部不变；真实 ACL 拒绝按平台可构造性
          判定，Linux 无法可靠模拟时如实 SKIP 并记原因，不计 PASS。
+      C11 隔离子目录身份校验：空路径/等于隔离根/越界/链接替换/身份不可读拒绝，普通目录与待创建
+         叶子段放行；trial/signing/appdata 被 Junction/符号链接替换的反例按环境可构造性区分真实
+         测试 / 权限阻断 SKIP / 未覆盖，不把 SKIP 计作 PASS。
 
     退出码：0=全部回归通过（含 SKIP 项）；1=存在失败断言。
 #>
@@ -1779,6 +1782,98 @@ $r7b = Remove-VerifyWorkRootSafe -WorkRoot $c7b -RootId $s7b.RootId -BaselineSha
 Assert-That (-not $r7b.Ok) ("子目录被替换为非目录被拒绝: " + $r7b.Reason)
 
 # ---------------------------------------------------------------------------
+# C11 隔离子目录身份校验（真实 Test-IsolatedChildDir）：空/相等根/越界/链接/身份不可读
+# 拒绝，普通目录通过；复用根时同样拦截预置链接替换。链接创建按环境可构造性区分
+# 真实测试 / 权限阻断(SKIP) / 未覆盖，不把 SKIP 计作 PASS。
+# ---------------------------------------------------------------------------
+Write-Host "`n=== C11 隔离子目录身份校验 ==="
+
+$c11Root = Join-Path $script:TempBase ("ncm2-win-verify-c11-{0}" -f (New-Guid).ToString('N').Substring(0, 8))
+New-Item -ItemType Directory -Path $c11Root -Force | Out-Null
+
+# C11-1 空子目录路径 → 拒绝
+$c11a = Test-IsolatedChildDir -WorkRoot $c11Root -Child ''
+Assert-That (-not $c11a.Ok) ("C11-1 空子目录路径被拒绝: " + $c11a.Reason)
+
+# C11-2 子目录等于隔离根本身 → 拒绝
+$c11b = Test-IsolatedChildDir -WorkRoot $c11Root -Child $c11Root
+Assert-That (-not $c11b.Ok) ("C11-2 等于隔离根被拒绝: " + $c11b.Reason)
+
+# C11-3 越出隔离根（TempBase 下另一目录）→ 拒绝
+$c11Outside = Join-Path $script:TempBase ("ncm2-win-verify-c11-out-{0}" -f (New-Guid).ToString('N').Substring(0, 6))
+New-Item -ItemType Directory -Path $c11Outside -Force | Out-Null
+$c11c = Test-IsolatedChildDir -WorkRoot $c11Root -Child $c11Outside
+Assert-That (-not $c11c.Ok) ("C11-3 越出隔离根被拒绝: " + $c11c.Reason)
+
+# C11-4 待创建叶子目录（不存在）→ 允许，State=Missing（创建前校验口径）
+$c11Missing = Join-Path $c11Root 'trial'
+$c11d = Test-IsolatedChildDir -WorkRoot $c11Root -Child $c11Missing
+Assert-That $c11d.Ok ("C11-4 待创建叶子目录放行: " + $c11d.Reason)
+Assert-That ($c11d.State -eq 'Missing') ("C11-4 状态为 Missing: " + $c11d.State)
+
+# C11-5 正常普通目录（存在、非链接）→ 允许，State=Present
+New-Item -ItemType Directory -Path $c11Missing -Force | Out-Null
+$c11e = Test-IsolatedChildDir -WorkRoot $c11Root -Child $c11Missing
+Assert-That $c11e.Ok ("C11-5 普通目录通过: " + $c11e.Reason)
+Assert-That ($c11e.State -eq 'Present') ("C11-5 状态为 Present: " + $c11e.State)
+
+# C11-6 trial 被 Junction 替换 → 拒绝（环境不支持则 SKIP，不伪造通过）
+$c11Target = New-ExternalTarget 'c11'
+$c11Before = Get-KeeperHash $c11Target
+if ($script:JunctionSupported) {
+    $c11Trial = Join-Path $c11Root 'trial'
+    Remove-Item -LiteralPath $c11Trial -Recurse -Force
+    New-Item -ItemType Junction -Path $c11Trial -Target $c11Target -ErrorAction Stop | Out-Null
+    $c11f = Test-IsolatedChildDir -WorkRoot $c11Root -Child $c11Trial
+    Assert-That (-not $c11f.Ok) ("C11-6 trial 为 Junction 被拒绝: " + $c11f.Reason)
+    Assert-KeeperUnchanged -Dir $c11Target -BeforeHash $c11Before -Label 'C11-6 Junction'
+} else {
+    Assert-Skip 'C11-6 trial Junction 替换：当前环境（Linux）不支持创建 Junction（Windows 专有），由 Windows 本机回归覆盖'
+}
+
+# C11-7 signing 被 SymbolicLink 替换 → 拒绝（无特权则 SKIP）
+$c11Sign = Join-Path $c11Root 'signing'
+try {
+    New-Item -ItemType SymbolicLink -Path $c11Sign -Target $c11Target -ErrorAction Stop | Out-Null
+    $c11g = Test-IsolatedChildDir -WorkRoot $c11Root -Child $c11Sign
+    Assert-That (-not $c11g.Ok) ("C11-7 signing 为符号链接被拒绝: " + $c11g.Reason)
+    Assert-KeeperUnchanged -Dir $c11Target -BeforeHash $c11Before -Label 'C11-7 符号链接'
+} catch {
+    Assert-Skip ("C11-7 signing 符号链接：当前环境无法创建: " + $_.Exception.Message)
+}
+
+# C11-8 appdata 被 Junction 替换 → 拒绝
+$c11App = Join-Path $c11Root 'appdata'
+if ($script:JunctionSupported) {
+    New-Item -ItemType Junction -Path $c11App -Target $c11Target -ErrorAction Stop | Out-Null
+    $c11h = Test-IsolatedChildDir -WorkRoot $c11Root -Child $c11App
+    Assert-That (-not $c11h.Ok) ("C11-8 appdata 为 Junction 被拒绝: " + $c11h.Reason)
+    Assert-KeeperUnchanged -Dir $c11Target -BeforeHash $c11Before -Label 'C11-8 Junction'
+} else {
+    Assert-Skip 'C11-8 appdata Junction 替换：当前环境（Linux）不支持创建 Junction（Windows 专有）'
+}
+
+# C11-9 条目无权读取（替身 UnauthorizedAccess）→ fail-closed
+$c11iPath = Join-Path $c11Root 'appdata'
+$c11iLookup = New-AncestorFaultLookup -FaultPath $c11iPath -FaultKind 'unauth'
+$c11i = Test-IsolatedChildDir -WorkRoot $c11Root -Child $c11iPath -ItemLookup $c11iLookup
+Assert-That (-not $c11i.Ok) ("C11-9 条目无权读取被拒绝: " + $c11i.Reason)
+
+# C11-10 条目身份不可确认（替身返回 null）→ fail-closed
+$c11jPath = Join-Path $c11Root 'signing'
+$c11jLookup = New-AncestorFaultLookup -FaultPath $c11jPath -FaultKind 'null'
+$c11j = Test-IsolatedChildDir -WorkRoot $c11Root -Child $c11jPath -ItemLookup $c11jLookup
+Assert-That (-not $c11j.Ok) ("C11-10 条目身份不可确认被拒绝: " + $c11j.Reason)
+
+# C11-11 条目属性读取异常（替身 AttrReader 抛错）→ 保守阻断
+$c11k = Test-IsolatedChildDir -WorkRoot $c11Root -Child $c11Missing `
+    -AttrReader { param($E) throw [System.UnauthorizedAccessException]::new('attr denied') } `
+    -LinkTypeReader { param($E) return '' }
+Assert-That (-not $c11k.Ok) ("C11-11 属性读取异常被拒绝: " + $c11k.Reason)
+
+# 目录枚举失败分支由祖先链既有 C8/C10 覆盖；本批替身覆盖身份读取/属性读取异常。
+
+# ---------------------------------------------------------------------------
 # C8 无法枚举 / 无法判断链接类型（环境不可靠构造，标 SKIP，静态规则覆盖）
 # ---------------------------------------------------------------------------
 Write-Host "`n=== C8 不可枚举/类型未知 ==="
@@ -1793,7 +1888,7 @@ Assert-Skip '处置前复核在单次调用内完成全后代重扫，外部无�
 # ---------------------------------------------------------------------------
 # 收尾：清理回归自建临时目录（脚本自有隔离样例，非用户数据）
 # ---------------------------------------------------------------------------
-$cleanupCandidates = @($reuseRoot, $c1, $c6a, $c6b, $c6c, $c7a, $c7b, $c4, $c5, $c3, $c2, $c3Target, $c4Target, $c5Target, $c2Target, $regressRoot)
+$cleanupCandidates = @($reuseRoot, $c1, $c6a, $c6b, $c6c, $c7a, $c7b, $c4, $c5, $c3, $c2, $c3Target, $c4Target, $c5Target, $c2Target, $regressRoot, $c11Root, $c11Target, $c11Outside)
 foreach ($p in $cleanupCandidates) {
     if ($p -and (Test-Path -LiteralPath $p)) {
         Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue

@@ -133,9 +133,15 @@ def main() -> int:
     check("试用根 / 签名目录 / AppData 目录均为隔离根子目录",
           all(k in text for k in ("$TrialDir", "$SigningDir", "$AppDataDir")),
           "隔离状态目录随 WorkRoot 建立")
-    check("注入路径越界 fail-closed 校验",
-          "function Assert-PathUnderWorkRoot" in text and "exit 6" in text,
-          "路径越出隔离根即阻断，不回退真实用户目录")
+    check("隔离子目录路径身份 + 重解析点 fail-closed 校验（公共函数）",
+          "Test-IsolatedChildDir" in text and "exit 6" in text,
+          "空路径/相等根/越界/链接/身份不可读即阻断")
+    check("旧弱前缀校验函数已移除",
+          "Assert-PathUnderWorkRoot" not in text,
+          "不再用字符串前缀代替路径身份/链接检查")
+    check("创建前后两次隔离目录校验（缩小 TOCTOU 窗口）",
+          text.count("Test-IsolatedChildDir") >= 2,
+          "创建前校验祖先链，创建后复核条目身份/链接，复用根时同样拦截")
     check("显式清除云端凭据环境变量", 'Remove-Item "Env:' in text, "清除残留 token/secret 变量")
 
     # B1. 结果隔离 / 身份分离
@@ -190,6 +196,13 @@ def main() -> int:
           all(k in reg_text for k in ("run-A", "run-B", "root_id", "run_id")),
           "两轮 RootId 不变、RunId 不同、结果互不混入")
     check("公共模块含安全根校验", "function Test-AllowedWorkRoot" in common_text, "拒绝根/用户/工程/非专用目录")
+    check("公共模块含隔离子目录身份校验函数",
+          all(k in common_text for k in ("function Test-IsolatedChildDir", "Test-AncestorPathLinks",
+                                         "Test-AncestorPathPresence", "Test-ReparseEntry")),
+          "复用既有四态/重解析判定，不另造弱化版")
+    check("隔离子目录空路径/相等根/越界 fail-closed",
+          all(k in common_text for k in ("WorkRoot 路径为空", "子目录等于隔离根本身", "子目录越出隔离根")),
+          "空路径/规范化失败/等于 WorkRoot/越界一律拒绝，不放行")
     check("公共模块含标记读写与根身份核验",
           all(k in common_text for k in ("function Write-VerifyMarker", "function Read-VerifyMarker",
                                          "function Test-RootIdentity", "function New-RootId",

@@ -674,11 +674,13 @@ class LocalSnapshotBackup:
                     self._backup_root, child.name, root_label="备份")
                 if not safe_dir.is_dir():
                     continue
-                manifest = self._load_manifest(safe_dir)
+                # 先解析清单原始结构 → 核对目录身份 → 最后才做条目文件大小 /
+                # 哈希与 DB 打开校验；别名目录不在身份核对前读取全部文件内容。
+                manifest = self._read_manifest_raw(safe_dir)
                 if manifest is None:
                     continue
-                # 目录名必须与清单 backup_id 一致，拒绝目录别名 / 身份不符。
                 self._verify_unit_identity(manifest, child.name)
+                self._verify_manifest(safe_dir, manifest)
             except SnapshotError:
                 continue
             out.append(self._record_from_manifest(manifest))
@@ -958,17 +960,30 @@ class LocalSnapshotBackup:
         except (OSError, ValueError, KeyError, TypeError):
             return None
 
-    def _load_manifest(self, unit_dir: Path, *, require_files: bool = True) -> Optional[BackupManifest]:
+    def _read_manifest_raw(self, unit_dir: Path) -> Optional[BackupManifest]:
+        """只解析清单原始结构，不执行条目大小 / 哈希 / DB 打开校验。
+
+        用于先核对目录身份、再做完整性校验的顺序场景，避免别名目录在身份
+        核对前先读取其全部正文文件。
+        """
         manifest_path = unit_dir / MANIFEST_NAME
         if not manifest_path.exists():
             return None
         try:
-            data = json.loads(manifest_path.read_text(encoding="utf-8"))
-            manifest = BackupManifest.from_legacy(data)
-            self._verify_manifest(unit_dir, manifest, require_files=require_files)
-            return manifest
-        except (OSError, ValueError, KeyError, TypeError, SnapshotError):
+            return BackupManifest.from_legacy(
+                json.loads(manifest_path.read_text(encoding="utf-8")))
+        except (OSError, ValueError, KeyError, TypeError):
             return None
+
+    def _load_manifest(self, unit_dir: Path, *, require_files: bool = True) -> Optional[BackupManifest]:
+        manifest = self._read_manifest_raw(unit_dir)
+        if manifest is None:
+            return None
+        try:
+            self._verify_manifest(unit_dir, manifest, require_files=require_files)
+        except SnapshotError:
+            return None
+        return manifest
 
     def _verify_manifest(self, unit_dir: Path, manifest: BackupManifest,
                          require_files: bool = True) -> None:
@@ -990,17 +1005,19 @@ class LocalSnapshotBackup:
                 raise RestoreVerificationError(f"条目缺少校验值: {entry.rel}")
             if not require_files:
                 continue
-            path = unit_dir / entry.rel
-            if not path.exists() or path.is_symlink():
-                raise RestoreVerificationError(f"条目缺失或为符号链接: {entry.rel}")
+            # 逐级校验父目录组件与最终文件，归属 unit_dir 内；后续 stat /
+            # 哈希读取全部使用该安全路径，不先读文件再做归属校验。
+            path = self._safe_entry_path(unit_dir, entry.rel, unit_label="备份")
+            if not path.exists():
+                raise RestoreVerificationError(f"条目缺失: {entry.rel}")
             if path.stat().st_size != entry.size:
                 raise RestoreVerificationError(f"条目大小不符: {entry.rel}")
             digest = self._hash.hash_file(path)
             if digest != entry.sha256:
                 raise RestoreVerificationError(f"条目哈希不符: {entry.rel}")
 
-        # DB 快照必须能被重新打开并查到关键表。
-        db_path = unit_dir / DB_REL
+        # DB 快照同样逐级验证（db 父目录符号链接不得忽略）；必须能重新打开并查关键表。
+        db_path = self._safe_entry_path(unit_dir, DB_REL, unit_label="备份")
         if require_files and db_path.exists():
             self._open_key_tables(db_path)
 
@@ -1008,19 +1025,21 @@ class LocalSnapshotBackup:
                            manifest: BackupManifest) -> None:
         for entry in manifest.entries:
             self._safe_rel(entry.rel)
-            src = source_dir / entry.rel
+            # 源条目逐级校验父目录组件与最终文件，不得只检查最终文件 is_symlink()。
+            src = self._safe_entry_path(source_dir, entry.rel, unit_label="源")
             dst = stage_dir / entry.rel
             dst.parent.mkdir(parents=True, exist_ok=True)
-            if src.is_symlink() or not src.exists():
-                raise RestoreVerificationError(f"源条目缺失 / 符号链接: {entry.rel}")
+            if not src.exists():
+                raise RestoreVerificationError(f"源条目缺失: {entry.rel}")
             shutil.copy2(src, dst)
-            if dst.is_symlink():
-                raise RestoreVerificationError(f"展开后为符号链接: {entry.rel}")
-            if dst.stat().st_size != entry.size:
+            # 展开副本同样逐级校验后再比对大小与哈希。
+            dst_safe = self._safe_entry_path(stage_dir, entry.rel, unit_label="展开")
+            if dst_safe.stat().st_size != entry.size:
                 raise RestoreVerificationError(f"展开大小不符: {entry.rel}")
-            if self._hash.hash_file(dst) != entry.sha256:
+            if self._hash.hash_file(dst_safe) != entry.sha256:
                 raise RestoreVerificationError(f"展开哈希不符: {entry.rel}")
-        self._open_key_tables(stage_dir / DB_REL)
+        self._open_key_tables(
+            self._safe_entry_path(stage_dir, DB_REL, unit_label="展开"))
 
     # ------------------------------------------------------------------ #
     # 内部：保护副本 / 切换 / 回退 / 重新打开核对
@@ -1553,6 +1572,31 @@ class LocalSnapshotBackup:
     def _safe_rel(self, rel: str) -> str:
         self._safe_rel_name(rel)
         return rel
+
+    def _safe_entry_path(self, unit_dir: Path, rel: str, *,
+                         unit_label: str = "备份") -> Path:
+        """逐级校验清单条目相对路径的安全路径。
+
+        先经 `_safe_rel` 做相对路径 / 穿越段校验；再从 unit_dir 到最终文件
+        逐级遍历每个路径组件，任意中间组件或最终文件为符号链接即拒绝；
+        resolve 后最终路径必须位于 unit_dir 解析目录之内。
+
+        说明：Windows junction / reparse point 的识别依赖 OS 层，本 VM 为
+        Linux，未做实机验收；Windows 实机行为继续挂账（D-WIN 1C-R1）。
+        """
+        self._safe_rel(rel)
+        parts = [p for p in self._SEG_SPLIT.split(rel) if p != ""]
+        cur = unit_dir
+        for part in parts:
+            cur = cur / part
+            if cur.is_symlink():
+                raise RestoreVerificationError(
+                    f"{unit_label}条目含符号链接组件: {rel!r}")
+        unit_resolved = unit_dir.resolve(strict=False)
+        final = cur.resolve(strict=False)
+        if not final.is_relative_to(unit_resolved):
+            raise RestoreVerificationError(f"{unit_label}条目路径逃逸: {rel!r}")
+        return final
 
     def _ensure_root_within_paths_root(self) -> None:
         """校验 Backup / Releases 根目录解析后仍位于 paths.root 解析根内。

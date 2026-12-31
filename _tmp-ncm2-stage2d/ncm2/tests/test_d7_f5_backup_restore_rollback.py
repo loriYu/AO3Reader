@@ -2315,3 +2315,130 @@ def test_list_backups_rejects_directory_alias(tmp_path):
     assert len(_books(db)) == 1
     db.close()
 
+
+# --------------------------------------------------------------------------- #
+# R5 清单条目中间目录组件：父目录 / 中间层 symlink 与路径逃逸逐级校验。
+# 外部备份单元的 library/、db/ 父目录被替换为指向 paths.root 外部的 symlink
+# 时，list_backups 与 restore 必须拒绝，不读取外部正文 / DB。
+# --------------------------------------------------------------------------- #
+
+def _unit_entries(unit: Path) -> list[dict[str, Any]]:
+    return json.loads((unit / "manifest.json").read_text(encoding="utf-8"))["entries"]
+
+
+def _unit_has_entry(unit: Path, prefix: str) -> str:
+    for entry in _unit_entries(unit):
+        if entry["rel"].startswith(prefix):
+            return entry["rel"]
+    raise AssertionError(f"单元内缺少 {prefix} 条目")
+
+
+def test_list_and_restore_reject_library_parent_symlink(tmp_path):
+    """library 父目录 symlink 指向外部：list_backups 不读外部正文，restore 拒绝；
+    DB、Library 与外部探针不变，不误报成功审计。"""
+    paths, db, guard, hs, audit, svc, bid, lib = _baseline_service(tmp_path)
+    rec = svc.backup(label="基线")
+    unit = paths.root / "Backup" / rec["backup_id"]
+    _unit_has_entry(unit, "library/")
+
+    ext = tmp_path.parent / f"ext_lib_{uuid.uuid4().hex}"
+    ext.mkdir(parents=True)
+    shutil.copytree(unit / "library", ext / "library")
+    shutil.rmtree(unit / "library")
+    create_symlink_or_skip(unit / "library", ext / "library", target_is_directory=True)
+    try:
+        listed = [b["backup_id"] for b in svc.list_backups()]
+        assert rec["backup_id"] not in listed
+
+        with pytest.raises(RestoreVerificationError):
+            svc.restore(rec["backup_id"])
+
+        # 外部正文未被读取 / 修改；当前 DB 与 Library 不变。
+        assert (ext / "library").exists()
+        ext_files = list((ext / "library").rglob("*"))
+        assert ext_files and all(f.read_bytes() == BODY for f in ext_files if f.is_file())
+        assert len(_books(db)) == 1
+        assert lib.read_bytes() == BODY
+        assert _query_audit_file(paths, "restore")["successes"] == 0
+    finally:
+        shutil.rmtree(ext, ignore_errors=True)
+        db.close()
+
+
+def test_list_and_restore_reject_db_parent_symlink(tmp_path):
+    """db 父目录 symlink 指向外部：list_backups 不打开外部 DB，restore 拒绝；
+    DB、Library 与外部探针不变，不误报成功审计。"""
+    paths, db, guard, hs, audit, svc, bid, lib = _baseline_service(tmp_path)
+    rec = svc.backup(label="基线")
+    unit = paths.root / "Backup" / rec["backup_id"]
+
+    ext = tmp_path.parent / f"ext_db_{uuid.uuid4().hex}"
+    ext.mkdir(parents=True)
+    shutil.copytree(unit / "db", ext / "db")
+    shutil.rmtree(unit / "db")
+    create_symlink_or_skip(unit / "db", ext / "db", target_is_directory=True)
+    try:
+        listed = [b["backup_id"] for b in svc.list_backups()]
+        assert rec["backup_id"] not in listed
+
+        with pytest.raises(RestoreVerificationError):
+            svc.restore(rec["backup_id"])
+
+        assert (ext / "db").exists()
+        assert len(_books(db)) == 1
+        assert lib.read_bytes() == BODY
+        assert _query_audit_file(paths, "restore")["successes"] == 0
+    finally:
+        shutil.rmtree(ext, ignore_errors=True)
+        db.close()
+
+
+def test_safe_entry_path_rejects_middle_dir_symlink(tmp_path):
+    """多级层级中中间层目录被替换为 symlink：逐级遍历在该组件即拒绝。"""
+    paths, db, guard, hs, audit, svc, bid, lib = _baseline_service(tmp_path)
+    rec = svc.backup(label="基线")
+    unit = paths.root / "Backup" / rec["backup_id"]
+
+    ext = tmp_path.parent / f"ext_sub_{uuid.uuid4().hex}"
+    (ext / "sub").mkdir(parents=True)
+    (ext / "sub" / "deep.txt").write_bytes(BODY)
+    sub = unit / "library" / "sub"
+    create_symlink_or_skip(sub, ext / "sub", target_is_directory=True)
+    try:
+        with pytest.raises(RestoreVerificationError):
+            svc._safe_entry_path(unit, "library/sub/deep.txt", unit_label="备份")
+        # 外部文件未被读取 / 修改。
+        assert (ext / "sub" / "deep.txt").read_bytes() == BODY
+        assert len(_books(db)) == 1
+    finally:
+        shutil.rmtree(ext, ignore_errors=True)
+        db.close()
+
+
+def test_alias_rejected_before_verify_files(tmp_path, monkeypatch):
+    """别名目录在身份核对前即被拒绝：不进入正文文件 / DB 完整性校验。
+
+    以 `_verify_manifest` 调用计数作为可观察替身，证明拒绝顺序在文件校验之前。
+    """
+    paths, db, guard, hs, audit, svc, bid, lib = _baseline_service(tmp_path)
+    rec = svc.backup(label="基线")
+    real_dir = paths.root / "Backup" / rec["backup_id"]
+    alias = paths.root / "Backup" / uuid.uuid4().hex
+    shutil.copytree(real_dir, alias)
+
+    verify_calls: list[str] = []
+    orig_verify = svc._verify_manifest
+
+    def spy_verify(unit_dir, manifest, require_files=True):
+        verify_calls.append(str(unit_dir))
+        return orig_verify(unit_dir, manifest, require_files=require_files)
+
+    monkeypatch.setattr(svc, "_verify_manifest", spy_verify)
+
+    listed = [b["backup_id"] for b in svc.list_backups()]
+    assert alias.name not in listed
+    # 合法单元进入完整性校验；别名单元在身份核对前被跳过，未被校验。
+    assert str(real_dir) in verify_calls
+    assert not any(str(alias) in c for c in verify_calls)
+    db.close()
+

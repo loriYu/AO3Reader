@@ -306,6 +306,9 @@ class LocalSnapshotBackup:
 
     def _backup(self, label: str, *, unit: str, include_body: bool) -> dict[str, Any]:
         backup_id = uuid.uuid4().hex
+        # 根目录运行时归属复核：在审计副作用、暂存提交、最终目录读取 / 删除 /
+        # 替换之前完成；根被重定向出 paths.root 时 fail-closed，不留半成品。
+        self._ensure_root_within_paths_root()
         stage_dir = Path(self._paths.temp) / f"backup-stage-{backup_id}"
         audit_handle = self._begin_audit(action="backup", label=label, ref=backup_id)
         self._audit_ready(audit_handle)
@@ -348,8 +351,9 @@ class LocalSnapshotBackup:
             if not self._mark_started(audit_handle):
                 raise SnapshotError("STARTED 未可靠持久化，拒绝提交备份")
 
-            # 原子提交；已存在有效备份拒绝覆盖。
-            final_dir = self._backup_root / backup_id
+            # 原子提交；已存在有效备份拒绝覆盖。最终目录必须经统一安全路径解析
+            # （根归属复核 + 单组件校验 + resolve 归属），不得直接拼接未校验根目录。
+            final_dir = self._resolve_within(self._backup_root, backup_id, root_label="备份")
             if final_dir.exists():
                 if self._load_manifest(final_dir) is not None:
                     raise BackupConflictError(f"备份已存在且有效: {backup_id}")
@@ -651,6 +655,9 @@ class LocalSnapshotBackup:
 
     def list_backups(self) -> list[dict[str, Any]]:
         """只读列出校验通过的有效备份。"""
+        # exists / iterdir / 读取 manifest 之前先复核根目录归属；根被重定向
+        # 出 paths.root 时 fail-closed，不得把外部目录内容当作备份列表返回。
+        self._ensure_root_within_paths_root()
         out: list[dict[str, Any]] = []
         if not self._backup_root.exists():
             return out

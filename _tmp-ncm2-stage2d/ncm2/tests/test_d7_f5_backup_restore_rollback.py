@@ -2199,3 +2199,57 @@ def test_rejects_multisegment_id(env, entry, bad_id):
     assert len(_books(db)) == 1
     _probe_intact(outside_file, outside_dir)
 
+
+# --------------------------------------------------------------------------- #
+# R3 Backup 根目录运行时边界：服务存活期根被替换为外部 symlink 时，备份写入
+# 与备份列表枚举同样 fail-closed。Linux 符号链接行为在本 VM 验证；Windows
+# junction / reparse point 实机验收继续挂账（D-WIN 1C-R1）。
+# --------------------------------------------------------------------------- #
+
+def test_backup_root_symlink_outside_blocks_backup_runtime(tmp_path):
+    """服务存活时 Backup 根被替换为外部 symlink：backup() 在审计副作用、暂存
+    提交、最终目录读取 / 删除 / 替换之前 fail-closed；外部目录不出现备份实体；
+    当前 DB、Library 不变；无误报成功审计。"""
+    paths, db, guard, hs, audit, svc, bid, lib = _baseline_service(tmp_path)
+    ext = _outside_ext_store(tmp_path)
+    try:
+        _replace_root_with_symlink(paths.root / "Backup", ext)
+
+        with pytest.raises(RestoreVerificationError):
+            svc.backup(label="逃逸备份")
+
+        # 外部目录仅存探针，无任何备份文件或目录被写入。
+        _ext_store_intact(ext)
+        assert len(_books(db)) == 1
+        assert lib.read_bytes() == BODY
+        assert _query_audit_file(paths, "backup")["successes"] == 0
+    finally:
+        shutil.rmtree(ext, ignore_errors=True)
+        db.close()
+
+
+def test_backup_root_symlink_outside_blocks_list_backups(tmp_path):
+    """服务存活时 Backup 根被替换为外部 symlink：list_backups() 在 exists /
+    iterdir / 读取 manifest 之前 fail-closed，不把外部伪造目录当作备份返回。"""
+    paths, db, guard, hs, audit, svc, bid, lib = _baseline_service(tmp_path)
+    svc.backup(label="基线")
+    ext = _outside_ext_store(tmp_path)
+    # 在外部目录放置伪造备份目录，证明根逃逸时不会被枚举为备份单元。
+    fake = ext / "fake_backup_dir"
+    fake.mkdir(parents=True, exist_ok=True)
+    (fake / "manifest.json").write_bytes(b"{}")
+    try:
+        _replace_root_with_symlink(paths.root / "Backup", ext)
+
+        with pytest.raises(RestoreVerificationError):
+            svc.list_backups()
+
+        # 伪造目录仍在外部原位，未被读取 / 移动 / 删除；当前 DB 与 Library 不变。
+        assert fake.exists()
+        assert (fake / "manifest.json").exists()
+        assert len(_books(db)) == 1
+        assert lib.read_bytes() == BODY
+    finally:
+        shutil.rmtree(ext, ignore_errors=True)
+        db.close()
+

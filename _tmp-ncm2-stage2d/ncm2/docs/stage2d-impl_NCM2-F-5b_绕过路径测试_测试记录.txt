@@ -1,0 +1,77 @@
+NCM2.0 F-5b · 绕过路径测试 · 测试记录
+======================================================================
+
+开工基线
+--------
+- NCM2 HEAD: ef6874ab670e4d317e35ef1d27287975863697ff（= origin/main，fetch 核对一致）
+- 环境: vm Linux；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；
+  QT_QPA_PLATFORM=offscreen；无 Windows 实机；未连接真实后端。
+- 本批改动: 无源码 / 测试改动。既有绕过链路用例在当前 HEAD 逐项复跑确认。
+
+测试方式
+--------
+- 运行时负向四查：数据库状态（资料行字段未改写）/ 授权状态（未新增、未消耗一次性授权，拒绝路径授权终态不被翻转）/ 目标数据（操作记录为空，无副本/对象写入）/ 审计事件（无 EXEC_SUCCESS 伪成功；经入口拒绝落 PERMISSION_DENIED）。
+- 隔离 SQLite + tmp_path + 内存 Mock；云端上传 / 删除旁路为 Mock 传输，无真实远端调用；不连正式库、正式资料目录或云端。
+- 旁路用例使用测试专用上下文夹具，仅用于路径行为验证；不据此宣称 UV-10 真实可信来源已通过。
+
+复现命令（工作目录 _tmp-ncm2-stage2d/ncm2）
+------------------------------------------
+  QT_QPA_PLATFORM=offscreen PYTHONPATH=src:tests python3 -m pytest <targets> -q
+
+1. 5b 定向
+----------
+命令:
+  python3 -m pytest tests/test_g0_d5_10_write_bypass_four_check.py -q
+结果: 5 passed in 1.86s（0 failed）
+用例:
+- 路径1 单条元数据写回缺绑定：拒绝；资料不变、记录空、未新增授权、无成功事件，落拒绝审计。
+- 路径2 批量元数据写回缺绑定：整批拒绝；资料不变、记录空、未新增授权、无成功事件。
+- 路径5 元数据适配器未装配直调（两例）：AdapterNotAssembledError；资料不变、无记录、无成功事件；装配前诊断边界不强补审计。
+- 路径1b 伪造绑定：核验拒绝；资料不变、记录空、无成功事件；拒绝审计留伪造 grant_id 追溯。
+
+2. 绕过链路相关回归（9 文件）
+----------------------------
+命令:
+  python3 -m pytest tests/test_g0_d5_10_write_bypass_four_check.py \
+    tests/test_entry_point.py tests/test_gateway.py tests/test_permit.py \
+    tests/test_d7_e2_upload_service.py tests/test_d7_e3_delete_service.py \
+    tests/test_g0_d5_6_delete_identity_recheck.py \
+    tests/test_g0_d5_9_empty_change_audit_events.py \
+    tests/test_g0_d5_9_grant_only_deny_audit.py -q
+结果: 165 passed, 0 failed（23.60s）
+
+云端旁路关键用例点名复跑（5 例）:
+- test_d7_e2_upload_service.py::test_execute_without_grant_blocked（未授权上传，aborted/grant_missing，零传输）
+- test_d7_e3_delete_service.py::test_office_delete_denied_zero_delete
+- test_d7_e3_delete_service.py::test_missing_grant_service_fails_closed
+- test_d7_e3_delete_service.py::test_identity_changed_after_preview_aborts
+- test_d7_e3_delete_service.py::test_size_changed_after_preview_aborts
+结果: 5 passed in 1.93s。
+
+3. 全量回归
+----------
+命令:
+  python3 -m pytest -q
+结果: 2536 passed, 17 skipped, 0 failed（655.51s，195 warnings）
+说明: 17 skipped 为既有 Windows-only / Linux-only 平台分支，Linux 按设计跳过，不计失败；
+195 warnings 为既有 SQLAlchemy 弃用提示与 zip 重名 UserWarning，非失败。
+
+静态链路复核（grep，当前 HEAD）
+------------------------------
+- LocalFileGateway / ArchiveStorage / MetadataGateway 仅在 security/entry_point.py 装配层构造；
+  业务层（library/cloud/tasks/rules/ui）不直接实例化适配器。
+- LibraryWriter 只经 entry（verify_grant_only / begin_batch / execute_in_batch / execute / issue_permit）
+  触发副作用，不直连适配器。
+- 适配器副作用分发集中在 entry_point.py 执行链路；破坏性方法在适配器层有锚点 + ticket 双兜底。
+
+分层边界
+--------
+- 清洗（clean_service）/ 人工复核（review_service）为服务内状态机路径，不在文件 / 元数据写旁路混测。
+- 版本记录、种子数据、安全域自身写、任务仓储属上游 / 非生产 / 可信域内，不是业务旁路。
+- UV-9 非阻断静态巡检归 C 类后续迭代；静态 import 层由 5a 扫描器承担。
+
+环境区分
+--------
+- Linux 隔离: 上述定向 / 相关 / 全量读数均在 Linux offscreen 隔离环境取得。
+- Windows 实机: 本轮未运行，继续挂账；junction / reparse point 实机覆盖沿用 D-WIN 挂账，Linux 结果不替代。
+- 真实后端: 未连接，无真实云端 / 远端验收；缤纷 S3 暂停，小蓝维持冻结边界。

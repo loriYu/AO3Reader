@@ -2,7 +2,8 @@
 
 - 本轮性质：5a 独立复核后的第三处定点补修；只改定向测试两个 POSIX 权限位用例的跨平台判定，扫描器 `dependency_boundary.py` 零改动；未触碰 F-4a、5b、5c、4b、4c。
 - 功能提交：`149069f1da379ae2785821d1227c5295c048ccc6`（main，已 push）；`git fetch origin main` 后本地 HEAD 与 `origin/main` 一致，无未推送差异。
-- 核验口径：按功能提交 `149069f` 下载 Raw，与 Git blob 导出对象逐字节比对（HTTP 状态 / 字节数 / 行数 / SHA256 / Git blob SHA）；中文路径按 RFC 3986 百分号编码；请求带 `Cache-Control: no-cache`。Git blob SHA = `sha1("blob <size>\0" + body)`；行数 = blob 内换行符计数，以新 SHA Raw blob 实际行数为准。本记录自身 blob 不回填核验。
+- 核验口径：按功能提交 `149069f` 下载 Raw，与 Git blob 导出对象逐字节比对（HTTP 状态 / 字节数 / 行数 / SHA256 / Git blob SHA）；中文路径按 RFC 3986 百分号编码；请求带 `Cache-Control: no-cache`。Git blob SHA = `sha1("blob <size>\0" + body)`；行数 = Raw blob 物理行（`wc -l` = `splitlines()` = 换行符计数），以固定 SHA Raw blob 实际内容为准。本记录自身 blob 不回填核验。
+- 台账修正轮二次核验：源码 / 测试两个 `.py` 另经 curl 独立下载复核，HTTP 200、`content-length` 与 blob 字节一致、下载内容 SHA256 与 blob 匹配；行数仍为 403 / 474。独立复核在界面引用的 375 / 410 行未能在该 SHA 的 Raw 下载内容上复现，台账不采用该数值。
 - 结论：4 个纳入核验文件 Raw 均为 HTTP 200，字节数、行数、SHA256、Git blob SHA 一致；`BAD 0`。扫描器 blob SHA 与 R1.1（`9c42f426…`）相同，证实本批扫描器未改动。
 
 ## 纳入核验文件（提交 `149069f`）
@@ -14,7 +15,7 @@
 | `docs/stage2d-impl_NCM2-F-5a-R1.2_权限位测试跨平台skip_交付说明.md` | 200 | 6108 | 83 | `f3f44909c3ac87825fd057a6d0a7ee81c6aa653b8e52c422a651d98ff3434c74` | `68bb23105dd1f9b308828c050a0162fa8fa957b4` | OK |
 | `docs/stage2d-impl_NCM2-F-5a-R1.2_权限位测试跨平台skip_测试记录.txt` | 200 | 3906 | 66 | `eb3730d38a4e6857c12574cdd5324bdb782ee2172fcd4cfbf9e0bac99dedf6ad` | `0fb0e89bdf091bd3ce5108d6f54141adb179fecd` | OK |
 
-> 路径前缀：`_tmp-ncm2-stage2d/ncm2/`。行数以 Raw blob 换行符计数为准；复核方若在 GitHub 网页看到的行号口径与本表略有出入，以本表 blob 核验值为准。
+> 路径前缀：`_tmp-ncm2-stage2d/ncm2/`。行数以 Raw blob 物理行（`wc -l` / `splitlines`）为准；复核方若在 GitHub 网页或其他代码视图看到的行号口径与本表略有出入，以本表 Raw 下载字节与 SHA256 核验值为准。
 
 ## 固定 SHA Raw 链接
 

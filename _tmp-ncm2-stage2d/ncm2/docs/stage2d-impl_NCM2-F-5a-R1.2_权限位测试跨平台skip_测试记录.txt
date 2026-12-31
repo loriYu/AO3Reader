@@ -25,6 +25,8 @@ NCM2.0 F-5a R1.2 · 权限位测试跨平台 skip · 测试记录
   python3 -m pytest tests/test_d_alpha_dependency_boundary.py -q
 结果: 28 passed in 1.38s（0 failed）
 用例数: 26 个 def test_ + 1 处 parametrize 展开 3 例 = 28 例（--collect-only 复核一致）。
+文件行数（固定 SHA 149069f Raw blob 物理行，wc -l = splitlines，curl 独立下载复核一致）：
+扫描器 dependency_boundary.py 403 行（本批未改）；test_d_alpha_dependency_boundary.py 474 行。
 
 跨平台判定要点:
 1. 不可访问根用例：无 os.geteuid → skip；POSIX root → skip；非 root 实际验证 read_error / ok() False；

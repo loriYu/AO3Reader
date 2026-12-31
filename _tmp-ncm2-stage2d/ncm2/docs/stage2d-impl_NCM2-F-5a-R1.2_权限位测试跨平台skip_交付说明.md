@@ -32,7 +32,9 @@ Windows Python 不提供 `os.geteuid()`。在 Windows 执行时这两处会先�
 | --- | --- |
 | `tests/test_d_alpha_dependency_boundary.py` | 两处权限位测试增加 `hasattr(os, "geteuid")` 前置判定，非 POSIX 明确 skip；保留 root 身份判断与全部断言 |
 
-实测行数（工作区 `wc -l`；提交后以新 SHA Raw blob 实际行数复核为准）：扫描器 403 行（未改）；定向测试 474 行（26 个 `def test_`，1 处 parametrize 展开 3 例，合计 28 例，pytest `--collect-only` 复核一致）。
+实测行数（固定 SHA `149069f` Raw blob 物理行，口径 = `wc -l` = `splitlines()` = 换行符计数，经 curl 独立下载复核一致）：扫描器 403 行（未改）；定向测试 474 行（26 个 `def test_`，1 处 parametrize 展开 3 例，合计 28 例，pytest `--collect-only` 复核一致）。
+
+> 行数口径说明：本批台账行数以固定 SHA Raw 下载字节的物理行为准；git blob、urllib、curl 三种途径取到的字节数 / SHA256 / 行数一致。独立复核在界面引用的 375 / 410 行未能在该 SHA 的 Raw 下载内容上复现，不作为台账数值依据。
 
 ## 四、测试覆盖（保留既有场景）
 

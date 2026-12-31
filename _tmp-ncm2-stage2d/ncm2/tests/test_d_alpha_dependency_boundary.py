@@ -361,3 +361,80 @@ def test_scan_error_report_fields(tmp_path: Path) -> None:
     assert "missing.py" in report
     assert "read_error" in report
     assert err.message in report
+
+
+# R1-tree-1. 扫描根目录不存在 → 扫描错误，不得按零违规通过
+def test_missing_root_is_scan_error(tmp_path: Path) -> None:
+    missing = tmp_path / "nope"
+    result = scan_tree(missing)
+    assert result.violations == ()
+    assert len(result.errors) == 1
+    assert result.errors[0].error_type == "read_error"
+    assert "不存在" in result.errors[0].message
+    assert not result.ok()
+    with pytest.raises(AssertionError):
+        assert_no_violations(result)
+
+
+# R1-tree-2. 扫描根是普通文件（非目录）→ 扫描错误，不得按零违规通过
+def test_file_root_is_scan_error(tmp_path: Path) -> None:
+    f = tmp_path / "not_a_dir.py"
+    f.write_text("x = 1\n", encoding="utf-8")
+    result = scan_tree(f)
+    assert result.violations == ()
+    assert len(result.errors) == 1
+    assert result.errors[0].error_type == "read_error"
+    assert "不是目录" in result.errors[0].message
+    assert not result.ok()
+    with pytest.raises(AssertionError):
+        assert_no_violations(result)
+
+
+# R1-tree-3. 遍历枚举阶段抛错 → 记录扫描错误，部分扫描不得当作完整通过
+def test_enumeration_error_is_scan_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def _boom(self: Path, pattern: str) -> list:
+        raise PermissionError("enumeration denied")
+
+    monkeypatch.setattr(Path, "rglob", _boom)
+    result = scan_tree(tmp_path)
+    assert result.violations == ()
+    assert len(result.errors) == 1
+    err = result.errors[0]
+    assert err.error_type == "read_error"
+    assert "枚举" in err.message
+    assert not result.ok()
+    with pytest.raises(AssertionError):
+        assert_no_violations(result)
+
+
+# R1-tree-4. 根目录不可访问（权限位）→ 扫描错误；root 身份绕过 DAC 时跳过
+def test_unreadable_root_is_scan_error(tmp_path: Path) -> None:
+    import os
+    if os.geteuid() == 0:
+        pytest.skip("root 身份绕过 DAC 权限位，不可访问根不可在本机模拟")
+
+    secret = tmp_path / "secret"
+    secret.mkdir()
+    secret.chmod(0o000)
+    try:
+        result = scan_tree(secret)
+        assert result.violations == ()
+        assert len(result.errors) == 1
+        assert result.errors[0].error_type == "read_error"
+        assert not result.ok()
+        with pytest.raises(AssertionError):
+            assert_no_violations(result)
+    finally:
+        secret.chmod(0o755)
+
+
+# R1-tree-5. 合法完整树扫描仍然通过（对照，不被根校验收紧误伤）
+def test_valid_tree_scan_passes(tmp_path: Path) -> None:
+    root = tmp_path / "ncm2"
+    _write(
+        root, "library/service.py",
+        "from ncm2.security.entry import ProtectedEntry\n",
+    )
+    result = scan_tree(root)
+    assert result.ok()
+    assert_no_violations(result)

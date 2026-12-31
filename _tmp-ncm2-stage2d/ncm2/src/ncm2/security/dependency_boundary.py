@@ -286,18 +286,81 @@ def scan_file(
     return ScanResult(violations=tuple(violations))
 
 
+def _check_scan_root(root: Path) -> Optional[ScanError]:
+    """校验扫描根存在、是目录且可枚举；正常返回 None，否则返回首个扫描错误。
+
+    根目录缺失 / 非目录 / 不可访问都属于扫描不完整，必须 fail-closed，
+    不得把空遍历当作零违规通过。
+    """
+    if not root.exists():
+        return ScanError(
+            file=root.as_posix(),
+            error_type="read_error",
+            message=f"扫描根目录不存在：{root}",
+        )
+    if not root.is_dir():
+        return ScanError(
+            file=root.as_posix(),
+            error_type="read_error",
+            message=f"扫描根路径不是目录：{root}",
+        )
+    try:
+        entries = root.iterdir()
+        for _ in entries:
+            break
+    except PermissionError as exc:
+        return ScanError(
+            file=root.as_posix(),
+            error_type="read_error",
+            message=f"扫描根目录不可访问：{exc.__class__.__name__}: {exc}",
+        )
+    except OSError as exc:
+        error_type, message = _classify_error(exc)
+        return ScanError(
+            file=root.as_posix(),
+            error_type=error_type,
+            message=f"扫描根目录枚举失败：{message}",
+        )
+    return None
+
+
 def scan_tree(root: Path) -> ScanResult:
     """递归扫描包根下全部生产 ``.py`` 文件（不含 ``__pycache__``）。
 
     汇总所有文件的违规与扫描错误；仅扫描传入的生产源码根，测试目录不在该根内。
+    根目录缺失 / 非目录 / 不可访问，或枚举、单文件扫描过程抛错时，计入扫描错误，
+    ``ok()`` 必须为 False，不得按零违规通过。
     """
     root = Path(root)
     violations: list[BoundaryViolation] = []
     errors: list[ScanError] = []
-    for path in sorted(root.rglob("*.py")):
+
+    root_problem = _check_scan_root(root)
+    if root_problem is not None:
+        return ScanResult(errors=(root_problem,))
+
+    try:
+        paths = sorted(root.rglob("*.py"))
+    except Exception as exc:  # noqa: BLE001 - 目录枚举失败须 fail-closed
+        error_type, message = _classify_error(exc)
+        errors.append(ScanError(
+            file=root.as_posix(), error_type=error_type,
+            message=f"目录枚举失败：{message}",
+        ))
+        return ScanResult(errors=tuple(errors))
+
+    for path in paths:
         if any(part == "__pycache__" for part in path.parts):
             continue
-        result = scan_file(path, root=root)
+        try:
+            result = scan_file(path, root=root)
+        except Exception as exc:  # noqa: BLE001 - 单文件未预期异常不得吞成通过
+            error_type, message = _classify_error(exc)
+            errors.append(ScanError(
+                file=_relative_path(path, root), error_type=error_type,
+                message=f"扫描未预期异常：{message}",
+            ))
+            continue
         violations.extend(result.violations)
         errors.extend(result.errors)
     return ScanResult(violations=tuple(violations), errors=tuple(errors))

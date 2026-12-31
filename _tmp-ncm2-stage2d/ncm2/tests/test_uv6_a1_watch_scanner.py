@@ -466,7 +466,11 @@ def _symlink_or_skip(src: Path, dst: Path) -> None:
 
 
 def test_same_size_same_second_new_mtime_ns_discovered(tmp_path: Path):
-    """同路径、相同大小、同一秒内改动：纳秒级 mtime 不同，允许新版本被发现。"""
+    """同路径、相同大小、同一秒内改动：纳秒 mtime 不同，允许新版本被发现。
+
+    不依赖文件系统自然写入恰好落在同一秒：显式把新 mtime_ns 落在旧值同一
+    整数秒内、不同纳秒值，并显式断言大小相同、整数秒相同、纳秒不同。
+    """
     db, repo = _env(tmp_path)
     watch = tmp_path / "watch"
     watch.mkdir()
@@ -478,10 +482,29 @@ def test_same_size_same_second_new_mtime_ns_discovered(tmp_path: Path):
     old = repo.get(first.discovered[0].task_id)
     repo.record_failure(old.task_id, code="Boom", message="历史旧版")
 
-    # 同长度、不同内容；把 mtime_ns 推到同一秒内的不同纳秒值。
+    old_st = p.stat()
+    old_size = old_st.st_size
+    old_ns = old_st.st_mtime_ns
+
+    # 覆盖写：两段内容字节长度完全相同。
     p.write_bytes("长短相同的内容乙。".encode("utf-8"))
-    st = p.stat()
-    os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns + 1000))
+    new_st = p.stat()
+    assert new_st.st_size == old_size
+
+    # 显式设置新 mtime_ns：与旧值不同，但落在同一整数秒内。
+    same_second = old_ns // 1_000_000_000
+    new_ns = (
+        same_second * 1_000_000_000
+        + (old_ns % 1_000_000_000 + 1000) % 1_000_000_000
+    )
+    if new_ns == old_ns:
+        new_ns += 1
+    os.utime(p, ns=(new_st.st_atime_ns, new_ns))
+
+    new_st = p.stat()
+    assert new_st.st_size == old_size  # 新旧大小相同
+    assert new_st.st_mtime_ns != old_ns  # 纳秒时间不同
+    assert new_st.st_mtime_ns // 1_000_000_000 == old_ns // 1_000_000_000  # 同秒
 
     second = scanner.scan([str(watch)])
     assert len(second.discovered) == 1
@@ -510,6 +533,27 @@ def test_other_task_type_same_fingerprint_does_not_block(tmp_path: Path):
     assert len(report.discovered) == 1
     assert len(repo.list()) == 2
     assert not any(i.reason == "already" for i in report.skipped)
+
+
+def test_root_symlink_to_external_dir_not_accepted(tmp_path: Path):
+    """监控根目录本身是指向外部目录的符号链接：不跟随，外部文件不入队。"""
+    db, repo = _env(tmp_path)
+    external = tmp_path / "external"
+    external.mkdir()
+    _touch(external, "外部根目录文件.txt")
+    watch_link = tmp_path / "watch_link"
+    _symlink_or_skip(external, watch_link)
+
+    scanner = WatchScanner(repo, stable_seconds=0)
+    report = scanner.scan([str(watch_link)])
+
+    # 根链接被拒绝：整轮失败，不伪装成普通成功扫描。
+    assert report.ok is False
+    assert report.discovered == ()
+    assert len(repo.list()) == 0
+    assert any(
+        "符号链接" in e and "拒绝跟随" in e for e in report.errors
+    )
 
 
 def test_symlink_to_external_dir_not_followed(tmp_path: Path):

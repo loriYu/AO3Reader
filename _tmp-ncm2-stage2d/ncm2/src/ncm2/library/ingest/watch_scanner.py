@@ -19,7 +19,8 @@
   挡住。历史指纹只统计 ``import-books`` 任务，其他任务类型不参与历史去重。
 - 活动任务路径去重只统计活动状态的 ``import-books`` 任务；已完成 / 已失败的
   历史任务、其他任务类型都不按路径阻止新文件被发现。
-- 目录 / 文件符号链接一律不跟随，不扫入监控目录之外的链接目标，也避免循环链接。
+- 监控根目录、子目录与文件符号链接一律不跟随：根目录链接直接拒绝并记错误，
+  不扫入监控目录之外的链接目标，也避免循环链接。
 
 边界（与既有门禁对齐）：
 - 不调用 ``IngestService`` / 入库 handler；不调度、不入队、不执行任何副作用；
@@ -120,6 +121,11 @@ class WatchScanner:
 
         for raw in watch_dirs:
             directory = Path(str(raw or ""))
+            # 监控根目录本身为符号链接时不跟随：不进入链接目标，记一条可区分
+            # 的错误，整轮按失败处理，不伪装成普通成功扫描。
+            if directory.is_symlink():
+                errors.append(f"监控目录为符号链接，拒绝跟随链接目标: {directory}")
+                continue
             if not directory.is_dir():
                 errors.append(f"监控目录不存在或不可访问: {directory}")
                 continue

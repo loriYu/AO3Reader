@@ -1,0 +1,66 @@
+NCM2.0 F-5a R1.2 · 权限位测试跨平台 skip · 测试记录
+======================================================================
+
+开工基线
+--------
+- NCM2 HEAD: 974af3be8835c4cec5f60476d407ea82cd5f32c1（= origin/main，fetch 核对一致）
+- 环境: vm Linux；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；
+  QT_QPA_PLATFORM=offscreen；无 Windows 实机；未连接真实后端。
+- 本批改动: 两个 POSIX 权限位测试（不可访问根 / 不可访问子目录）在调用 os.geteuid() 前
+  先判 hasattr(os, "geteuid")；非 POSIX 明确 skip；POSIX 保留 root 身份判断。扫描器零改动。
+
+测试方式
+--------
+- 扫描器纯 AST 静态分析：只解析 import 节点，不执行被扫描模块；无网络 / 子进程 / 写文件调用。
+- 合成片段（tmp_path）仅用于证明检测能力；真实生产源码由独立用例遍历 src/ncm2 全量扫描。
+- 隔离 SQLite + tmp_path + 内存 Mock；不连正式库、正式资料目录或云端，不触发真实上传/下载/删除/覆盖。
+
+复现命令（工作目录 _tmp-ncm2-stage2d/ncm2）
+------------------------------------------
+  QT_QPA_PLATFORM=offscreen PYTHONPATH=src:tests python3 -m pytest <targets> -q
+
+1. 5a 定向
+----------
+命令:
+  python3 -m pytest tests/test_d_alpha_dependency_boundary.py -q
+结果: 28 passed in 1.38s（0 failed）
+用例数: 26 个 def test_ + 1 处 parametrize 展开 3 例 = 28 例（--collect-only 复核一致）。
+
+跨平台判定要点:
+1. 不可访问根用例：无 os.geteuid → skip；POSIX root → skip；非 root 实际验证 read_error / ok() False；
+2. 不可访问子目录用例：无 os.geteuid → skip；POSIX root → skip；非 root 实际验证 ScanError / read_error / ok() False；
+3. scandir 枚举异常（monkeypatch）与权限位无关，跨平台可跑，记录枚举错误、ok() False；
+4. 合法完整树对照：正常扫描仍 ok()，收紧不误伤。
+
+既有保留覆盖点: 直 import / from 导入 / Protocol / 别名 / 相对导入；合法依赖与装配内部不误报；
+测试目录外不下降；报告字段；真实生产树零违规；契约登记；同名类不误报；父包子模块参数化/别名/相对父包；
+读 / 解码 / 解析失败判扫描错误。
+
+2. 相关回归（安全 / 入口 / 授权 / 审计门禁）
+------------------------------------------
+命令:
+  python3 -m pytest \
+    tests/test_d_alpha_dependency_boundary.py \
+    tests/test_entry_contract.py tests/test_entry_point.py tests/test_gateway.py \
+    tests/test_permit.py tests/test_policy_gate.py tests/test_grant_service.py \
+    tests/test_d4_grant_entry.py tests/test_g0_d5_10_write_bypass_four_check.py \
+    tests/test_d6_audit_chain.py tests/test_d6_audit_service.py tests/test_d6_entry_audit_gate.py \
+    tests/test_d_beta_context_events.py tests/test_d_delta_authoritative_context.py \
+    tests/test_d5_three_paths_chain.py tests/test_d5_task_chain_concurrency.py \
+    tests/test_uv7b_signing.py -q
+结果: 388 passed, 4 skipped, 0 failed（43.75s）
+说明: 4 skipped 为既有 Windows-only / Linux-only 平台分支，Linux 按设计跳过，不计失败。
+
+3. 全量回归
+----------
+命令:
+  python3 -m pytest -q
+结果: 2536 passed, 17 skipped, 0 failed（674.64s，195 warnings）
+说明: 17 skipped 为既有平台分支；195 warnings 为既有 SQLAlchemy 弃用提示与 zip 重名 UserWarning，非失败。
+
+环境区分
+--------
+- Linux 隔离: 上述定向 / 相关 / 全量读数均在 Linux offscreen 隔离环境取得。
+- Windows 实机: 本轮未运行，继续挂账；测试源码层已把非 POSIX 权限位路径改为明确 skip，
+  但 Windows 实机回归与 junction / reparse point 覆盖仍沿用 D-WIN 挂账，Linux 结果不替代 Windows 验收。
+- 真实后端: 未连接，无真实云端 / 远端验收；缤纷 S3 暂停，小蓝维持冻结边界。

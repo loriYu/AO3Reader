@@ -412,6 +412,8 @@ def test_enumeration_error_is_scan_error(tmp_path: Path, monkeypatch: pytest.Mon
 # R1-tree-4. 根目录不可访问（权限位）→ 扫描错误；root 身份绕过 DAC 时跳过
 def test_unreadable_root_is_scan_error(tmp_path: Path) -> None:
     import os
+    if not hasattr(os, "geteuid"):
+        pytest.skip("当前平台无 os.geteuid（非 POSIX），权限位测试不适用")
     if os.geteuid() == 0:
         pytest.skip("root 身份绕过 DAC 权限位，不可访问根不可在本机模拟")
 
@@ -446,6 +448,8 @@ def test_valid_tree_scan_passes(tmp_path: Path) -> None:
 def test_unreadable_subdir_is_scan_error(tmp_path: Path) -> None:
     import os
 
+    if not hasattr(os, "geteuid"):
+        pytest.skip("当前平台无 os.geteuid（非 POSIX），权限位测试不适用")
     if os.geteuid() == 0:
         pytest.skip("root 身份绕过 DAC 权限位，不可访问子目录不可在本机模拟")
 

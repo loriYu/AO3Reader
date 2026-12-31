@@ -3,10 +3,25 @@ NCM2.0 F-5b · 绕过路径测试 · 测试记录
 
 开工基线
 --------
-- NCM2 HEAD: ef6874ab670e4d317e35ef1d27287975863697ff（= origin/main，fetch 核对一致）
+- 5b 首轮 HEAD: 87d059697a520293df94aceb0b0051fd59a2800f / 留证 ce6840189f9bd521f50031bfb1fe08780b87311d
+- R1 基线: ef6874ab670e4d317e35ef1d27287975863697ff（F-5a R1.2 留证提交，= origin/main）
 - 环境: vm Linux；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；
   QT_QPA_PLATFORM=offscreen；无 Windows 实机；未连接真实后端。
-- 本批改动: 无源码 / 测试改动。既有绕过链路用例在当前 HEAD 逐项复跑确认。
+- 本批改动: 仅强化 tests/test_g0_d5_10_write_bypass_four_check.py 的伪造绑定用例断言（源码 src/ 零改动，git diff --stat src/ 为空）。
+
+R1 定点补修（伪造绑定用例）
+--------------------------
+- 原问题: 用 all(...) 对空列表返回 True，无拒绝审计事件也可能通过；且未核对原始真实授权是否被占用/改变。
+- 补断言:
+  1. 伪造 grant_id 的 PERMISSION_DENIED 事件必须存在（len == 1），不允许空列表放过。
+  2. 逐条核对 event: action=metadata_write、grant_id=伪造值、task_id=真实任务、subject=BID1、
+     result=denied、reason 含伪造 grant_id 与"授权记录不存在"；target 字段按 verify_grant_only
+     既有实现口径落空串（对象身份由 subject / task_id 承载）。
+  3. 伪造 grant_id 无 EXEC_SUCCESS 事件（保留既有断言）。
+  4. 回库核对原始真实授权: after 存在，grant_id/task_id 不变，status 与注册时一致（未翻转终态），
+     consumed_at 为空，uses_remaining == max_uses（未扣减），非 consumed。
+  5. 保留资料字段不变、操作记录为空等既有断言。
+- 未改: ProtectedOperationEntry、适配器、授权服务及其他生产源码；未扩展到 5c / 4b / 4c，未重开 5a / F-4a。
 
 测试方式
 --------
@@ -22,12 +37,12 @@ NCM2.0 F-5b · 绕过路径测试 · 测试记录
 ----------
 命令:
   python3 -m pytest tests/test_g0_d5_10_write_bypass_four_check.py -q
-结果: 5 passed in 1.86s（0 failed）
+结果: 5 passed in 2.21s（0 failed）
 用例:
 - 路径1 单条元数据写回缺绑定：拒绝；资料不变、记录空、未新增授权、无成功事件，落拒绝审计。
 - 路径2 批量元数据写回缺绑定：整批拒绝；资料不变、记录空、未新增授权、无成功事件。
 - 路径5 元数据适配器未装配直调（两例）：AdapterNotAssembledError；资料不变、无记录、无成功事件；装配前诊断边界不强补审计。
-- 路径1b 伪造绑定：核验拒绝；资料不变、记录空、无成功事件；拒绝审计留伪造 grant_id 追溯。
+- 路径1b 伪造绑定（R1 强化）：拒绝事件必须存在且字段齐全；无成功事件；原始真实授权回库核对仍未消费、未被占用或翻转。
 
 2. 绕过链路相关回归（9 文件）
 ----------------------------
@@ -38,21 +53,20 @@ NCM2.0 F-5b · 绕过路径测试 · 测试记录
     tests/test_g0_d5_6_delete_identity_recheck.py \
     tests/test_g0_d5_9_empty_change_audit_events.py \
     tests/test_g0_d5_9_grant_only_deny_audit.py -q
-结果: 165 passed, 0 failed（23.60s）
+结果: 165 passed, 0 failed（27.98s）
 
-云端旁路关键用例点名复跑（5 例）:
+云端旁路关键用例（已包含在上述 165 例相关回归内，本轮未单独点名重跑）:
 - test_d7_e2_upload_service.py::test_execute_without_grant_blocked（未授权上传，aborted/grant_missing，零传输）
 - test_d7_e3_delete_service.py::test_office_delete_denied_zero_delete
 - test_d7_e3_delete_service.py::test_missing_grant_service_fails_closed
 - test_d7_e3_delete_service.py::test_identity_changed_after_preview_aborts
 - test_d7_e3_delete_service.py::test_size_changed_after_preview_aborts
-结果: 5 passed in 1.93s。
 
 3. 全量回归
 ----------
 命令:
   python3 -m pytest -q
-结果: 2536 passed, 17 skipped, 0 failed（655.51s，195 warnings）
+结果: 2536 passed, 17 skipped, 0 failed（591.46s，195 warnings）
 说明: 17 skipped 为既有 Windows-only / Linux-only 平台分支，Linux 按设计跳过，不计失败；
 195 warnings 为既有 SQLAlchemy 弃用提示与 zip 重名 UserWarning，非失败。
 

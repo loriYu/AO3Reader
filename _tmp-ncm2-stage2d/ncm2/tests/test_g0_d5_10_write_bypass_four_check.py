@@ -271,7 +271,8 @@ def test_path5_not_assembled_is_pre_assembly_diagnostic_boundary(chain):
 def test_path1_forged_binding_four_check(chain):
     db, grant_service, writer, audit = chain["db"], chain["grant_service"], chain["writer"], chain["audit"]
     draft = {"completion": FINISHED}
-    task, _pending = _register(chain, BID1, draft)
+    task, original = _register(chain, BID1, draft)
+    before_grants = _grant_count(chain["grant_service"])
 
     forged = AuthorizationBinding.from_objects(
         grant_id=uuid.uuid4().hex,
@@ -283,11 +284,36 @@ def test_path1_forged_binding_four_check(chain):
     res = writer.apply_edit(BID1, draft, binding=forged)
 
     assert not res.ok
+    # 四查 · 目标数据 / 数据库：资料不变、操作记录空。
     assert _title(db, BID1) == TITLE_BID1
     assert _completion(db, BID1) == FINISHED
     assert _records(writer, BID1) == []
-    # 四查 · 审计：伪造授权核验拒绝并留拒绝审计（grant_id 记录伪造值以便追溯）；
-    # 伪造绑定不得被翻转成有效授权，也绝不许出现成功事件。
+    # 四查 · 授权状态：伪造绑定未新增授权记录；原始真实授权仍保持未消费，
+    # 未被伪造绑定占用、扣减或翻转终态。
+    assert _grant_count(chain["grant_service"]) == before_grants
+    after = grant_service.get(original.grant_id)
+    assert after is not None
+    assert after.grant_id == original.grant_id
+    assert after.task_id == original.task_id
+    assert after.status == original.status
+    assert after.consumed_at is None
+    assert after.uses_remaining == original.uses_remaining == original.max_uses
+    assert after.status != "consumed"
+    # 四查 · 审计：伪造授权核验拒绝并留拒绝审计（grant_id 记录伪造值以便追溯）。
+    # 不得出现空列表放过：拒绝事件必须真实存在；逐条核对 action / target /
+    # grant_id / task_id / subject / reason 等关键字段。伪造绑定不得被翻转成
+    # 有效授权，也绝不许出现成功事件。
     assert audit.list_events(grant_id=forged.grant_id, event_type=EVENT_EXEC_SUCCESS) == []
     denied = audit.list_events(grant_id=forged.grant_id, event_type=EVENT_PERMISSION_DENIED)
-    assert all(e["action"] == Action.METADATA_WRITE.value for e in denied)
+    assert len(denied) == 1
+    event = denied[0]
+    assert event["action"] == Action.METADATA_WRITE.value
+    # verify_grant_only 只读核验路径不传 book_id 目标串（既有实现口径，target 落空串）；
+    # 对象身份由 binding.subject / task_id 承载，此处一并核对。
+    assert event["target"] == ""
+    assert event["grant_id"] == forged.grant_id
+    assert event["task_id"] == task.task_id
+    assert event["subject"] == BID1
+    assert event["result"] == "denied"
+    assert forged.grant_id in (event["reason"] or "")
+    assert "授权记录不存在" in (event["reason"] or "")

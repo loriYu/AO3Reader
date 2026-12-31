@@ -1,8 +1,10 @@
 # NCM2.0 F 阶段 5b · 绕过路径测试 验收对照
 
-> 开工基线：NCM2 HEAD `ef6874ab670e4d317e35ef1d27287975863697ff`（= `origin/main`，F-5a R1.2 留证提交；`git fetch origin main` 核对一致，工作区除 `__pycache__/`、`dev/`、`logs/`、两份 UV-7A/7B 待复核 md 外干净）。
+> 开工基线：5b 首轮 HEAD `87d059697a520293df94aceb0b0051fd59a2800f` / 留证 `ce6840189f9bd521f50031bfb1fe08780b87311d`；本批 R1 定点补修基线 `ef6874ab670e4d317e35ef1d27287975863697ff`（F-5a R1.2 留证提交）。
 > 环境：vm Linux；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；QT_QPA_PLATFORM=offscreen；无 Windows 实机，未连接真实后端。
 > 批次归属：蓝图《NCM2.0_第二阶段业务实施顺序.md》批次 F「集成测试与发布回滚验收」，对应矩阵 10 待开发 5「安全三类测试补齐」中的 **5b 绕过路径测试**；机制源头为矩阵 04 待开发 4「模块依赖边界检查」的运行时旁路收口。本轮只处理 5b，不提前施工 5c（适配器拒绝）、4b（F 收尾验收报告）、4c（程序版本标记/回滚），不重开已通过的 F-5a、F-4a。
+>
+> **R1 定点补修（本轮）**：ChatGPT 独立复核发现 `test_path1_forged_binding_four_check` 用 `all(...)` 对空列表为 True，存在"无拒绝审计事件也能通过"的断言漏洞，且未核对原始真实授权是否被占用/改变。本轮仅强化该测试断言（源码零改动）：拒绝事件必须非空并逐条核对 action / target / grant_id / task_id / subject / reason；明确伪造 grant_id 无 `EXEC_SUCCESS`；回库核对原始真实授权仍为未消费状态（status 未翻转、consumed_at 为空、uses_remaining 未扣减、task_id/grant_id 不变）。
 
 ## 一、蓝图原始任务定位（不重新规划）
 
@@ -24,7 +26,7 @@
 
 ### 1. 现状核对结果
 
-5b 隔离实现已在 G0（D5-10 / UV-9 关键旁路）第二笔、第三轮收口并入主线，本轮回到蓝图 5b 原定义逐项复核：**未发现需要改源码或测试的实质阻断缺陷**，`src/ncm2/`、`tests/` 零改动；仅新增本验收对照台账与测试记录。
+5b 隔离实现已在 G0（D5-10 / UV-9 关键旁路）第二笔、第三轮收口并入主线；5b 首轮回到蓝图原定义复核，源码 / 测试零改动并入台账。R1 轮按复核发现强化伪造绑定用例的断言（仅测试，源码零改动；`git diff --stat src/` 为空）。
 
 静态链路复核（当前 HEAD grep 核实）：
 - 三个受保护适配器 `LocalFileGateway` / `ArchiveStorage` / `MetadataGateway` 仅在 `security/entry_point.py` 装配层构造（L110、L111、L119），业务层（library / cloud / tasks / rules / ui）不直接实例化适配器。
@@ -35,7 +37,7 @@
 
 | 文件 | 角色 | 实测行数 |
 | --- | --- | --- |
-| `tests/test_g0_d5_10_write_bypass_four_check.py` | 5b 定向：元数据写回 / 适配器旁路生产形态负向四查，5 例 | 293 行 |
+| `tests/test_g0_d5_10_write_bypass_four_check.py` | 5b 定向：元数据写回 / 适配器旁路生产形态负向四查，5 例（R1 强化伪造绑定断言） | 319 行 |
 | `tests/test_entry_point.py` | 入口侧：未装配直构造拒绝、绕过入口直调拒绝、伪造执行凭证、对象/操作不符拒绝，49 例 | 1025 行 |
 | `tests/test_gateway.py` | 本地网关：未装配删除/替换拒绝、装配后无凭证直调拒绝，9 例 | 100 行 |
 | `tests/test_permit.py` | 许可：无许可/伪造/篡改/复用/对象不符拒绝，13 例 | 144 行 |
@@ -50,7 +52,7 @@
 | --- | --- | --- | --- | --- |
 | 1 | 元数据写回（单条）缺绑定直提交 | `library/writer.py::apply_edit` → entry `METADATA_WRITE` | `test_path1_single_write_missing_binding_four_check`：拒绝；资料字段不变、操作记录空、未新增授权、无 `EXEC_SUCCESS`，落 `PERMISSION_DENIED`（grant_id 空，保留 operation/target/reason） | **通过（Linux 隔离）** |
 | 2 | 元数据写回（批量）缺绑定整批拒绝 | `library/writer.py::apply_batch` → entry 批量上下文 | `test_path2_batch_write_missing_binding_four_check`：整批拒绝；资料不变、记录空、未新增授权、无成功事件，逐目标拒绝审计 | **通过（Linux 隔离）** |
-| 1b | 伪造持久化绑定直提交 | `library/writer.py` 经 `verify_grant_only` | `test_path1_forged_binding_four_check`：伪造绑定核验拒绝；资料不变、记录空、无成功事件；拒绝审计记录伪造 grant_id 以便追溯，伪造绑定不被翻转为有效授权 | **通过（Linux 隔离）** |
+| 1b | 伪造持久化绑定直提交 | `library/writer.py` 经 `verify_grant_only` | `test_path1_forged_binding_four_check`：伪造绑定核验拒绝；资料不变、记录空、无成功事件；拒绝审计必须存在（`len == 1`，杜绝空列表放过），逐条核对 action / target / grant_id / task_id / subject / reason；回库核对原始真实授权仍未消费（status 未翻转、consumed_at 为空、uses_remaining 未扣减、grant_id/task_id 不变），伪造绑定不被翻转为有效授权 | **通过（Linux 隔离）** |
 | 5 | 元数据适配器未装配直调 | `core/metadata_gateway.py` `_require_assembled` + `_require_ticket` | `test_path5_gateway_not_assembled_bypassed_denied`、`test_path5_not_assembled_is_pre_assembly_diagnostic_boundary`：`MetadataGateway(db).update_book(None, payload)` 抛 `AdapterNotAssembledError`；资料不变、无操作记录、无成功事件；装配前诊断边界不强行补造审计 | **通过（Linux 隔离）** |
 | 6 | 本地入库写库（生产形态） | `library/ingest/handler.py::build_import_handler` | `test_ingest_pipeline.py::test_handler_failclosed_when_grant_tasks_present`、`test_d7_f1_local_ingest_chain.py` 生产形态 handler、`test_ui_trial_import_loop.py` 生产 handler 用例：注入生产 `grant_tasks` 即 `GrantTaskError` fail-closed，不落库 | **通过（Linux 隔离）** |
 | 3 | 云端上传未授权执行阻断 | `cloud/upload_service.py` → grant / entry | `test_d7_e2_upload_service.py::test_execute_without_grant_blocked`：任务行 aborted / `grant_missing`，puts 零调用、heads 零调用；审计不可用阻断见 `test_audit_unavailable_aborts_zero_transport` | **通过（Linux 隔离，Mock 传输）** |
@@ -75,9 +77,9 @@ QT_QPA_PLATFORM=offscreen PYTHONPATH=src:tests python3 -m pytest <targets> -q
 
 | 套件 | 范围 | 结果 |
 | --- | --- | --- |
-| 5b 定向 | `tests/test_g0_d5_10_write_bypass_four_check.py` | **5 passed**, 0 failed（1.86s） |
-| 绕过链路相关回归 | d5_10 + entry_point + gateway + permit + d7_e2 上传 + d7_e3 删除 + d5_6 身份复核 + d5_9 拒绝审计（9 文件） | **165 passed**, 0 failed（23.60s） |
-| 全量 | `tests/` 全部 | **2536 passed, 17 skipped, 0 failed**（655.51s，195 warnings 为既有 SQLAlchemy 弃用与 zip 重名提示，非失败） |
+| 5b 定向 | `tests/test_g0_d5_10_write_bypass_four_check.py` | **5 passed**, 0 failed（2.21s） |
+| 绕过链路相关回归 | d5_10 + entry_point + gateway + permit + d7_e2 上传 + d7_e3 删除 + d5_6 身份复核 + d5_9 拒绝审计（9 文件） | **165 passed**, 0 failed（27.98s） |
+| 全量 | `tests/` 全部 | **2536 passed, 17 skipped, 0 failed**（591.46s，195 warnings 为既有 SQLAlchemy 弃用与 zip 重名提示，非失败） |
 
 - 云端上传 / 删除关键旁路用例另点名复跑 5 例，全部通过（Mock 传输，无真实远端调用）。
 - 17 skipped 为既有 Windows-only / Linux-only 平台分支，数量恒定，Linux 按设计跳过，不计失败。

@@ -21,6 +21,7 @@
   历史任务、其他任务类型都不按路径阻止新文件被发现。
 - 监控根目录、子目录与文件符号链接一律不跟随：根目录链接直接拒绝并记错误，
   不扫入监控目录之外的链接目标，也避免循环链接。
+- None / 空串 / 纯空白目录项视为无效，不落到当前工作目录，记错误使整轮失败。
 
 边界（与既有门禁对齐）：
 - 不调用 ``IngestService`` / 入库 handler；不调度、不入队、不执行任何副作用；
@@ -120,7 +121,13 @@ class WatchScanner:
         active_sources = self._active_import_paths()
 
         for raw in watch_dirs:
-            directory = Path(str(raw or ""))
+            # None / 空串 / 纯空白视为无效目录项：不得落到 Path("") 指向当前
+            # 工作目录，不进入 _walk，记错误使整轮失败。
+            text = "" if raw is None else str(raw)
+            if not text.strip():
+                errors.append(f"监控目录为空或纯空白，拒绝作为扫描目录: {raw!r}")
+                continue
+            directory = Path(text)
             # 监控根目录本身为符号链接时不跟随：不进入链接目标，记一条可区分
             # 的错误，整轮按失败处理，不伪装成普通成功扫描。
             if directory.is_symlink():

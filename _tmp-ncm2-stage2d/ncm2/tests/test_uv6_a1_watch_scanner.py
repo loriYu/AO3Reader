@@ -595,3 +595,38 @@ def test_symlink_to_ancestor_not_infinite(tmp_path: Path):
     assert len(report.discovered) == 1
     assert report.discovered[0].original_name == "a内正文.txt"
     assert len(repo.list()) == 1
+
+
+# ------------------------------------------------------------------ R1.3 空目录项
+
+@pytest.mark.parametrize("bad", ["", None, "   "])
+def test_empty_or_blank_watch_dir_rejected(tmp_path: Path, bad: object):
+    """None / 空串 / 纯空白：不落到当前工作目录，不产生候选，整轮失败。"""
+    db, repo = _env(tmp_path)
+    scanner = WatchScanner(repo, stable_seconds=0)
+
+    report = scanner.scan([bad])  # type: ignore[list-item]
+
+    assert report.ok is False
+    assert report.discovered == ()
+    assert len(repo.list()) == 0
+    assert any("空或纯空白" in e for e in report.errors)
+
+
+def test_invalid_dir_does_not_block_legal_dir(tmp_path: Path):
+    """无效目录项不阻断合法目录扫描，但整轮保留失败状态与错误原因。"""
+    db, repo = _env(tmp_path)
+    watch = tmp_path / "watch"
+    watch.mkdir()
+    _touch(watch, "合法目录内.txt")
+
+    scanner = WatchScanner(repo, stable_seconds=0)
+    report = scanner.scan(["", str(watch)])
+
+    # 合法目录仍正常扫描出候选。
+    assert len(report.discovered) == 1
+    assert report.discovered[0].original_name == "合法目录内.txt"
+    assert len(repo.list()) == 1
+    # 整轮保留失败状态，错误保留无效项原因。
+    assert report.ok is False
+    assert any("空或纯空白" in e for e in report.errors)

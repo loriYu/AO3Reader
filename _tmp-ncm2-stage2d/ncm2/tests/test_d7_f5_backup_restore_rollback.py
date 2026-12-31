@@ -2442,3 +2442,140 @@ def test_alias_rejected_before_verify_files(tmp_path, monkeypatch):
     assert not any(str(alias) in c for c in verify_calls)
     db.close()
 
+
+# --------------------------------------------------------------------------- #
+# R6 manifest.json 自身路径安全：清单文件被替换为指向 paths.root 外部的
+# symlink 时，统一安全入口在 exists / read_text / 解析之前拒绝，不读取外部
+# 清单、不开外部 DB；外部探针、当前 DB、Library 不变，不误报成功。
+# --------------------------------------------------------------------------- #
+
+def _redirect_manifest_to_external(unit: Path, ext: Path) -> Path:
+    """把单元内 manifest.json 替换为指向外部清单的 symlink。
+
+    外部目录放一份结构有效的清单副本与探针文件，模拟完整外部单元，
+    而非无效文件探针。
+    """
+    ext.mkdir(parents=True, exist_ok=True)
+    ext_manifest = ext / "manifest.json"
+    shutil.copy2(unit / "manifest.json", ext_manifest)
+    (ext / "ext_secret.txt").write_bytes("外部探针秘密".encode("utf-8"))
+    (unit / "manifest.json").unlink()
+    create_symlink_or_skip(unit / "manifest.json", ext_manifest,
+                           target_is_directory=False)
+    return ext_manifest
+
+
+def _spy_read_text(monkeypatch, target: Path) -> list[str]:
+    """统计目标路径被 `read_text` 读取的调用记录；空列表即未被读取。"""
+    calls: list[str] = []
+    orig = Path.read_text
+
+    def _spy(self, *args, **kwargs):
+        if self == target:
+            calls.append(str(self))
+        return orig(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", _spy)
+    return calls
+
+
+def test_list_backups_rejects_manifest_symlink_to_external(tmp_path, monkeypatch):
+    """清单文件 symlink 到外部：list_backups 不读外部清单，外部探针/DB/Library 不变。"""
+    paths, db, guard, hs, audit, svc, bid, lib = _baseline_service(tmp_path)
+    rec = svc.backup(label="基线")
+    unit = paths.root / "Backup" / rec["backup_id"]
+    ext = tmp_path.parent / f"ext_man_{uuid.uuid4().hex}"
+    ext_manifest = _redirect_manifest_to_external(unit, ext)
+    read_calls = _spy_read_text(monkeypatch, ext_manifest)
+
+    listed = [b["backup_id"] for b in svc.list_backups()]
+
+    assert rec["backup_id"] not in listed
+    assert read_calls == []  # 外部清单未被读取
+    assert (ext / "ext_secret.txt").read_bytes() == "外部探针秘密".encode("utf-8")
+    assert len(_books(db)) == 1
+    assert lib.read_bytes() == BODY
+    db.close()
+
+
+def test_restore_rejects_manifest_symlink_to_external(tmp_path, monkeypatch):
+    """清单文件 symlink 到外部：restore 拒绝，不读外部清单、不开外部 DB。"""
+    paths, db, guard, hs, audit, svc, bid, lib = _baseline_service(tmp_path)
+    rec = svc.backup(label="基线")
+    unit = paths.root / "Backup" / rec["backup_id"]
+    ext = tmp_path.parent / f"ext_man_{uuid.uuid4().hex}"
+    ext_manifest = _redirect_manifest_to_external(unit, ext)
+    read_calls = _spy_read_text(monkeypatch, ext_manifest)
+
+    with pytest.raises(RestoreVerificationError):
+        svc.restore(rec["backup_id"])
+
+    assert read_calls == []
+    assert (ext / "ext_secret.txt").read_bytes() == "外部探针秘密".encode("utf-8")
+    assert len(_books(db)) == 1
+    assert lib.read_bytes() == BODY
+    assert _query_audit_file(paths, "restore")["successes"] == 0
+    db.close()
+
+
+def test_restore_software_rejects_manifest_symlink_to_external(tmp_path, monkeypatch):
+    """清单文件 symlink 到外部：restore_software 在读取清单前拒绝。"""
+    paths, db, guard, hs, audit, svc, bid, lib = _baseline_service(tmp_path)
+    rec = svc.backup(label="基线")
+    unit = paths.root / "Backup" / rec["backup_id"]
+    ext = tmp_path.parent / f"ext_man_{uuid.uuid4().hex}"
+    ext_manifest = _redirect_manifest_to_external(unit, ext)
+    read_calls = _spy_read_text(monkeypatch, ext_manifest)
+
+    with pytest.raises(RestoreVerificationError):
+        svc.restore_software(rec["backup_id"])
+
+    assert read_calls == []
+    assert (ext / "ext_secret.txt").read_bytes() == "外部探针秘密".encode("utf-8")
+    assert len(_books(db)) == 1
+    assert lib.read_bytes() == BODY
+    assert _query_audit_file(paths, "restore_software")["successes"] == 0
+    db.close()
+
+
+def test_register_release_rejects_source_manifest_symlink(tmp_path, monkeypatch):
+    """源备份清单 symlink 到外部：register_release 拒绝，不创建发布单元。"""
+    paths, db, guard, hs, audit, svc, bid, lib = _baseline_service(tmp_path)
+    rec = svc.backup(label="基线")
+    unit = paths.root / "Backup" / rec["backup_id"]
+    ext = tmp_path.parent / f"ext_man_{uuid.uuid4().hex}"
+    ext_manifest = _redirect_manifest_to_external(unit, ext)
+    read_calls = _spy_read_text(monkeypatch, ext_manifest)
+
+    with pytest.raises(RestoreVerificationError):
+        svc.register_release("v1.0.0", rec["backup_id"])
+
+    assert read_calls == []
+    assert not (paths.root / "Releases" / "v1.0.0").exists()
+    assert (ext / "ext_secret.txt").read_bytes() == "外部探针秘密".encode("utf-8")
+    assert len(_books(db)) == 1
+    assert lib.read_bytes() == BODY
+    assert _query_audit_file(paths, "register_release")["successes"] == 0
+    db.close()
+
+
+def test_rollback_release_rejects_manifest_symlink_to_external(tmp_path, monkeypatch):
+    """发布单元清单 symlink 到外部：rollback_release 拒绝，不开外部 DB。"""
+    paths, db, guard, hs, audit, svc, bid, lib = _baseline_service(tmp_path)
+    rec = svc.backup(label="基线")
+    svc.register_release("v1.0.0", rec["backup_id"])
+    rel_unit = paths.root / "Releases" / "v1.0.0"
+    ext = tmp_path.parent / f"ext_man_{uuid.uuid4().hex}"
+    ext_manifest = _redirect_manifest_to_external(rel_unit, ext)
+    read_calls = _spy_read_text(monkeypatch, ext_manifest)
+
+    with pytest.raises(RestoreVerificationError):
+        svc.rollback_release("v1.0.0")
+
+    assert read_calls == []
+    assert (ext / "ext_secret.txt").read_bytes() == "外部探针秘密".encode("utf-8")
+    assert len(_books(db)) == 1
+    assert lib.read_bytes() == BODY
+    assert _query_audit_file(paths, "release_rollback")["successes"] == 0
+    db.close()
+

@@ -949,31 +949,37 @@ class LocalSnapshotBackup:
             _canonical_json(manifest.to_dict()), encoding="utf-8"
         )
 
-    def _parse_manifest_raw(self, unit_dir: Path) -> Optional[BackupManifest]:
-        """解析清单 JSON 结构，不做自哈希 / 条目完整性校验。"""
-        manifest_path = unit_dir / MANIFEST_NAME
-        if not manifest_path.exists():
+    def _read_manifest_safe(self, unit_dir: Path) -> Optional[BackupManifest]:
+        """统一安全清单读取入口：清单文件经逐级路径校验后再读取 / 解析。
+
+        先复用 `_safe_entry_path` 校验 manifest.json 本身及其逐级组件不是
+        symlink、resolve 后落在 unit_dir 解析目录内；随后才 exists / read_text /
+        json 解析。manifest.json 被替换为指向 paths.root 外部的 symlink、junction
+        或路径重定向时 fail-closed，不读取外部清单。路径不安全按清单不可用处理。
+        """
+        try:
+            path = self._safe_entry_path(unit_dir, MANIFEST_NAME, unit_label="清单")
+        except SnapshotError:
+            return None
+        if not path.exists():
             return None
         try:
-            data = json.loads(manifest_path.read_text(encoding="utf-8"))
-            return BackupManifest.from_legacy(data)
+            return BackupManifest.from_legacy(
+                json.loads(path.read_text(encoding="utf-8")))
         except (OSError, ValueError, KeyError, TypeError):
             return None
 
+    def _parse_manifest_raw(self, unit_dir: Path) -> Optional[BackupManifest]:
+        """解析清单 JSON 结构，不做自哈希 / 条目完整性校验（走统一安全入口）。"""
+        return self._read_manifest_safe(unit_dir)
+
     def _read_manifest_raw(self, unit_dir: Path) -> Optional[BackupManifest]:
-        """只解析清单原始结构，不执行条目大小 / 哈希 / DB 打开校验。
+        """只解析清单原始结构，不执行条目大小 / 哈希 / DB 打开校验（走统一安全入口）。
 
         用于先核对目录身份、再做完整性校验的顺序场景，避免别名目录在身份
         核对前先读取其全部正文文件。
         """
-        manifest_path = unit_dir / MANIFEST_NAME
-        if not manifest_path.exists():
-            return None
-        try:
-            return BackupManifest.from_legacy(
-                json.loads(manifest_path.read_text(encoding="utf-8")))
-        except (OSError, ValueError, KeyError, TypeError):
-            return None
+        return self._read_manifest_safe(unit_dir)
 
     def _load_manifest(self, unit_dir: Path, *, require_files: bool = True) -> Optional[BackupManifest]:
         manifest = self._read_manifest_raw(unit_dir)

@@ -1,0 +1,41 @@
+NCM2.0 F-4a R6 manifest.json 自身路径安全 — 测试记录（Linux 隔离）
+基线复核失败提交：R5 功能 3cb0701ea6a30e74f2f67fc5c3487ff6b44bd286 / 留证 6b20ac00366af93c5495a4fda0b86e114a8a4ded
+环境：Linux VM；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；QT_QPA_PLATFORM=offscreen
+命令口径：QT_QPA_PLATFORM=offscreen PYTHONPATH=src:tests python3 -m pytest <target> -q
+
+一、定向（tests/test_d7_f5_backup_restore_rollback.py）
+- 收集用例：145 例（原 140 例回归 + 新增 5 例 R6 清单自身 symlink 用例）
+  · list_backups 读取外部清单前拒绝 1 例
+  · restore 读取外部清单前拒绝、不开外部 DB 1 例
+  · restore_software 读取外部清单前拒绝 1 例
+  · register_release 源备份清单读取前拒绝、不建发布单元 1 例
+  · rollback_release 发布清单读取前拒绝、不开外部 DB 1 例
+- 结果：145 passed（34.23s），0 failed，0 error
+- 符号链接用例在本 VM 真实创建符号链接，未 SKIP；Windows junction/reparse 实机挂账。
+- 外部清单读取计数由 _spy_read_text 统计，5 例均为 0；外部探针、当前 DB、Library 不变。
+
+二、相关回归（F 段 f1/f2/f2 权限/f3/f4/f5 + D6 审计链/服务/入口门禁，9 文件）
+- 结果：201 passed, 2 skipped（44.24s），0 failed
+- 2 skipped 为平台分支用例。
+
+三、全量（pytest -q 全仓）
+- 结果：2530 passed, 17 skipped, 0 failed（461.60s）
+- 17 skipped 均为平台分支 Windows-only / Linux-only 用例；与基线 skipped 数一致。
+- 基线对比：R5 全量 2525 passed / 17 skipped；本轮增量 +5（新增定向用例），无回归、无失败。
+
+四、环境区分
+- Linux 隔离：本轮实际执行，结果如上。
+- Windows 实机：未运行（Linux VM 无 Windows 环境）；junction/重解析点、D-WIN 1C-R1 继续独立挂账；Linux 符号链接与 Windows 实机验证分别报告，不混报。
+- 真实后端：未执行；未连真实 Cloudreve/WebDAV/S3，未用真实凭据，未做真实写删/迁移/清理；缤纷 S3、小蓝未触碰。
+
+五、被测文件
+- 源码：src/ncm2/core/snapshot_backup.py（修复后 1829 行）
+- 测试：tests/test_d7_f5_backup_restore_rollback.py（修复后 2581 行，145 例）
+
+六、新增用例行号定位
+- _redirect_manifest_to_external / _spy_read_text 辅助：L2452 / L2468
+- test_list_backups_rejects_manifest_symlink_to_external：L2482
+- test_restore_rejects_manifest_symlink_to_external：L2501
+- test_restore_software_rejects_manifest_symlink_to_external：L2521
+- test_register_release_rejects_source_manifest_symlink：L2541
+- test_rollback_release_rejects_manifest_symlink_to_external：L2562

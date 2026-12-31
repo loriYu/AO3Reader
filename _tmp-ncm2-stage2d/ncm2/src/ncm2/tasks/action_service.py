@@ -8,10 +8,20 @@
 - 重试只允许从 ``FAILED`` 发起：``SUCCEEDED`` 已提交成功副作用，不得重复执行；
   重试以原任务类型 / 参数 / 上下文登记一条新任务记录，旧失败记录保留为历史，
   不覆盖、不复活；
+- 批量重试（``retry_many``）逐条走既有单任务门禁，结果区分成功 / 失败 / 跳过及
+  原因，单项失败不掩盖其余条目；不引入自动重试调度器、父子任务 DAG、常驻线程 /
+  定时器或通用批处理框架；
 - 清理记录只删除任务主表及其事件 / 日志 / 结果，不删除书籍、正文文件或归档；
 - 详情为只读；消息 / 错误经既有脱敏口径输出。
 
 不做：云端任务重试 / 取消、压缩包密码续跑、记录之外的任何书库写操作。
+
+版本更新 / 定版类任务（对齐 NCM1 ``TaskType.VERSION_UPDATE``）：NCM2 尚未迁入
+独立定版任务链路（四项高级版本动作属后续准入，见功能映射表）。本批批量重试
+识别到这类任务只标记为跳过，原因记为“定版合并链路尚未迁入 N2”，**不**创建新的
+可执行任务，**不**以归档写入任务代替；未来链路迁入后，再在此把多条失败定版任务
+合并为一条批量定版任务（对齐 N1 ``retry_many`` 的合并语义）。当前 ``merged_tasks``
+/ ``merged_books`` 恒为 0，属挂账扩展位置，不是已迁移能力或永久排除项。
 """
 
 from __future__ import annotations
@@ -22,6 +32,7 @@ from typing import Any, Optional
 from ..security.audit_service import redact
 from ..security.result import Outcome
 from .errors import InvalidTransitionError, TaskNotFoundError
+from .models import TaskRecord
 from .repository import TaskRepository
 from .scheduler import TaskScheduler
 from .status import TaskStatus
@@ -29,6 +40,14 @@ from .status import TaskStatus
 
 class TaskActionDeniedError(RuntimeError):
     """任务动作被安全门禁阻断（审计不可用 / 状态不允许 / 要素不符）。"""
+
+
+# 未来 NCM2 迁入独立定版 / 版本更新任务链路后，在此登记其任务类型标识；当前 N2
+# 尚未迁入该类型，故集合为空，定版类只按 N1 VERSION_UPDATE 真实载荷特征识别。
+_VERSION_UPDATE_TYPES: frozenset[str] = frozenset()
+
+# 定版类跳过原因：批量合并不在本批迁入，禁止以归档写入任务代替。
+_VERSION_UPDATE_SKIP_REASON = "定版合并链路尚未迁入 N2"
 
 
 class TaskActionService:
@@ -121,6 +140,93 @@ class TaskActionService:
             "new_task_id": new_record.task_id,
             "status": new_record.status,
         }
+
+    # ------------------------------------------------------------------
+    # 批量重试（逐条走既有单任务门禁）
+    # ------------------------------------------------------------------
+
+    def retry_many(self, task_ids: list[str], *, actor: str = "local") -> dict[str, Any]:
+        """批量重试：普通失败任务逐条登记重试，定版 / 不可重试 / 无效条目分别记跳过。
+
+        - 每条独立判定、独立走 ``retry_failed`` 既有门禁（状态 / 审计 / 授权句柄口径
+          不变）；单条失败只记到该条目，不中断、不掩盖其余条目；
+        - 结果 ``results`` 逐项保留 ``task_id / category / outcome / reason``，成功条目
+          另带 ``new_task_id``；汇总 ``retried / failed / skipped`` 与 ``ok``（无失败
+          即整体通过；跳过不算失败）；
+        - 定版 / 版本更新类本轮不合并、不入队，``merged_tasks / merged_books`` 恒 0；
+        - 不创建常驻线程 / 定时器 / 后台循环，不执行真实导入，不连云端。
+        """
+        selected = ["" if x is None else str(x) for x in (task_ids or [])]
+        results: list[dict[str, Any]] = []
+        seen: set[str] = set()
+
+        for raw in selected:
+            task_id = (raw or "").strip()
+            if not task_id:
+                results.append(self._batch_entry("", "invalid", "skipped", "任务标识为空"))
+                continue
+            if task_id in seen:
+                results.append(
+                    self._batch_entry(task_id, "invalid", "skipped", "重复选择，本批已处理")
+                )
+                continue
+            seen.add(task_id)
+
+            try:
+                record = self._repo.get(task_id)
+            except TaskNotFoundError:
+                results.append(
+                    self._batch_entry(task_id, "invalid", "skipped", "任务记录不存在")
+                )
+                continue
+
+            params = self._repo.params(record)
+            if self._is_version_update(record, params):
+                results.append(
+                    self._batch_entry(
+                        task_id, "version_update", "skipped", _VERSION_UPDATE_SKIP_REASON
+                    )
+                )
+                continue
+
+            status = TaskStatus(record.status)
+            if status is not TaskStatus.FAILED:
+                results.append(
+                    self._batch_entry(
+                        task_id, "unavailable", "skipped",
+                        f"状态 {status.value} 不可重试",
+                    )
+                )
+                continue
+
+            try:
+                outcome = self.retry_failed(task_id, actor=actor)
+                results.append(
+                    self._batch_entry(
+                        task_id, "retry", "success", "已登记重试任务",
+                        new_task_id=str(outcome.get("new_task_id") or ""),
+                    )
+                )
+            except TaskActionDeniedError as exc:
+                results.append(
+                    self._batch_entry(task_id, "retry", "failed", f"门禁拒绝: {exc}")
+                )
+            except Exception as exc:  # noqa: BLE001 - 单项异常不中断其余条目
+                results.append(
+                    self._batch_entry(
+                        task_id, "retry", "failed", f"{type(exc).__name__}: {exc}"
+                    )
+                )
+
+        summary = {
+            "retried": sum(r["outcome"] == "success" for r in results),
+            "failed": sum(r["outcome"] == "failed" for r in results),
+            "skipped": sum(r["outcome"] == "skipped" for r in results),
+            # 定版合并挂账：链路迁入后在此回填合并任务数 / 合并书目数。
+            "merged_tasks": 0,
+            "merged_books": 0,
+        }
+        return {"ok": summary["failed"] == 0, **summary, "results": results}
 
     # ------------------------------------------------------------------
     # 清理已结束记录
@@ -245,6 +351,39 @@ class TaskActionService:
     # ------------------------------------------------------------------
     # 内部
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def _is_version_update(record: TaskRecord, params: dict[str, Any]) -> bool:
+        """判定是否为定版 / 版本更新类任务（对齐 N1 ``VERSION_UPDATE``）。
+
+        依据任务类型标识与真实载荷字段，不靠任务名猜测：
+        - 类型命中 ``_VERSION_UPDATE_TYPES``（本轮为空，未来链路迁入后登记）；
+        - 或载荷含批量 ``items``（非空 dict 列表，对齐 N1 合并项结构）；
+        - 或同时含 ``book_id`` 与 ``keep_file_id``（对齐 N1 单本留版载荷）。
+        """
+        if record.task_type in _VERSION_UPDATE_TYPES:
+            return True
+        items = params.get("items")
+        if isinstance(items, list) and items and all(isinstance(i, dict) for i in items):
+            return True
+        book_id = str(params.get("book_id") or "").strip()
+        keep_id = str(params.get("keep_file_id") or "").strip()
+        return bool(book_id and keep_id)
+
+    @staticmethod
+    def _batch_entry(
+        task_id: str, category: str, outcome: str, reason: str,
+        *, new_task_id: str = "",
+    ) -> dict[str, Any]:
+        entry: dict[str, Any] = {
+            "task_id": task_id,
+            "category": category,
+            "outcome": outcome,
+            "reason": reason,
+        }
+        if new_task_id:
+            entry["new_task_id"] = new_task_id
+        return entry
 
     def _require_record(self, task_id: str):
         if not task_id:

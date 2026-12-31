@@ -453,3 +453,101 @@ def test_enum_error_message_preserved(tmp_path: Path):
         assert "PermissionError" in message
     finally:
         os.chmod(blocked, 0o644)
+
+
+# ------------------------------------------------------------------ R1.1 精度 / 类型 / 链接
+
+def _symlink_or_skip(src: Path, dst: Path) -> None:
+    """创建符号链接；平台不支持时明确 skip，不伪造通过。"""
+    try:
+        os.symlink(src, dst)
+    except (OSError, NotImplementedError, AttributeError) as exc:
+        pytest.skip(f"当前环境不支持创建符号链接: {exc}")
+
+
+def test_same_size_same_second_new_mtime_ns_discovered(tmp_path: Path):
+    """同路径、相同大小、同一秒内改动：纳秒级 mtime 不同，允许新版本被发现。"""
+    db, repo = _env(tmp_path)
+    watch = tmp_path / "watch"
+    watch.mkdir()
+    p = _touch(watch, "同秒改动-一本.txt", "长短相同的内容甲。")
+
+    scanner = WatchScanner(repo, stable_seconds=0)
+    first = scanner.scan([str(watch)])
+    assert len(first.discovered) == 1
+    old = repo.get(first.discovered[0].task_id)
+    repo.record_failure(old.task_id, code="Boom", message="历史旧版")
+
+    # 同长度、不同内容；把 mtime_ns 推到同一秒内的不同纳秒值。
+    p.write_bytes("长短相同的内容乙。".encode("utf-8"))
+    st = p.stat()
+    os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns + 1000))
+
+    second = scanner.scan([str(watch)])
+    assert len(second.discovered) == 1
+    assert len(repo.list()) == 2
+    assert not any(i.reason == "already" for i in second.skipped)
+
+
+def test_other_task_type_same_fingerprint_does_not_block(tmp_path: Path):
+    """其他任务类型即使带相同 fingerprint，也不能阻止导入扫描。"""
+    db, repo = _env(tmp_path)
+    watch = tmp_path / "watch"
+    watch.mkdir()
+    p = _touch(watch, "跨类型同指纹-一本.txt")
+    st = p.stat()
+    fp = WatchScanner._fingerprint(p.resolve(), st.st_size, st.st_mtime_ns)
+
+    repo.create(
+        task_type="meta-edit",
+        name="其他类型任务",
+        params={"paths": [str(p)]},
+        fingerprint=fp,
+    )
+
+    scanner = WatchScanner(repo, stable_seconds=0)
+    report = scanner.scan([str(watch)])
+    assert len(report.discovered) == 1
+    assert len(repo.list()) == 2
+    assert not any(i.reason == "already" for i in report.skipped)
+
+
+def test_symlink_to_external_dir_not_followed(tmp_path: Path):
+    """指向监控目录之外的符号链接目录：不跟随，外部文件不被扫入。"""
+    db, repo = _env(tmp_path)
+    watch = tmp_path / "watch"
+    watch.mkdir()
+    external = tmp_path / "external"
+    external.mkdir()
+    _touch(external, "外部目录文件.txt")
+    _symlink_or_skip(external, watch / "ext_link")
+
+    scanner = WatchScanner(repo, stable_seconds=0)
+    report = scanner.scan([str(watch)])
+
+    assert report.ok is True
+    assert report.discovered == ()
+    assert len(repo.list()) == 0
+    assert any(
+        i.original_name == "ext_link" and i.reason == "ignored"
+        for i in report.skipped
+    )
+
+
+def test_symlink_to_ancestor_not_infinite(tmp_path: Path):
+    """指回祖先目录的循环链接：不递归跟随，扫描不挂死。"""
+    db, repo = _env(tmp_path)
+    watch = tmp_path / "watch"
+    watch.mkdir()
+    a = watch / "a"
+    a.mkdir()
+    _touch(a, "a内正文.txt")
+    _symlink_or_skip(watch, a / "back_to_watch")
+
+    scanner = WatchScanner(repo, stable_seconds=0)
+    report = scanner.scan([str(watch)])  # 不挂死、不重复入栈即通过
+
+    assert report.ok is True
+    assert len(report.discovered) == 1
+    assert report.discovered[0].original_name == "a内正文.txt"
+    assert len(repo.list()) == 1

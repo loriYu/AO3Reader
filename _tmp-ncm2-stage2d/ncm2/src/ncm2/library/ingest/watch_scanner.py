@@ -13,11 +13,13 @@
 - 为放行条目在既有任务仓储登记一条 ``import-books`` 候选记录（PENDING，不入队、
   不 confirm、不调度）。
 
-去重口径（R1）：
-- 历史重复按**完整 fingerprint** 判断；同路径但大小 / 修改时间变化产生新
-  fingerprint 的新版本文件，不得被旧历史记录永久挡住。
+去重口径（R1 / R1.1）：
+- 历史重复按**完整 fingerprint** 判断（路径 + 大小 + 纳秒级修改时间）；同路径
+  但大小 / 修改时间变化产生新 fingerprint 的新版本文件，不得被旧历史记录永久
+  挡住。历史指纹只统计 ``import-books`` 任务，其他任务类型不参与历史去重。
 - 活动任务路径去重只统计活动状态的 ``import-books`` 任务；已完成 / 已失败的
   历史任务、其他任务类型都不按路径阻止新文件被发现。
+- 目录 / 文件符号链接一律不跟随，不扫入监控目录之外的链接目标，也避免循环链接。
 
 边界（与既有门禁对齐）：
 - 不调用 ``IngestService`` / 入库 handler；不调度、不入队、不执行任何副作用；
@@ -153,6 +155,11 @@ class WatchScanner:
                 continue
 
             for child in children:
+                # 符号链接一律不跟随：目录链接不递归、文件链接不纳入候选，
+                # 防止扫入监控目录之外的链接目标，也避免指向祖先目录的循环链接。
+                if child.is_symlink():
+                    skipped.append(WatchItem(str(child), child.name, REASON_IGNORED))
+                    continue
                 if child.is_dir():
                     stack.append(child)
                     continue
@@ -194,7 +201,7 @@ class WatchScanner:
         if not self._is_readable(resolved):
             return WatchItem(str(resolved), resolved.name, REASON_BUSY)
 
-        fingerprint = self._fingerprint(resolved, stat.st_size, stat.st_mtime)
+        fingerprint = self._fingerprint(resolved, stat.st_size, stat.st_mtime_ns)
         # 历史重复：完整 fingerprint 命中持久化记录（任意状态）即跳过。
         if fingerprint in history_fingerprints:
             return WatchItem(str(resolved), resolved.name, REASON_ALREADY)
@@ -241,11 +248,15 @@ class WatchScanner:
     # ------------------------------------------------------------------ 辅助
 
     def _history_fingerprints(self) -> set[str]:
-        """持久化任务记录中的完整 fingerprint（任意状态，含已完成 / 已失败）。"""
+        """持久化 import-books 历史记录中的完整 fingerprint（任意状态）。
+
+        仅统计导入任务；其他任务类型即使带有相同 fingerprint，也不得阻止
+        导入扫描。
+        """
         return {
             record.fingerprint
             for record in self._repo.list()
-            if record.fingerprint
+            if record.task_type == IMPORT_TASK_TYPE and record.fingerprint
         }
 
     def _active_import_paths(self) -> set[str]:
@@ -267,8 +278,13 @@ class WatchScanner:
         return sources
 
     @staticmethod
-    def _fingerprint(path: Path, size: int, mtime: float) -> str:
-        return f"{path}|{size}|{int(mtime)}"
+    def _fingerprint(path: Path, size: int, mtime_ns: int) -> str:
+        """完整指纹：路径 + 大小 + 纳秒级修改时间。
+
+        使用 ``st_mtime_ns`` 高精度值，避免同一秒内改动、大小相同的文件被
+        整数秒截断误判为同一版本。
+        """
+        return f"{path}|{size}|{mtime_ns}"
 
     @staticmethod
     def _is_readable(path: Path) -> bool:

@@ -289,6 +289,8 @@ def test_bypass_entry_adapter_call_rejected(entry: tuple[ProtectedOperationEntry
     # 即便拿到内部适配器引用，无执行凭证的直调仍被适配器侧拒绝。
     with pytest.raises(NoPermitError):
         e._gateway.delete(target, None)
+    # 拒绝后目标文件仍在，副作用未发生。
+    assert target.exists()
 
 
 def test_forged_ticket_rejected(entry: tuple[ProtectedOperationEntry, Path, PermitIssuer, SecurityContext]):
@@ -302,6 +304,36 @@ def test_forged_ticket_rejected(entry: tuple[ProtectedOperationEntry, Path, Perm
     with pytest.raises(TicketInvalidError):
         e._gateway.delete(target, forged_ticket)
     assert target.exists()
+
+
+def test_assembled_archive_none_ticket_rejected(entry: tuple[ProtectedOperationEntry, Path, PermitIssuer, SecurityContext]):
+    """已合法装配的归档适配器：None 凭证直调 safe_replace 必须拒绝，旧副本不变。"""
+    e, root, _, _ = entry
+    target = root / "pkg.zip"
+    target.write_bytes(b"old-archive")
+    staged = e._archive.stage_bytes("s.bin", b"new-archive")
+    with pytest.raises(NoPermitError):
+        e._archive.safe_replace(target, staged, None)
+    assert target.read_bytes() == b"old-archive"
+
+
+def test_assembled_archive_forged_ticket_rejected(entry: tuple[ProtectedOperationEntry, Path, PermitIssuer, SecurityContext]):
+    """已合法装配的归档适配器：伪造票据直调 safe_replace 必须拒绝，旧副本不变。
+
+    伪造票据要素（操作 DESTRUCTIVE、目标）与本次调用一致，仅入口身份 / 签名无效，
+    避免因操作或目标不符而提前拒绝。
+    """
+    e, root, _, _ = entry
+    target = root / "pkg.zip"
+    target.write_bytes(b"old-archive")
+    staged = e._archive.stage_bytes("s.bin", b"new-archive")
+    forged_ticket = ExecutionTicket._signed(
+        permit_id="x", operation=OperationKind.DESTRUCTIVE, target=str(target),
+        entry_id="forged-entry", entry_tag="0" * 64,
+    )
+    with pytest.raises(TicketInvalidError):
+        e._archive.safe_replace(target, staged, forged_ticket)
+    assert target.read_bytes() == b"old-archive"
 
 
 def test_external_self_built_adapter_cannot_enter_entry(entry: tuple[ProtectedOperationEntry, Path, PermitIssuer, SecurityContext]):

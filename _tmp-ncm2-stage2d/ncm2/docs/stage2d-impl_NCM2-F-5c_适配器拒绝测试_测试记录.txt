@@ -1,0 +1,95 @@
+NCM2.0 F-5c · 适配器拒绝测试 · 测试记录
+======================================================================
+
+开工基线
+--------
+- NCM2 HEAD: 3e318d9a74c2cffaccbf23c124523d338ac852fc（= origin/main，fetch 核对一致）
+- 环境: vm Linux；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；
+  QT_QPA_PLATFORM=offscreen；无 Windows 实机；未连接真实后端。
+- 本批改动: 无源码 / 测试改动（git diff --stat HEAD src/ tests/ 为空）。既有 D 批次适配器
+  拒绝用例在当前 HEAD 逐项复跑确认；本轮仅补验收台账与测试记录。
+
+测试方式
+--------
+- 两层负向收口:
+  1. 入口/许可层: 无许可、要素不符、过期、撤销、复用/并发、伪造/篡改/跨签发器即拒绝；
+  2. 适配器层: 未装配、无有效执行凭证、伪造/锚点不符票据、操作/目标不符即 fail-closed 拒绝。
+- 隔离 SQLite + tmp_path + 内存 Mock；云端上传 / 删除旁路为 Mock 传输，无真实远端调用；
+  不连正式库、正式资料目录或云端。
+- 负向用例使用测试专用上下文夹具，仅用于凭证/闸门路径行为验证；不据此宣称 UV-10 真实
+  可信来源已通过。
+
+复现命令（工作目录 _tmp-ncm2-stage2d/ncm2）
+------------------------------------------
+  QT_QPA_PLATFORM=offscreen PYTHONPATH=src:tests python3 -m pytest <targets> -q
+
+1. 5c 定向（entry/gateway/permit）
+---------------------------------
+命令:
+  python3 -m pytest tests/test_entry_point.py tests/test_gateway.py tests/test_permit.py -q
+结果: 73 passed, 0 failed（1.85s）
+覆盖:
+- 无许可拒绝；伪造许可 / 伪造可信标记；字段篡改；复用 / 跨签发器；
+  主体 / 操作 / 对象不符；过期 / 撤销；对象变化；
+- 直装网关 / 归档拒绝；绕过入口直调拒绝；伪造票据拒绝；外部自造适配器；
+  自装配拒绝；伪造装配凭证；锚点不符；
+- 网关未装配删除 / 替换拒绝；装配后无凭证拒绝；
+- 许可过期 / 对象 / 操作 / 目标 / 模式 / 授权 / 哈希不符、撤销、单次复用、多用途耗尽。
+
+2. 5c 相关回归（授权核验 + 元数据写回 + 绕过/旁路，11 文件）
+----------------------------------------------------------
+命令:
+  python3 -m pytest tests/test_entry_point.py tests/test_gateway.py tests/test_permit.py \
+    tests/test_d4_grant_entry.py tests/test_writer_metadata.py \
+    tests/test_g0_d5_10_write_bypass_four_check.py \
+    tests/test_d7_e2_upload_service.py tests/test_d7_e3_delete_service.py \
+    tests/test_g0_d5_6_delete_identity_recheck.py \
+    tests/test_g0_d5_9_empty_change_audit_events.py \
+    tests/test_g0_d5_9_grant_only_deny_audit.py -q
+结果: 206 passed, 0 failed（25.74s）
+
+3. 5c 补充回归（授权任务/批量/服务/契约/集成/审计闸门，8 文件）
+------------------------------------------------------------
+命令:
+  python3 -m pytest tests/test_d5_grant_task_chain.py tests/test_d5_r2_batch_grant.py \
+    tests/test_grant_service.py tests/test_grant_startup_resilience.py \
+    tests/test_entry_contract.py tests/test_task_entry_integration.py \
+    tests/test_d6_entry_audit_gate.py tests/test_zzz_grant_startup_wiring.py -q
+结果: 125 passed, 0 failed（22.34s）
+
+4. 全量回归
+----------
+命令:
+  python3 -m pytest -q
+结果: 2536 passed, 17 skipped, 0 failed（399.90s，195 warnings）
+说明: 17 skipped 为既有 Windows-only / Linux-only 平台分支，Linux 按设计跳过，不计失败；
+195 warnings 为既有 SQLAlchemy 弃用提示与 zip 重名 UserWarning，非失败。
+
+静态链路复核（grep，当前 HEAD）
+------------------------------
+- LocalFileGateway / ArchiveStorage / MetadataGateway 仅在 security/entry_point.py 装配层构造；
+  业务层（library/cloud/tasks/rules/ui）不直接实例化适配器。
+- 适配器破坏性方法前有双闸门: _require_assembled（锚点装配）+ _require_ticket（凭证存在性 /
+  verify_ticket 锚点核验 / 操作一致 / 目标一致 / 单次消费）。
+- 入口在签发票据、分发适配器之前完成模式快照、持久化授权核验、许可要素核验与单次消费；
+  适配器 ticket 闸门为最后防线。
+
+覆盖一致性观察项（不在本批阻断）
+------------------------------
+- 本地网关是三适配器中唯一拥有"装配后 None 凭证 + 伪造票据"直调兜底实证的适配器；
+  归档 / 元数据 ticket 闸门与其同构，无凭证 / 伪造票据路径由入口前置核验 + 共享
+  ExecutionTicket.verify_ticket 机制覆盖。未单列归档/元数据直兜底攻击用例；如复核要求
+  三适配器对齐再作为后续 R 项补充，不属本批阻断。
+
+分层边界
+--------
+- 清洗（clean_service）/ 人工复核（review_service）为服务内状态机路径，不在适配器拒绝口径内。
+- 版本记录、种子数据、安全域自身写、任务仓储属上游 / 非生产 / 可信域内，不是业务旁路。
+- UV-9 非阻断静态巡检归 C 类后续迭代；静态 import 层由 5a 扫描器承担。
+
+环境区分
+--------
+- Linux 隔离: 上述定向 / 相关 / 补充 / 全量读数均在 Linux offscreen 隔离环境取得。
+- Windows 实机: 本轮未运行，继续挂账；junction / reparse point 实机覆盖沿用 D-WIN 挂账，
+  Linux 结果不替代。
+- 真实后端: 未连接，无真实云端 / 远端验收；缤纷 S3 暂停，小蓝维持冻结边界。

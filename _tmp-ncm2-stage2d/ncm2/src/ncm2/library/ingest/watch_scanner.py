@@ -7,11 +7,17 @@
 职责：
 - 枚举给定监控目录内可受理文件；
 - 文件大小稳定性判断（大小稳定满 ``stable_seconds`` 才放行）；
-- 历史指纹去重（路径 + 大小 + 修改时间）；
-- 已有任务记录同路径去重；
+- 历史指纹去重（完整 fingerprint：路径 + 大小 + 修改时间，查持久化任务记录）；
+- 活动任务路径去重（仅活动状态的 ``import-books`` 任务）；
 - 可读性检查；
 - 为放行条目在既有任务仓储登记一条 ``import-books`` 候选记录（PENDING，不入队、
   不 confirm、不调度）。
+
+去重口径（R1）：
+- 历史重复按**完整 fingerprint** 判断；同路径但大小 / 修改时间变化产生新
+  fingerprint 的新版本文件，不得被旧历史记录永久挡住。
+- 活动任务路径去重只统计活动状态的 ``import-books`` 任务；已完成 / 已失败的
+  历史任务、其他任务类型都不按路径阻止新文件被发现。
 
 边界（与既有门禁对齐）：
 - 不调用 ``IngestService`` / 入库 handler；不调度、不入队、不执行任何副作用；
@@ -95,39 +101,28 @@ class WatchScanner:
         self._time = time_func
         #: 稳定性候选：resolved_path -> (size, first_seen)。
         self._pending: dict[str, tuple[int, float]] = {}
-        #: 历史指纹：fingerprint -> task_id（仅内存，不落文件）。
-        self._history: dict[str, str] = {}
 
     # ------------------------------------------------------------------ 扫描
 
     def scan(self, watch_dirs: Iterable[str]) -> WatchScanReport:
         """扫描给定目录，返回候选 / 跳过 / 错误汇总。
 
-        目录不存在或枚举异常计入 ``errors`` 并使 ``ok=False``；单文件 stat /
-        可读失败只跳过该文件，不导致整轮失败。
+        根目录或任意子目录枚举失败均计入 ``errors`` 并使整轮 ``ok=False``；
+        单文件 stat / 可读失败只跳过该文件，不计入目录枚举错误。
         """
         discovered: list[WatchItem] = []
         skipped: list[WatchItem] = []
         errors: list[str] = []
-        existing_sources = self._existing_source_paths()
+        history_fingerprints = self._history_fingerprints()
+        active_sources = self._active_import_paths()
 
         for raw in watch_dirs:
             directory = Path(str(raw or ""))
             if not directory.is_dir():
                 errors.append(f"监控目录不存在或不可访问: {directory}")
                 continue
-            try:
-                entries = list(directory.rglob("*"))
-            except OSError as exc:
-                errors.append(f"目录枚举失败 {directory}: {type(exc).__name__}: {exc}")
-                continue
-
-            for path in entries:
-                item = self._classify_one(path, existing_sources)
-                if item.reason == REASON_DISCOVERED:
-                    discovered.append(item)
-                elif item.reason:
-                    skipped.append(item)
+            self._walk(directory, discovered, skipped, errors,
+                       history_fingerprints, active_sources)
 
         return WatchScanReport(
             ok=not errors,
@@ -136,9 +131,45 @@ class WatchScanner:
             errors=tuple(errors),
         )
 
+    def _walk(
+        self,
+        root: Path,
+        discovered: list[WatchItem],
+        skipped: list[WatchItem],
+        errors: list[str],
+        history_fingerprints: set[str],
+        active_sources: set[str],
+    ) -> None:
+        """显式栈式递归枚举；逐目录收集枚举错误，不依赖生成器外层兜底。"""
+        stack: list[Path] = [root]
+        while stack:
+            current = stack.pop()
+            try:
+                children = sorted(current.iterdir(), key=lambda p: p.name)
+            except OSError as exc:
+                errors.append(
+                    f"目录枚举失败 {current}: {type(exc).__name__}: {exc}"
+                )
+                continue
+
+            for child in children:
+                if child.is_dir():
+                    stack.append(child)
+                    continue
+                item = self._classify_one(child, history_fingerprints, active_sources)
+                if item.reason == REASON_DISCOVERED:
+                    discovered.append(item)
+                elif item.reason:
+                    skipped.append(item)
+
     # ------------------------------------------------------------------ 判定
 
-    def _classify_one(self, path: Path, existing_sources: set[str]) -> WatchItem:
+    def _classify_one(
+        self,
+        path: Path,
+        history_fingerprints: set[str],
+        active_sources: set[str],
+    ) -> WatchItem:
         try:
             resolved = path.resolve()
         except OSError:
@@ -164,9 +195,11 @@ class WatchScanner:
             return WatchItem(str(resolved), resolved.name, REASON_BUSY)
 
         fingerprint = self._fingerprint(resolved, stat.st_size, stat.st_mtime)
-        if fingerprint in self._history:
+        # 历史重复：完整 fingerprint 命中持久化记录（任意状态）即跳过。
+        if fingerprint in history_fingerprints:
             return WatchItem(str(resolved), resolved.name, REASON_ALREADY)
-        if str(resolved) in existing_sources:
+        # 活动任务路径去重：仅活动状态的 import-books 任务。
+        if str(resolved) in active_sources:
             return WatchItem(str(resolved), resolved.name, REASON_ACTIVE)
 
         reason = self._stabilization_reason(str(resolved), stat.st_size)
@@ -185,7 +218,6 @@ class WatchScanner:
             },
             fingerprint=fingerprint,
         )
-        self._history[fingerprint] = record.task_id
         return WatchItem(str(resolved), resolved.name, REASON_DISCOVERED, record.task_id)
 
     def _stabilization_reason(self, resolved_key: str, size: int) -> str:
@@ -208,10 +240,24 @@ class WatchScanner:
 
     # ------------------------------------------------------------------ 辅助
 
-    def _existing_source_paths(self) -> set[str]:
-        """已有任务记录中登记的源文件路径（活动 / 历史记录一并去重）。"""
+    def _history_fingerprints(self) -> set[str]:
+        """持久化任务记录中的完整 fingerprint（任意状态，含已完成 / 已失败）。"""
+        return {
+            record.fingerprint
+            for record in self._repo.list()
+            if record.fingerprint
+        }
+
+    def _active_import_paths(self) -> set[str]:
+        """活动状态 ``import-books`` 任务登记的源文件路径。
+
+        仅活动状态的导入任务；已完成 / 已失败历史任务与其他任务类型不进集合，
+        不得按路径阻止新版本文件被发现。
+        """
         sources: set[str] = set()
-        for record in self._repo.list():
+        for record in self._repo.list_active():
+            if record.task_type != IMPORT_TASK_TYPE:
+                continue
             params = TaskRepository.params(record) or {}
             for raw in params.get("paths") or []:
                 try:

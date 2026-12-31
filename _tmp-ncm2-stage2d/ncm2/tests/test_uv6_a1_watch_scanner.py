@@ -4,6 +4,11 @@
 已有任务去重、不可读跳过、目录缺失 / 扫描失败 fail-closed、多次扫描结果一致、
 不发生真实导入 / 正式库写入 / 云端操作。
 
+R1 补充：历史指纹去重与活动路径去重拆分为两套独立机制；历史按完整
+fingerprint 判定（查持久化记录），活动路径去重仅统计活动态 import-books；
+已完成 / 已失败历史任务与其他任务类型不得按路径阻止新版本；目录枚举错误
+fail-closed，不完整扫描不得报成功。
+
 隔离环境：临时目录 + 隔离 SQLite；不连云端、不写 books / book_files 正式资料表；
 扫描器只登记 ``import-books`` 候选任务记录，不 confirm、不入队、不执行 handler。
 """
@@ -19,7 +24,7 @@ import pytest
 from ncm2.db.database import Database
 from ncm2.library.ingest.watch_scanner import WatchScanner
 from ncm2.library.orm import BookFileRow, BookRow
-from ncm2.tasks import TaskRepository
+from ncm2.tasks import TaskRepository, TaskStatus
 from sqlalchemy import select
 
 
@@ -287,3 +292,164 @@ def test_no_real_ingest_no_formal_db_write(tmp_path: Path):
     # 任务表仅候选记录，类型与来源受控。
     records = repo.list()
     assert all(r.task_type == "import-books" and r.source == "watch" for r in records)
+
+
+# ------------------------------------------------------------------ R1 去重语义
+
+def test_history_same_fingerprint_not_reregistered(tmp_path: Path):
+    """同路径、相同 fingerprint 的历史任务（已失败）：不重复登记。"""
+    db, repo = _env(tmp_path)
+    watch = tmp_path / "watch"
+    watch.mkdir()
+    _touch(watch, "历史同指纹-一本.txt")
+
+    scanner = WatchScanner(repo, stable_seconds=0)
+    first = scanner.scan([str(watch)])
+    assert len(first.discovered) == 1
+    old = repo.get(first.discovered[0].task_id)
+    # 落为历史失败任务，脱离活动集合。
+    repo.record_failure(old.task_id, code="Boom", message="历史失败记录")
+
+    second = scanner.scan([str(watch)])
+    assert second.discovered == ()
+    assert any(i.reason == "already" for i in second.skipped)
+    assert len(repo.list()) == 1
+
+
+def test_new_version_new_fingerprint_rediscovered(tmp_path: Path):
+    """同路径大小 / 修改时间变化产生新 fingerprint：旧历史不挡新版本。"""
+    db, repo = _env(tmp_path)
+    watch = tmp_path / "watch"
+    watch.mkdir()
+    p = _touch(watch, "更新版本-一本.txt", "v1 旧版正文。")
+
+    scanner = WatchScanner(repo, stable_seconds=0)
+    first = scanner.scan([str(watch)])
+    assert len(first.discovered) == 1
+    old = repo.get(first.discovered[0].task_id)
+    repo.record_failure(old.task_id, code="Boom", message="旧版历史失败")
+
+    # 覆盖成新版本：内容长度与 mtime 均变化，fingerprint 不同。
+    p.write_bytes("v2 全新正文，内容更长，与旧版不同。".encode("utf-8"))
+    second = scanner.scan([str(watch)])
+
+    assert len(second.discovered) == 1
+    assert len(repo.list()) == 2
+    # 旧历史记录不产生 active 拦截。
+    assert not any(i.reason == "active" for i in second.skipped)
+
+
+def test_active_import_task_blocks_path(tmp_path: Path):
+    """活动态 import-books 任务占用同路径：跳过，不重复登记。"""
+    db, repo = _env(tmp_path)
+    watch = tmp_path / "watch"
+    watch.mkdir()
+    p = _touch(watch, "活动占用-一本.txt")
+
+    record = repo.create(
+        task_type="import-books",
+        name="既有活动任务",
+        params={"paths": [str(p)], "source_kind": "manual"},
+    )
+    repo.transition(record.task_id, TaskStatus.QUEUED)
+
+    scanner = WatchScanner(repo, stable_seconds=0)
+    report = scanner.scan([str(watch)])
+
+    assert report.discovered == ()
+    assert any(i.reason == "active" for i in report.skipped)
+    assert len(repo.list()) == 1
+
+
+def test_finished_import_history_does_not_block_new_version(tmp_path: Path):
+    """只有已完成（终态）import-books 历史任务：新版本仍可被发现。"""
+    db, repo = _env(tmp_path)
+    watch = tmp_path / "watch"
+    watch.mkdir()
+    p = _touch(watch, "终态历史-一本.txt", "旧版本正文内容。")
+
+    scanner = WatchScanner(repo, stable_seconds=0)
+    first = scanner.scan([str(watch)])
+    old = repo.get(first.discovered[0].task_id)
+    repo.transition(old.task_id, TaskStatus.QUEUED)
+    repo.transition(old.task_id, TaskStatus.RUNNING)
+    repo.finalize(old.task_id, TaskStatus.SUCCEEDED, "success", "已完成")
+
+    # 新版本覆盖：新 fingerprint。
+    p.write_bytes("新版本正文内容，长度不同。".encode("utf-8"))
+    second = scanner.scan([str(watch)])
+
+    assert len(second.discovered) == 1
+    assert len(repo.list()) == 2
+    assert not any(i.reason == "active" for i in second.skipped)
+
+
+def test_other_task_type_does_not_block(tmp_path: Path):
+    """其他任务类型即使登记过同路径，也不得阻止导入扫描。"""
+    db, repo = _env(tmp_path)
+    watch = tmp_path / "watch"
+    watch.mkdir()
+    p = _touch(watch, "他类任务-一本.txt")
+
+    repo.create(
+        task_type="meta-edit",
+        name="其他类型任务",
+        params={"paths": [str(p)], "source_kind": "manual"},
+    )
+
+    scanner = WatchScanner(repo, stable_seconds=0)
+    report = scanner.scan([str(watch)])
+
+    assert len(report.discovered) == 1
+    # 候选 import-books 记录 + 既有其他类型记录，共两条。
+    assert len(repo.list()) == 2
+    assert not any(i.reason == "active" for i in report.skipped)
+
+
+# ------------------------------------------------------------------ R1 枚举 fail-closed
+
+def test_subdir_enum_failure_closed_with_partial_discovery(tmp_path: Path):
+    """子目录枚举失败：整轮 ok=False；已发现文件保留，错误信息不静默丢失。"""
+    db, repo = _env(tmp_path)
+    watch = tmp_path / "watch"
+    watch.mkdir()
+    _touch(watch, "根目录正常-一本.txt")
+    blocked = watch / "受限子目录"
+    blocked.mkdir()
+    _touch(blocked, "子目录内文件.txt")
+    os.chmod(blocked, 0o000)
+    try:
+        scanner = WatchScanner(repo, stable_seconds=0)
+        report = scanner.scan([str(watch)])
+
+        # 枚举存在错误即整轮失败，不把不完整扫描报成功。
+        assert report.ok is False
+        assert report.errors
+        assert any("受限子目录" in e for e in report.errors)
+        # 根目录正常文件仍被发现。
+        assert len(report.discovered) == 1
+        assert report.discovered[0].original_name == "根目录正常-一本.txt"
+        # 受限目录内文件未被枚举，不产生记录。
+        assert len(repo.list()) == 1
+    finally:
+        os.chmod(blocked, 0o644)
+
+
+def test_enum_error_message_preserved(tmp_path: Path):
+    """目录枚举错误写入报告且携带目录与异常信息，不因异常被静默丢弃。"""
+    db, repo = _env(tmp_path)
+    watch = tmp_path / "watch"
+    watch.mkdir()
+    blocked = watch / "无法列举"
+    blocked.mkdir()
+    os.chmod(blocked, 0o000)
+    try:
+        scanner = WatchScanner(repo, stable_seconds=0)
+        report = scanner.scan([str(watch)])
+        assert report.ok is False
+        assert len(report.errors) == 1
+        message = report.errors[0]
+        assert "无法列举" in message
+        assert "PermissionError" in message
+    finally:
+        os.chmod(blocked, 0o644)

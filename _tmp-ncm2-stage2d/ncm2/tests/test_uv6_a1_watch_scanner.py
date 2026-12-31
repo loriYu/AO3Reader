@@ -600,17 +600,39 @@ def test_symlink_to_ancestor_not_infinite(tmp_path: Path):
 # ------------------------------------------------------------------ R1.3 空目录项
 
 @pytest.mark.parametrize("bad", ["", None, "   "])
-def test_empty_or_blank_watch_dir_rejected(tmp_path: Path, bad: object):
-    """None / 空串 / 纯空白：不落到当前工作目录，不产生候选，整轮失败。"""
+def test_empty_or_blank_watch_dir_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad: object
+):
+    """None / 空串 / 纯空白：不退化为扫描当前工作目录，不产生候选，整轮失败。
+
+    将当前工作目录切到隔离临时目录，并在其中放一个可受理 TXT；若扫描器错误
+    把空目录项当成 cwd 扫描，该文件必然被发现。spy 同时断言无效参数没有触发
+    ``_walk``。
+    """
     db, repo = _env(tmp_path)
+    # 当前工作目录切换到隔离目录，并在其中放置可受理文件。
+    monkeypatch.chdir(tmp_path)
+    _touch(tmp_path, "当前工作目录可发现.txt")
+
     scanner = WatchScanner(repo, stable_seconds=0)
+    # 用 spy 包装 _walk，确认无效目录项根本没有进入枚举。
+    walked: list[tuple[object, ...]] = []
+    orig_walk = scanner._walk
+
+    def spy_walk(*args: object, **kwargs: object) -> None:
+        walked.append(args)
+        return orig_walk(*args, **kwargs)  # type: ignore[arg-type]
+
+    scanner._walk = spy_walk  # type: ignore[method-assign]
 
     report = scanner.scan([bad])  # type: ignore[list-item]
 
     assert report.ok is False
     assert report.discovered == ()
     assert len(repo.list()) == 0
-    assert any("空或纯空白" in e for e in report.errors)
+    assert any("监控目录为空或纯空白，拒绝作为扫描目录" in e for e in report.errors)
+    # 无效参数未触发 _walk，当前工作目录中的文件未被扫到。
+    assert walked == []
 
 
 def test_invalid_dir_does_not_block_legal_dir(tmp_path: Path):

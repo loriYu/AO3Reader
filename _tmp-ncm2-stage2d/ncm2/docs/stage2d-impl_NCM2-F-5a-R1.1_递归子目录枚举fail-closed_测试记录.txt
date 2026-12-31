@@ -1,0 +1,68 @@
+NCM2.0 F-5a R1.1 · 递归子目录枚举 fail-closed · 测试记录
+======================================================================
+
+开工基线
+--------
+- NCM2 HEAD: 5e546bfedf271a59a46e150026803af41c1e3823（= origin/main，fetch 核对一致）
+- 环境: vm Linux；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；
+  QT_QPA_PLATFORM=offscreen；无 Windows 实机；未连接真实后端。
+- 本批改动: 扫描器弃用 Path.rglob，改用 os.scandir 显式递归并逐目录捕获 OSError；
+  定向测试保留全部用例，枚举异常用例改针对 scandir，新增 1 例真实目录树。
+
+测试方式
+--------
+- 扫描器纯 AST 静态分析：只解析 import 节点，不执行被扫描模块；无网络 / 子进程 / 写文件调用。
+- 合成片段（tmp_path）仅用于证明检测能力；真实生产源码由独立用例遍历 src/ncm2 全量扫描。
+- 隔离 SQLite + tmp_path + 内存 Mock；不连正式库、正式资料目录或云端，不触发真实上传/下载/删除/覆盖。
+
+复现命令（工作目录 _tmp-ncm2-stage2d/ncm2）
+------------------------------------------
+  QT_QPA_PLATFORM=offscreen PYTHONPATH=src:tests python3 -m pytest <targets> -q
+
+1. 5a 定向
+----------
+命令:
+  python3 -m pytest tests/test_d_alpha_dependency_boundary.py -q
+结果: 28 passed in 1.16s（0 failed）
+用例数: 26 个 def test_ + 1 处 parametrize 展开 3 例 = 28 例（--collect-only 复核一致）。
+
+R1-tree 覆盖点:
+1. 扫描根目录不存在 → read_error，违规为空，ok() False，拒绝通过；
+2. 根为普通文件（非目录）→ read_error，报"不是目录"，ok() False；
+3. scandir 枚举抛 PermissionError（monkeypatch）→ 记录枚举错误，部分扫描不得当作完整通过；
+4. 根目录权限 0o000 不可访问 → read_error，ok() False；root 绕过 DAC 时 skip；
+5. 合法完整树对照：正常扫描仍 ok()，收紧不误伤；
+6. 真实目录树：正常子目录 + Python 文件 + 一个不可访问子目录（chmod 0o000）→
+   存在 ScanError / read_error，ok() False；root 绕过 DAC 时 skip。
+
+既有保留覆盖点: 直 import / from 导入 / Protocol / 别名 / 相对导入；合法依赖与装配内部不误报；
+测试目录外不下降；报告字段；真实生产树零违规；契约登记；同名类不误报；父包子模块参数化/别名/相对父包；
+读 / 解码 / 解析失败判扫描错误。
+
+2. 相关回归（安全 / 入口 / 授权 / 审计门禁）
+------------------------------------------
+命令:
+  python3 -m pytest \
+    tests/test_d_alpha_dependency_boundary.py \
+    tests/test_entry_contract.py tests/test_entry_point.py tests/test_gateway.py \
+    tests/test_permit.py tests/test_policy_gate.py tests/test_grant_service.py \
+    tests/test_d4_grant_entry.py tests/test_g0_d5_10_write_bypass_four_check.py \
+    tests/test_d6_audit_chain.py tests/test_d6_audit_service.py tests/test_d6_entry_audit_gate.py \
+    tests/test_d_beta_context_events.py tests/test_d_delta_authoritative_context.py \
+    tests/test_d5_three_paths_chain.py tests/test_d5_task_chain_concurrency.py \
+    tests/test_uv7b_signing.py -q
+结果: 388 passed, 4 skipped, 0 failed（23.36s）
+说明: 4 skipped 为既有 Windows-only / Linux-only 平台分支，Linux 按设计跳过，不计失败。
+
+3. 全量回归
+----------
+命令:
+  python3 -m pytest -q
+结果: 2536 passed, 17 skipped, 0 failed（314.71s，195 warnings）
+说明: 17 skipped 为既有平台分支；195 warnings 为既有 SQLAlchemy 弃用提示与 zip 重名 UserWarning，非失败。
+
+环境区分
+--------
+- Linux 隔离: 上述定向 / 相关 / 全量读数均在 Linux offscreen 隔离环境取得。
+- Windows 实机: 本轮未运行，继续挂账；扫描器纯 AST 无平台 API，Linux 结果不替代 Windows 验收。
+- 真实后端: 未连接，无真实云端 / 远端验收；缤纷 S3 暂停，小蓝维持冻结边界。

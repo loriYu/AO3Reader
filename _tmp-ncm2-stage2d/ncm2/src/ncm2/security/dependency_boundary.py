@@ -36,6 +36,7 @@ R1 口径：
 from __future__ import annotations
 
 import ast
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional, Sequence
@@ -324,12 +325,50 @@ def _check_scan_root(root: Path) -> Optional[ScanError]:
     return None
 
 
+def _iter_py_files(root: Path) -> tuple[list[Path], list[ScanError]]:
+    """递归收集生产 ``.py`` 文件，逐目录捕获 OSError。
+
+    不使用 ``Path.rglob``：其递归过程会静默吞掉子目录 PermissionError 等 OSError。
+    这里用 ``os.scandir`` 逐目录枚举，任意子目录枚举失败都计入错误并继续扫描其余可读目录。
+    不跟随目录符号链接（``follow_symlinks=False``），与既有 symlink 逃逸口径一致。
+    """
+    paths: list[Path] = []
+    errors: list[ScanError] = []
+    stack: list[Path] = [root]
+    while stack:
+        current = stack.pop()
+        try:
+            entries = list(os.scandir(current))
+        except OSError as exc:
+            error_type, message = _classify_error(exc)
+            errors.append(ScanError(
+                file=_relative_path(current, root), error_type=error_type,
+                message=f"子目录枚举失败：{message}",
+            ))
+            continue
+        for entry in entries:
+            try:
+                entry_path = Path(entry.path)
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append(entry_path)
+                elif entry.is_file(follow_symlinks=False) and entry.name.endswith(".py"):
+                    if "__pycache__" not in entry_path.parts:
+                        paths.append(entry_path)
+            except OSError as exc:
+                error_type, message = _classify_error(exc)
+                errors.append(ScanError(
+                    file=_relative_path(entry_path, root), error_type=error_type,
+                    message=f"条目枚举失败：{message}",
+                ))
+    return sorted(paths), errors
+
+
 def scan_tree(root: Path) -> ScanResult:
     """递归扫描包根下全部生产 ``.py`` 文件（不含 ``__pycache__``）。
 
     汇总所有文件的违规与扫描错误；仅扫描传入的生产源码根，测试目录不在该根内。
-    根目录缺失 / 非目录 / 不可访问，或枚举、单文件扫描过程抛错时，计入扫描错误，
-    ``ok()`` 必须为 False，不得按零违规通过。
+    根目录缺失 / 非目录 / 不可访问，或任一子目录枚举、单文件扫描过程抛错时，计入
+    扫描错误，``ok()`` 必须为 False，不得按零违规通过。
     """
     root = Path(root)
     violations: list[BoundaryViolation] = []
@@ -339,19 +378,10 @@ def scan_tree(root: Path) -> ScanResult:
     if root_problem is not None:
         return ScanResult(errors=(root_problem,))
 
-    try:
-        paths = sorted(root.rglob("*.py"))
-    except Exception as exc:  # noqa: BLE001 - 目录枚举失败须 fail-closed
-        error_type, message = _classify_error(exc)
-        errors.append(ScanError(
-            file=root.as_posix(), error_type=error_type,
-            message=f"目录枚举失败：{message}",
-        ))
-        return ScanResult(errors=tuple(errors))
+    paths, enum_errors = _iter_py_files(root)
+    errors.extend(enum_errors)
 
     for path in paths:
-        if any(part == "__pycache__" for part in path.parts):
-            continue
         try:
             result = scan_file(path, root=root)
         except Exception as exc:  # noqa: BLE001 - 单文件未预期异常不得吞成通过

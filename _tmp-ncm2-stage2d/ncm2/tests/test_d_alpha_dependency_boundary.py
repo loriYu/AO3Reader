@@ -390,12 +390,14 @@ def test_file_root_is_scan_error(tmp_path: Path) -> None:
         assert_no_violations(result)
 
 
-# R1-tree-3. 遍历枚举阶段抛错 → 记录扫描错误，部分扫描不得当作完整通过
+# R1-tree-3. 递归枚举阶段 scandir 抛错 → 记录扫描错误，部分扫描不得当作完整通过
 def test_enumeration_error_is_scan_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    def _boom(self: Path, pattern: str) -> list:
+    import os
+
+    def _boom(path: object) -> object:
         raise PermissionError("enumeration denied")
 
-    monkeypatch.setattr(Path, "rglob", _boom)
+    monkeypatch.setattr(os, "scandir", _boom)
     result = scan_tree(tmp_path)
     assert result.violations == ()
     assert len(result.errors) == 1
@@ -438,3 +440,31 @@ def test_valid_tree_scan_passes(tmp_path: Path) -> None:
     result = scan_tree(root)
     assert result.ok()
     assert_no_violations(result)
+
+
+# R1-tree-6. 真实目录树：正常子目录 + 一个不可访问子目录 → 记录 ScanError，ok() False
+def test_unreadable_subdir_is_scan_error(tmp_path: Path) -> None:
+    import os
+
+    if os.geteuid() == 0:
+        pytest.skip("root 身份绕过 DAC 权限位，不可访问子目录不可在本机模拟")
+
+    root = tmp_path / "ncm2"
+    # 正常子目录及 Python 文件
+    _write(
+        root, "library/service.py",
+        "from ncm2.security.entry import ProtectedEntry\n",
+    )
+    secret = root / "secret"
+    secret.mkdir()
+    secret.chmod(0o000)
+    try:
+        result = scan_tree(root)
+        assert not result.ok()
+        assert len(result.errors) >= 1
+        assert any("子目录枚举失败" in e.message for e in result.errors)
+        assert any(e.error_type == "read_error" for e in result.errors)
+        with pytest.raises(AssertionError):
+            assert_no_violations(result)
+    finally:
+        secret.chmod(0o755)

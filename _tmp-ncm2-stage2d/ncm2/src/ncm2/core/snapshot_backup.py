@@ -662,11 +662,26 @@ class LocalSnapshotBackup:
         if not self._backup_root.exists():
             return out
         for child in sorted(self._backup_root.iterdir()):
-            if not child.is_dir():
+            # 只读列举：非法 / 逃逸 / 身份不符条目安全跳过，不删除、不移动、
+            # 不修复，也不纳入结果；先做路径与身份校验，最后才读取 manifest。
+            try:
+                if child.is_symlink():
+                    continue
+                if not child.is_dir():
+                    continue
+                # child.name 单组件校验 + resolve 归属复核（在 Backup 根与 paths.root 内）。
+                safe_dir = self._resolve_within(
+                    self._backup_root, child.name, root_label="备份")
+                if not safe_dir.is_dir():
+                    continue
+                manifest = self._load_manifest(safe_dir)
+                if manifest is None:
+                    continue
+                # 目录名必须与清单 backup_id 一致，拒绝目录别名 / 身份不符。
+                self._verify_unit_identity(manifest, child.name)
+            except SnapshotError:
                 continue
-            manifest = self._load_manifest(child)
-            if manifest is not None:
-                out.append(self._record_from_manifest(manifest))
+            out.append(self._record_from_manifest(manifest))
         return out
 
     # ------------------------------------------------------------------ #

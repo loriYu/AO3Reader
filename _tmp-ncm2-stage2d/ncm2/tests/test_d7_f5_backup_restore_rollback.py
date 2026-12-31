@@ -2253,3 +2253,65 @@ def test_backup_root_symlink_outside_blocks_list_backups(tmp_path):
         shutil.rmtree(ext, ignore_errors=True)
         db.close()
 
+
+# --------------------------------------------------------------------------- #
+# R4 list_backups 子目录边界：Backup 根内子目录符号链接逃逸、目录/清单身份
+# 不符条目不得列入；只读列举，不删除、不移动、不修复非法条目。
+# --------------------------------------------------------------------------- #
+
+def test_list_backups_rejects_symlink_child_to_outside(tmp_path):
+    """Backup 根内合法名子目录符号链接指向 paths.root 外部完整备份单元：
+    list_backups 拒绝该链接，不读外部 manifest/文件，不把外部备份列入结果。"""
+    paths, db, guard, hs, audit, svc, bid, lib = _baseline_service(tmp_path)
+    rec = svc.backup(label="基线")
+    real_dir = paths.root / "Backup" / rec["backup_id"]
+
+    # 外部（paths.root 之外）放置一份完整真实备份副本：manifest + DB 快照 +
+    # 正文文件齐全，证明这不是无效文件探针。
+    ext = tmp_path.parent / f"ext_backup_{uuid.uuid4().hex}"
+    ext.mkdir(parents=True, exist_ok=True)
+    ext_unit = ext / rec["backup_id"]
+    shutil.copytree(real_dir, ext_unit)
+
+    # Backup 根内建一个合法 uuid.hex 名的子目录符号链接，指向外部备份单元。
+    link_name = uuid.uuid4().hex
+    link = paths.root / "Backup" / link_name
+    create_symlink_or_skip(link, ext_unit, target_is_directory=True)
+    try:
+        listed_ids = [b["backup_id"] for b in svc.list_backups()]
+
+        # 真实备份仍被列出；外部链接备份不得出现在结果中。
+        assert rec["backup_id"] in listed_ids
+        assert link_name not in listed_ids
+
+        # 外部单元未被读取 / 改动，仍在原位；链接本身未被删除或移动（只读）。
+        assert ext_unit.exists()
+        assert (ext_unit / "manifest.json").exists()
+        assert link.is_symlink()
+        # 当前 DB 与 Library 正文不变。
+        assert len(_books(db)) == 1
+        assert lib.read_bytes() == BODY
+    finally:
+        shutil.rmtree(ext, ignore_errors=True)
+        db.close()
+
+
+def test_list_backups_rejects_directory_alias(tmp_path):
+    """目录名与 manifest.backup_id 不符（别名副本，自哈希/文件哈希正确）：
+    不得作为有效备份返回；只读，别名目录仍在原位未被删除/修复。"""
+    paths, db, guard, hs, audit, svc, bid, lib = _baseline_service(tmp_path)
+    rec = svc.backup(label="基线")
+    real_dir = paths.root / "Backup" / rec["backup_id"]
+    alias = paths.root / "Backup" / uuid.uuid4().hex
+    shutil.copytree(real_dir, alias)
+
+    listed_ids = [b["backup_id"] for b in svc.list_backups()]
+
+    assert rec["backup_id"] in listed_ids
+    assert alias.name not in listed_ids
+    # 只读：别名目录仍在原位，未被删除 / 移动 / 修复。
+    assert alias.exists()
+    assert (alias / "manifest.json").exists()
+    assert len(_books(db)) == 1
+    db.close()
+

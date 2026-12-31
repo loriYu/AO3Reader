@@ -1,0 +1,29 @@
+NCM2.0 F-4a R4 list_backups 子目录边界与身份校验 — 测试记录（Linux 隔离）
+基线复核失败提交：R3 功能 9825071ac7f046be16858a2615109b0e20660a8a / 留证 40b32e0b61650a9316c76bfa906b49fe892b258d
+环境：Linux VM；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；QT_QPA_PLATFORM=offscreen
+命令口径：QT_QPA_PLATFORM=offscreen PYTHONPATH=src:tests python3 -m pytest <target> -q
+
+一、定向（tests/test_d7_f5_backup_restore_rollback.py）
+- 收集用例：136 例（原 134 例回归 + 新增 2 例 R4 子边界用例）
+  · Backup 根内子目录 symlink 指向外部完整备份副本，list_backups 拒绝 1 例
+  · 目录名与 manifest.backup_id 不符（别名副本），list_backups 拒绝 1 例
+- 结果：136 passed（36.32s），0 failed，0 error
+- 符号链接用例在本 VM 真实创建符号链接，未 SKIP；Windows junction/reparse 实机挂账。
+
+二、相关回归（F 段 f1/f2/f2 权限/f3/f4/f5 + D6 审计链/服务/入口门禁，9 文件）
+- 结果：192 passed, 2 skipped（46.74s），0 failed
+- 2 skipped 为平台分支用例。
+
+三、全量（pytest -q 全仓）
+- 结果：2521 passed, 17 skipped, 0 failed（686.44s）
+- 17 skipped 均为平台分支 Windows-only / Linux-only 用例；与基线 skipped 数一致。
+- 基线对比：R3 全量 2519 passed / 17 skipped；本轮增量 +2（新增定向用例），无回归、无失败。
+
+四、环境区分
+- Linux 隔离：本轮实际执行，结果如上。
+- Windows 实机：未运行（Linux VM 无 Windows 环境）；junction/重解析点、D-WIN 1C-R1 继续独立挂账。
+- 真实后端：未执行；未连真实 Cloudreve/WebDAV/S3，未用真实凭据，未做真实写删/迁移/清理。
+
+五、被测文件
+- 源码：src/ncm2/core/snapshot_backup.py（修复后 1779 行）
+- 测试：tests/test_d7_f5_backup_restore_rollback.py（修复后 2317 行，136 例）

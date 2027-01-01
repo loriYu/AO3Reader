@@ -9,16 +9,24 @@
 
 | 角色 | 完整 SHA | 说明 |
 |---|---|---|
-| 功能提交 | `5e1654b44f0e7b68b21cb08c995d22ef666baca8` | B-1 适配器源码 + 定向测试（src/tests） |
+| 功能提交（初版） | `5e1654b44f0e7b68b21cb08c995d22ef666baca8` | B-1 适配器源码 + 定向测试（src/tests） |
+| 功能提交（第二轮修订） | `2fff0a24ab1b8c363e92ccf3d2d699595240819f` | `used_password` 设 `repr=False`，补成功结果 repr 测试 |
 | 阻断澄清文档提交 | `a98fd080b1e6841485a454c87eff15bdc53ad6e0` | 7-Zip 密码通道阻断点与 B 子批次分解（纯文档，src/tests 零改动） |
 | 本测试留证提交 | 见本节末"交付说明"（提交后由交付清单给出） | 本留证文档 |
 
 分支历史（`origin/main..feature/zip-password-extract`）：
 
 ```
+2fff0a2 fix(S3-R1 B-1): used_password 设 repr=False，避免成功结果 repr 泄露明文口令
 5e1654b feat(S3-R1 B-1): 外部 7-Zip CLI 解压适配器（定位/识别/按序/分类/口令不落结果）
 a98fd08 docs(S3-R1 B): 记录 7-Zip 密码通道阻断点与 B 子批次分解（纯文档，未改源码）
 ```
+
+### 第二轮审核反馈闭环
+
+- 审核指出：`SevenZipResult.used_password` 保存实际密码，dataclass 默认 repr 会带出该字段；初版测试只覆盖失败结果 repr，未覆盖成功结果。
+- 修订：`used_password` 字段加 `repr=False`，dataclass 默认 repr 不再包含该字段；属性仍可在内存读取，嵌套继承与保存询问设计不变。
+- 补成功结果测试：成功时 `result.used_password` 可取到正确密码，且 `repr(result)` 不含明文口令。
 
 ## 二、审核裁决口径（已并入实施）
 
@@ -43,19 +51,19 @@ a98fd08 docs(S3-R1 B): 记录 7-Zip 密码通道阻断点与 B 子批次分解�
 
 | 文件（相对仓库根 `_tmp-ncm2-stage2d/ncm2/`） | 字节 | 行数 | SHA256 | blob SHA |
 |---|---:|---:|---|---|
-| `src/ncm2/library/ingest/archive/sevenzip.py` | 12386 | 351 | `ae211a4df3c698909701520eef30c649cd875e0dd4fc233b41ad44b85e7d91c3` | `1bbd146704d786d2b3daeb54d6494d2e2d70641a` |
+| `src/ncm2/library/ingest/archive/sevenzip.py` | 12604 | 353 | `8d917dc09c91bbddc7acece8ba6c28621561113060d61f366d53629c67652127` | `e73064bd6073e1e6d1f8b6950bee09c07cb035a7` |
 | `src/ncm2/library/ingest/archive/__init__.py` | 1541 | 52 | `c476d3b22ded83c3a425a9a0fa33dc9fa9ab41d71dd3d35638df3a73bc0e175c` | `3625add52be3f9604040a57936a5cf6d602de9b6` |
-| `tests/test_sevenzip_adapter.py` | 8210 | 229 | `14a2d7698066b4be7ac8f7d795ca43ec135c3d9a5d69a9d3be08cab92281c269` | `22928eb1a3c502574ad1ae5a56d65cfbd27e39af` |
+| `tests/test_sevenzip_adapter.py` | 8710 | 241 | `cbf7649db71e7056acd9d3b2df739a2247d975e0a9fd7f1005e903ac2f35f90f` | `a82415cfd5dbade9abf059d3aa3841b06740ee16` |
 
-> blob SHA 与仓库内对象一致；跨环境复核以 `git hash-object <file>` 比对。`__init__.py` 仅新增适配器符号导出，未改既有导出。
+> 第二轮修订后指纹：`sevenzip.py`、`test_sevenzip_adapter.py` 为本轮版本；`__init__.py` 本轮未改，沿初版指纹。blob SHA 与仓库内对象一致，跨环境复核以 `git hash-object <file>` 比对。
 
 ## 五、测试报告（隔离环境自测，非 ChatGPT 独立验证）
 
 ### 5.1 定向（适配器）
 
 - 命令：`QT_QPA_PLATFORM=offscreen python3 -m pytest tests/test_sevenzip_adapter.py -q`
-- 结果：**18 passed**，耗时 1.09s，0 failed。
-- 覆盖：定位优先级/缺失、加密识别（明文 ZIP / 损坏保守判 False）、候选去重保序、成功回传、密码错误归类、工具缺失非密码错误、损坏、不支持算法、超时、OSError、口令不入结果与 repr、凭据键对脱敏、候选按序成功、全部密码错误聚合、无候选裸跑一次。
+- 结果：**19 passed**，耗时 1.05s，0 failed。
+- 覆盖：定位优先级/缺失、加密识别（明文 ZIP / 损坏保守判 False）、候选去重保序、成功回传、成功结果 repr 不含口令且属性可读、密码错误归类、工具缺失非密码错误、损坏、不支持算法、超时、OSError、口令不入结果与 repr、凭据键对脱敏、候选按序成功、全部密码错误聚合、无候选裸跑一次。
 
 ### 5.2 相邻归档与流水线回归
 
@@ -75,4 +83,5 @@ a98fd08 docs(S3-R1 B): 记录 7-Zip 密码通道阻断点与 B 子批次分解�
 - 适配器：`https://raw.githubusercontent.com/loriYu/AO3Reader/feature/zip-password-extract/_tmp-ncm2-stage2d/ncm2/src/ncm2/library/ingest/archive/sevenzip.py`
 - 包导出：`https://raw.githubusercontent.com/loriYu/AO3Reader/feature/zip-password-extract/_tmp-ncm2-stage2d/ncm2/src/ncm2/library/ingest/archive/__init__.py`
 - 测试：`https://raw.githubusercontent.com/loriYu/AO3Reader/feature/zip-password-extract/_tmp-ncm2-stage2d/ncm2/tests/test_sevenzip_adapter.py`
-- 功能 patch：`https://github.com/loriYu/AO3Reader/commit/5e1654b44f0e7b68b21cb08c995d22ef666baca8.patch`
+- 初版功能 patch：`https://github.com/loriYu/AO3Reader/commit/5e1654b44f0e7b68b21cb08c995d22ef666baca8.patch`
+- 第二轮修订 patch：`https://github.com/loriYu/AO3Reader/commit/2fff0a24ab1b8c363e92ccf3d2d699595240819f.patch`

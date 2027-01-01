@@ -333,12 +333,13 @@ class IngestService:
 
         # R2：编码可信度不达标 → 不落正常入库记录，保留身份指纹与原因，待人工复核。
         if not decoded.reliable:
+            why = decoded.unreliable_reason or "编码可信度不足"
             return IngestItemResult(
                 source_path=display, original_name=path.name, state=STATE_UNRELIABLE,
                 book_id="", sha256=sha, size=size,
                 encoding=decoded.encoding, encoding_resolved=decoded.resolved,
                 encoding_reliable=False, needs_confirm=True,
-                reason="编码可信度不足（疑似乱码 / latin-1 兜底可读性不达门槛），未入库，待人工复核",
+                reason=f"编码可信度不足（{why}），未入库，待人工复核",
             )
 
         body = decoded.text

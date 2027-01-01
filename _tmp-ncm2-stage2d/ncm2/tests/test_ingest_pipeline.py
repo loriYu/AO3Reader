@@ -462,6 +462,57 @@ def test_utf8_bom_with_control_chars_marked_unreliable(env):
     assert _count(db, BookFileRow) == 0
 
 
+# ---- S3-R1 A：编码双门槛收口（源自带替换符不误杀）----
+
+def test_utf8_with_few_own_fffd_still_reliable(env):
+    """正常中文 + 极少量源文件自带 U+FFFD（占比 ≤0.5%）：不得一票否决，应入库。"""
+    db, svc, _, _, paths = env
+    body = _body("全文完") + "�"
+    (paths.library / "甲-自带少量丢字.txt").write_bytes(body.encode("utf-8"))
+    report = svc.import_paths([str(paths.library)])
+    it = report.items[0]
+    assert it.state == STATE_INGESTED
+    assert it.encoding_reliable is True
+    assert _count(db, BookRow) == 1
+    assert _count(db, BookFileRow) == 1
+
+
+def test_utf8_dense_fffd_marked_unreliable(env):
+    """替换符密集（占比超阈值，可读率达标）：仍判不可信，待人工复核，不得自动入库。"""
+    db, svc, _, _, paths = env
+    body = "正文段落内容，铺陈情节与人物对话。" * 20 + "�" * 40
+    (paths.library / "乙-替换符密集.txt").write_bytes(body.encode("utf-8"))
+    report = svc.import_paths([str(paths.library)])
+    it = report.items[0]
+    assert it.state == STATE_UNRELIABLE
+    assert it.encoding_reliable is False
+    assert it.needs_confirm is True
+    assert "替换符" in it.reason
+    assert _count(db, BookRow) == 0
+    assert _count(db, BookFileRow) == 0
+
+
+def test_decode_bytes_distinguishes_source_fffd():
+    """纯函数口径：源自带极少量替换符仍可信；不可信时给出具体原因。"""
+    from ncm2.library.ingest.encoding import decode_bytes
+
+    normal = "正文段落内容，铺陈情节与人物对话。" * 20 + "�"
+    ok = decode_bytes(normal.encode("utf-8"))
+    assert ok.reliable is True
+    assert ok.unreliable_reason == ""
+
+    dense = "正文段落内容，铺陈情节与人物对话。" * 20 + "�" * 40
+    bad = decode_bytes(dense.encode("utf-8"))
+    assert bad.reliable is False
+    assert "替换符" in bad.unreliable_reason
+
+    # latin-1 低可读：严格可读率 / 控制字符门槛拦截，不以替换符占比放行。
+    low = bytes(range(1, 32)) + bytes([0x80, 0x90, 0xA5, 0xB7, 0xC8, 0xD9])
+    lat = decode_bytes(low)
+    assert lat.reliable is False
+    assert lat.unreliable_reason
+
+
 # =====================================================================
 # R3 _persist 中途异常：事务回滚不留半成品
 # =====================================================================

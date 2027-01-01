@@ -186,26 +186,25 @@ class ZipPasswordService:
 
     # ------------------------------------------------------------ 取用
 
-    def candidate_passwords(self, chosen_ids: Optional[Sequence[str]] = None) -> list[str]:
-        """按序返回可尝试的明文口令。
+    def candidate_passwords(self, chosen_ids: Sequence[str]) -> list[str]:
+        """按用户显式选择的 id 顺序返回可尝试明文口令。
 
-        - ``chosen_ids`` 给定：严格按该顺序取其中存在且启用的条目；不在库 / 停用的忽略。
-        - ``chosen_ids`` 为 None：取全部启用条目，按库内顺序（供"使用密码库"场景；
-          自动遍历是否允许由上层 B-3/B-4 接线策略决定，本服务不隐藏该路径）。
+        - 严格按 ``chosen_ids`` 给定顺序，取其中存在且启用的条目；不在库 / 停用的忽略。
+        - 未显式选择（``chosen_ids`` 为 None 或空）：fail-closed 返回空列表，
+          **不自动遍历整个密码库**；"使用密码库"场景须由上层在用户确认后传入启用项 id。
 
         解密失败的条目跳过；返回值不缓存到实例字段。
         """
         self._require_unlocked()
+        if not chosen_ids:
+            return []
         with self._db.session() as s:
             rows = s.query(ZipPasswordEntryRow).order_by(
                 ZipPasswordEntryRow.sort_order, ZipPasswordEntryRow.entry_id,
             ).all()
             by_id = {row.entry_id: row for row in rows}
-            if chosen_ids is None:
-                picked = [row for row in rows if row.enabled]
-            else:
-                chosen = [str(i) for i in chosen_ids]
-                picked = [by_id[i] for i in chosen if i in by_id and by_id[i].enabled]
+            chosen = [str(i) for i in chosen_ids]
+            picked = [by_id[i] for i in chosen if i in by_id and by_id[i].enabled]
 
         passwords: list[str] = []
         for row in picked:

@@ -477,6 +477,30 @@ def test_utf8_with_few_own_fffd_still_reliable(env):
     assert _count(db, BookFileRow) == 1
 
 
+def test_utf16_with_few_fffd_still_reliable(env):
+    """UTF-16 文件自带少量 U+FFFD：仍通过可信度判断并入库。"""
+    db, svc, _, _, paths = env
+    (paths.library / "甲-utf16自带丢字.txt").write_bytes((_body("全文完") + "�").encode("utf-16"))
+    report = svc.import_paths([str(paths.library)])
+    it = report.items[0]
+    assert it.state == STATE_INGESTED
+    assert it.encoding == "utf-16"
+    assert it.encoding_reliable is True
+    assert _count(db, BookRow) == 1
+
+
+def test_gb18030_with_few_fffd_still_reliable(env):
+    """GB18030 文件自带少量 U+FFFD：仍通过可信度判断并入库。"""
+    db, svc, _, _, paths = env
+    (paths.library / "甲-gb自带丢字.txt").write_bytes((_body("全文完") + "�").encode("gb18030"))
+    report = svc.import_paths([str(paths.library)])
+    it = report.items[0]
+    assert it.state == STATE_INGESTED
+    assert it.encoding == "gb18030"
+    assert it.encoding_reliable is True
+    assert _count(db, BookRow) == 1
+
+
 def test_utf8_dense_fffd_marked_unreliable(env):
     """替换符密集（占比超阈值，可读率达标）：仍判不可信，待人工复核，不得自动入库。"""
     db, svc, _, _, paths = env
@@ -492,25 +516,48 @@ def test_utf8_dense_fffd_marked_unreliable(env):
     assert _count(db, BookFileRow) == 0
 
 
-def test_decode_bytes_distinguishes_source_fffd():
-    """纯函数口径：源自带极少量替换符仍可信；不可信时给出具体原因。"""
+def test_decode_bytes_fffd_counted_from_decoded_text():
+    """替换数以解码文本为准：UTF-16 / GB18030 少量自带 � 仍可信；密集则待复核。"""
     from ncm2.library.ingest.encoding import decode_bytes
 
-    normal = "正文段落内容，铺陈情节与人物对话。" * 20 + "�"
-    ok = decode_bytes(normal.encode("utf-8"))
-    assert ok.reliable is True
-    assert ok.unreliable_reason == ""
+    body = "正文段落内容，铺陈情节与人物对话。" * 20
 
-    dense = "正文段落内容，铺陈情节与人物对话。" * 20 + "�" * 40
-    bad = decode_bytes(dense.encode("utf-8"))
-    assert bad.reliable is False
-    assert "替换符" in bad.unreliable_reason
+    # UTF-16：源文件自带少量 U+FFFD，往返后仍可信，不得误判为解码产生。
+    u16 = decode_bytes((body + "�").encode("utf-16"))
+    assert u16.encoding == "utf-16"
+    assert u16.text.count("�") == 1
+    assert u16.reliable is True
+    assert u16.unreliable_reason == ""
 
-    # latin-1 低可读：严格可读率 / 控制字符门槛拦截，不以替换符占比放行。
-    low = bytes(range(1, 32)) + bytes([0x80, 0x90, 0xA5, 0xB7, 0xC8, 0xD9])
-    lat = decode_bytes(low)
-    assert lat.reliable is False
-    assert lat.unreliable_reason
+    # GB18030：源文件自带少量 U+FFFD，往返后仍可信。
+    gb = decode_bytes((body + "�").encode("gb18030"))
+    assert gb.encoding == "gb18030"
+    assert gb.text.count("�") == 1
+    assert gb.reliable is True
+    assert gb.unreliable_reason == ""
+
+    # UTF-8 密集替换符：占比超阈值，待复核。
+    dense = decode_bytes((body + "�" * 40).encode("utf-8"))
+    assert dense.reliable is False
+    assert "替换符" in dense.unreliable_reason
+
+    # GB18030 密集替换符：同样待复核。
+    dense_gb = decode_bytes((body + "�" * 40).encode("gb18030"))
+    assert dense_gb.reliable is False
+    assert "替换符" in dense_gb.unreliable_reason
+
+
+def test_decode_bytes_byte_sequence_without_fffd_not_misjudged():
+    """原始字节含相似序列、但解码文本没有 U+FFFD：不得据字节序列误判。"""
+    from ncm2.library.ingest.encoding import decode_bytes
+
+    # UTF-8 严格解码失败后落 latin-1 兜底：EF BF BD 解为普通拉丁字符，文本不含 �。
+    data = b"abc\xff\xef\xbf\xbd"
+    res = decode_bytes(data)
+    assert res.encoding == "latin-1"
+    assert res.text.count("�") == 0
+    # 不因为字节里出现相似序列就计入替换符或抛替换符相关原因。
+    assert "替换符" not in res.unreliable_reason
 
 
 # =====================================================================

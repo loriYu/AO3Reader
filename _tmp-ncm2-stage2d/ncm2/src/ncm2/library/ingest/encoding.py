@@ -84,25 +84,19 @@ _RATIO_LATIN1 = 0.70
 _RATIO_FFFD = 0.005
 # 异常控制字符占比上限（除 \t \n \r 外的 <32 或 127）。
 _RATIO_CONTROL = 0.005
-# 源文件里以 UTF-8 编码落盘的 U+FFFD（E F F B D）字节序列，用于区分
-# "源文件自带丢字字符" 与 "解码过程中产生的替换符"。
-_SOURCE_FFFD_BYTES = "�".encode("utf-8")
 
 
-def _count_source_fffd(data: bytes) -> int:
-    """统计原始字节流中以 UTF-8 形式编码的 U+FFFD 出现次数（非重叠）。"""
-    return data.count(_SOURCE_FFFD_BYTES)
+def _fffd_count(text: str) -> int:
+    """解码结果中 U+FFFD 的数量。
 
-
-def _split_fffd(text: str, data: bytes) -> tuple[int, int]:
-    """拆分替换符：返回 (解码产生的替换符数, 源文件自带替换符数)。
-
-    当前候选链全部使用 strict 解码，codec 不插入替换符；保留拆分口径，
-    便于将来接入 errors='replace' 路径时区分两类来源。
+    候选链全部使用 strict 解码：codec 遇错直接抛 UnicodeDecodeError，
+    不会注入替换符。因此解码文本里出现的 U+FFFD 都来自源文件本身
+    （该编码本就编码了丢字字符）。本口径只认解码后的文本，**不**按
+    原始字节里的 UTF-8 序列 ``EF BF BD`` 反推——那一口径只对 UTF-8
+    成立，在 UTF-16 / GB18030 下会把源自带替换符误判为解码产生的替换符，
+    原始字节相似序列也可能与实际解码文本不对应。
     """
-    total = text.count("�")
-    source = _count_source_fffd(data)
-    return max(0, total - source), source
+    return text.count("�")
 
 
 def _control_char_stats(text: str) -> tuple[int, int]:
@@ -119,18 +113,18 @@ def _control_char_stats(text: str) -> tuple[int, int]:
     return nul, ctrl
 
 
-def _assess_reliable(encoding: str, text: str, data: bytes) -> tuple[bool, str]:
+def _assess_reliable(encoding: str, text: str) -> tuple[bool, str]:
     """判定解码可信度，返回 ``(reliable, 不可信原因)``。
 
     - latin-1：可解码任意字节，只看严格可读率，不以替换符占比作为放行保证；
-    - 其他编码：可读率与替换符占比双门槛，替换符区分源自带与解码产生；
+    - 其他编码：可读率与替换符占比双门槛，替换数以解码文本为准；
     - NUL / 异常控制字符按既有拒绝规则拦截。
     """
     if not text:
         return False, "正文为空"
 
     n = len(text)
-    decoded_fffd, source_fffd = _split_fffd(text, data)
+    fffd = _fffd_count(text)
     ratio = _readable_ratio(text)
     nul, ctrl = _control_char_stats(text)
 
@@ -147,10 +141,8 @@ def _assess_reliable(encoding: str, text: str, data: bytes) -> tuple[bool, str]:
 
     if ratio < _RATIO_GB18030:
         return False, "可读率不达门槛"
-    if decoded_fffd / n > _RATIO_FFFD:
-        return False, "解码替换符占比过高（疑似乱码）"
-    if source_fffd / n > _RATIO_FFFD:
-        return False, "源文件自带替换符占比过高"
+    if fffd / n > _RATIO_FFFD:
+        return False, "替换符占比过高（疑似乱码 / 源文件自带丢字过多）"
     return True, ""
 
 
@@ -168,7 +160,7 @@ def decode_bytes(data: bytes) -> DecodedText:
     # 不得在快捷分支直接判可信。
     if data[:3] == b"\xef\xbb\xbf":
         text_bom = data[3:].decode("utf-8")
-        rel, why = _assess_reliable("utf-8-sig", text_bom, data)
+        rel, why = _assess_reliable("utf-8-sig", text_bom)
         return DecodedText(
             text=text_bom, encoding="utf-8-sig", resolved=False,
             reliable=rel, unreliable_reason=why,
@@ -176,7 +168,7 @@ def decode_bytes(data: bytes) -> DecodedText:
     if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
         try:
             text = data.decode("utf-16")
-            rel, why = _assess_reliable("utf-16", text, data)
+            rel, why = _assess_reliable("utf-16", text)
             return DecodedText(
                 text=text, encoding="utf-16", resolved=True,
                 reliable=rel, unreliable_reason=why,
@@ -188,7 +180,7 @@ def decode_bytes(data: bytes) -> DecodedText:
     # 极少量 U+FFFD 不再被一票否决，占比超阈值才判不可信。
     try:
         text_utf8 = data.decode("utf-8")
-        rel, why = _assess_reliable("utf-8", text_utf8, data)
+        rel, why = _assess_reliable("utf-8", text_utf8)
         return DecodedText(
             text=text_utf8.lstrip(_BOM).rstrip(), encoding="utf-8",
             resolved=False, reliable=rel, unreliable_reason=why,
@@ -218,7 +210,7 @@ def decode_bytes(data: bytes) -> DecodedText:
 
     score, fffd, enc, text, fallback = best
     resolved = fallback or fffd > 0 or enc in ("gb18030", "utf-16")
-    rel, why = _assess_reliable(enc, text, data)
+    rel, why = _assess_reliable(enc, text)
     return DecodedText(
         text=text.lstrip(_BOM).rstrip(), encoding=enc, resolved=resolved,
         reliable=rel, unreliable_reason=why,

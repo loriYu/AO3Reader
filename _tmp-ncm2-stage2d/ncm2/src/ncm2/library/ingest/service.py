@@ -40,6 +40,10 @@ from .archive import (
     DEFAULT_LIMITS,
     ArchiveError,
     ExtractLimits,
+    NESTED_OK,
+    NESTED_TOOL_MISSING,
+    NESTED_WRONG_PASSWORD,
+    archive_is_encrypted,
     extract_zip,
     rar_unsupported_reason,
 )
@@ -89,12 +93,15 @@ class IngestService:
         *,
         source_read_mode: str = "strict",
         excluded_roots: Iterable[str | Path] | None = None,
+        zip_flow: Any = None,
     ) -> None:
         self._db = db
         self._guard = guard
         self._paths = paths
         self._hash = hash_service or HashService()
         self._limits = limits
+        # B-4：ZIP 密码解压编排器（可注入；未接入时加密 ZIP 保守跳过，不试空口令、不遍历全库）。
+        self._zip_flow = zip_flow
         # 解压临时目录清理失败记录（路径 / 异常 / 任务标识），供后续恢复处理；
         # 仅作留痕，不改变入库归类，也不把清理失败误报为入库成功。
         self.cleanup_failures: list[dict[str, str]] = []
@@ -924,6 +931,11 @@ class IngestService:
         results: list[IngestItemResult] = []
         try:
             extract_dir.mkdir(parents=True, exist_ok=True)
+            if archive_is_encrypted(safe):
+                results.extend(self._run_encrypted_flow(
+                    safe, path, task_id, cancel_check, extract_dir,
+                ))
+                return results
             try:
                 archive = extract_zip(safe, extract_dir, self._limits)
             except ArchiveError as exc:
@@ -1011,6 +1023,68 @@ class IngestService:
                            f"异常={error}; 任务={task_id or ''}",
                     reject_kind=REJECT_ACCESS_DENIED,
                 ))
+
+    # ---- B-4：加密 ZIP 解压流程 ----
+
+    def _run_encrypted_flow(
+        self,
+        safe: Path,
+        path: Path,
+        task_id: str | None,
+        cancel_check: Callable[[], bool] | None,
+        extract_dir: Path,
+    ) -> list[IngestItemResult]:
+        """加密 ZIP 经 B-4 编排器解压；未接入编排器时保守跳过，不试空口令、不删原包。"""
+        label = self._archive_label(safe)
+        if self._zip_flow is None:
+            return [IngestItemResult(
+                source_path=str(path), original_name=path.name,
+                state=STATE_UNSUPPORTED,
+                reason="加密 ZIP 需要密码：当前导入未接入密码处理流程，已跳过（未尝试空口令、未删除原包）",
+                reject_kind=REJECT_FORMAT_UNSUPPORTED,
+            )]
+
+        try:
+            unpack = self._zip_flow.unpack(safe, extract_dir)
+        except Exception as exc:  # 未预期异常：留痕失败，不逃出批次，不删原包
+            return [self._failed(path, f"加密 ZIP 解压未预期异常: {type(exc).__name__}", kind=REJECT_CORRUPT)]
+
+        if unpack.status != NESTED_OK:
+            return [IngestItemResult(
+                source_path=str(path), original_name=path.name,
+                state=STATE_FAILED, reason=self._encrypted_fail_reason(unpack.status, unpack.reason),
+                reject_kind=REJECT_CORRUPT,
+            )]
+
+        products: list[IngestItemResult] = []
+        archive_stem = Path(label).stem
+        for target in (*unpack.novels, *unpack.others):
+            if cancel_check is not None and cancel_check():
+                break
+            products.append(
+                self._ingest_file(
+                    target, task_id, scope=extract_dir, source_label=f"{label}::{target.name}",
+                    archive_name=archive_stem, parent_name=Path(target).parent.as_posix(),
+                )
+            )
+        skipped = [
+            IngestItemResult(
+                source_path=f"{label}::{rel}", original_name=Path(rel).name,
+                state=STATE_UNSUPPORTED, reason=why, reject_kind=self._member_skip_kind(why),
+            )
+            for rel, why in unpack.skipped
+        ]
+        return [self._archive_summary(path, label, products), *products, *skipped]
+
+    @staticmethod
+    def _encrypted_fail_reason(status: str, reason: str) -> str:
+        """脱敏失败原因：只保留分类与既有可读短信息，不拼口令。"""
+        if status == NESTED_WRONG_PASSWORD:
+            return "加密 ZIP 密码不正确（口令被拒绝），未删除原包"
+        if status == NESTED_TOOL_MISSING:
+            return "未找到 7-Zip，无法解压加密 ZIP（与密码错误分开归类）"
+        detail = f"：{reason}" if reason else ""
+        return f"加密 ZIP 解压未成功（{status}）{detail}，未删除原包"
 
     def _archive_summary(
         self, path: Path, label: str, products: list[IngestItemResult],

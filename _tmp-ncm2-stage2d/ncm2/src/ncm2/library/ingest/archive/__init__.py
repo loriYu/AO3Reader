@@ -26,6 +26,7 @@ from .sevenzip import (
     ordered_candidates,
 )
 from .zip_extractor import ArchiveError, ExtractedArchive, extract_zip
+from .zip_flow import PasswordChoice, SaveProbe, ZipImportFlow, ZipUnpackResult
 from .nested import (
     DEFAULT_NESTED_DEPTH,
     LayerAttempt,
@@ -79,4 +80,8 @@ __all__ = [
     "NESTED_WRONG_PASSWORD",
     "NestedExtractResult",
     "NestedExtractor",
+    "PasswordChoice",
+    "SaveProbe",
+    "ZipImportFlow",
+    "ZipUnpackResult",
 ]

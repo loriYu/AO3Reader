@@ -26,6 +26,22 @@ from .sevenzip import (
     ordered_candidates,
 )
 from .zip_extractor import ArchiveError, ExtractedArchive, extract_zip
+from .nested import (
+    DEFAULT_NESTED_DEPTH,
+    LayerAttempt,
+    LayerReport,
+    NESTED_CORRUPT,
+    NESTED_DEPTH_EXCEEDED,
+    NESTED_ERROR,
+    NESTED_OK,
+    NESTED_TIMEOUT,
+    NESTED_TOOL_MISSING,
+    NESTED_TRUNCATED,
+    NESTED_UNSUPPORTED,
+    NESTED_WRONG_PASSWORD,
+    NestedExtractResult,
+    NestedExtractor,
+)
 
 __all__ = [
     "DEFAULT_LIMITS",
@@ -49,4 +65,18 @@ __all__ = [
     "archive_is_encrypted",
     "find_seven_zip",
     "ordered_candidates",
+    "DEFAULT_NESTED_DEPTH",
+    "LayerAttempt",
+    "LayerReport",
+    "NESTED_CORRUPT",
+    "NESTED_DEPTH_EXCEEDED",
+    "NESTED_ERROR",
+    "NESTED_OK",
+    "NESTED_TIMEOUT",
+    "NESTED_TOOL_MISSING",
+    "NESTED_TRUNCATED",
+    "NESTED_UNSUPPORTED",
+    "NESTED_WRONG_PASSWORD",
+    "NestedExtractResult",
+    "NestedExtractor",
 ]

@@ -1,0 +1,75 @@
+================================================================================
+D-WIN 批次1C-R1 · Windows 补充取证 · DPAPI 篡改 fail-closed + 桌面受控 DACL 输出日志
+取证时间：2027-01-01（Asia/Shanghai）
+实机：Windows 11 专业版 10.0.22000，用户 KEFIRA\Lori（非管理员）
+解释器：Python 3.13.16（sandbox_runtime bases/443d029c.../python.exe）；pytest 未参与本轮
+隔离：PYTHONPATH 指向隔离副本 src；密封块/秘密材料全部位于独立临时目录；未触碰生产 signing.bin
+================================================================================
+
+----- 段一/段二：probe.py（DPAPI 篡改 + 桌面 DACL 反例）输出 -----
+
+===== 段一 DPAPI =====
+[DPAPI] 独立临时密封块目录: C:\Users\123\AppData\Local\Temp\dwin1c-dpapi-ef23bdaf
+[DPAPI] 应用默认生产存储路径(本轮不得写入): C:\Users\123\AppData\Local\NCM2
+[DPAPI] 临时目录与生产路径不同: True
+[DPAPI] 首次生成+DPAPI 密封: issuer=2a4ad5e9 key=742a3418 secret12=7dd77e2f8fec
+[DPAPI] 新实例重读解封一致(真实往返): True
+[DPAPI] 已对临时密封块复制品首字节 XOR 篡改: C:\Users\123\AppData\Local\Temp\dwin1c-dpapi-ef23bdaf\ncm2_signing.bin
+[DPAPI] 篡改后 read_existing fail-closed: PASS SigningStoreUnavailableError: DPAPI CryptUnprotectData 失败：密封块不可解封 / 用户上下文或身份不一致
+[DPAPI] 篡改后 load fail-closed: PASS SigningStoreUnavailableError: DPAPI CryptUnprotectData 失败：密封块不可解封 / 用户上下文或身份不一致
+[DPAPI] 目录内文件清单: ['ncm2_signing.bin', 'ncm2_signing.bin.bak']
+[DPAPI] 未生成兜底材料 signing_material.json: True
+[DPAPI] 生效后端未退化(_effective_store is self): True
+[DPAPI] 恢复原始备份后材料可读回一致: True
+[DPAPI] 段一结论: PASS
+
+===== 段二 DACL =====
+[DACL] 桌面专用随机目录: D:\Desktop\dwin1c-acl-41c96ab0
+[DACL] 创建时受控 DACL 生效并复查通过: D:\Desktop\dwin1c-acl-41c96ab0\secret.bin
+[DACL] 反例 Everyone 允许读被拒绝: PASS WindowsAclError: 允许主体持有删除 / 改权限 / 改所有权位；fail-closed
+[DACL] 反例 Users 允许写被拒绝: PASS WindowsAclError: 允许主体持有删除 / 改权限 / 改所有权位；fail-closed
+[DACL] 段二结论: PASS
+
+清理阶段记录（如实保留）：脚本 finally 中 shutil.rmtree 删除受控 secret.bin 时，
+受控 ACE 不含 DELETE 位，os.unlink 抛 PermissionError [WinError 5] 拒绝访问；
+该文件为本轮自建临时文件，随后由取证侧以属主身份 icacls /grant 当前用户:F 后删除，
+专用目录已清除（见下方复核结果）。此异常不影响段一/段二取证结论。
+
+----- 桌面父目录 ACL 取证前快照（icacls D:\Desktop，全为继承 I）-----
+D:\Desktop BUILTIN\Administrators:(I)(F)
+           BUILTIN\Administrators:(I)(OI)(CI)(IO)(F)
+           NT AUTHORITY\SYSTEM:(I)(F)
+           NT AUTHORITY\SYSTEM:(I)(OI)(CI)(IO)(F)
+           NT AUTHORITY\Authenticated Users:(I)(M)
+           NT AUTHORITY\Authenticated Users:(I)(OI)(CI)(IO)(M)
+           BUILTIN\Users:(I)(RX)
+           BUILTIN\Users:(I)(OI)(CI)(IO)(GR,GE)
+Successfully processed 1 files; Failed processing 0 files.
+
+----- 段三：snapshot.py（桌面受控文件 ACL 文本快照）输出 -----
+
+[SNAP] 桌面受控文件: D:\Desktop\dwin1c-acl-snap-5542c5a8\secret.bin
+[SNAP] icacls 文件 ACL:
+D:\Desktop\dwin1c-acl-snap-5542c5a8\secret.bin KEFIRA\Lori:(R,W)
+                                               BUILTIN\Administrators:(R,W)
+
+Successfully processed 1 files; Failed processing 0 files.
+[SNAP] icacls 桌面父目录(取证后, 应仍全为继承 I):
+D:\Desktop BUILTIN\Administrators:(I)(F)
+           BUILTIN\Administrators:(I)(OI)(CI)(IO)(F)
+           NT AUTHORITY\SYSTEM:(I)(F)
+           NT AUTHORITY\SYSTEM:(I)(OI)(CI)(IO)(F)
+           NT AUTHORITY\Authenticated Users:(I)(M)
+           NT AUTHORITY\Authenticated Users:(I)(OI)(CI)(IO)(M)
+           BUILTIN\Users:(I)(RX)
+           BUILTIN\Users:(I)(OI)(CI)(IO)(GR,GE)
+Successfully processed 1 files; Failed processing 0 files.
+SNAP_OK=True
+[SNAP] 专用目录已清理: True
+
+----- 取证后复核 -----
+- 桌面条目数：55（取证前 55，前后清单 diff 0 行）；无 dwin1c* 残留。
+- 桌面父目录 ACL：前后一致，仍全部为继承(I)，未新增/移除显式 ACE。
+- 生产 signing.bin（%LOCALAPPDATA%\NCM2\ncm2_signing.bin）：603B，2026/12/30 11:09:34，本轮前后未变。
+- TEMP 下 dwin1c-dpapi-* / dwin1c-acl-* 专用目录均已清除；仅保留本取证脚本与日志。
+- 隔离副本 src/tests 相对基线 66d4b39 规范化 diff 退出码 0（零改动）。

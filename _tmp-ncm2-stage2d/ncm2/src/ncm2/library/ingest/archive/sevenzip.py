@@ -23,7 +23,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable, Sequence
 
@@ -113,7 +113,9 @@ class SevenZipResult:
     exit_code: int = -1
     #: 本次是否携带密码尝试过（仅计数 / 留痕用，不记录口令本身）。
     attempted_with_password: bool = False
-    used_password: str | None = None
+    # 口令不进入 dataclass 默认 repr（repr=False），避免日志 / 调试打印顺带带出明文；
+    # 属性仍可在内存中读取，供嵌套继承与保存询问。
+    used_password: str | None = field(default=None, repr=False)
 
     @property
     def ok(self) -> bool:

@@ -166,6 +166,18 @@ def test_password_not_leaked_in_result_or_repr(tmp_path: Path):
     assert not hasattr(result, "argv")
 
 
+def test_success_repr_does_not_leak_password_but_property_readable(tmp_path: Path):
+    secret = "win-secret-777"
+    proc = _FakeProc(0, b"Everything is Ok")
+    adapter, _ = _adapter(proc)
+    result = adapter.extract(tmp_path / "pkg.zip", tmp_path / "out", password=secret)
+    assert result.ok
+    # 内存回传保留：仍能通过属性取到正确口令。
+    assert result.used_password == secret
+    # dataclass 默认 repr 不带出口令明文。
+    assert secret not in repr(result)
+
+
 def test_redact_strips_credential_pair_from_output(tmp_path: Path):
     proc = _FakeProc(2, b"password=hunter2 token=abcdef")
     adapter, _ = _adapter(proc)

@@ -444,3 +444,26 @@ def test_zero_byte_file_chars_zero_not_short_auto(db, svc, paths):
     assert r.rating == models.RATING_UNRATED
     assert r.disposition == models.RATING_DISP_SUSPECT
     assert r.tier == models.RATING_TIER_REVIEW
+
+
+def test_integrity_check_failure_not_auto_delete(db, svc, paths, monkeypatch):
+    """头读取成功但全零完整性检查中途失败：证据未知，不凭 chars 判过短 / 自动待删。
+
+    chars 设为小于 1500；`_is_all_zero` 模拟 OSError。最终不得进 AUTO_DELETE，
+    必须进人工复核层，并记录完整性检查失败原因。
+    """
+    _seed(db, paths, book_id="integ1", chars=100, chapter_count=1)
+
+    def _boom(p):  # noqa: D401 - 模拟整份完整性读取中途失败
+        raise OSError("模拟完整性检查中途读取失败")
+
+    monkeypatch.setattr(svc, "_is_all_zero", _boom)
+    r = svc.scan_one("integ1")
+
+    assert r.readable is False
+    assert r.disposition != models.RATING_DISP_AUTO_DELETE
+    assert r.disposition == models.RATING_DISP_SUSPECT
+    assert r.tier == models.RATING_TIER_REVIEW
+    assert not any(x.startswith("过短残篇") for x in r.reasons)
+    assert not any(x.startswith("正文填零损坏") for x in r.reasons)
+    assert "完整性检查失败" in r.evidence_location

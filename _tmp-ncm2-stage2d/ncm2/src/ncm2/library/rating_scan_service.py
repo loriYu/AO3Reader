@@ -375,7 +375,10 @@ class RatingScanService:
         evidence = ""
         source_path = book["source_path"]
         missing_reason = ""
-        body_nonempty = False
+        # 正文证据是否已确认成立：head 读到非空只是初步信号，必须等整份完整性
+        # 检查（全零判定）完成后才置 True；检查未完成 / 读取失败时保持 False，
+        # 不凭不完整证据按 chars 判过短或自动待删。
+        body_confirmed = False
 
         if not source_path:
             missing_reason = "无本地当前版本文件记录（归档 / 云端位置本批不扫描）"
@@ -394,10 +397,18 @@ class RatingScanService:
                         missing_reason = "空文件(无正文)"
                         reasons.append("空文件(无正文)")
                     else:
-                        body_nonempty = True
-                        if self._is_all_zero(p):
+                        all_zero: Optional[bool]
+                        try:
+                            all_zero = self._is_all_zero(p)
+                        except (OSError, RuntimeError) as exc:
+                            # 完整性检查中途失败：整份正文是否全零 / 非空均未知，
+                            # 保守进人工复核，不凭不完整证据自动待删。
+                            missing_reason = f"正文完整性检查失败: {exc}"
+                            all_zero = None
+                        if all_zero is True:
                             reasons.append("正文填零损坏")
-                        else:
+                        elif all_zero is False:
+                            body_confirmed = True
                             try:
                                 decoded = self._decode_with_tail_retry(head_bytes)
                                 encoding = decoded.encoding
@@ -418,9 +429,9 @@ class RatingScanService:
             except (OSError, RuntimeError) as exc:
                 missing_reason = f"本地正文读取跳过: {exc}"
 
-        # 过短残篇：仅在存在非空正文样本时按 chars 判定；空文件 / 缺正文不凭
-        # 不可靠的 chars 元数据进入自动待删档，保守进人工复核。
-        if body_nonempty and book["chars"] < SHORT_CHARS:
+        # 过短残篇：仅在正文非空且完整性证据已确认时按 chars 判定；空文件 /
+        # 缺正文 / 完整性检查未完成，不凭不可靠的 chars 元数据进入自动待删档。
+        if body_confirmed and book["chars"] < SHORT_CHARS:
             reasons.append(f"过短残篇({book['chars']}字)")
 
         # 重复副本（同哈希）。

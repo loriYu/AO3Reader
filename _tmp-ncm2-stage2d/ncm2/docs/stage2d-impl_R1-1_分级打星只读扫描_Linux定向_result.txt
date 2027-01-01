@@ -1,4 +1,4 @@
-NCM2.0 · 分级打星只读扫描（dry-run）· Linux 定向测试结果（含 R1-1-R2 定向修复）
+NCM2.0 · 分级打星只读扫描（dry-run）· Linux 定向测试结果（含 R1-1-R3 定向修复）
 ============================================================
 
 环境（隔离 VM）
@@ -10,10 +10,10 @@ NCM2.0 · 分级打星只读扫描（dry-run）· Linux 定向测试结果（含
 - QT_QPA_PLATFORM=offscreen python3 -m pytest tests/test_rating_scan_service.py -q
 
 测试文件
-- tests/test_rating_scan_service.py（23 用例）
+- tests/test_rating_scan_service.py（24 用例）
 
 结果
-- 23 passed, 0 failed, 0 skipped（4.68s）
+- 24 passed, 0 failed, 0 skipped（3.36s）
 
 覆盖用例
 - test_normal_plain_book_is_rating_normal_auto        普通铺底 → 两星普通 / auto
@@ -36,11 +36,13 @@ NCM2.0 · 分级打星只读扫描（dry-run）· Linux 定向测试结果（含
   - test_missing_local_path_goes_to_review_not_auto     无本地正文记录 → 人工复核层，不标 auto
   - test_nonexistent_local_path_goes_to_review          磁盘文件缺失 → 人工复核层
   - test_policy_rejected_path_goes_to_review             安全策略拒绝 → 人工复核层并记录原因
-- R1-1-R2 新增：
+- R1-1-R2 既有：
   - test_large_head_zero_then_body_not_zero_filled      开头 64KB 全零、后续有正文：不判全书填零损坏
   - test_large_all_zero_file_is_zero_filled_candidate    真正全零大文件（>64KB）保留填零损坏判定
   - test_scan_one_distinguish_missing_pending_normal     单本区分 不存在 / 待确认 / 正常；批量仍排除待确认
   - test_zero_byte_file_chars_zero_not_short_auto       零字节(chars=0)不凭 chars 进过短自动待删，进复核
+- R1-1-R3 新增：
+  - test_integrity_check_failure_not_auto_delete          全零完整性检查中途 OSError：证据未知，不判过短/自动待删，进复核
 
 只读保证（用例内断言）
 - 扫描前后 books.rating / author_pending / title_flagged / source_platform 不变；

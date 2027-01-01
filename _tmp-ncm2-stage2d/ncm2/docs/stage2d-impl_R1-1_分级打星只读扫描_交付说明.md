@@ -1,18 +1,24 @@
 # NCM2.0 · R1-1 分级打星只读扫描（dry-run）交付说明
 
-> 阶段：R1-1-R2 定向修复完成，**再次暂停等待 ChatGPT 第三轮独立审核**；审核通过前不合并 `main`、不打包交付。
+> 阶段：R1-1-R3 定向修复完成，**再次暂停等待 ChatGPT 第四轮独立审核**；审核通过前不合并 `main`、不打包交付。
 > 功能分支：`feature/rating-scan-dryrun`（从基线 `fc32f13821ec19c7bede6349d02bff69916d465a` 之后的 `21ecf270c8e4a21c12ca6e8e15b931791c4e53a9` 切出）。
 > 本批为只读扫描子集；未接通 UI、未做受控回填（apply 后置）。
 
-## 〇、R1-1-R2 独立审核未通过项的定向修复
+## 〇、R1-1-R3 独立审核未通过项的定向修复
 
-按第二轮审核意见只修以下三项，未扩大范围、未改其他已关闭批次：
+按第三轮审核意见只修以下一项，未扩大范围、未改其他定级规则：
+
+1. **完整性检查失败时证据未知，不自动待删**：原先读完文件头就把“非空正文”证据置为成立，若随后 `_is_all_zero(p)` 因 OSError 等中途失败、异常被外层捕获，证据状态仍留在“已确认非空”，后续可能凭 `chars < 1500` 追加“过短残篇”并进入 AUTO_DELETE。现改为三态证据模型：**已确认非空正文 / 已确认整份全零 / 完整性检查未完成（未知）**。只有证据足够（完整性检查完成且确认非空）时才按 chars 判定过短残篇；全零判定中途抛 OSError/RuntimeError 时，记录“正文完整性检查失败”原因，保守进人工复核，不凭不完整证据自动待删。新增 `test_integrity_check_failure_not_auto_delete`（头读取成功、`_is_all_zero` 模拟 OSError、chars<1500，断言不进 AUTO_DELETE、进人工复核、无过短残篇 / 填零原因）。
+
+只读边界保持：不写数据库、不写文件、不触云端，不引入 Writer；未改已关闭批次，未扩大功能范围。
+
+## 〇之一、R1-1-R2 定向修复（历史保留）
+
+按第二轮审核意见修以下三项：
 
 1. **大文件整份全零判断**：填零判定不再只看开头 64KB 样本；改为分块流式扫描整份文件（块预算 64KB，不整本载入内存，遇首个非零字节即返回）。只有确认整份文件都是 0x00 才判填零损坏；开头样本全零但后续存在正文时，不能仅凭开头样本判定全书填零。保留头尾样本机制，不扩大内存占用。
 2. **scan_one 待确认资料识别**：单本先按 book_id 直查台账行（含待确认），区分三种状态——真实不存在 / 存在但 `needs_confirm=True`（不参与定级扫描，返回明确待确认状态与原因，进人工复核）/ 正常可扫描。**批量扫描仍按既有规则排除待确认资料，未改该规则。**
 3. **零字节文件与短字数边界**：零字节空文件不再凭可能过期 / 不可靠的 `chars` 元数据进入“过短残篇”自动待删档；保留“空文件(无正文)”独立原因，保守进人工复核。过短残篇判定仅在存在非空正文样本时按 chars 触发。
-
-只读边界保持：不写数据库、不写文件、不触云端，不引入 Writer；未改已关闭批次，未扩大功能范围。
 
 ## 〇之二、R1-1-R1 定向修复（历史保留）
 
@@ -67,7 +73,7 @@
 | --- | --- | --- |
 | 服务 | `src/ncm2/library/rating_scan_service.py` | `RatingScanService`：`scan` / `scan_one` / `summarize`；副本聚合、定级、风险信号、编码判定 |
 | 数据结构 | `src/ncm2/library/models.py` | 新增 `RatingScanResult` 与处置 / 分层 / 副本标记常量（`RATING_DISP_*`、`RATING_TIER_*`、`DUP_KEEP/COPY`） |
-| 测试 | `tests/test_rating_scan_service.py` | 23 用例：分档全分支 + 副本 + 编码救回 + 乱码 + 填零 + 只读保证 + 汇总口径 + R1-1-R1/R2 定向修复覆盖 |
+| 测试 | `tests/test_rating_scan_service.py` | 24 用例：分档全分支 + 副本 + 编码救回 + 乱码 + 填零 + 只读保证 + 汇总口径 + R1-1-R1/R2/R3 定向修复覆盖 |
 
 ### 后置项（不在本批）
 - `apply` 受控回填（写 rating / reason / platform / author_pending / title_flagged）：后置到受控写回批次，复用既有 Writer + 审计闸门。
@@ -78,9 +84,9 @@
 
 | 范围 | 命令 | 结果 |
 | --- | --- | --- |
-| 定向 | `pytest tests/test_rating_scan_service.py -q` | 23 passed / 0 failed / 0 skipped |
+| 定向 | `pytest tests/test_rating_scan_service.py -q` | 24 passed / 0 failed / 0 skipped |
 | 相邻回归 | reader / 完结扫描 / 识别服务 / 作者回退 / 策略 | 88 passed |
-| 全量 | `pytest -q` | 2607 passed / 17 skipped / 0 failed（R1-1-R1 2603 + 本批新增 4） |
+| 全量 | `pytest -q` | 2608 passed / 17 skipped / 0 failed（R1-1-R2 2607 + 本批新增 1） |
 
 详见 `stage2d-impl_R1-1_分级打星只读扫描_Linux定向_result.txt` 与 `..._full_regression.txt`。
 

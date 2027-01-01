@@ -1,6 +1,6 @@
 # NCM2.0 F-4b · 发布验收报告（隔离开发阶段汇总）
 
-> 本报告为 F 批次收尾的**可追溯汇总产物**，对应蓝图矩阵 10 待开发 4 中的"验收报告"。编制前经 ChatGPT 独立复核并取得 F-4b 施工许可；本轮 `src/`、`tests/` 零改动，仅在 `docs/` 下编制本报告及配套留证台账。
+> 本报告为 F 批次收尾的**可追溯汇总产物**，对应蓝图矩阵 10 待开发 4 中的"验收报告"。本轮为 F-5c R2 合并 main 后的证据对齐更新：`src/`、`tests/` 零改动，仅在 `docs/` 下更新本报告及配套留证台账；不补做功能、不重开已通过批次。
 
 ## 0. 性质与适用边界（先读，不越界解读）
 
@@ -13,11 +13,23 @@
 
 | 项 | 值 |
 | --- | --- |
-| 施工前基线 HEAD | `b295ad92e53766e22499fd3703aabb0dbf36b72e`（= `origin/main`，平齐） |
+| 施工前基线 HEAD | `667f1476f0aa9176d655ae1e6701db7798e1ccba`（= `origin/main`，平齐；F-5c R2 留证提交） |
 | 运行环境 | Linux VM；Python 3.12.11；pytest 9.2.0；SQLAlchemy 2.1.9；PySide6 6.12.1；cryptography 51.0.1；QT_QPA_PLATFORM=offscreen |
 | 身份 | `whoami=user`，非 root；无 Windows 实机；未连接任何真实云端 / 正式库 / 正式资料目录 |
-| 全量隔离测试读数 | **2540 passed / 17 skipped / 0 failed**（653.04s，退出码 0）；17 skipped 为既有 Windows-only / Linux-only 平台分支，非失败 |
+| 本轮定向 / 相邻复测读数 | **659 passed / 0 failed**（三批隔离复测，明细见 §1.1）；隔离 SQLite + `tmp_path` 虚构资料 + Mock/内存替身传输层 |
+| 全量测试读数 | 本轮**未重跑全量**；历史全量读数 **2540 passed / 17 skipped / 0 failed** 记于旧基线 `b295ad9`，仅作对照，**不申报为当前基线全量通过**；隔离无头 VM 全量可能静默提前退出，取证以定向 + 相邻回归为准 |
 | 本轮改动范围 | 仅 `docs/`；`src/ncm2/`、`tests/` 零改动（`git diff --stat HEAD src/ tests/` 为空） |
+
+### 1.1 本轮定向 / 相邻复测明细（基线 `667f147`，隔离环境）
+
+| 批次 | 测试文件 | 结果 |
+| --- | --- | --- |
+| 第一批（E1/E2/E3 + F-5a/F-5b/F-5c） | E1 五文件、E2 两文件、E3 两文件、`test_d_alpha_dependency_boundary.py`、`test_g0_d5_10_write_bypass_four_check.py`、`test_entry_point.py`、`test_gateway.py`、`test_permit.py`、`test_writer_metadata.py` | **308 passed**（66.60s），0 failed |
+| 第二批（E4 全套 + F-1/F-2/F-4a） | E4 十四文件、`test_d7_f_trial_e4_assembly.py`、`test_d7_f2_delete_record_action.py`、`test_d7_f5_backup_restore_rollback.py` | **310 passed**（57.70s），0 failed |
+| 第三批（集成链 / 并发幂等 / 后台入口） | `test_d7_f1_local_ingest_chain.py`、`test_d7_f2_permission_task_chain.py`、`test_d7_f3_cloud_isolation_chain.py`、`test_d7_f_batch_integration.py`、`test_d7_f4_concurrency_idempotency.py`、`test_b2_task_action.py` | **41 passed**（11.06s），0 failed |
+
+- 三批合计 **659 passed / 0 failed**；warnings 仅为既有 SQLAlchemy 弃用告警，非失败。
+- 上述均为隔离 Mock / `tmp_path` + 符号链接探测接缝结果，不构成真实云端、真实介质、Windows 实机或生产验收。
 
 ## 2. 蓝图原始定位（不重新规划）
 
@@ -56,7 +68,7 @@
 | F-4a 隔离快照备份 / 回滚 / 发布登记 | 数据快照（DB 一致性快照 + Library 正文 + 版本/结构标识记录）备份、可回退、发布单元登记；R1–R7 路径安全收口（根目录归属、单组件 ID、根运行时边界、子目录边界、中间目录逐级校验、manifest 自身路径安全、身份核对） | 复核材料 `f870cd5`/`e6cc6c7`；R1 `52f7cb2`/`cf5945b`；R2 `e738a3d`/`1bf81fe`；R3 `9825071`/`40b32e0`；R4 `8e9fee3`/`bd2e505`；R5 `3cb0701`/`6b20ac0`；R6 `cc7d8b1`/`86fc344`；R7 `cdb5010`/`1bbc0d1` | `test_d7_f5_backup_restore_rollback.py`(83) | F-4a R1–R7 验收矩阵与剩余项盘点、各轮 Raw 留证台账 | 隔离闭环；真实介质回滚挂账 UV-5 |
 | F-5a 依赖边界静态检查 | AST 静态扫描业务消费层对受保护适配器的直依赖；根目录/不可访问/枚举异常 fail-closed；权限位测试跨平台能力判断 skip | 对照 `6fbe5ff`/`dcaede8`；R1 `b75be20`/`5e546bf`；R1.1 `1ede19d`/`974af3b`；R1.2 `149069f`/`f2b2398`；台账修正 `5ff78bc`/`ef6874a` | `test_d_alpha_dependency_boundary.py`(26) | F-5a 各轮验收对照与 Raw 留证台账 | 已通过（隔离） |
 | F-5b 绕过路径测试 | 不经入口触达适配器写/删/替换的运行时旁路负向四查；伪造授权绑定拒绝事件非空并核对 action/target/grant_id/reason；原始真实授权未消费未翻转 | 对照 `87d0596`/`ce68401`；R1 `5e9d024`/`3e318d9` | `test_g0_d5_10_write_bypass_four_check.py`(5) | F-5b 各轮 Raw 留证台账 | 已通过（隔离） |
-| F-5c 适配器拒绝测试 | 入口/适配器两层：无许可、要素不符、失效、复用/并发、伪造或不匹配凭证 fail-closed 拒绝；已装配适配器 None 凭证 / 伪造票据直调拒绝；目标状态不变、无成功记录 | 对照 `d4c801c`/`c205713`；R1 `b4f28cb`/`b295ad9` | `test_entry_point.py`(51)、`test_writer_metadata.py`(19)（另含既有 `test_gateway.py` 本地网关拒绝用例） | F-5c 验收对照、测试记录、Raw 留证台账 | 已通过（隔离） |
+| F-5c 适配器拒绝测试 | 入口/适配器两层：无许可、要素不符、失效、复用/并发、伪造或不匹配凭证 fail-closed 拒绝；已装配适配器 None 凭证 / 伪造票据直调拒绝；目标状态不变、无成功记录 | 对照 `d4c801c`/`c205713`；R1 `b4f28cb`/`b295ad9`；R2 `adcfd74`/`667f147` | `test_entry_point.py`(51)、`test_gateway.py`(9)、`test_permit.py`(13)、`test_writer_metadata.py`(21) | F-5c 验收对照、测试记录、R2 补测留证、Raw 留证台账 | 已通过（隔离） |
 
 ### 3.3 集成链与审计 8.2 收口
 
@@ -79,7 +91,7 @@
 | 4a 备份、可回退、发布单元登记 | L253 | **已通过（隔离内，F-4a 关闭）** | `test_d7_f5_backup_restore_rollback.py`(83)；R1–R7 路径安全收口，R7 复核通过 | 真实发布介质登记与回滚随 UV-5 / 部署专题挂账 |
 | 4b 验收报告（可追溯汇总） | L253 / L256 | **本报告交付** | 本报告 §3 索引、§4 裁定、§5 挂账、§6 版本边界 | 正式发布验收报告需待环境挂账解除后另出 |
 | 4c 版本标记 / 程序文件回滚 / 旧版共存 | L253 | **尚未完成·阻断** | 无程序发布标记体系、无程序文件回滚、无旧版共存实现 | 挂 UV-10 / 挂账①（生产可信权威来源）+ 部署专题前置未解除 |
-| 5 安全三类测试补齐（与 04 交叉）；基础层全绿 | L254 | **已通过（隔离内）** | 5a `test_d_alpha_dependency_boundary.py`(26)；5b `test_g0_d5_10_write_bypass_four_check.py`(5)；5c `test_entry_point.py`(51)+`test_writer_metadata.py`(19)；全量 2540/17/0 全绿 | 无新增挂账 |
+| 5 安全三类测试补齐（与 04 交叉）；基础层全绿 | L254 | **已通过（隔离内）** | 5a `test_d_alpha_dependency_boundary.py`(26)；5b `test_g0_d5_10_write_bypass_four_check.py`(5)；5c `test_entry_point.py`(51)+`test_gateway.py`(9)+`test_permit.py`(13)+`test_writer_metadata.py`(21)；本轮定向复测 659/0 全绿（§1.1） | 无新增挂账 |
 
 ## 5. 环境挂账项逐项保留（不销账，不在本报告内视为通过）
 
@@ -100,13 +112,13 @@
 ## 6. F-4c 状态与版本号边界（明确，不得越界）
 
 - **F-4c 尚未完成，处于阻断状态**：程序版本标记体系、程序文件版本回滚、旧版共存可用均未实现，本报告不虚构上述能力。
-- **数据库 Schema 版本号 ≠ 程序发布版本体系**：`src/ncm2/db/database.py` 中 `SCHEMA_VERSION = "18"` 仅为数据库结构 / 迁移版本（补列迁移标识），用于库内结构一致性判断，**不是**程序发布版本号、构建版本或发布标记；不得把该 Schema 版本号冒充程序发布版本体系，也不得据此宣称具备程序文件回滚或旧版共存能力。
+- **数据库 Schema 版本号 ≠ 程序发布版本体系**：`src/ncm2/db/database.py` 中 `SCHEMA_VERSION = "19"` 仅为数据库结构 / 迁移版本（当前值含 S3-R1 B-2 新增 `zip_password_entries` 密码库表的 `create_all` 建表标识），用于库内结构一致性判断，**不是**程序发布版本号、构建版本或发布标记；不得把该 Schema 版本号冒充程序发布版本体系，也不得据此宣称具备程序文件回滚或旧版共存能力。
 - 4a 边界内可安全回滚的是**数据快照**（DB 一致性快照 + Library 正文 + 版本/结构标识记录）；程序文件版本由 Git / 发布管理承担，不属 4a/4b 范围。
 
 ## 7. 可追溯关系说明
 
 - 本报告每条结论可经 §3 索引回溯到：固定基线 SHA → 功能 / 留证提交 SHA → 测试文件（用例数）→ `docs/` 对应验收台账。
-- 测试读数以 §1 全量隔离基线为准；各批次定向 / 回归读数见对应台账记录，本报告不另造读数。
+- 测试读数以 §1 / §1.1 本轮定向 + 相邻复测为准；历史全量读数仅作对照（见 §1），各批次定向 / 回归读数见对应台账记录，本报告不另造读数。
 - 报告自身的固定 SHA、Raw 指纹（HTTP 状态 / 字节数 / SHA256 / Git blob SHA）见配套 Raw 留证台账。
 
 ## 8. 本轮边界与未决项

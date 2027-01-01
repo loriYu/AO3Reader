@@ -28,7 +28,7 @@ from sqlalchemy import select
 
 from ..core.path_guard import PathGuard, PathGuardError
 from . import models
-from .ingest.encoding import EncodingError, decode_bytes
+from .ingest.encoding import DecodedText, EncodingError, decode_bytes
 from .ingest.source_platform import detect_source
 from .ingest.source_policy import SourcePolicyError
 from .orm import BookFileRow, BookRow, BookVersionRow, VERSION_STATUS_CURRENT
@@ -37,8 +37,11 @@ from .orm import BookFileRow, BookRow, BookVersionRow, VERSION_STATUS_CURRENT
 SHORT_CHARS = 1500
 #: 无章节结构且字数偏低：解析没切出目录又偏短，疑似残篇 / 排版破碎（仅风险信号）。
 _NO_CHAPTER_SHORT = 10_000
-#: 单次只读正文上限（编码探测 / 样本截取），不整书入内存。
-_MAX_READ = 200_000
+#: 开头 / 结尾分段只读预算（字节）；大文件分两段读取，不把整本载入内存。
+_HEAD_BYTES = 64 * 1024
+_TAIL_BYTES = 16 * 1024
+#: 交付风险信号的样本字符数。
+_SAMPLE_CHARS = 200
 
 _CN_RE = re.compile(r"[一-鿿]")
 _RE_URL = re.compile(r"https?://|www\.|\.cc/|\.com/|\.net/|\.cn/|\.org/", re.I)
@@ -81,9 +84,7 @@ class RatingScanService:
     ) -> list[models.RatingScanResult]:
         """批量铺底定级；返回每本的只读建议（不落库、不改文件）。"""
         wanted = set(book_ids or [])
-        rows = self._candidate_rows()
-        books = [self._ledger(row) for row in rows]
-        self._pick_duplicate_keeps(books)
+        books = self._all_ledgers()
 
         results: list[models.RatingScanResult] = []
         total = len(books)
@@ -98,22 +99,30 @@ class RatingScanService:
         return results
 
     def scan_one(self, book_id: str) -> models.RatingScanResult:
-        """扫描单本；任何读取 / 判定失败都保守留痕，不抛断整批、不压档。"""
-        with self._db.session() as s:
-            row = s.get(BookRow, book_id)
-            if row is None:
-                return models.RatingScanResult(
-                    book_id=book_id, title="", author="", completion="", tags="",
-                    chars=0, chapter_count=0, size=0, sha256="",
-                    rating=models.RATING_UNRATED, reasons=("资料不存在",),
-                    risk_signals=(), disposition=models.RATING_DISP_SUSPECT,
-                    tier="", platform="", author_pending=False, title_flagged=False,
-                    dup="", encoding="", encoding_recovered=False, readable=False,
-                    evidence_location="",
-                )
-            book = self._ledger(row)
-        self._pick_duplicate_keeps([book])
+        """扫描单本；副本识别基于全库同 SHA256 聚合，规则与批量一致。
+
+        任何读取 / 判定失败都保守留痕，不抛断整批、不压档。
+        """
+        books = self._all_ledgers()
+        book = next((b for b in books if b["book_id"] == book_id), None)
+        if book is None:
+            return models.RatingScanResult(
+                book_id=book_id, title="", author="", completion="", tags="",
+                chars=0, chapter_count=0, size=0, sha256="",
+                rating=models.RATING_UNRATED, reasons=("资料不存在",),
+                risk_signals=(), disposition=models.RATING_DISP_SUSPECT,
+                tier="", platform="", author_pending=False, title_flagged=False,
+                dup="", encoding="", encoding_recovered=False, readable=False,
+                evidence_location="",
+            )
         return self._assess(book)
+
+    def _all_ledgers(self) -> list[dict[str, Any]]:
+        """全库在册候选台账 + 同哈希副本聚合；单本 / 批量共用同一套正本选择规则。"""
+        rows = self._candidate_rows()
+        books = [self._ledger(row) for row in rows]
+        self._pick_duplicate_keeps(books)
+        return books
 
     @staticmethod
     def summarize(results: list[models.RatingScanResult]) -> dict[str, Any]:
@@ -242,12 +251,50 @@ class RatingScanService:
         return self._guard.resolve(source_path)
 
     @staticmethod
-    def _read_bounded(p: Path) -> bytes:
+    def _read_bounded(p: Path) -> tuple[bytes, bytes]:
+        """分段只读开头与结尾样本；大文件不一次性载入内存。
+
+        文件不超过开头预算时返回全文、空结尾；否则 head 取开头预算，tail 取末尾预算。
+        """
         size = p.stat().st_size
         with p.open("rb") as f:
-            if size > _MAX_READ:
-                f.seek(0)
-            return f.read(_MAX_READ)
+            head = f.read(_HEAD_BYTES)
+            if size <= _HEAD_BYTES:
+                return head, b""
+            f.seek(max(0, size - _TAIL_BYTES))
+            tail = f.read(_TAIL_BYTES)
+            return head, tail
+
+    @staticmethod
+    def _decode_with_tail_retry(data: bytes) -> "DecodedText":
+        """样本可能被预算在多字节边界截断：decode_bytes 不可靠时剥尾部至多 3 字节重试。
+
+        不猜测具体编码边界；真正乱码剥尾后仍不可靠，不会被误救回。
+        """
+        decoded = decode_bytes(data)
+        probe = data
+        for _ in range(3):
+            if decoded.reliable:
+                return decoded
+            probe = probe[:-1]
+            if not probe:
+                break
+            try:
+                decoded = decode_bytes(probe)
+            except EncodingError:
+                break
+        return decoded
+
+    @staticmethod
+    def _decode_tail(tail: bytes, encoding: str) -> str:
+        """尾部样本按开头探测出的编码解码；编码不可用时回退 UTF-8，保留末尾字符。"""
+        if not tail:
+            return ""
+        try:
+            text = tail.decode(encoding, errors="replace")
+        except LookupError:
+            text = tail.decode("utf-8", errors="replace")
+        return text[-_SAMPLE_CHARS:]
 
     def _assess(self, book: dict[str, Any]) -> models.RatingScanResult:
         reasons: list[str] = []
@@ -273,7 +320,8 @@ class RatingScanService:
         if book["chars"] < SHORT_CHARS:
             reasons.append(f"过短残篇({book['chars']}字)")
 
-        # 按需只读本地正文做编码 / 填零判定；读不到则跳过编码判据，保守不压档。
+        # 按需只读本地正文做编码 / 填零 / 样本判定；读不到则跳过编码判据，
+        # 缺正文证据时保守进人工复核，不铺两星普通、不标自动洗。
         encoding = ""
         encoding_recovered = False
         readable = False
@@ -281,58 +329,80 @@ class RatingScanService:
         tail_text = ""
         evidence = ""
         source_path = book["source_path"]
-        if source_path:
+        missing_reason = ""
+
+        if not source_path:
+            missing_reason = "无本地当前版本文件记录（归档 / 云端位置本批不扫描）"
+        else:
             try:
                 p = self._resolve_path(source_path)
-                if p.exists() and not p.is_dir():
-                    raw = self._read_bounded(p)
-                    body = raw.lstrip(b"\x00")
-                    if not body or not any(body):
-                        reasons.append("正文填零损坏")
+                if not p.exists():
+                    missing_reason = "本地文件缺失"
+                elif p.is_dir():
+                    missing_reason = "路径是目录，不是正文文件"
+                else:
+                    head_bytes, tail_bytes = self._read_bounded(p)
+                    if not head_bytes:
+                        # 零字节空文件：独立记录原因，不按填零损坏压档。
+                        missing_reason = "空文件(无正文)"
+                        reasons.append("空文件(无正文)")
                     else:
-                        try:
-                            decoded = decode_bytes(raw)
-                            encoding = decoded.encoding
-                            readable = True
-                            head_text = decoded.text[:200]
-                            tail_text = decoded.text[-200:]
-                            if decoded.reliable:
-                                if decoded.resolved:
-                                    encoding_recovered = True
-                                    reasons.append(f"编码可重探({decoded.encoding})，不压档")
-                            else:
+                        body = head_bytes.lstrip(b"\x00")
+                        if not body or not any(body):
+                            reasons.append("正文填零损坏")
+                        else:
+                            try:
+                                decoded = self._decode_with_tail_retry(head_bytes)
+                                encoding = decoded.encoding
+                                readable = True
+                                head_text = decoded.text[:_SAMPLE_CHARS]
+                                tail_text = self._decode_tail(tail_bytes, decoded.encoding)
+                                if decoded.reliable:
+                                    if decoded.resolved:
+                                        encoding_recovered = True
+                                        reasons.append(f"编码可重探({decoded.encoding})，不压档")
+                                else:
+                                    reasons.append("乱码不可救")
+                            except EncodingError as exc:
                                 reasons.append("乱码不可救")
-                        except EncodingError as exc:
-                            reasons.append("乱码不可救")
-                            evidence = f"编码 / 读取失败: {exc}"
-            except (PathGuardError, OSError, RuntimeError) as exc:
-                evidence = f"本地正文读取跳过: {exc}"
-        else:
-            evidence = "无本地当前版本文件记录（归档 / 云端位置本批不扫描）"
+                                missing_reason = f"编码 / 读取失败: {exc}"
+            except PathGuardError as exc:
+                missing_reason = f"路径复核拒绝: {exc}"
+            except (OSError, RuntimeError) as exc:
+                missing_reason = f"本地正文读取跳过: {exc}"
 
         # 重复副本（同哈希）。
         if book["dup"] == models.DUP_COPY:
             reasons.append("重复副本(同哈希)")
 
         bad = any(r.startswith(_AUTO_DELETE_PREFIXES) for r in reasons)
-        rating = models.RATING_CANDIDATE if bad else models.RATING_NORMAL
+
+        # 缺正文且无硬损坏证据：保守存疑 / 人工复核层，不铺两星普通、不标 auto。
+        if not readable and not bad:
+            rating = models.RATING_UNRATED
+            disposition = models.RATING_DISP_SUSPECT
+            tier = models.RATING_TIER_REVIEW
+            risk_signals: list[str] = []
+        else:
+            rating = models.RATING_CANDIDATE if bad else models.RATING_NORMAL
+            if bad:
+                disposition = models.RATING_DISP_AUTO_DELETE
+            else:
+                disposition = models.RATING_DISP_NORMAL
+            risk_signals = (
+                self._risk_signals(book, head_text, tail_text)
+                if rating == models.RATING_NORMAL else [])
+            tier = models.RATING_TIER_REVIEW if risk_signals else models.RATING_TIER_AUTO
+
         if not reasons:
             reasons.append("普通铺底")
-
-        if title_flagged:
-            disposition = models.RATING_DISP_SUSPECT
-        elif bad:
-            disposition = models.RATING_DISP_AUTO_DELETE
-        else:
-            disposition = models.RATING_DISP_NORMAL
 
         platform = detect_source(
             filename=book["original_name"], head=head_text, tail=tail_text)
 
-        risk_signals = self._risk_signals(book, head_text, tail_text) if rating == models.RATING_NORMAL else []
-        tier = models.RATING_TIER_REVIEW if risk_signals else models.RATING_TIER_AUTO
-
-        if not evidence and source_path:
+        if missing_reason:
+            evidence = missing_reason
+        elif source_path:
             evidence = f"本地当前版本：{source_path}"
 
         return models.RatingScanResult(

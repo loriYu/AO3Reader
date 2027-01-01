@@ -88,17 +88,26 @@ def _seed(
     sha256: str | None = None,
     encoding: str = "utf-8",
     source_path: str | None = None,
-) -> Path:
+    write_file: bool = True,
+) -> Path | str:
+    """播种一本在册候选。
+
+    ``source_path=""`` 表示台账无本地路径；``write_file=False`` 只记台账不落盘。
+    """
     lib_dir = paths.library
-    target = Path(source_path) if source_path else lib_dir / f"{book_id}.txt"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    if raw is not None:
-        target.write_bytes(raw)
-        body_bytes = raw
+    if source_path is None:
+        target: Path | str = lib_dir / f"{book_id}.txt"
+    elif source_path == "":
+        target = ""
     else:
-        body_bytes = body.encode(encoding)
-        target.write_bytes(body_bytes)
+        target = Path(source_path)
+
+    body_bytes = raw if raw is not None else body.encode(encoding)
+    if target and write_file:
+        Path(target).parent.mkdir(parents=True, exist_ok=True)
+        Path(target).write_bytes(body_bytes)
     digest = sha256 or hashlib.sha256(body_bytes).hexdigest()
+    original_name = Path(str(target)).name if target else ""
     with db.session() as s:
         s.add(BookRow(
             book_id=book_id, title=title, author=author, sort_title=title,
@@ -113,7 +122,7 @@ def _seed(
             chars=chars if chars is not None else len(body),
             chapter_count=chapter_count, last_chapter="第五章 末章",
             status=VERSION_STATUS_CURRENT, relation="initial", basis="测试留痕",
-            parent_version_id="", original_name=target.name, task_id=None,
+            parent_version_id="", original_name=original_name, task_id=None,
             created_at=datetime.now(),
         ))
     return target
@@ -268,3 +277,98 @@ def test_pending_books_excluded_from_candidates(db, svc, paths):
         row.needs_confirm = True
     results = svc.scan()
     assert results == []
+
+
+# ---- R1-1-R1 定向修复：单本副本识别 / 头尾采样 / 空与填零区分 / 缺正文分层 ----
+
+
+def test_scan_one_detects_duplicate_copy_across_library(db, svc, paths):
+    """单本扫描必须按全库同 SHA256 聚合识别副本，正本选择规则与批量一致。"""
+    same = hashlib.sha256(_LONG.encode("utf-8")).hexdigest()
+    _seed(db, paths, book_id="q-a", sha256=same)
+    _seed(db, paths, book_id="q-b", sha256=same)
+
+    keep = svc.scan_one("q-a")
+    copy = svc.scan_one("q-b")
+    assert keep.dup == models.DUP_KEEP
+    assert keep.rating == models.RATING_NORMAL
+    assert copy.dup == models.DUP_COPY
+    assert copy.rating == models.RATING_CANDIDATE
+    assert any(x.startswith("重复副本") for x in copy.reasons)
+
+
+def test_large_file_tail_sample_read_from_real_end(db, svc, paths):
+    """超过开头预算的大文件：尾部样本取自真实末尾，不能把前 64KB 当作整份正文。"""
+    head_fill = "正文铺陈情节、人物对话与场景描写，推动故事向前发展。" * 3000
+    tail_marker = "本书由书友上传分享。"
+    raw = (head_fill + tail_marker).encode("utf-8")
+    assert len(raw) > 64 * 1024  # 触发头尾分段读取
+    _seed(db, paths, book_id="big1", raw=raw, chars=20000, chapter_count=5)
+
+    r = svc.scan_one("big1")
+    assert r.readable is True
+    assert r.rating == models.RATING_NORMAL
+    # 标识只出现在真实末尾：命中即说明 tail 取自文件末尾，而非开头预算段。
+    assert "头尾含共享上传标识" in r.risk_signals
+
+
+def test_zero_byte_file_not_treated_as_zero_filled(db, svc, paths):
+    """零字节空文件独立记录原因，不按填零损坏压档，保守进人工复核。"""
+    _seed(db, paths, book_id="empty1", raw=b"", chars=3000, chapter_count=4)
+    r = svc.scan_one("empty1")
+    assert r.readable is False
+    assert any(x.startswith("空文件") for x in r.reasons)
+    assert not any(x.startswith("正文填零损坏") for x in r.reasons)
+    assert r.rating == models.RATING_UNRATED
+    assert r.disposition == models.RATING_DISP_SUSPECT
+    assert r.tier == models.RATING_TIER_REVIEW
+
+
+def test_all_zero_file_is_zero_filled_candidate(db, svc, paths):
+    """非空但全零正文：保留填零损坏判定，落待删候选。"""
+    _seed(db, paths, book_id="zero1", raw=b"\x00" * 4000, chars=3000, chapter_count=4)
+    r = svc.scan_one("zero1")
+    assert r.rating == models.RATING_CANDIDATE
+    assert any(x.startswith("正文填零损坏") for x in r.reasons)
+    assert r.disposition == models.RATING_DISP_AUTO_DELETE
+
+
+def test_missing_local_path_goes_to_review_not_auto(db, svc, paths):
+    """无本地正文记录：无正文证据不得标 auto，进人工复核层并记录原因。"""
+    _seed(db, paths, book_id="nopath1", source_path="", write_file=False)
+    r = svc.scan_one("nopath1")
+    assert r.readable is False
+    assert r.disposition == models.RATING_DISP_SUSPECT
+    assert r.tier == models.RATING_TIER_REVIEW
+    assert "无本地当前版本文件记录" in r.evidence_location
+
+
+def test_nonexistent_local_path_goes_to_review(db, svc, paths):
+    """台账路径存在但磁盘文件缺失：保守进人工复核，不标自动洗。"""
+    missing = paths.library / "not-exist.txt"
+    _seed(db, paths, book_id="lost1", source_path=str(missing), write_file=False)
+    r = svc.scan_one("lost1")
+    assert r.readable is False
+    assert r.disposition == models.RATING_DISP_SUSPECT
+    assert r.tier == models.RATING_TIER_REVIEW
+    assert "本地文件缺失" in r.evidence_location
+
+
+class _RejectPolicy:
+    """桩策略：路径复核一律拒绝，模拟安全策略拦截。"""
+
+    def resolve_read(self, path):  # noqa: D401
+        from ncm2.library.ingest.source_policy import SourcePolicyError
+        raise SourcePolicyError("策略拒绝访问")
+
+
+def test_policy_rejected_path_goes_to_review(tmp_path, db, paths):
+    """读取被安全策略拒绝：记录拒绝原因，进人工复核，不标 auto。"""
+    from ncm2.library.rating_scan_service import RatingScanService
+    reject_svc = RatingScanService(db, paths, read_policy=_RejectPolicy())
+    _seed(db, paths, book_id="deny1")
+    r = reject_svc.scan_one("deny1")
+    assert r.readable is False
+    assert r.disposition == models.RATING_DISP_SUSPECT
+    assert r.tier == models.RATING_TIER_REVIEW
+    assert "策略拒绝" in r.evidence_location

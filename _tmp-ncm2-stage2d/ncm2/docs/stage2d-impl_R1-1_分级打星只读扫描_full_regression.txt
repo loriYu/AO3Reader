@@ -1,4 +1,4 @@
-NCM2.0 · 分级打星只读扫描（dry-run）· 全量隔离回归结果
+NCM2.0 · 分级打星只读扫描（dry-run）· 全量隔离回归结果（含 R1-1-R1 定向修复）
 ============================================================
 
 环境（隔离 VM）
@@ -10,12 +10,12 @@ NCM2.0 · 分级打星只读扫描（dry-run）· 全量隔离回归结果
 - QT_QPA_PLATFORM=offscreen python3 -m pytest -q
 
 结果
-- 2596 passed, 17 skipped, 0 failed（489.65s / 约 8 分 10 秒）
+- 2603 passed, 17 skipped, 0 failed（488.19s / 约 8 分 08 秒）
 
 基线对照
-- 上一隔离全量基线: 2584 passed / 17 skipped / 0 failed
-- 本批新增: 12 passed（tests/test_rating_scan_service.py）
-- 2584 + 12 = 2596，计数一致；17 skipped 为既有 Windows-only / Linux-only 平台分支，非本批新增。
+- R1-1 首轮全量: 2596 passed / 17 skipped / 0 failed
+- 本批(R1-1-R1)新增: 7 passed（定向文件 12 → 19）
+- 2596 + 7 = 2603，计数一致；17 skipped 为既有 Windows-only / Linux-only 平台分支，非本批新增。
 
 说明
 - warnings 为既有 zipfile 重名提示与 SQLAlchemy _ConnectionFairy 弃用告警，非本批引入。

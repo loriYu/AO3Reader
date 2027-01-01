@@ -1,37 +1,41 @@
-NCM2.0 · 分级打星只读扫描（dry-run）· Linux 定向测试结果
+NCM2.0 · 分级打星只读扫描（dry-run）· Linux 定向测试结果（含 R1-1-R1 定向修复）
 ============================================================
 
 环境（隔离 VM）
 - OS: Linux 6.6.95 x86_64 (Debian sandbox)
-- Python: 3.12.11
-- pytest: 9.2.0
-- SQLAlchemy: 2.1.9
-- PySide6: 6.12.1
-- cryptography: 51.0.1
+- Python: 3.12.11 / pytest: 9.2.0 / SQLAlchemy: 2.1.9 / PySide6: 6.12.1 / cryptography: 51.0.1
 - 显示: QT_QPA_PLATFORM=offscreen
 
 执行命令
 - QT_QPA_PLATFORM=offscreen python3 -m pytest tests/test_rating_scan_service.py -q
 
 测试文件
-- tests/test_rating_scan_service.py（12 用例）
+- tests/test_rating_scan_service.py（19 用例）
 
 结果
-- 12 passed, 0 failed, 0 skipped（2.43s）
+- 19 passed, 0 failed, 0 skipped（3.64s）
 
 覆盖用例
 - test_normal_plain_book_is_rating_normal_auto        普通铺底 → 两星普通 / auto
 - test_blank_title_is_pending_suspect                空书名 → 未评 / 存疑批
 - test_short_book_is_candidate                        过短残篇 → 待删候选
-- test_duplicate_copy_flagged_candidate_keep_kept     同哈希副本 copy 进候选，正本 keep 不压档
+- test_duplicate_copy_flagged_candidate_keep_kept     批量同哈希副本 copy 进候选，正本 keep 不压档
 - test_gb18030_recovered_not_penalized               GB18030 换码救回不压档
 - test_garbled_binary_is_candidate                    低可靠二进制 → 乱码不可救候选
-- test_zero_filled_body_is_candidate                 正文填零损坏 → 待删候选
+- test_zero_filled_body_is_candidate                  全零正文 → 填零损坏候选
 - test_author_tags_both_missing_is_review_tier       作者标签双缺 → 普通但 review 分层
 - test_scan_does_not_produce_focus_rating            程序不产生三星重点档
 - test_summarize_counts_mixed                         汇总分档 / 存疑计数口径
 - test_scan_one_missing_book_suspect                  资料不存在保守存疑
 - test_pending_books_excluded_from_candidates        待确认书不进入铺底候选
+- R1-1-R1 新增：
+  - test_scan_one_detects_duplicate_copy_across_library  单本扫描按全库同哈希识别副本，正本规则同批量
+  - test_large_file_tail_sample_read_from_real_end       >64KB 大文件尾部样本取自真实末尾
+  - test_zero_byte_file_not_treated_as_zero_filled      零字节空文件独立记录，不按填零损坏压档
+  - test_all_zero_file_is_zero_filled_candidate          非空全零正文保留填零损坏判定
+  - test_missing_local_path_goes_to_review_not_auto     无本地正文记录 → 人工复核层，不标 auto
+  - test_nonexistent_local_path_goes_to_review          磁盘文件缺失 → 人工复核层
+  - test_policy_rejected_path_goes_to_review             安全策略拒绝 → 人工复核层并记录原因
 
 只读保证（用例内断言）
 - 扫描前后 books.rating / author_pending / title_flagged / source_platform 不变；

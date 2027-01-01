@@ -184,13 +184,16 @@ def test_retry_many_skips_unretryable_records(tmp_path: Path):
 def test_retry_many_skips_version_update_no_new_task(tmp_path: Path):
     _, repo, sched, svc = _services(tmp_path)
 
+    # N1 真实类型值 version_update；载荷分别模拟批量 items 结构与单本留版结构。
     items_id = _failed(
         repo,
         {"items": [{"book_id": "b1", "keep_file_id": "k1", "drop_file_ids": ["d1"]}]},
+        task_type="version_update",
     )
     single_id = _failed(
         repo,
         {"book_id": "b2", "title": "两本", "keep_file_id": "k2", "drop_file_id": "d2"},
+        task_type="version_update",
     )
 
     submitted: list[str] = []
@@ -228,13 +231,24 @@ def test_retry_many_skips_version_update_no_new_task(tmp_path: Path):
 
 def test_retry_many_does_not_misjudge_normal_tasks_as_version_update(tmp_path: Path):
     _, repo, _, svc = _services(tmp_path)
-    # 普通任务仅带 book_id（无 keep_file_id），不构成定版载荷。
-    normal_id = _failed(repo, {"book_id": "b1", "note": "普通归档"})
+    # 普通任务即便携带近似字段（通用 items 列表、book_id、keep_file_id 同名键），
+    # 只要类型不是 N1 真实 version_update，仍按普通任务正常重试，不靠载荷名反推。
+    normal_id = _failed(
+        repo,
+        {
+            "items": [{"book_id": "b1", "keep_file_id": "k1", "note": "通用批量载荷"}],
+            "book_id": "b1",
+            "keep_file_id": "k1",
+            "content_ids": ["c1", "c2"],
+        },
+        task_type="merge",
+    )
 
     report = svc.retry_many([normal_id])
 
     assert report["retried"] == 1
     assert report["skipped"] == 0
+    assert report["failed"] == 0
     assert report["results"][0]["category"] == "retry"
 
 
@@ -245,7 +259,10 @@ def test_retry_many_does_not_misjudge_normal_tasks_as_version_update(tmp_path: P
 def test_retry_many_mixed_batch_results(tmp_path: Path):
     _, repo, _, svc = _services(tmp_path)
     ok_id = _failed(repo, {"k": 1})
-    vup_id = _failed(repo, {"items": [{"book_id": "b", "keep_file_id": "k"}]})
+    vup_id = _failed(
+        repo, {"items": [{"book_id": "b", "keep_file_id": "k"}]},
+        task_type="version_update",
+    )
     succ_id = _succeeded(repo)
     missing_id = "ghost-id"
 
@@ -326,3 +343,166 @@ def test_retry_many_status_gate_still_applied(tmp_path: Path):
     report = svc.retry_many([succ_id])
     assert report["results"][0]["category"] == "unavailable"
     assert len(repo.list()) == 1
+
+
+# ---------------------------------------------------------------------------
+# 8. 单条异常按阶段隔离：读取 / 参数 / 分类 / 状态异常不掩盖后续条目
+# ---------------------------------------------------------------------------
+
+def _assert_summary_matches_results(report: dict) -> None:
+    """汇总三类计数必须与 results 实际条目严格一致。"""
+    assert len(report["results"]) == (
+        report["retried"] + report["failed"] + report["skipped"]
+    )
+    by_outcome = {"success": 0, "failed": 0, "skipped": 0}
+    for entry in report["results"]:
+        by_outcome[entry["outcome"]] += 1
+    assert report["retried"] == by_outcome["success"]
+    assert report["failed"] == by_outcome["failed"]
+    assert report["skipped"] == by_outcome["skipped"]
+
+
+def test_retry_many_repo_get_error_isolated(tmp_path: Path):
+    _, repo, _, svc = _services(tmp_path)
+    bad_id = _failed(repo, {"k": 1})
+    good_id = _failed(repo, {"k": 2})
+
+    original_get = repo.get
+
+    def spy_get(task_id: str):
+        if task_id == bad_id:
+            raise RuntimeError("connection down")
+        return original_get(task_id)
+
+    svc._repo.get = spy_get  # type: ignore[method-assign]
+
+    report = svc.retry_many([bad_id, good_id])
+
+    assert report["failed"] == 1
+    assert report["retried"] == 1
+    assert report["skipped"] == 0
+    _assert_summary_matches_results(report)
+
+    entries = _by_id(report["results"])
+    bad, good = entries[bad_id], entries[good_id]
+    assert bad["outcome"] == "failed"
+    assert bad["phase"] == "read_record"
+    assert "connection down" in bad["reason"]
+    assert good["outcome"] == "success"
+    # 后续任务未被异常中断，新任务已登记。
+    assert good["new_task_id"]
+    assert repo.get(good_id).status == TaskStatus.FAILED.value
+
+
+def test_retry_many_params_error_isolated(tmp_path: Path):
+    _, repo, _, svc = _services(tmp_path)
+    bad_id = _failed(repo, {"k": 1})
+    good_id = _failed(repo, {"k": 2})
+
+    original_params = repo.params
+
+    def spy_params(record):
+        if record.task_id == bad_id:
+            raise RuntimeError("params decode failed")
+        return original_params(record)
+
+    svc._repo.params = spy_params  # type: ignore[method-assign]
+
+    report = svc.retry_many([bad_id, good_id])
+
+    assert report["failed"] == 1
+    assert report["retried"] == 1
+    _assert_summary_matches_results(report)
+
+    entries = _by_id(report["results"])
+    assert entries[bad_id]["outcome"] == "failed"
+    assert entries[bad_id]["phase"] == "read_params"
+    assert "params decode failed" in entries[bad_id]["reason"]
+    assert entries[good_id]["outcome"] == "success"
+
+
+def test_retry_many_classify_and_status_error_isolated(tmp_path: Path):
+    from ncm2.tasks.models import TaskRecord
+
+    db, repo, _, svc = _services(tmp_path)
+    classify_id = _failed(repo, {"k": 1})
+    status_id = _failed(repo, {"k": 2})
+    good_id = _failed(repo, {"k": 3})
+
+    # 分类阶段抛错。
+    original_classify = svc._is_version_update
+
+    def spy_classify(record, params):
+        if record.task_id == classify_id:
+            raise RuntimeError("classify boom")
+        return original_classify(record, params)
+
+    svc._is_version_update = spy_classify  # type: ignore[method-assign]
+
+    # 状态阶段：把一条记录状态改成非法枚举值。
+    with db.session() as s:
+        row = s.get(TaskRecord, status_id)
+        row.status = "bogus_status"
+
+    report = svc.retry_many([classify_id, status_id, good_id])
+
+    assert report["failed"] == 2
+    assert report["retried"] == 1
+    assert report["skipped"] == 0
+    _assert_summary_matches_results(report)
+
+    entries = _by_id(report["results"])
+    assert entries[classify_id]["outcome"] == "failed"
+    assert entries[classify_id]["phase"] == "classify"
+    assert "classify boom" in entries[classify_id]["reason"]
+    assert entries[status_id]["outcome"] == "failed"
+    assert entries[status_id]["phase"] == "status_check"
+    assert entries[good_id]["outcome"] == "success"
+
+
+def test_retry_many_mixed_failures_summary_and_outcome_consistent(tmp_path: Path):
+    _, repo, _, svc = _services(tmp_path)
+    get_bad = _failed(repo, {"k": 1})
+    params_bad = _failed(repo, {"k": 2})
+    good_id = _failed(repo, {"k": 3})
+    missing_id = "ghost-id"
+
+    original_get = repo.get
+    original_params = repo.params
+
+    def spy_get(task_id: str):
+        if task_id == get_bad:
+            raise RuntimeError("get boom")
+        return original_get(task_id)
+
+    def spy_params(record):
+        if record.task_id == params_bad:
+            raise RuntimeError("params boom")
+        return original_params(record)
+
+    svc._repo.get = spy_get  # type: ignore[method-assign]
+    svc._repo.params = spy_params  # type: ignore[method-assign]
+
+    report = svc.retry_many([get_bad, params_bad, good_id, missing_id])
+
+    assert report["failed"] == 2
+    assert report["retried"] == 1
+    assert report["skipped"] == 1
+    _assert_summary_matches_results(report)
+
+    # 所有失败条目必须带阶段与原因，不得伪装成 skipped / success。
+    for entry in report["results"]:
+        if entry["outcome"] == "failed":
+            assert entry["phase"]
+            assert entry["reason"]
+            assert entry["category"] == "retry"
+        elif entry["outcome"] == "success":
+            assert entry["new_task_id"]
+        else:
+            assert entry["reason"]
+
+    entries = _by_id(report["results"])
+    assert entries[get_bad]["phase"] == "read_record"
+    assert entries[params_bad]["phase"] == "read_params"
+    assert entries[good_id]["outcome"] == "success"
+    assert entries[missing_id]["category"] == "invalid"

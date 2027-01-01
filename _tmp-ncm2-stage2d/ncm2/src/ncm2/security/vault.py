@@ -192,6 +192,22 @@ class VaultService:
             raise VaultLockedError("Vault 未解锁，拒绝取用凭据")
         return self._password
 
+    def encrypt_secret(self, plaintext: str) -> str:
+        """用当前解锁会话密钥加密一段受控秘密（凭据 / ZIP 口令等）。
+
+        未解锁 fail-closed；密文每次随机加盐，不用于密文比对（比对须逐条解密明文）。
+        """
+        pw = self._require_unlocked()
+        return crypto.encrypt(plaintext, pw, iterations=self._iterations)
+
+    def decrypt_secret(self, packed: str) -> str:
+        """用当前解锁会话密钥解密受控秘密；解密失败 fail-closed。"""
+        pw = self._require_unlocked()
+        try:
+            return crypto.decrypt(packed, pw)
+        except crypto.CryptoError as exc:
+            raise VaultDecryptError(f"秘密解密失败: {exc.kind}") from exc
+
     def _load_meta(self) -> Optional[VaultMetaRow]:
         with self._db.session() as s:
             return s.get(VaultMetaRow, "default")

@@ -21,7 +21,7 @@ from sqlalchemy.pool import NullPool
 
 from .base import Base, SchemaMeta
 
-SCHEMA_VERSION = "18"  # B2-a：tasks 补 attempts 执行尝试次数列（补列迁移）
+SCHEMA_VERSION = "19"  # S3-R1 B-2：新增 zip_password_entries（ZIP 密码库，create_all 建表，无补列）
 
 # 既有表版本比较线索列，以及 C2-C5-R1 广告扫描留痕表的快照列。
 # 结构：{表名: {列名: ADD COLUMN DDL 定义}}。ADD COLUMN 的 NOT NULL 列必须带非空

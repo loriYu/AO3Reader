@@ -728,6 +728,33 @@ MIGRATION_STATUS_FAILED = "failed"
 MIGRATION_STATUS_ROLLED_BACK = "rolled_back"
 
 
+class ZipPasswordEntryRow(Base):
+    """``zip_password_entries`` ZIP 解压密码库（S3-R1 B-2，隔离库）。
+
+  与云盘凭据表 `credential_entries` 隔离：本表只存解压口令，不复用后端/账户/用途
+  语义。新条目只持久化 Vault 会话密钥加密后的 ``encrypted_payload``；明文不落库、
+  不在行内缓存。条目供用户在导入链路按勾选顺序选用，不代表自动遍历全库。
+
+  边界：本表不缓存解密明文；明文只在受控取用瞬间从密文解密返回。隔离测试只使用
+  专门生成的假口令，不使用真实凭据。
+  """
+
+    __tablename__ = "zip_password_entries"
+
+    entry_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    encrypted_payload: Mapped[str] = mapped_column(Text, default="")
+    note: Mapped[str] = mapped_column(String(255), default="")
+    source: Mapped[str] = mapped_column(String(255), default="")
+    enabled: Mapped[bool] = mapped_column(Boolean, index=True, default=True)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    try_count: Mapped[int] = mapped_column(Integer, default=0)
+    success_count: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=lambda: datetime.now(), onupdate=lambda: datetime.now(),
+    )
+
+
 class CredentialMigrationRunRow(Base):
     """``credential_migration_runs`` plain→encrypted 迁移演练留痕（E4，隔离库）。
 

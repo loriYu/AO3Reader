@@ -114,8 +114,11 @@ class NestedExtractResult:
     used_password: Optional[str] = field(default=None, repr=False)
 
 
-#: 一层解压回调签名：(归档路径, 本层暂存目录, 候选口令) -> :class:`LayerAttempt`。
-LayerExtractor = Callable[[Path, Path, list[str]], LayerAttempt]
+#: 一层解压回调签名：(归档路径, 本层暂存目录, 层级序号, 上层继承口令, 本层候选口令)
+#: -> :class:`LayerAttempt`。回调负责本层口令归集 / 重试策略；编排器只透传层级上下文。
+LayerExtractor = Callable[
+    [Path, Path, int, Optional[str], list[str]], LayerAttempt,
+]
 
 
 class _Collect:
@@ -208,7 +211,7 @@ class NestedExtractor:
 
         # 候选：继承口令优先，其次用户选定；原样保留，不去除首尾空格，不枚举密码库。
         candidates = self._merge_candidates([inherited], chosen)
-        attempt = self._layer_extractor(archive, level_dir, candidates)
+        attempt = self._layer_extractor(archive, level_dir, level, inherited, candidates)
         out.levels.append(LayerReport(
             level=level, archive=archive.name, status=attempt.status,
             used_password=attempt.used_password,
@@ -256,7 +259,10 @@ class NestedExtractor:
 
     # ------------------------------------------------------------ 默认一层解压
 
-    def _default_layer_extractor(self, archive: Path, dest: Path, candidates: list[str]) -> LayerAttempt:
+    def _default_layer_extractor(
+        self, archive: Path, dest: Path, level: int, inherited: Optional[str],
+        candidates: list[str],
+    ) -> LayerAttempt:
         """一层解压：加密走 B-1 适配器；非加密走既有安全 stdlib 解压。"""
         if archive_is_encrypted(archive):
             res: SevenZipResult = self._adapter.extract_with_candidates(archive, dest, candidates)

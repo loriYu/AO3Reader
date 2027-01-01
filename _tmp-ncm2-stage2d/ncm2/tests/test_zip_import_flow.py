@@ -3,7 +3,8 @@
 口径：
 - 一层解压回调 / 解压编排全部注入假对象，不依赖本机真实 7-Zip，不生成真实加密 ZIP；
 - 覆盖：未接入密码编排时加密 ZIP 保守跳过、成功产物入库、失败分类透传、原包不删；
-  编排层手动口令优先、选定条目按序取用、未勾选不遍历全库、保存询问受控、repr 脱敏；
+  逐层口令询问接入递归层（外层继承失败后就本层再次询问）、归集顺序、未勾选不遍历全库、
+  保存询问受控、repr 脱敏；
 - 不连数据库云端、不连真实凭据；真实 7z 与 GUI 交互留 Windows 实机阶段验证。
 """
 
@@ -11,6 +12,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import ncm2.library.ingest.archive.zip_flow as zip_flow_mod
 from ncm2.config import Ncm2Paths
 from ncm2.core.hash_service import HashService
 from ncm2.core.path_guard import PathGuard
@@ -22,7 +24,16 @@ from ncm2.library.ingest import (
     IngestService,
 )
 from ncm2.library.ingest import service as ingest_service
-from ncm2.library.ingest.archive.nested import NESTED_OK, NESTED_WRONG_PASSWORD, NestedExtractResult
+from ncm2.library.ingest.archive.nested import (
+    NESTED_OK,
+    NESTED_WRONG_PASSWORD,
+    NestedExtractResult,
+)
+from ncm2.library.ingest.archive.sevenzip import (
+    SEVENZIP_OK,
+    SEVENZIP_WRONG_PASSWORD,
+    SevenZipResult,
+)
 from ncm2.library.ingest.archive.zip_flow import (
     PasswordChoice,
     ZipImportFlow,
@@ -153,7 +164,7 @@ def test_encrypted_zip_wrong_password_failed_not_leaking(tmp_path: Path, monkeyp
     db.close()
 
 
-# ---------- 编排层：口令归集 / 保存 / 脱敏 ----------
+# ---------- 编排层：逐层口令归集 / 继承 / 保存 / 脱敏 ----------
 
 class _FakeVault:
     def __init__(self, passwords: dict[str, str]):
@@ -170,7 +181,155 @@ class _FakeVault:
         return True
 
 
-class _FakeExtractor:
+class _FakeAdapter:
+    """脚本化 7-Zip 适配器：候选含正确口令即成功并按计划落产物，否则判口令错误。"""
+
+    def __init__(self, plan: dict[str, dict[str, object]]):
+        self.plan = plan
+        self.calls: list[tuple[str, list[str]]] = []
+
+    def extract_with_candidates(self, archive: Path, dest: Path, candidates: list[str]) -> SevenZipResult:
+        entry = self.plan[archive.name]
+        self.calls.append((archive.name, list(candidates)))
+        correct = entry["correct"]
+        if correct in candidates:
+            for rel, data in entry["produce"]:
+                p = dest / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(data)
+            return SevenZipResult(status=SEVENZIP_OK, used_password=str(correct))
+        return SevenZipResult(status=SEVENZIP_WRONG_PASSWORD, reason="口令被拒绝")
+
+
+class _ScriptedProbe:
+    """按脚本依次返回口令选择；记录每次询问的归档名 / 层级 / 是否存在继承口令。"""
+
+    def __init__(self, choices: list[PasswordChoice]):
+        self.choices = choices
+        self.calls: list[tuple[str, int, bool]] = []
+        self._i = 0
+
+    def __call__(self, name: str, level: int, inherited: bool) -> PasswordChoice:
+        self.calls.append((name, level, inherited))
+        choice = self.choices[min(self._i, len(self.choices) - 1)]
+        self._i += 1
+        return choice
+
+
+def _force_encrypted(monkeypatch) -> None:
+    monkeypatch.setattr(zip_flow_mod, "archive_is_encrypted", lambda _p: True)
+
+
+def test_two_layer_inherit_fail_then_reprobe_per_layer(tmp_path: Path, monkeypatch):
+    """外层成功后内层继承失败，就在内层再次询问；回调收到正确层级与归档名。"""
+    _force_encrypted(monkeypatch)
+    outer = tmp_path / "outer.zip"
+    outer.write_bytes(b"placeholder")
+
+    plan = {
+        "outer.zip": {"correct": "outer-pw", "produce": [("inner.zip", b"inner placeholder")]},
+        "inner.zip": {"correct": "inner-pw", "produce": [("林晚照-正文.txt", ("正文" * 40).encode("utf-8"))]},
+    }
+    adapter = _FakeAdapter(plan)
+    probe = _ScriptedProbe([
+        PasswordChoice(manual_password="outer-pw"),
+        PasswordChoice(manual_password="inner-pw"),
+    ])
+    flow = ZipImportFlow(
+        adapter=adapter, password_service=_FakeVault({}), probe=probe,
+        save_probe=lambda _p: False,
+    )
+
+    res = flow.unpack(outer, tmp_path / "out")
+
+    assert res.status == NESTED_OK
+    assert len(res.novels) == 1
+    # 逐层询问：外层 level 0 无继承；内层 level 1 携带上一层成功口令（继承失败后再问）。
+    assert probe.calls == [("outer.zip", 0, False), ("inner.zip", 1, True)]
+
+    outer_calls = [c for c in adapter.calls if c[0] == "outer.zip"]
+    inner_calls = [c for c in adapter.calls if c[0] == "inner.zip"]
+    assert outer_calls[0][1] == []               # 外层首轮无候选
+    assert outer_calls[1][1] == ["outer-pw"]      # 外层询问后重试
+    assert inner_calls[0][1] == ["outer-pw"]      # 内层首轮继承上一层口令
+    assert inner_calls[1][1] == ["outer-pw", "inner-pw"]  # 继承口令保留，追加新口令重试
+    assert "outer-pw" not in repr(res) and "inner-pw" not in repr(res)
+
+
+def test_layer_choice_manual_first_then_chosen_order(tmp_path: Path, monkeypatch):
+    """单层重试候选：手动口令优先，其次勾选库内条目按序取用。"""
+    _force_encrypted(monkeypatch)
+    plan = {"a.zip": {"correct": "库内口令二", "produce": [("x.txt", "正文".encode("utf-8"))]}}
+    adapter = _FakeAdapter(plan)
+    vault = _FakeVault({"id-1": "库内口令一", "id-2": "库内口令二"})
+    probe = lambda _n, _l, _i: PasswordChoice(
+        manual_password="手动口令", chosen_ids=("id-1", "id-2"),
+    )
+    flow = ZipImportFlow(
+        adapter=adapter, password_service=vault, probe=probe, save_probe=lambda _p: True,
+    )
+
+    res = flow.unpack(tmp_path / "a.zip", tmp_path / "out")
+
+    assert res.status == NESTED_OK
+    assert adapter.calls[0][1] == []
+    assert adapter.calls[1][1] == ["手动口令", "库内口令一", "库内口令二"]
+    assert vault.queried_ids == [["id-1", "id-2"]]
+    assert vault.saved == ["库内口令二"]  # 保存的是实际成功所用口令
+    assert "手动口令" not in repr(res)
+
+
+def test_no_chosen_does_not_enumerate_vault(tmp_path: Path, monkeypatch):
+    """未勾选库内条目：只尝试手动口令，不自动遍历整个密码库。"""
+    _force_encrypted(monkeypatch)
+    plan = {"a.zip": {"correct": "单独口令", "produce": [("x.txt", "正文".encode("utf-8"))]}}
+    adapter = _FakeAdapter(plan)
+    vault = _FakeVault({"id-1": "库内口令"})
+    probe = lambda _n, _l, _i: PasswordChoice(manual_password="单独口令", chosen_ids=())
+    flow = ZipImportFlow(
+        adapter=adapter, password_service=vault, probe=probe, save_probe=lambda _p: True,
+    )
+
+    res = flow.unpack(tmp_path / "a.zip", tmp_path / "out")
+
+    assert vault.queried_ids == []  # 未勾选不遍历全库
+    assert adapter.calls[1][1] == ["单独口令"]
+    assert res.saved_password is True
+
+
+def test_save_probe_rejected_does_not_save(tmp_path: Path, monkeypatch):
+    """保存询问被拒绝：不落库密码，结果仍成功。"""
+    _force_encrypted(monkeypatch)
+    plan = {"a.zip": {"correct": "试后口令", "produce": [("x.txt", "正文".encode("utf-8"))]}}
+    adapter = _FakeAdapter(plan)
+    vault = _FakeVault({"id-1": "库内口令"})
+    probe = lambda _n, _l, _i: PasswordChoice(manual_password="试后口令")
+    flow = ZipImportFlow(
+        adapter=adapter, password_service=vault, probe=probe, save_probe=lambda _p: False,
+    )
+
+    res = flow.unpack(tmp_path / "a.zip", tmp_path / "out")
+
+    assert res.saved_password is False
+    assert vault.saved == []
+    assert res.status == NESTED_OK
+
+
+def test_extractor_injected_bypasses_layer_callback(tmp_path: Path, monkeypatch):
+    """外部注入 extractor 时由其接管编排；入口不再预先统一归集候选口令。"""
+    _force_encrypted(monkeypatch)
+    extractor = _FakeExtractorProbe(NestedExtractResult(status=NESTED_OK, used_password="旁路口令"))
+    flow = ZipImportFlow(extractor=extractor, probe=lambda _n, _l, _i: PasswordChoice(manual_password="旁路口令"))
+
+    res = flow.unpack(tmp_path / "a.zip", tmp_path / "out")
+
+    assert res.status == NESTED_OK
+    chosen, inherited = extractor.calls[0]
+    assert chosen == []
+    assert inherited is None
+
+
+class _FakeExtractorProbe:
     def __init__(self, result: NestedExtractResult):
         self.result = result
         self.calls: list[tuple[list[str], str | None]] = []
@@ -178,47 +337,3 @@ class _FakeExtractor:
     def extract(self, archive: Path, dest_root: Path, chosen_passwords: list[str], inherited=None):
         self.calls.append((list(chosen_passwords), inherited))
         return self.result
-
-
-def test_flow_manual_first_then_chosen_ids_order(tmp_path: Path):
-    vault = _FakeVault({"id-1": "库内口令一", "id-2": "库内口令二"})
-    extractor = _FakeExtractor(NestedExtractResult(status=NESTED_OK, used_password="手动口令"))
-    probe = lambda _name, _level, _inherited: PasswordChoice(
-        manual_password="手动口令", chosen_ids=("id-1", "id-2"),
-    )
-    flow = ZipImportFlow(password_service=vault, extractor=extractor, probe=probe, save_probe=lambda _p: True)
-
-    res = flow.unpack(tmp_path / "a.zip", tmp_path / "out")
-
-    assert res.status == NESTED_OK
-    passwords, inherited = extractor.calls[0]
-    assert passwords == ["手动口令", "库内口令一", "库内口令二"]
-    assert inherited is None
-    assert vault.queried_ids == [["id-1", "id-2"]]
-    assert vault.saved == ["手动口令"]
-    assert "手动口令" not in repr(res)
-
-
-def test_flow_no_chosen_does_not_enumerate_vault(tmp_path: Path):
-    vault = _FakeVault({"id-1": "库内口令"})
-    extractor = _FakeExtractor(NestedExtractResult(status=NESTED_OK, used_password="单独口令"))
-    probe = lambda _n, _l, _i: PasswordChoice(manual_password="单独口令", chosen_ids=())
-    flow = ZipImportFlow(password_service=vault, extractor=extractor, probe=probe, save_probe=lambda _p: True)
-
-    res = flow.unpack(tmp_path / "a.zip", tmp_path / "out")
-
-    assert vault.queried_ids == []  # 未勾选不遍历全库
-    assert extractor.calls[0][0] == ["单独口令"]
-    assert res.saved_password is True
-
-
-def test_flow_save_probe_rejected_does_not_save(tmp_path: Path):
-    vault = _FakeVault({"id-1": "库内口令"})
-    extractor = _FakeExtractor(NestedExtractResult(status=NESTED_OK, used_password="试后口令"))
-    probe = lambda _n, _l, _i: PasswordChoice(manual_password="试后口令")
-    flow = ZipImportFlow(password_service=vault, extractor=extractor, probe=probe, save_probe=lambda _p: False)
-
-    res = flow.unpack(tmp_path / "a.zip", tmp_path / "out")
-
-    assert res.saved_password is False
-    assert vault.saved == []

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import dataclasses
 from pathlib import Path
+from typing import Optional
 
 from ncm2.library.ingest.archive.limits import DEFAULT_LIMITS
 from ncm2.library.ingest.archive.nested import (
@@ -30,9 +31,12 @@ class _FakeLayer:
         self.calls: list[tuple[str, list[str]]] = []
         self._idx = 0
 
-    def __call__(self, archive: Path, dest: Path, candidates: list[str]) -> LayerAttempt:
+    def __call__(
+        self, archive: Path, dest: Path, level: int, inherited: Optional[str],
+        candidates: list[str],
+    ) -> LayerAttempt:
         entry = self.plan[min(self._idx, len(self.plan) - 1)]
-        self.calls.append((archive.name, list(candidates)))
+        self.calls.append((archive.name, level, inherited, list(candidates)))
         self._idx += 1
         for rel, _kind in entry["files"]:
             p = dest / rel
@@ -71,7 +75,7 @@ def test_single_layer_splits_novel_and_other(tmp_path: Path):
     assert [p.name for p in result.others] == ["note.md"]
     assert result.max_level == 0
     assert len(result.levels) == 1
-    assert fake.calls[0][1] == []  # 无继承、无选定候选时不臆造口令
+    assert fake.calls[0][3] == []  # 无继承、无选定候选时不臆造口令
 
 
 # ---------- 两层递归 + 继承 ----------
@@ -98,8 +102,8 @@ def test_two_level_nested_and_inherited_password(tmp_path: Path):
     assert names == {"novel-top.txt", "inner.txt"}
     assert result.max_level == 1
     # 第一层：选定候选；第二层：继承口令排首位，其后才是用户选定候选。
-    assert fake.calls[0][1] == ["chosen-1"]
-    assert fake.calls[1][1] == ["pw-top", "chosen-1"]
+    assert fake.calls[0][3] == ["chosen-1"]
+    assert fake.calls[1][3] == ["pw-top", "chosen-1"]
     # 最后一层成功口令回传。
     assert result.used_password == "pw-inner"
 
@@ -121,7 +125,7 @@ def test_each_layer_may_use_different_password(tmp_path: Path):
 
     assert result.used_password == "pw-b"
     # 第二层拿到的继承口令仍是上一层的 pw-a，但本层成功口令为 pw-b。
-    assert fake.calls[1][1] == ["pw-a"]
+    assert fake.calls[1][3] == ["pw-a"]
 
 
 # ---------- 深度上限 ----------
@@ -190,7 +194,7 @@ def test_candidates_preserve_order_spaces_and_do_not_enumerate_vault(tmp_path: P
     )
 
     # 继承口令首位；chosen 保序去重；首尾空格原样保留，不 strip。
-    assert fake.calls[0][1] == [" inh ", "  pw ", "pw"]
+    assert fake.calls[0][3] == [" inh ", "  pw ", "pw"]
 
 
 # ---------- 不支持格式留痕 ----------

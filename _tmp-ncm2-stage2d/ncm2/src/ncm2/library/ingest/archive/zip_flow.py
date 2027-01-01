@@ -2,11 +2,13 @@
 
 把 B-1 7-Zip 适配器、B-2 密码库、B-3 嵌套递归编排接成一条可操作链路：
 
-- 密码由上层（UI）经可注入的 :data:`PasswordProbe` 提供：可以手动输入口令，也可以
-  从密码库勾选若干条目；本协调器不持有 UI、不自行弹出对话框。
+- 密码由上层（UI）经可注入的 :data:`PasswordProbe` 在**每个需要口令的层**提供：
+  可以手动输入口令，也可以从密码库勾选若干条目；本协调器不持有 UI、不自行弹出对话框。
+- 单层解压先尝试上层继承口令 / 既有候选；判定为口令不正确后，才就**当前层**再次询问
+  用户手动输入或勾选库内候选；不把上一层口令强当作所有层的唯一口令。
 - 选定候选口令按用户勾选顺序取明文；未勾选则 fail-closed，**不自动遍历整个密码库**。
-- 递归展开、上层成功密码继承、每层可不同密码、深度上限与失败分类由 B-3 编排器负责；
-  本模块只做口令归集、解压编排结果归集与受控保存询问。
+- 递归展开、深度上限、失败分类聚合由 B-3 编排器负责；本模块只做逐层口令归集、解压重试
+  与结果脱敏归集。
 - 口令仅在内存中传递：不进入返回的可读文本、repr、任务结果或审计事件；保存口令
   必须由 :data:`SaveProbe` 返回 True（即用户在确认动作里点头），协调器不代替确认。
 - 只读输入归档；解压失败 / 不完整 / 超限都不删除原始压缩包（由 B-3 与一层解压保证）。
@@ -21,8 +23,18 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
 
-from .nested import NESTED_OK, NestedExtractResult, NestedExtractor
-from .sevenzip import SevenZipAdapter
+from .limits import DEFAULT_LIMITS, ExtractLimits
+from .nested import (
+    LayerAttempt,
+    NESTED_CORRUPT,
+    NESTED_OK,
+    NESTED_TRUNCATED,
+    NESTED_WRONG_PASSWORD,
+    NestedExtractResult,
+    NestedExtractor,
+)
+from .sevenzip import SevenZipAdapter, archive_is_encrypted
+from .zip_extractor import ArchiveError, extract_zip
 
 
 @dataclass(frozen=True)
@@ -71,12 +83,17 @@ class ZipImportFlow:
         extractor: NestedExtractor | None = None,
         probe: PasswordProbe | None = None,
         save_probe: SaveProbe | None = None,
+        limits: ExtractLimits | None = None,
     ) -> None:
         self._adapter = adapter if adapter is not None else SevenZipAdapter()
         self._vault = password_service
-        self._extractor = extractor or NestedExtractor(adapter=self._adapter)
+        self._limits = limits or DEFAULT_LIMITS
         self._probe = probe
         self._save_probe = save_probe
+        # 默认编排器接入本协调器的逐层口令回调；外部注入 extractor 时由其自带回调接管。
+        self._extractor = extractor or NestedExtractor(
+            adapter=self._adapter, layer_extractor=self._layer_callback,
+        )
 
     # ------------------------------------------------------------ 解压编排
 
@@ -89,27 +106,11 @@ class ZipImportFlow:
         """解压 ``archive`` 到 ``dest_root``，返回脱敏归集结果。
 
         - ``inherited``：来自更上一层的成功口令（B-3 递归继承）；
-        - 手动口令优先，其次用户勾选的密码库条目；未勾选不取全库。
+        - 各层口令由层回调在需要时经 probe 归集；本入口不再预先统一询问。
         """
         archive_path = Path(archive)
-        chosen_ids: tuple[str, ...] = ()
-        manual: Optional[str] = None
-
-        if self._probe is not None:
-            choice = self._probe(archive_path.name, 0, inherited is not None)
-            manual = choice.manual_password or None
-            chosen_ids = tuple(choice.chosen_ids or ())
-
-        chosen_plain = self._chosen_plain_passwords(chosen_ids)
-
-        passwords: list[str] = []
-        if manual:
-            passwords.append(manual)
-        passwords.extend(chosen_plain)
-
         result = self._extractor.extract(
-            archive_path, Path(dest_root),
-            chosen_passwords=passwords, inherited=inherited,
+            archive_path, Path(dest_root), chosen_passwords=(), inherited=inherited,
         )
 
         saved = self._maybe_save(result)
@@ -123,7 +124,52 @@ class ZipImportFlow:
             saved_password=saved,
         )
 
+    # ------------------------------------------------------------ 逐层口令回调
+
+    def _layer_callback(
+        self,
+        archive: Path,
+        dest: Path,
+        level: int,
+        inherited: Optional[str],
+        candidates: list[str],
+    ) -> LayerAttempt:
+        """单层解压：先用继承 / 既有候选尝试；口令失败后就本层再次询问用户。"""
+        attempt = self._unpack_one(archive, dest, candidates)
+        # 仅口令不确定类失败值得再问本层；缺工具 / 损坏 / 超限 / 超时重试无意义。
+        if not attempt.ok and attempt.status == NESTED_WRONG_PASSWORD and self._probe is not None:
+            choice = self._probe(archive.name, level, inherited is not None)
+            extra = self._choice_plain(choice)
+            if extra:
+                merged = self._merge_unique(candidates, extra)
+                attempt = self._unpack_one(archive, dest, merged)
+        return attempt
+
     # ------------------------------------------------------------ 内部
+
+    def _unpack_one(self, archive: Path, dest: Path, candidates: list[str]) -> LayerAttempt:
+        """单层解压：加密走 B-1 适配器；非加密走既有安全 stdlib 解压。"""
+        if archive_is_encrypted(archive):
+            res = self._adapter.extract_with_candidates(archive, dest, candidates)
+            return LayerAttempt(
+                ok=res.ok, status=res.status, reason=res.reason,
+                used_password=res.used_password,
+            )
+        try:
+            archived = extract_zip(archive, dest, self._limits)
+        except ArchiveError as exc:
+            return LayerAttempt(ok=False, status=NESTED_CORRUPT, reason=str(exc))
+        if archived.truncated:
+            return LayerAttempt(ok=False, status=NESTED_TRUNCATED, reason=archived.truncate_reason)
+        return LayerAttempt(ok=True, status=NESTED_OK)
+
+    def _choice_plain(self, choice: PasswordChoice) -> list[str]:
+        """归集一次用户选择：手动口令优先，其次勾选库内条目明文，保序去重。"""
+        merged: list[str] = []
+        if choice.manual_password:
+            merged.append(choice.manual_password)
+        merged.extend(self._chosen_plain_passwords(choice.chosen_ids))
+        return self._merge_unique([], merged)
 
     def _chosen_plain_passwords(self, chosen_ids: Sequence[str]) -> list[str]:
         """按勾选 id 顺序取密码库明文；无库 / 未勾选 / 取用失败一律降级为空列表。"""
@@ -133,6 +179,23 @@ class ZipImportFlow:
             return list(self._vault.candidate_passwords(chosen_ids))
         except Exception:  # noqa: BLE001 - 取用失败不中断批次，不把异常文本带成口令
             return []
+
+    @staticmethod
+    def _merge_unique(*groups: Sequence[str] | None) -> list[str]:
+        """合并多组口令：保序、去重；原样保留（不 strip 首尾空格）。"""
+        merged: list[str] = []
+        seen: set[str] = set()
+        for group in groups:
+            if not group:
+                continue
+            for value in group:
+                if value is None:
+                    continue
+                if value in seen:
+                    continue
+                seen.add(value)
+                merged.append(value)
+        return merged
 
     def _maybe_save(self, result: NestedExtractResult) -> bool:
         """经用户确认后受控保存成功口令；任一环节不满足即不保存。"""

@@ -372,3 +372,75 @@ def test_policy_rejected_path_goes_to_review(tmp_path, db, paths):
     assert r.disposition == models.RATING_DISP_SUSPECT
     assert r.tier == models.RATING_TIER_REVIEW
     assert "策略拒绝" in r.evidence_location
+
+
+# ---- R1-1-R2 定向修复：整份全零判定 / 待确认识别 / 零字节不过短 ----
+
+
+def test_large_head_zero_then_body_not_zero_filled(db, svc, paths):
+    """开头 64KB 全零、后续存在正常正文：不能仅凭开头样本判全书填零损坏。"""
+    head_zero = b"\x00" * (64 * 1024)
+    body = "后续正常正文段落，人物对话与情节描写，推动故事向前发展。" * 40
+    raw = head_zero + body.encode("utf-8")
+    assert len(raw) > 64 * 1024  # 触发头尾分段读取
+    _seed(db, paths, book_id="hz1", raw=raw, chars=8000, chapter_count=5)
+
+    r = svc.scan_one("hz1")
+    assert not any(x.startswith("正文填零损坏") for x in r.reasons)
+
+
+def test_large_all_zero_file_is_zero_filled_candidate(db, svc, paths):
+    """真正全零的大文件（超过开头预算）：保留填零损坏判定，落待删候选。"""
+    raw = b"\x00" * (64 * 1024 + 2000)
+    assert len(raw) > 64 * 1024
+    _seed(db, paths, book_id="zbig", raw=raw, chars=3000, chapter_count=4)
+
+    r = svc.scan_one("zbig")
+    assert r.rating == models.RATING_CANDIDATE
+    assert any(x.startswith("正文填零损坏") for x in r.reasons)
+    assert r.disposition == models.RATING_DISP_AUTO_DELETE
+
+
+def test_scan_one_distinguish_missing_pending_normal(db, svc, paths):
+    """scan_one 区分真实不存在 / 待确认 / 正常可扫描；批量仍排除待确认。"""
+    # 1) 真实不存在。
+    miss = svc.scan_one("nope-xxx")
+    assert miss.rating == models.RATING_UNRATED
+    assert miss.disposition == models.RATING_DISP_SUSPECT
+    assert miss.readable is False
+    assert any(x.startswith("资料不存在") for x in miss.reasons)
+
+    # 2) 存在但待确认：不参与定级扫描，返回明确待确认状态。
+    _seed(db, paths, book_id="pend1")
+    with db.session() as s:
+        s.get(BookRow, "pend1").needs_confirm = True
+    pend = svc.scan_one("pend1")
+    assert pend.rating == models.RATING_UNRATED
+    assert pend.disposition == models.RATING_DISP_SUSPECT
+    assert pend.tier == models.RATING_TIER_REVIEW
+    assert pend.readable is False
+    assert any(x.startswith("待确认资料") for x in pend.reasons)
+
+    # 批量扫描仍按既有规则排除待确认资料。
+    assert [r.book_id for r in svc.scan()] == []
+
+    # 3) 正常可扫描。
+    _seed(db, paths, book_id="ok1")
+    ok = svc.scan_one("ok1")
+    assert ok.rating == models.RATING_NORMAL
+    assert ok.readable is True
+    # 批量只纳入正常候选，不纳入待确认。
+    assert [r.book_id for r in svc.scan()] == ["ok1"]
+
+
+def test_zero_byte_file_chars_zero_not_short_auto(db, svc, paths):
+    """零字节空文件（chars=0）：不凭 chars 进过短自动待删档，保留空文件原因并进复核。"""
+    _seed(db, paths, book_id="empty0", raw=b"", chars=0, chapter_count=0)
+    r = svc.scan_one("empty0")
+    assert r.readable is False
+    assert any(x.startswith("空文件") for x in r.reasons)
+    assert not any(x.startswith("正文填零损坏") for x in r.reasons)
+    assert not any(x.startswith("过短残篇") for x in r.reasons)
+    assert r.rating == models.RATING_UNRATED
+    assert r.disposition == models.RATING_DISP_SUSPECT
+    assert r.tier == models.RATING_TIER_REVIEW

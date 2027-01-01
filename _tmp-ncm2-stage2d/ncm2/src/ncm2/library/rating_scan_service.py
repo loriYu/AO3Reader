@@ -40,6 +40,8 @@ _NO_CHAPTER_SHORT = 10_000
 #: 开头 / 结尾分段只读预算（字节）；大文件分两段读取，不把整本载入内存。
 _HEAD_BYTES = 64 * 1024
 _TAIL_BYTES = 16 * 1024
+#: 全零判定分块预算（字节）；流式逐块扫描整份文件，遇首个非零字节即返回。
+_ZERO_BLOCK = 64 * 1024
 #: 交付风险信号的样本字符数。
 _SAMPLE_CHARS = 200
 
@@ -101,11 +103,12 @@ class RatingScanService:
     def scan_one(self, book_id: str) -> models.RatingScanResult:
         """扫描单本；副本识别基于全库同 SHA256 聚合，规则与批量一致。
 
+        三种状态清楚区分：真实不存在 / 存在但待确认 / 正常可扫描。待确认资料
+        不参与定级扫描，返回明确待确认状态；批量扫描仍按既有规则排除待确认资料。
         任何读取 / 判定失败都保守留痕，不抛断整批、不压档。
         """
-        books = self._all_ledgers()
-        book = next((b for b in books if b["book_id"] == book_id), None)
-        if book is None:
+        row = self._row_by_id(book_id)
+        if row is None:
             return models.RatingScanResult(
                 book_id=book_id, title="", author="", completion="", tags="",
                 chars=0, chapter_count=0, size=0, sha256="",
@@ -113,9 +116,40 @@ class RatingScanService:
                 risk_signals=(), disposition=models.RATING_DISP_SUSPECT,
                 tier="", platform="", author_pending=False, title_flagged=False,
                 dup="", encoding="", encoding_recovered=False, readable=False,
-                evidence_location="",
+                evidence_location="资料不存在",
+            )
+        if row.needs_confirm:
+            return models.RatingScanResult(
+                book_id=book_id, title=row.title or "", author=row.author or "",
+                completion=row.completion or "", tags=row.tags or "",
+                chars=0, chapter_count=0, size=0, sha256="",
+                rating=models.RATING_UNRATED,
+                reasons=("待确认资料(不参与定级扫描)",),
+                risk_signals=(), disposition=models.RATING_DISP_SUSPECT,
+                tier=models.RATING_TIER_REVIEW, platform="",
+                author_pending=False, title_flagged=False,
+                dup="", encoding="", encoding_recovered=False, readable=False,
+                evidence_location="待确认资料，人工确认后再纳入定级扫描",
+            )
+        books = self._all_ledgers()
+        book = next((b for b in books if b["book_id"] == book_id), None)
+        if book is None:
+            # 在册且非待确认应在候选内；理论不可达，保守按不存在留痕。
+            return models.RatingScanResult(
+                book_id=book_id, title="", author="", completion="", tags="",
+                chars=0, chapter_count=0, size=0, sha256="",
+                rating=models.RATING_UNRATED, reasons=("资料不存在",),
+                risk_signals=(), disposition=models.RATING_DISP_SUSPECT,
+                tier="", platform="", author_pending=False, title_flagged=False,
+                dup="", encoding="", encoding_recovered=False, readable=False,
+                evidence_location="资料不存在",
             )
         return self._assess(book)
+
+    def _row_by_id(self, book_id: str) -> Optional[BookRow]:
+        """按 book_id 直查台账行（含待确认），供单本区分不存在 / 待确认状态。"""
+        with self._db.session() as s:
+            return s.get(BookRow, book_id)
 
     def _all_ledgers(self) -> list[dict[str, Any]]:
         """全库在册候选台账 + 同哈希副本聚合；单本 / 批量共用同一套正本选择规则。"""
@@ -266,6 +300,21 @@ class RatingScanService:
             return head, tail
 
     @staticmethod
+    def _is_all_zero(p: Path) -> bool:
+        """分块流式判断整份文件是否全零；不整本载入内存，遇首个非零字节即返回 False。
+
+        只有确认整份文件都是 0x00 才判填零损坏；开头样本全零但后续存在正文时，
+        不能仅凭开头样本判定全书填零。
+        """
+        with p.open("rb") as f:
+            while True:
+                chunk = f.read(_ZERO_BLOCK)
+                if not chunk:
+                    return True
+                if any(chunk):
+                    return False
+
+    @staticmethod
     def _decode_with_tail_retry(data: bytes) -> "DecodedText":
         """样本可能被预算在多字节边界截断：decode_bytes 不可靠时剥尾部至多 3 字节重试。
 
@@ -316,10 +365,6 @@ class RatingScanService:
                 evidence_location="书名存疑，待人工核对",
             )
 
-        # 过短残篇。
-        if book["chars"] < SHORT_CHARS:
-            reasons.append(f"过短残篇({book['chars']}字)")
-
         # 按需只读本地正文做编码 / 填零 / 样本判定；读不到则跳过编码判据，
         # 缺正文证据时保守进人工复核，不铺两星普通、不标自动洗。
         encoding = ""
@@ -330,6 +375,7 @@ class RatingScanService:
         evidence = ""
         source_path = book["source_path"]
         missing_reason = ""
+        body_nonempty = False
 
         if not source_path:
             missing_reason = "无本地当前版本文件记录（归档 / 云端位置本批不扫描）"
@@ -343,12 +389,13 @@ class RatingScanService:
                 else:
                     head_bytes, tail_bytes = self._read_bounded(p)
                     if not head_bytes:
-                        # 零字节空文件：独立记录原因，不按填零损坏压档。
+                        # 零字节空文件：独立记录原因，不按填零损坏压档，也不凭
+                        # 可能过期 / 不可靠的 chars 元数据进入过短自动待删档。
                         missing_reason = "空文件(无正文)"
                         reasons.append("空文件(无正文)")
                     else:
-                        body = head_bytes.lstrip(b"\x00")
-                        if not body or not any(body):
+                        body_nonempty = True
+                        if self._is_all_zero(p):
                             reasons.append("正文填零损坏")
                         else:
                             try:
@@ -370,6 +417,11 @@ class RatingScanService:
                 missing_reason = f"路径复核拒绝: {exc}"
             except (OSError, RuntimeError) as exc:
                 missing_reason = f"本地正文读取跳过: {exc}"
+
+        # 过短残篇：仅在存在非空正文样本时按 chars 判定；空文件 / 缺正文不凭
+        # 不可靠的 chars 元数据进入自动待删档，保守进人工复核。
+        if body_nonempty and book["chars"] < SHORT_CHARS:
+            reasons.append(f"过短残篇({book['chars']}字)")
 
         # 重复副本（同哈希）。
         if book["dup"] == models.DUP_COPY:

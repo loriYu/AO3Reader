@@ -1,0 +1,30 @@
+============================= test session starts =============================
+platform win32 -- Python 3.13.16, pytest-9.2.0, pluggy-1.7.0 -- C:\Users\123\AppData\Local\Doubao\User Data\sandbox_runtime\bases\443d029cf52a32ab98529bf54f395ce1\python\python.exe
+cachedir: .pytest_cache
+rootdir: C:\Users\123\AppData\Local\Temp\ncm2-win-verify-20270101-140625\repo\_tmp-ncm2-stage2d\ncm2
+collecting ... collected 22 items
+
+tests/test_d7_batch_d_r2_application_boot.py::test_boot_empty_db_registry_unavailable_and_writes_denied PASSED [  4%]
+tests/test_d7_batch_d_r2_application_boot.py::test_boot_switch_persists_then_restart_recovers PASSED [  9%]
+tests/test_d7_batch_d_r2_application_boot.py::test_corrupted_authority_fails_boot_closed[local-rw-1] PASSED [ 13%]
+tests/test_d7_batch_d_r2_application_boot.py::test_corrupted_authority_fails_boot_closed[office-admin-1] PASSED [ 18%]
+tests/test_d7_batch_d_r2_application_boot.py::test_corrupted_authority_fails_boot_closed[office-rw--1] PASSED [ 22%]
+tests/test_d7_batch_d_r2_application_boot.py::test_corrupted_authority_fails_boot_closed[office-rw-x] PASSED [ 27%]
+tests/test_d7_batch_d_r2_application_boot.py::test_real_boot_components_share_one_registry PASSED [ 31%]
+tests/test_d7_batch_d_r2_application_boot.py::test_missing_authority_source_blocks_register_request PASSED [ 36%]
+tests/test_d7_batch_d_r2_application_boot.py::test_boot_authority_state_store_read_error_fails_closed PASSED [ 40%]
+tests/test_ncm2_c1_app_integration.py::test_app_diagnosis_uses_injected_store_instance PASSED [ 45%]
+tests/test_ncm2_c1_app_integration.py::test_real_entry_add_rule_then_diagnose_hits PASSED [ 50%]
+tests/test_ncm2_c1_app_integration.py::test_real_entry_toggle_and_edit_reflect_immediately PASSED [ 54%]
+tests/test_ncm2_c1_app_integration.py::test_restart_reloads_rules_from_same_store PASSED [ 59%]
+tests/test_ncm2_c1_app_integration.py::test_missing_rule_table_fails_closed PASSED [ 63%]
+tests/test_ui_app.py::test_window_starts_with_navigation PASSED          [ 68%]
+tests/test_ui_app.py::test_navigation_switches_pages PASSED              [ 72%]
+tests/test_ui_app.py::test_list_shows_seeded_rows_and_search PASSED      [ 77%]
+tests/test_ui_app.py::test_open_detail_and_back PASSED                   [ 81%]
+tests/test_ui_app.py::test_tasks_table_read_only PASSED                  [ 86%]
+tests/test_ui_app.py::test_empty_library_state PASSED                    [ 90%]
+tests/test_ui_app.py::test_reader_failure_does_not_crash PASSED          [ 95%]
+tests/test_ui_app.py::test_ui_refresh_does_not_write_database PASSED     [100%]
+
+============================= 22 passed in 26.18s ==============================

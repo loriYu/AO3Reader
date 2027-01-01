@@ -1,0 +1,29 @@
+============================= test session starts =============================
+platform win32 -- Python 3.13.16, pytest-9.2.0, pluggy-1.7.0 -- C:\Users\123\AppData\Local\Doubao\User Data\sandbox_runtime\bases\443d029cf52a32ab98529bf54f395ce1\python\python.exe
+cachedir: .pytest_cache
+rootdir: C:\Users\123\AppData\Local\Temp\ncm2-win-verify-20270101-140625\repo\_tmp-ncm2-stage2d\ncm2
+collecting ... collected 21 items
+
+tests/test_context.py::test_paths_are_isolated PASSED                    [  4%]
+tests/test_context.py::test_context_starts_empty PASSED                  [  9%]
+tests/test_context.py::test_attach_and_unknown_slot PASSED               [ 14%]
+tests/test_context.py::test_close_releases_services_and_blocks_reopen PASSED [ 19%]
+tests/test_context.py::test_close_calls_stop_when_no_close PASSED        [ 23%]
+tests/test_context.py::test_attach_database_isolated PASSED              [ 28%]
+tests/test_context.py::test_attach_protected_entry_hides_adapters PASSED [ 33%]
+tests/test_context.py::test_entrypoint_builds_isolated_app PASSED        [ 38%]
+tests/test_windows_file_acl.py::test_file_fallback_writes_and_passes_acl PASSED [ 42%]
+tests/test_windows_file_acl.py::test_acl_rejects_everyone_allowed_read PASSED [ 47%]
+tests/test_windows_file_acl.py::test_acl_rejects_users_allowed_write PASSED [ 52%]
+tests/test_windows_file_acl.py::test_acl_rejects_unprotected_inheritance PASSED [ 57%]
+tests/test_windows_file_acl.py::test_acl_rejects_missing_path PASSED     [ 61%]
+tests/test_windows_file_acl.py::test_acl_rejects_mismatched_owner_identity PASSED [ 66%]
+tests/test_windows_file_acl.py::test_acl_rejects_after_external_modification PASSED [ 71%]
+tests/test_windows_write_order.py::test_write_happens_only_after_acl_ok PASSED [ 76%]
+tests/test_windows_write_order.py::test_no_secret_write_when_acl_rejected PASSED [ 80%]
+tests/test_windows_write_order.py::test_reject_when_acl_restrict_still_fails PASSED [ 85%]
+tests/test_windows_write_order.py::test_write_failure_does_not_return_material PASSED [ 90%]
+tests/test_windows_write_order.py::test_handle_closed_when_acl_rejected PASSED [ 95%]
+tests/test_windows_write_order.py::test_create_file_uses_no_share_mode PASSED [100%]
+
+============================= 21 passed in 2.28s ==============================

@@ -1,0 +1,22 @@
+NCM2.0 · 分级打星只读扫描（dry-run）· 全量隔离回归结果
+============================================================
+
+环境（隔离 VM）
+- OS: Linux 6.6.95 x86_64 (Debian sandbox)
+- Python: 3.12.11 / pytest 9.2.0 / SQLAlchemy 2.1.9 / PySide6 6.12.1 / cryptography 51.0.1
+- 显示: QT_QPA_PLATFORM=offscreen
+
+执行命令
+- QT_QPA_PLATFORM=offscreen python3 -m pytest -q
+
+结果
+- 2596 passed, 17 skipped, 0 failed（489.65s / 约 8 分 10 秒）
+
+基线对照
+- 上一隔离全量基线: 2584 passed / 17 skipped / 0 failed
+- 本批新增: 12 passed（tests/test_rating_scan_service.py）
+- 2584 + 12 = 2596，计数一致；17 skipped 为既有 Windows-only / Linux-only 平台分支，非本批新增。
+
+说明
+- warnings 为既有 zipfile 重名提示与 SQLAlchemy _ConnectionFairy 弃用告警，非本批引入。
+- 本结果为豆包隔离环境自测，不构成 ChatGPT 独立复核结论；不等于打包验证通过或用户试用可用。

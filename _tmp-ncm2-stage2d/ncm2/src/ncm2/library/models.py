@@ -662,3 +662,52 @@ class RecoverySnapshot:
     allowed_tags: tuple[str, ...] = ()
 
 
+# ---- 分级打星只读扫描（dry-run，不写库、不写文件、不触云端）----
+
+#: 处置去向：存疑挂人工批；命中硬损坏 / 过短 / 重复副本进待删候选；两星普通。
+RATING_DISP_SUSPECT = "suspect"
+RATING_DISP_AUTO_DELETE = "auto_delete"
+RATING_DISP_NORMAL = "normal"
+
+#: 两星内部复核分层：review 清洗前人工瞄一眼；auto 自动洗 + 抽检。不改三档定级。
+RATING_TIER_REVIEW = "review"
+RATING_TIER_AUTO = "auto"
+
+#: 重复副本分组标记：keep 留正本；copy 副本；空串表示单本 / 无哈希。
+DUP_KEEP = "keep"
+DUP_COPY = "copy"
+
+
+@dataclass(frozen=True)
+class RatingScanResult:
+    """单本分级打星只读建议：定级、原因、风险信号与证据位置留痕；不回填任何元数据。
+
+    口径对齐 NCM1 ``rating_scan.assess``：处置与评级分开；三星重点由人工抬，
+    程序结果不产生 ``RATING_FOCUS``；元数据不全（作者空、无标签）不压档；
+    编码换码救回不压档；来源平台只作画像标签，不作定级 / 清洗 / 删除依据。
+    """
+
+    book_id: str
+    title: str
+    author: str
+    completion: str
+    tags: str
+    chars: int
+    chapter_count: int
+    size: int
+    sha256: str
+    rating: int
+    reasons: tuple[str, ...]
+    risk_signals: tuple[str, ...]
+    disposition: str
+    tier: str
+    platform: str
+    author_pending: bool
+    title_flagged: bool
+    dup: str
+    encoding: str
+    encoding_recovered: bool
+    readable: bool
+    evidence_location: str
+
+

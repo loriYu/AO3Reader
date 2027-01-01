@@ -1,0 +1,61 @@
+================================================================================
+D-WIN 批次1C-R1 · 最后两项定向补证 · 默认路径分支 + ACL 非允许主体访问位分支 输出日志
+取证时间：2027-01-01（Asia/Shanghai）
+实机：Windows 11 专业版 10.0.22000，用户 kefira\lori（非管理员）
+解释器：Python 3.13.16（sandbox_runtime bases/443d029c.../python.exe）；pytest 未参与本轮
+隔离：PYTHONPATH 指向隔离副本 src；密封块/秘密材料全部位于独立临时目录；未触碰生产 signing.bin
+================================================================================
+
+===== 段一 DPAPI 默认路径分支 =====
+[DPAPI] 重定向后 LOCALAPPDATA=C:\Users\123\AppData\Local\Temp\dwin1c2-appdata-f3373006
+[DPAPI] _state_dir() = C:\Users\123\AppData\Local\Temp\dwin1c2-appdata-f3373006\NCM2
+[DPAPI] 期望(隔离目录/NCM2) = C:\Users\123\AppData\Local\Temp\dwin1c2-appdata-f3373006\NCM2
+[DPAPI] 真实生产 NCM2 目录(不得写入) = C:\Users\123\AppData\Local\NCM2
+[DPAPI] 路径分支断言 PASS：默认路径落在隔离目录/NCM2，非生产目录
+[DPAPI] 首次生成+DPAPI 密封: issuer=3053a01d key=b90d4d02 secret12=3947e10d5fb6
+[DPAPI] 新实例重读解封一致(真实往返): True
+[DPAPI] 已对隔离路径密封块首字节 XOR 篡改: C:\Users\123\AppData\Local\Temp\dwin1c2-appdata-f3373006\NCM2\ncm2_signing.bin
+[DPAPI] 篡改后 read_existing fail-closed: PASS SigningStoreUnavailableError: DPAPI CryptUnprotectData 失败：密封块不可解封 / 用户上下文或身份不一致
+[DPAPI] 篡改后 load fail-closed: PASS SigningStoreUnavailableError: DPAPI CryptUnprotectData 失败：密封块不可解封 / 用户上下文或身份不一致
+[DPAPI] 隔离目录文件清单: ['ncm2_signing.bin', 'ncm2_signing.bin.bak']
+[DPAPI] 未生成兜底材料 signing_material.json: True
+[DPAPI] 生效后端未退化(_effective_store is self): True
+[DPAPI] 恢复备份后材料可读回一致: True
+[DPAPI] 生产密封块 前后(存在,字节,时间戳): before=(True, 603, 1798600174522311600) after=(True, 603, 1798600174522311600)
+[DPAPI] 段一结论: PASS
+[DPAPI] 已恢复 LOCALAPPDATA 环境变量: C:\Users\123\AppData\Local
+[DPAPI] 隔离 appdata 目录已清理: True
+
+===== 段二 ACL 非允许主体访问位分支 =====
+[DACL] 桌面专用随机目录: D:\Desktop\dwin1c2-acl-a44519dd
+[DACL] 当前用户 SID: S-1-5-21-4101211280-799079411-562374847-1001
+[DACL] Administrators SID: S-1-5-32-544
+[DACL] 基线受控文件复查通过: D:\Desktop\dwin1c2-acl-a44519dd\happy.bin
+
+--- 反例: Everyone 只读 | 反例 mask=0x0001 FILE_READ_DATA ---
+  ACE: type=ACCESS_ALLOWED(0x00) sid=S-1-5-21-4101211280-799079411-562374847-1001 mask=0x0012019F 归属=owner/admins 判定=allowed-owner(未命中高危位)
+  ACE: type=ACCESS_ALLOWED(0x00) sid=S-1-5-32-544 mask=0x0012019F 归属=owner/admins 判定=allowed-owner(未命中高危位)
+  ACE: type=ACCESS_ALLOWED(0x00) sid=S-1-1-0 mask=0x00000001 归属=non-allowed 判定=BRANCH-2 非允许主体访问位
+[DACL] Everyone 只读 断言异常: WindowsAclError: 非允许主体持有访问权限（Users / Everyone / 其他）；fail-closed
+[DACL] Everyone 只读 命中 BRANCH-2 非允许主体访问位分支，PASS
+
+--- 反例: BUILTIN Users 只写 | 反例 mask=0x0002 FILE_WRITE_DATA ---
+  ACE: type=ACCESS_ALLOWED(0x00) sid=S-1-5-21-4101211280-799079411-562374847-1001 mask=0x0012019F 归属=owner/admins 判定=allowed-owner(未命中高危位)
+  ACE: type=ACCESS_ALLOWED(0x00) sid=S-1-5-32-544 mask=0x0012019F 归属=owner/admins 判定=allowed-owner(未命中高危位)
+  ACE: type=ACCESS_ALLOWED(0x00) sid=S-1-5-32-545 mask=0x00000002 归属=non-allowed 判定=BRANCH-2 非允许主体访问位
+[DACL] BUILTIN Users 只写 断言异常: WindowsAclError: 非允许主体持有访问权限（Users / Everyone / 其他）；fail-closed
+[DACL] BUILTIN Users 只写 命中 BRANCH-2 非允许主体访问位分支，PASS
+[DACL] 段二结论: PASS
+[DACL] 桌面专用目录已清理: True
+
+===== 汇总 =====
+DPAPI_OK=True
+DACL_OK=True
+BRANCH_STOP=False
+
+----- 取证后复核 -----
+- TEMP 下 dwin1c2-appdata-* / dwin1c2-acl-* 专用目录均已清除；仅保留本取证脚本与日志副本。
+- 桌面无 dwin1c2* 残留；桌面条目数 55（取证前后一致）。
+- 生产 signing.bin（%LOCALAPPDATA%\NCM2\ncm2_signing.bin）：603B，2026/12/30 11:09:34，本轮前后未变。
+- F:\NCM\data_ncm2、F:\NCM\data、F:\NCM\books、F:\NCM\app 今日零改动。
+- 隔离副本 signing.py / win_acl.py 去 CR 规范化后 SHA256 与基线 66d4b39 一致；本轮未改源码/测试/配置。

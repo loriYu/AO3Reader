@@ -405,13 +405,14 @@ class TaskActionService:
 
     @staticmethod
     def _batch_failed(task_id: str, phase: str, exc: Exception) -> dict[str, Any]:
-        """单条归属失败条目：保留 task_id / 阶段 / 异常类型与原因，不伪装跳过或成功。"""
+        """单条归属失败条目：保留 task_id / 阶段 / 异常类型；原因文本经既有 ``redact``
+        脱敏后再返回，不把凭据 / 令牌原文带进批量结果；不伪装跳过或成功。"""
         return {
             "task_id": task_id,
             "category": "retry",
             "outcome": "failed",
             "phase": phase,
-            "reason": f"[{phase}] {type(exc).__name__}: {exc}",
+            "reason": f"[{phase}] {type(exc).__name__}: {redact(exc)}",
         }
 
     def _require_record(self, task_id: str):

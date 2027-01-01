@@ -506,3 +506,63 @@ def test_retry_many_mixed_failures_summary_and_outcome_consistent(tmp_path: Path
     assert entries[params_bad]["phase"] == "read_params"
     assert entries[good_id]["outcome"] == "success"
     assert entries[missing_id]["category"] == "invalid"
+
+
+# ---------------------------------------------------------------------------
+# 9. 批量失败条目异常原因脱敏（沿用既有 redact，不另造规则）
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize(
+    "message, secret, expect_redacted",
+    [
+        ("读取失败 token=secret123", "secret123", True),
+        ("读取失败 password=secret456", "secret456", True),
+        ("读取失败 secret_key=secret789", "secret789", True),
+        ("读取失败：归档包损坏，无凭据", None, False),
+    ],
+)
+def test_retry_many_failed_reason_redacted(
+    tmp_path: Path, message: str, secret: str | None, expect_redacted: bool
+):
+    _, repo, _, svc = _services(tmp_path)
+    bad_id = _failed(repo, {"k": 1})
+    good_id = _failed(repo, {"k": 2})
+
+    original_get = repo.get
+
+    def spy_get(task_id: str):
+        if task_id == bad_id:
+            raise RuntimeError(message)
+        return original_get(task_id)
+
+    svc._repo.get = spy_get  # type: ignore[method-assign]
+
+    report = svc.retry_many([bad_id, good_id])
+
+    assert report["failed"] == 1
+    assert report["retried"] == 1
+    assert report["skipped"] == 0
+    _assert_summary_matches_results(report)
+
+    entries = _by_id(report["results"])
+    bad, good = entries[bad_id], entries[good_id]
+
+    # 仍然是失败，阶段与异常类型必须保留。
+    assert bad["outcome"] == "failed"
+    assert bad["phase"] == "read_record"
+    assert "RuntimeError" in bad["reason"]
+    assert "[read_record]" in bad["reason"]
+
+    if expect_redacted:
+        # 原始秘密不得出现在返回原因中，对应位置由 <redacted> 替换。
+        assert secret not in bad["reason"]
+        assert "<redacted>" in bad["reason"]
+    else:
+        # 普通错误文本保持可读，不被误插占位。
+        assert "归档包损坏" in bad["reason"]
+        assert "<redacted>" not in bad["reason"]
+
+    # 后续普通任务仍正常重试。
+    assert good["outcome"] == "success"
+    assert good["new_task_id"]
+    assert repo.get(good_id).status == TaskStatus.FAILED.value

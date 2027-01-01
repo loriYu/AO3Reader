@@ -204,6 +204,7 @@ class _FakeVault:
         self.fail_save = fail_save
         self.queried_ids: list[list[str]] = []
         self.saved: list[str] = []
+        self.batch_calls: list[list[str]] = []
 
     def candidate_passwords(self, chosen_ids: list[str]) -> list[str]:
         self.queried_ids.append(list(chosen_ids))
@@ -214,6 +215,20 @@ class _FakeVault:
             raise RuntimeError("simulated save failure")
         self.saved.append(password)
         return True
+
+    def save_success_passwords(self, passwords: list[str], source: str = "") -> dict[str, int]:
+        self.batch_calls.append(list(passwords))
+        if self.fail_save:
+            # 模拟批次失败整体回滚：抛错前不落任何一条，等价真实事务 rollback。
+            raise RuntimeError("simulated batch save failure")
+        ordered: list[str] = []
+        seen: set[str] = set()
+        for password in passwords:
+            if password and password not in seen:
+                seen.add(password)
+                ordered.append(password)
+        self.saved.extend(ordered)
+        return {"added": len(ordered), "existing": 0}
 
 
 class _FakeAdapter:
@@ -326,6 +341,8 @@ def test_two_layer_consent_saves_both_passwords_in_order(tmp_path: Path, monkeyp
     # 确认流程一次性拿到各层口令，按层级顺序，不带库内其他条目。
     assert probed == [["pw-A", "pw-B"]]
     assert vault.saved == ["pw-A", "pw-B"]
+    # 整批一次性提交到密码库，而非逐条多次保存。
+    assert vault.batch_calls == [["pw-A", "pw-B"]]
     assert res.used_passwords == ("pw-A", "pw-B")
     assert "pw-A" not in repr(res) and "pw-B" not in repr(res)
 
@@ -487,6 +504,7 @@ def test_save_failure_reported_not_success(tmp_path: Path, monkeypatch):
     assert "失败" in res.save_note
     assert res.save_note != "解压口令已保存到密码库"
     assert "试后口令" not in res.save_note
+    assert vault.saved == []  # 批次失败整体回滚，无任何残留
 
 
 def test_extractor_injected_bypasses_layer_callback(tmp_path: Path, monkeypatch):

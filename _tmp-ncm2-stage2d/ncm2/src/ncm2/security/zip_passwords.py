@@ -158,6 +158,67 @@ class ZipPasswordService:
         self.add(password, note="解压成功后保存", source=source)
         return True
 
+    def save_success_passwords(
+        self, passwords: Sequence[str], source: str = "",
+    ) -> dict[str, int]:
+        """把本次各层成功口令作为一个批次在同一事务内受控保存。
+
+        - 全部去重 + 加密 + 写入成功后才提交；任一项加密 / 写入失败，整个批次回滚，
+          不留部分写入。
+        - 已存在口令正常合并备注 / 来源，不阻止其他新口令入库；批次内重复口令只算一条。
+        - 返回 ``{"added": n, "existing": m}``（不含明文）；空口令跳过。
+        """
+        self._require_unlocked()
+        source_text = (source or "").strip()[:255]
+        note = "解压成功后保存"
+
+        # 批次内去重保序，空口令沿用单条口径跳过。
+        ordered: list[str] = []
+        seen: set[str] = set()
+        for raw in passwords:
+            password = (raw or "").strip()
+            if not password or password in seen:
+                continue
+            seen.add(password)
+            ordered.append(password)
+        if not ordered:
+            return {"added": 0, "existing": 0}
+
+        added = 0
+        existing = 0
+        with self._db.session() as s:
+            existing_rows = s.query(ZipPasswordEntryRow).all()
+            by_plain: dict[str, ZipPasswordEntryRow] = {}
+            for row in existing_rows:
+                try:
+                    plain = self._vault.decrypt_secret(row.encrypted_payload)
+                except VaultLockedError:
+                    raise
+                except Exception:
+                    continue
+                if plain:
+                    by_plain[plain] = row
+            for password in ordered:
+                row = by_plain.get(password)
+                if row is not None:
+                    row.note = self._merge_text(row.note, note)
+                    row.source = self._merge_text(row.source, source_text)
+                    row.enabled = True
+                    existing += 1
+                    continue
+                encrypted = self._vault.encrypt_secret(password)
+                row = ZipPasswordEntryRow(
+                    entry_id=uuid.uuid4().hex,
+                    encrypted_payload=encrypted,
+                    note=note,
+                    source=source_text,
+                    enabled=True,
+                    sort_order=(len(existing_rows) + added) * 10,
+                )
+                s.add(row)
+                added += 1
+        return {"added": added, "existing": existing}
+
     def set_enabled(self, entry_id: str, enabled: bool) -> None:
         """停用 / 启用条目；停用条目不进入候选集合。"""
         self._require_unlocked()

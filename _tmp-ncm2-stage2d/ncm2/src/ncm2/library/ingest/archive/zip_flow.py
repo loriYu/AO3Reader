@@ -231,8 +231,8 @@ class ZipImportFlow:
             # 一次性把各层口令交用户确认；拒绝则一个都不落库。
             if not self._save_probe(passwords):
                 return False, "用户选择不保存解压口令"
-            for password in passwords:
-                self._vault.save_success_password(password, source="导入解压成功")
+            # 整批在单个事务内去重保存；任一失败整体回滚，不留部分写入。
+            self._vault.save_success_passwords(passwords, source="导入解压成功")
             return True, "解压口令已保存到密码库"
         except Exception:  # noqa: BLE001 - 保存失败不回滚已解压产物，不冒充已保存
             return False, "解压口令保存失败：密码库暂不可用或写入失败，未确认已保存"

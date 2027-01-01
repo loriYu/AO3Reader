@@ -164,6 +164,47 @@ def test_save_success_password_new_then_duplicate(tmp_path: Path) -> None:
     assert svc.save_success_password("   ") is False
 
 
+def test_save_success_passwords_batch_adds_and_deduplicates(tmp_path: Path) -> None:
+    db, _, svc = _make_svc(tmp_path)
+    existing = _fake("existing")
+    svc.add(existing)
+    new_a, new_b = _fake("new-a"), _fake("new-b")
+
+    result = svc.save_success_passwords(
+        [new_a, existing, new_b, new_a, "   "], source="batch"
+    )
+
+    # 两个新增、一个已存在；批次内 new_a 重复只算一条；空口令跳过。
+    assert result == {"added": 2, "existing": 1}
+    assert len(_rows(db)) == 3
+    ids = [v.entry_id for v in svc.list_entries()]
+    picked = svc.candidate_passwords(ids)
+    assert picked.count(new_a) == 1
+    assert new_b in picked
+    assert existing in picked
+
+
+def test_save_success_passwords_batch_rolls_back_on_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    db, vault, svc = _make_svc(tmp_path)
+    first, second = _fake("first"), _fake("second")
+    real_encrypt = vault.encrypt_secret
+    calls = {"n": 0}
+
+    def flaky_encrypt(plaintext: str) -> str:
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise RuntimeError("simulated second encrypt failure")
+        return real_encrypt(plaintext)
+
+    monkeypatch.setattr(vault, "encrypt_secret", flaky_encrypt)
+
+    with pytest.raises(RuntimeError):
+        svc.save_success_passwords([first, second], source="batch")
+
+    # 第二条失败必须整体回滚：第一条也不得残留在库中。
+    assert _rows(db) == []
+
+
 def test_record_attempt_updates_counts(tmp_path: Path) -> None:
     db, _, svc = _make_svc(tmp_path)
     secret = _fake("count")
@@ -197,6 +238,7 @@ def test_locked_vault_rejects_all_access(tmp_path: Path) -> None:
         lambda: svc.candidate_passwords(["x"]),
         lambda: svc.record_attempt(_fake("late"), ok=True),
         lambda: svc.save_success_password(_fake("late")),
+        lambda: svc.save_success_passwords([_fake("late")]),
     ):
         with pytest.raises(VaultLockedError):
             op()

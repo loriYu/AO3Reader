@@ -53,8 +53,9 @@ class PasswordChoice:
 #: 隔离测试可注入脚本化回调；UI 层实现为弹出密码对话框。
 PasswordProbe = Callable[[str, int, bool], PasswordChoice]
 
-#: 保存询问回调：给定解压成功口令，返回用户是否同意保存；缺省不保存。
-SaveProbe = Callable[[str], bool]
+#: 保存询问回调：给定本次成功使用的各层口令（按层级顺序、已去重），返回用户是否同意保存；
+#: 缺省不保存。回调只拿到内存中的口令序列，口令不进入任何对外文本。
+SaveProbe = Callable[[Sequence[str]], bool]
 
 
 @dataclass(frozen=True)
@@ -69,6 +70,8 @@ class ZipUnpackResult:
     reason: str = ""
     #: 最后一层成功口令，仅内存回传；不进 repr / 日志 / 落库。
     used_password: Optional[str] = field(default=None, repr=False)
+    #: 本次各层实际成功使用的口令（按层级顺序、已去重），仅内存回传；不进 repr / 日志 / 落库。
+    used_passwords: tuple[str, ...] = field(default_factory=tuple, repr=False)
     #: 成功口令是否已经受控保存进密码库。
     saved_password: bool = False
 
@@ -121,6 +124,7 @@ class ZipImportFlow:
             skipped=tuple(result.skipped),
             reason=result.reason,
             used_password=result.used_password,
+            used_passwords=tuple(self._collect_layer_passwords(result)),
             saved_password=saved,
         )
 
@@ -197,16 +201,28 @@ class ZipImportFlow:
                 merged.append(value)
         return merged
 
+    @staticmethod
+    def _collect_layer_passwords(result: NestedExtractResult) -> list[str]:
+        """按层级顺序归集各层实际成功使用的口令，保序去重、过滤空值；原样保留不 strip。"""
+        passwords: list[str] = []
+        for report in result.levels:
+            if report.used_password:
+                passwords.append(report.used_password)
+        return ZipImportFlow._merge_unique([], passwords)
+
     def _maybe_save(self, result: NestedExtractResult) -> bool:
-        """经用户确认后受控保存成功口令；任一环节不满足即不保存。"""
-        if result.status != NESTED_OK or not result.used_password:
+        """经用户确认后受控保存本次各层成功口令；任一环节不满足即一个都不保存。"""
+        passwords = self._collect_layer_passwords(result)
+        if result.status != NESTED_OK or not passwords:
             return False
         if self._vault is None or self._save_probe is None:
             return False
         try:
-            if not self._save_probe(result.used_password):
+            # 一次性把各层口令交用户确认；拒绝则一个都不落库。
+            if not self._save_probe(passwords):
                 return False
-            self._vault.save_success_password(result.used_password, source="导入解压成功")
+            for password in passwords:
+                self._vault.save_success_password(password, source="导入解压成功")
             return True
         except Exception:  # noqa: BLE001 - 保存失败不回滚已解压产物，不冒充已保存
             return False

@@ -231,12 +231,13 @@ def test_two_layer_inherit_fail_then_reprobe_per_layer(tmp_path: Path, monkeypat
         "inner.zip": {"correct": "inner-pw", "produce": [("林晚照-正文.txt", ("正文" * 40).encode("utf-8"))]},
     }
     adapter = _FakeAdapter(plan)
+    vault = _FakeVault({})
     probe = _ScriptedProbe([
         PasswordChoice(manual_password="outer-pw"),
         PasswordChoice(manual_password="inner-pw"),
     ])
     flow = ZipImportFlow(
-        adapter=adapter, password_service=_FakeVault({}), probe=probe,
+        adapter=adapter, password_service=vault, probe=probe,
         save_probe=lambda _p: False,
     )
 
@@ -244,6 +245,7 @@ def test_two_layer_inherit_fail_then_reprobe_per_layer(tmp_path: Path, monkeypat
 
     assert res.status == NESTED_OK
     assert len(res.novels) == 1
+    assert vault.saved == []  # 拒绝保存：各层口令一个都不落库
     # 逐层询问：外层 level 0 无继承；内层 level 1 携带上一层成功口令（继承失败后再问）。
     assert probe.calls == [("outer.zip", 0, False), ("inner.zip", 1, True)]
 
@@ -254,6 +256,96 @@ def test_two_layer_inherit_fail_then_reprobe_per_layer(tmp_path: Path, monkeypat
     assert inner_calls[0][1] == ["outer-pw"]      # 内层首轮继承上一层口令
     assert inner_calls[1][1] == ["outer-pw", "inner-pw"]  # 继承口令保留，追加新口令重试
     assert "outer-pw" not in repr(res) and "inner-pw" not in repr(res)
+    assert res.used_passwords == ("outer-pw", "inner-pw")
+
+
+def test_two_layer_consent_saves_both_passwords_in_order(tmp_path: Path, monkeypatch):
+    """外层 A、内层 B：同意保存后各层口令按层级顺序全部落库，去重后无重复。"""
+    _force_encrypted(monkeypatch)
+    outer = tmp_path / "outer.zip"
+    outer.write_bytes(b"placeholder")
+    plan = {
+        "outer.zip": {"correct": "pw-A", "produce": [("inner.zip", b"inner placeholder")]},
+        "inner.zip": {"correct": "pw-B", "produce": [("林晚照-正文.txt", ("正文" * 40).encode("utf-8"))]},
+    }
+    adapter = _FakeAdapter(plan)
+    vault = _FakeVault({})
+    probed: list[list[str]] = []
+
+    def save_probe(passwords: list[str]) -> bool:
+        probed.append(list(passwords))
+        return True
+
+    probe = _ScriptedProbe([
+        PasswordChoice(manual_password="pw-A"),
+        PasswordChoice(manual_password="pw-B"),
+    ])
+    flow = ZipImportFlow(
+        adapter=adapter, password_service=vault, probe=probe, save_probe=save_probe,
+    )
+
+    res = flow.unpack(outer, tmp_path / "out")
+
+    assert res.status == NESTED_OK
+    assert res.saved_password is True
+    # 确认流程一次性拿到各层口令，按层级顺序，不带库内其他条目。
+    assert probed == [["pw-A", "pw-B"]]
+    assert vault.saved == ["pw-A", "pw-B"]
+    assert res.used_passwords == ("pw-A", "pw-B")
+    assert "pw-A" not in repr(res) and "pw-B" not in repr(res)
+
+
+def test_two_layer_rejected_saves_nothing(tmp_path: Path, monkeypatch):
+    """拒绝保存：各层口令一个都不落库，但内存结果仍保留本次成功口令用于继承。"""
+    _force_encrypted(monkeypatch)
+    outer = tmp_path / "outer.zip"
+    outer.write_bytes(b"placeholder")
+    plan = {
+        "outer.zip": {"correct": "pw-A", "produce": [("inner.zip", b"inner placeholder")]},
+        "inner.zip": {"correct": "pw-B", "produce": [("林晚照-正文.txt", ("正文" * 40).encode("utf-8"))]},
+    }
+    adapter = _FakeAdapter(plan)
+    vault = _FakeVault({})
+    probe = _ScriptedProbe([
+        PasswordChoice(manual_password="pw-A"),
+        PasswordChoice(manual_password="pw-B"),
+    ])
+    flow = ZipImportFlow(
+        adapter=adapter, password_service=vault, probe=probe, save_probe=lambda _p: False,
+    )
+
+    res = flow.unpack(outer, tmp_path / "out")
+
+    assert res.status == NESTED_OK
+    assert res.saved_password is False
+    assert vault.saved == []
+    assert res.used_passwords == ("pw-A", "pw-B")
+
+
+def test_two_layer_same_password_deduplicated(tmp_path: Path, monkeypatch):
+    """外层内层同一口令：保存只写一条，不重复入库。"""
+    _force_encrypted(monkeypatch)
+    outer = tmp_path / "outer.zip"
+    outer.write_bytes(b"placeholder")
+    plan = {
+        "outer.zip": {"correct": "pw-A", "produce": [("inner.zip", b"inner placeholder")]},
+        "inner.zip": {"correct": "pw-A", "produce": [("林晚照-正文.txt", ("正文" * 40).encode("utf-8"))]},
+    }
+    adapter = _FakeAdapter(plan)
+    vault = _FakeVault({})
+    probe = _ScriptedProbe([
+        PasswordChoice(manual_password="pw-A"),
+        PasswordChoice(manual_password="pw-A"),
+    ])
+    flow = ZipImportFlow(
+        adapter=adapter, password_service=vault, probe=probe, save_probe=lambda _p: True,
+    )
+
+    res = flow.unpack(outer, tmp_path / "out")
+
+    assert res.status == NESTED_OK
+    assert vault.saved == ["pw-A"]
+    assert res.used_passwords == ("pw-A",)
 
 
 def test_layer_choice_manual_first_then_chosen_order(tmp_path: Path, monkeypatch):

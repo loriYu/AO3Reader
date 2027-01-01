@@ -1,7 +1,7 @@
 # S3-R1 B-4b（ZIP 解压密码交互接入 UI）独立审核留证
 
-> 状态：等待 ChatGPT 独立审核；审核通过前不合并 main、不推进 B-4 后续、不启动 C/D1/E。
-> 基线：main `de4b1cb6de1dc83f54d935a773d90ca83a89e3d6`（B-4a 已合并，本地 main 未变化）。
+> 状态：等待 ChatGPT 独立审核（第二轮定向修复后）；审核通过前不合并 main、不推进 B-4 后续、不启动 C/D1/E。
+> 基线：main `de4b1cb6de1dc83f54d935a773d90ca83a89e3d6`（B-4a 已合并，本地 main 未变化，未合并 B-4b）。
 > 功能分支：`feature/zip-import-ui`（从 main `de4b1cb` 切出，未合并）。
 > 环境：隔离 Linux VM（无头），`QT_QPA_PLATFORM=offscreen`；对话框工厂在隔离测试中注入脚本化 fake，未触正式库、正式资料目录、真实云端、真实凭据，未依赖本机真实 7-Zip。
 
@@ -9,15 +9,31 @@
 
 | 角色 | 完整 SHA | 说明 |
 |---|---|---|
-| 功能提交 | `d01ce6dc2c2f664135eb36ae7ab104eac52809b1` | ZIP 密码交互 UI + 线程桥接 + 装配注入 + 隔离测试（src/tests） |
+| 首轮功能提交 | `d01ce6dc2c2f664135eb36ae7ab104eac52809b1` | ZIP 密码交互 UI + 线程桥接 + 装配注入 + 隔离测试（src/tests） |
+| 第二轮修复提交 | `ad495336eebaf2d92eeb8675595f9215dd16333c` | 保存确认去口令明文展示；未解锁/保存失败给出明确脱敏反馈（src/tests） |
 | 本留证提交 | 见交付清单（提交后由交付清单给出） | 本留证文档（纯文档，src/tests 零改动） |
 
-分支历史（`main..feature/zip-import-ui`）：
+分支历史（`main..feature/zip-import-ui`，自底向上）：
 
 ```
+ad49533 fix(S3-R1 B-4b): 保存确认去口令明文展示，未解锁/保存失败给出明确脱敏反馈
+db1e363 docs(S3-R1 B-4b): ZIP 密码交互接入 UI 独立审核留证（首轮）
 d01ce6d feat(S3-R1 B-4b): ZIP 解压密码交互接入 UI（手动/多选/保存确认/密码库管理/线程桥接与装配注入）
 de4b1cb docs(S3-R1 B-4a): 各层成功密码归集保存独立审核留证（main HEAD）
 ```
+
+## 一之二、第二轮定向修复（ChatGPT 复核发现项）
+
+复核指出两处问题，本轮严格限定保存确认 / 反馈链路，不改解压逻辑、不动已通过的 B-1/B-2/B-3/B-4a 规则：
+
+1. **保存确认窗口明文上屏**：首轮 `ZipSaveConfirmDialog` 把各层口令逐条渲染进 `QLabel`。本轮删除该明文循环，对话框只展示口令数量与通用说明；`passwords` 仅用于取长度，不向任何控件文本写入明文。
+2. **Vault 未解锁时的误导**：装配的 Vault 保持未解锁，保存本应 fail-closed；但首轮对所有异常统一兜底，不区分"未解锁 / 用户拒绝 / 写入失败"，也无可读说明，任务回看可能误以为已保存。本轮：
+   - `ZipPasswordService` 补只读 `is_unlocked` 接缝（委托既有 `VaultService.unlocked`，不解密、不返回口令）。
+   - flow 保存环节改为返回 `(是否已保存, 脱敏说明)`，分四态：未装配、未解锁、用户拒绝、写入失败；成功另成一态。
+   - 未解锁时**不再弹出保存确认**（避免误以为可以保存）、不落库；说明明确"密码库未解锁，本次解压口令未保存（不影响本次解压结果）"。
+   - 保存抛错时标记未保存成功，说明"解压口令保存失败：密码库暂不可用或写入失败，未确认已保存"，不冒充成功；已解压产物不回滚。
+   - `ZipUnpackResult.save_note` 经 `IngestService` 归档条目 `reason` 透传，供任务回看；说明文本只含状态与通用原因，不含口令明文。
+   - 手动口令解压路径不经密码库，不受 Vault 锁定影响；用户拒绝保存时一个口令都不落库。
 
 ## 二、本批范围（B-4b：服务能力接入真实用户界面）
 
@@ -35,7 +51,7 @@ de4b1cb docs(S3-R1 B-4a): 各层成功密码归集保存独立审核留证（mai
   - `ui/main_window.py` / `ui/pages/import_page.py`：透传服务与桥接；导入页在密码库服务已装配时显示"密码库管理"入口。
 - **沿用既有服务层规则**（B-1/B-2/B-3/B-4a，本批不改）：逐层询问、上一层成功口令优先继承、每层可用不同口令；选定条目按勾选顺序取明文，未勾选 fail-closed，**不自动遍历整个密码库**；复用既有路径穿越、软链接、文件数 / 大小 / 嵌套深度限额；解压失败 / 不完整 / 超限不删除原压缩包；口令 repr、任务结果、操作记录、审计事件、错误提示均不含明文。
 
-## 三、改动文件清单与指纹
+## 三、改动文件清单与指纹（首轮快照；第二轮当前指纹见 3.1）
 
 | 文件（相对仓库根 `_tmp-ncm2-stage2d/ncm2/`） | 字节 | 行数 | SHA256 | blob SHA |
 |---|---:|---:|---|---|
@@ -49,9 +65,36 @@ de4b1cb docs(S3-R1 B-4a): 各层成功密码归集保存独立审核留证（mai
 
 > blob SHA 与仓库内对象一致，跨环境复核以 `git hash-object <file>` 比对。`context.py` 仅新增槽位与装配方法；`app.py` / `trial_app.py` / `main_window.py` / `import_page.py` 仅新增装配透传与管理入口，既有非加密 ZIP 导入流程与其他页面接线零改动。
 
+### 3.1 第二轮修复改动文件指纹（提交 `ad49533`）
+
+| 文件（相对仓库根 `_tmp-ncm2-stage2d/ncm2/`） | 字节 | 行数 | SHA256 | blob SHA |
+|---|---:|---:|---|---|
+| `src/ncm2/library/ingest/archive/zip_flow.py` | 11204 | 238 | `13b59011ce634b8c4d812f85f6f161e053df2f489c9da7fb72dc6601229e8687` | `db9c31cefb2bafc4841615de714b19d3d1d768ef` |
+| `src/ncm2/library/ingest/service.py` | 48863 | 1117 | `1d333e4e1f4882966c54634701d9b499a92196b01a6a92943e0659865ebd224a` | `ceb4593626db3bf3573ad5d34d98a0e61e3b3748` |
+| `src/ncm2/security/zip_passwords.py` | 9887 | 252 | `e537489f35b93df2fd2340e8ae7fb83fde2aa240b0ffbf69fbe386bfef8fde42` | `566faa7547ea7b403593d29ef34155e5ccd5502b` |
+| `src/ncm2/ui/zip_prompts.py` | 16635 | 448 | `a811da2d9b1d300277fbf57437bf246118578ddf52d474d4025dda9aaeb7e406` | `437911fec90bd6af7d6551945fa3961a3a8cfaa0` |
+| `tests/test_ui_zip_prompts.py` | 8734 | 242 | `d4ba7ca28c79bad1af923f28679d156f69c5a1e38809df3e1b71497d6ad51c76` | `f2400e347f15f0c4268307903a24fb9abc95447a` |
+| `tests/test_zip_import_flow.py` | 20456 | 513 | `d2b8e92c196735b30197e44de5db278dde63ef268042c2302d2cd50f2e3a49ab` | `816780f28280b2231f4c4b01061dc9448f437c13` |
+
+> 上表为全文件指纹（含首轮既有内容）；blob SHA 已与提交 `ad49533` 的 `git ls-tree` 对象逐一枚举核对一致。本轮未改动首轮的 `context.py` / `app.py` / `main_window.py` / `import_page.py` / `trial_app.py`。
+
 ## 四、测试报告（隔离环境自测，非 ChatGPT 独立验证）
 
-### 4.1 定向（B-4b UI 交互与桥接）
+### 4.0 第二轮复测（提交 `ad49533` 之后，隔离环境自测）
+
+- **定向 UI/flow**：`QT_QPA_PLATFORM=offscreen PYTHONPATH=src python3 -m pytest tests/test_ui_zip_prompts.py tests/test_zip_import_flow.py -q` → **25 passed**，约 4.7s，0 failed。
+- **相邻服务层**：`... tests/test_nested_extractor.py tests/test_zip_password_service.py tests/test_sevenzip_adapter.py -q` → **41 passed**，约 3.1s，0 failed。
+- **UI 装配 / 归档相邻**：`... tests/test_archive_service.py tests/test_ingest_archive.py tests/test_archive.py tests/test_archive_task.py tests/test_d7_f_trial_e4_assembly.py tests/test_ui_trial_import_loop.py tests/test_ui_import_d83.py tests/test_ui_app.py tests/test_context.py tests/test_d7_e4r1_vault_unlock.py -q` → **142 passed**，1 warning，约 22.3s，0 failed。
+
+第二轮新增 / 加强用例：
+
+- 保存确认对话框遍历全部 `QLabel` 文本，断言不含任一口令明文，仅出现数量；
+- Vault 未解锁：flow 返回未保存、不落库、`save_probe` 回调不被调用、`save_note` 含"未解锁"；
+- 保存抛错：`saved_password=False`、`save_note` 含"失败"且不等于成功文案、不含口令明文；
+- 归档条目回带 `save_note`，任务回看可明确未保存状态；
+- fake 编排器透传 `saved_password` / `save_note`。
+
+### 4.1 定向（B-4b UI 交互与桥接，首轮快照）
 
 - 命令：`QT_QPA_PLATFORM=offscreen PYTHONPATH=src python3 -m pytest tests/test_ui_zip_prompts.py -q`
 - 结果：**11 passed**，约 4.6s，0 failed。
@@ -86,4 +129,14 @@ de4b1cb docs(S3-R1 B-4a): 各层成功密码归集保存独立审核留证（mai
 - 主窗口：`https://raw.githubusercontent.com/loriYu/AO3Reader/feature/zip-import-ui/_tmp-ncm2-stage2d/ncm2/src/ncm2/ui/main_window.py`
 - 导入页：`https://raw.githubusercontent.com/loriYu/AO3Reader/feature/zip-import-ui/_tmp-ncm2-stage2d/ncm2/src/ncm2/ui/pages/import_page.py`
 - 试用装配：`https://raw.githubusercontent.com/loriYu/AO3Reader/feature/zip-import-ui/_tmp-ncm2-stage2d/ncm2/src/ncm2/ui/trial_app.py`
-- 功能 patch：`https://github.com/loriYu/AO3Reader/commit/d01ce6dc2c2f664135eb36ae7ab104eac52809b1.patch`
+- 首轮功能 patch：`https://github.com/loriYu/AO3Reader/commit/d01ce6dc2c2f664135eb36ae7ab104eac52809b1.patch`
+
+### 6.1 第二轮修复链接（提交 `ad49533`）
+
+- flow：`https://raw.githubusercontent.com/loriYu/AO3Reader/feature/zip-import-ui/_tmp-ncm2-stage2d/ncm2/src/ncm2/library/ingest/archive/zip_flow.py`
+- 归档汇总：`https://raw.githubusercontent.com/loriYu/AO3Reader/feature/zip-import-ui/_tmp-ncm2-stage2d/ncm2/src/ncm2/library/ingest/service.py`
+- 密码库服务：`https://raw.githubusercontent.com/loriYu/AO3Reader/feature/zip-import-ui/_tmp-ncm2-stage2d/ncm2/src/ncm2/security/zip_passwords.py`
+- 交互对话框：`https://raw.githubusercontent.com/loriYu/AO3Reader/feature/zip-import-ui/_tmp-ncm2-stage2d/ncm2/src/ncm2/ui/zip_prompts.py`
+- UI 测试：`https://raw.githubusercontent.com/loriYu/AO3Reader/feature/zip-import-ui/_tmp-ncm2-stage2d/ncm2/tests/test_ui_zip_prompts.py`
+- flow 测试：`https://raw.githubusercontent.com/loriYu/AO3Reader/feature/zip-import-ui/_tmp-ncm2-stage2d/ncm2/tests/test_zip_import_flow.py`
+- 修复 patch：`https://github.com/loriYu/AO3Reader/commit/ad495336eebaf2d92eeb8675595f9215dd16333c.patch`

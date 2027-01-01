@@ -74,6 +74,8 @@ class ZipUnpackResult:
     used_passwords: tuple[str, ...] = field(default_factory=tuple, repr=False)
     #: 成功口令是否已经受控保存进密码库。
     saved_password: bool = False
+    #: 保存环节的可读说明（脱敏，不含口令明文）；未涉及保存时为空。
+    save_note: str = ""
 
 
 class ZipImportFlow:
@@ -116,7 +118,7 @@ class ZipImportFlow:
             archive_path, Path(dest_root), chosen_passwords=(), inherited=inherited,
         )
 
-        saved = self._maybe_save(result)
+        saved, save_note = self._maybe_save(result)
         return ZipUnpackResult(
             status=result.status,
             novels=tuple(result.novels),
@@ -126,6 +128,7 @@ class ZipImportFlow:
             used_password=result.used_password,
             used_passwords=tuple(self._collect_layer_passwords(result)),
             saved_password=saved,
+            save_note=save_note,
         )
 
     # ------------------------------------------------------------ 逐层口令回调
@@ -210,19 +213,26 @@ class ZipImportFlow:
                 passwords.append(report.used_password)
         return ZipImportFlow._merge_unique([], passwords)
 
-    def _maybe_save(self, result: NestedExtractResult) -> bool:
-        """经用户确认后受控保存本次各层成功口令；任一环节不满足即一个都不保存。"""
+    def _maybe_save(self, result: NestedExtractResult) -> tuple[bool, str]:
+        """经用户确认后受控保存本次各层成功口令；返回 (是否已保存, 脱敏可读说明)。
+
+        任一环节不满足即不冒充已保存；说明文本只含状态与通用原因，不含口令明文。
+        """
         passwords = self._collect_layer_passwords(result)
         if result.status != NESTED_OK or not passwords:
-            return False
+            return False, ""
         if self._vault is None or self._save_probe is None:
-            return False
+            return False, "密码库未装配，本次解压口令未保存"
+        # Vault 未解锁：不再弹出保存确认（避免误以为可以保存），直接给出不可用说明；
+        # 手动口令解压路径不经过密码库，不受此锁定影响。
+        if not self._vault.is_unlocked:
+            return False, "密码库未解锁，本次解压口令未保存（不影响本次解压结果）"
         try:
             # 一次性把各层口令交用户确认；拒绝则一个都不落库。
             if not self._save_probe(passwords):
-                return False
+                return False, "用户选择不保存解压口令"
             for password in passwords:
                 self._vault.save_success_password(password, source="导入解压成功")
-            return True
+            return True, "解压口令已保存到密码库"
         except Exception:  # noqa: BLE001 - 保存失败不回滚已解压产物，不冒充已保存
-            return False
+            return False, "解压口令保存失败：密码库暂不可用或写入失败，未确认已保存"

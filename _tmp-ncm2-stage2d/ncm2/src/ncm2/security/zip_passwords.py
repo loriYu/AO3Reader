@@ -53,6 +53,11 @@ class ZipPasswordService:
         self._db = db
         self._vault = vault
 
+    @property
+    def is_unlocked(self) -> bool:
+        """当前 Vault 会话是否已解锁（只读接缝；不解密、不返回口令）。"""
+        return self._vault.unlocked
+
     # ------------------------------------------------------------ 会话状态
 
     def _require_unlocked(self) -> None:

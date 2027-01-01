@@ -1074,7 +1074,10 @@ class IngestService:
             )
             for rel, why in unpack.skipped
         ]
-        return [self._archive_summary(path, label, products), *products, *skipped]
+        return [
+            self._archive_summary(path, label, products, save_note=unpack.save_note),
+            *products, *skipped,
+        ]
 
     @staticmethod
     def _encrypted_fail_reason(status: str, reason: str) -> str:
@@ -1088,16 +1091,20 @@ class IngestService:
 
     def _archive_summary(
         self, path: Path, label: str, products: list[IngestItemResult],
+        save_note: str = "",
     ) -> IngestItemResult:
         counts = {st: sum(1 for p in products if p.state == st) for st in (
             STATE_INGESTED, STATE_DUPLICATE, STATE_CANDIDATE, STATE_SKIPPED,
             STATE_UNSUPPORTED, STATE_UNRELIABLE, STATE_FAILED,
         )}
         detail = "，".join(f"{k} {v}" for k, v in counts.items() if v > 0) or "无产物"
+        reason = f"归档解压 {len(products)} 个产物：{detail}"
+        if save_note:
+            reason = f"{reason}；{save_note}"
         # 归档容器记账条目：不建书、不计入正文入库计数。
         return IngestItemResult(
             source_path=str(path), original_name=path.name, state=STATE_ARCHIVE,
-            reason=f"归档解压 {len(products)} 个产物：{detail}",
+            reason=reason,
         )
 
     def _failed(

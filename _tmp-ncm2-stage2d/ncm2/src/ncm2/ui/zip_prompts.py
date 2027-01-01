@@ -152,27 +152,27 @@ class ZipPasswordDialog(QDialog):
 
 
 class ZipSaveConfirmDialog(QDialog):
-    """解压成功后询问是否保存本次各层成功口令；拒绝则一个都不落库。"""
+    """解压成功后询问是否保存本次各层成功口令；拒绝则一个都不落库。
+
+    对话框只展示口令数量与通用说明，不显示任何口令明文；明文不进入界面文本、
+    日志、任务结果或操作记录。
+    """
 
     def __init__(self, passwords: Sequence[str], parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("保存解压口令")
-        self.resize(440, 300)
-        self._build_ui(passwords)
+        self.resize(440, 220)
+        self._build_ui(len(passwords))
 
-    def _build_ui(self, passwords: Sequence[str]) -> None:
+    def _build_ui(self, count: int) -> None:
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 16, 16, 16)
         root.setSpacing(10)
 
         root.addWidget(QLabel(
-            f"本次解压成功使用了 {len(passwords)} 个口令，是否保存到本机密码库？"
+            f"本次解压成功使用了 {count} 个口令，是否保存到本机密码库？"
         ))
-        note = QLabel("保存后将由 Vault 加密存储；仅在本机解锁 Vault 后可取用。")
-        root.addWidget(note)
-
-        for index, password in enumerate(passwords, start=1):
-            root.addWidget(QLabel(f"口令 {index}：{password}"))
+        root.addWidget(QLabel("保存后将由 Vault 加密存储；仅在本机解锁 Vault 后可取用。"))
 
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Discard)
         buttons.button(QDialogButtonBox.Save).setText("保存到密码库")

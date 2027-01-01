@@ -17,7 +17,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt  # noqa: E402
-from PySide6.QtWidgets import QApplication, QDialog  # noqa: E402
+from PySide6.QtWidgets import QApplication, QDialog, QLabel  # noqa: E402
 
 from ncm2.db.database import Database  # noqa: E402
 from ncm2.library.ingest.archive import PasswordChoice, ZipImportFlow  # noqa: E402
@@ -156,10 +156,15 @@ def test_password_dialog_locked_service_is_fail_closed(qapp: QApplication, tmp_p
 
 def test_save_confirm_accept_and_reject(qapp: QApplication, tmp_path: Path) -> None:
     dlg = ZipSaveConfirmDialog(["pw-a", "pw-b"])
+    texts = " ".join(label.text() for label in dlg.findChildren(QLabel))
+    assert "pw-a" not in texts and "pw-b" not in texts
+    assert "2" in texts  # 只展示数量，不含明文
     dlg.accept()
     assert dlg.result() == QDialog.Accepted
 
     dlg2 = ZipSaveConfirmDialog(["pw-a"])
+    texts2 = " ".join(label.text() for label in dlg2.findChildren(QLabel))
+    assert "pw-a" not in texts2
     dlg2.reject()
     assert dlg2.result() == QDialog.Rejected
 

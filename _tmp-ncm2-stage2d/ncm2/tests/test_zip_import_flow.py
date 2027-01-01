@@ -18,6 +18,7 @@ from ncm2.core.hash_service import HashService
 from ncm2.core.path_guard import PathGuard
 from ncm2.db.database import Database
 from ncm2.library.ingest import (
+    STATE_ARCHIVE,
     STATE_FAILED,
     STATE_INGESTED,
     STATE_UNSUPPORTED,
@@ -95,6 +96,8 @@ class _FakeFlow:
             skipped=self.result.skipped,
             reason=self.result.reason,
             used_password=self.result.used_password,
+            saved_password=self.result.saved_password,
+            save_note=self.result.save_note,
         )
 
 
@@ -143,6 +146,34 @@ def test_encrypted_zip_with_flow_success_products_imported(tmp_path: Path, monke
     db.close()
 
 
+def test_service_archive_reports_save_note(tmp_path: Path, monkeypatch):
+    """归档条目回带保存环节脱敏说明，便于任务回看明确未保存状态。"""
+    monkeypatch.setattr(ingest_service, "archive_is_encrypted", lambda _p: True)
+    paths = _paths(tmp_path)
+    paths.ensure_dirs()
+    db = Database(paths.db_path)
+    db.create_all()
+    guard = PathGuard([paths.library, paths.archive, paths.temp])
+    flow = _FakeFlow(
+        ZipUnpackResult(
+            status=NESTED_OK,
+            save_note="密码库未解锁，本次解压口令未保存（不影响本次解压结果）",
+        ),
+        products={"林晚照-河上月色.txt": _body("全文完").encode("utf-8")},
+    )
+    svc = _service(db, paths, guard, flow=flow)
+
+    archive = paths.library / "加密合集.zip"
+    _encrypted_zip(archive, "占位.txt", b"placeholder")
+
+    report = svc.import_paths([str(paths.library)])
+    archive_items = [it for it in report.items if it.state == STATE_ARCHIVE]
+    assert archive_items
+    assert "未解锁" in archive_items[0].reason
+    assert archive.exists()
+    db.close()
+
+
 def test_encrypted_zip_wrong_password_failed_not_leaking(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(ingest_service, "archive_is_encrypted", lambda _p: True)
     paths = _paths(tmp_path)
@@ -167,8 +198,10 @@ def test_encrypted_zip_wrong_password_failed_not_leaking(tmp_path: Path, monkeyp
 # ---------- 编排层：逐层口令归集 / 继承 / 保存 / 脱敏 ----------
 
 class _FakeVault:
-    def __init__(self, passwords: dict[str, str]):
+    def __init__(self, passwords: dict[str, str], *, unlocked: bool = True, fail_save: bool = False):
         self._passwords = passwords
+        self.is_unlocked = unlocked
+        self.fail_save = fail_save
         self.queried_ids: list[list[str]] = []
         self.saved: list[str] = []
 
@@ -177,6 +210,8 @@ class _FakeVault:
         return [self._passwords[i] for i in chosen_ids if i in self._passwords]
 
     def save_success_password(self, password: str, source: str = "") -> bool:
+        if self.fail_save:
+            raise RuntimeError("simulated save failure")
         self.saved.append(password)
         return True
 
@@ -405,6 +440,53 @@ def test_save_probe_rejected_does_not_save(tmp_path: Path, monkeypatch):
     assert res.saved_password is False
     assert vault.saved == []
     assert res.status == NESTED_OK
+
+
+def test_save_skipped_when_vault_locked(tmp_path: Path, monkeypatch):
+    """Vault 未解锁：不弹保存确认、不落库，给出明确未解锁说明，解压仍成功。"""
+    _force_encrypted(monkeypatch)
+    plan = {"a.zip": {"correct": "试后口令", "produce": [("x.txt", "正文".encode("utf-8"))]}}
+    adapter = _FakeAdapter(plan)
+    vault = _FakeVault({"id-1": "库内口令"}, unlocked=False)
+    save_called: list[list[str]] = []
+
+    def save_probe(passwords: list[str]) -> bool:
+        save_called.append(list(passwords))
+        return True
+
+    probe = lambda _n, _l, _i: PasswordChoice(manual_password="试后口令")  # noqa: E731
+    flow = ZipImportFlow(
+        adapter=adapter, password_service=vault, probe=probe, save_probe=save_probe,
+    )
+
+    res = flow.unpack(tmp_path / "a.zip", tmp_path / "out")
+
+    assert res.status == NESTED_OK
+    assert res.saved_password is False
+    assert vault.saved == []
+    assert save_called == []
+    assert "未解锁" in res.save_note
+
+
+def test_save_failure_reported_not_success(tmp_path: Path, monkeypatch):
+    """保存抛错：明确标记未保存成功，不冒充已保存，说明不含口令明文。"""
+    _force_encrypted(monkeypatch)
+    plan = {"a.zip": {"correct": "试后口令", "produce": [("x.txt", "正文".encode("utf-8"))]}}
+    adapter = _FakeAdapter(plan)
+    vault = _FakeVault({}, fail_save=True)
+    probe = lambda _n, _l, _i: PasswordChoice(manual_password="试后口令")  # noqa: E731
+    flow = ZipImportFlow(
+        adapter=adapter, password_service=vault, probe=probe,
+        save_probe=lambda _p: True,
+    )
+
+    res = flow.unpack(tmp_path / "a.zip", tmp_path / "out")
+
+    assert res.status == NESTED_OK
+    assert res.saved_password is False
+    assert "失败" in res.save_note
+    assert res.save_note != "解压口令已保存到密码库"
+    assert "试后口令" not in res.save_note
 
 
 def test_extractor_injected_bypasses_layer_callback(tmp_path: Path, monkeypatch):

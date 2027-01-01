@@ -33,6 +33,7 @@ _SLOTS: tuple[str, ...] = (
     "cloud_upload_service",  # E2：受控云端上传编排服务（装配不开放入口；隔离传输）
     "cloud_delete_service",  # E3：受控云端删除编排服务（装配不开放入口；隔离传输）
     "vault_service",      # E4：受控凭据 Vault（未解锁 fail-closed）
+    "zip_password_service",  # S3-R1 B-4b：ZIP 解压密码库（复用同一 Vault，未解锁 fail-closed）
     "vault_migration_service",  # E4：plain→encrypted 隔离迁移演练编排（复用既有 Vault，不挂生产写入口）
     "clean_service",      # E4 A06：本地清洗闭环编排（隔离 reader/Adapter 待注入）
     "review_service",     # E4 A07：人工复核服务层（不接 UI）
@@ -506,6 +507,24 @@ class AppContext:
         db = database if database is not None else self.get("db_session")
         service = VaultService(db)
         self.attach("vault_service", service)
+        return service
+
+    def attach_zip_password_service(self, database=None):
+        """S3-R1 B-4b：装配 ZIP 解压密码库，复用既有 Vault 与同一隔离库。
+
+        Vault 未解锁时服务层读写 fail-closed；本接缝不解锁 Vault、不使用真实凭据、
+        不接真实云盘。缺少 Vault / 数据库即在装配期拒绝，不留部分装配状态。
+        """
+        from .security.zip_passwords import ZipPasswordService
+
+        vault = self.get("vault_service")
+        if vault is None:
+            raise RuntimeError("装配 ZIP 密码库前须先装配 Vault；不得绕开既有 Vault")
+        db = database if database is not None else self.get("db_session")
+        if db is None:
+            raise RuntimeError("装配 ZIP 密码库前须先装配数据库")
+        service = ZipPasswordService(db, vault)
+        self.attach("zip_password_service", service)
         return service
 
     def attach_vault_migration_service(self, database=None, backup_dir=None):

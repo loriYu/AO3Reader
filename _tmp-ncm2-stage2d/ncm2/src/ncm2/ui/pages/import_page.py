@@ -52,6 +52,7 @@ from ...library.ingest.models import (
     STATE_UNSUPPORTED,
 )
 from ...library.tasks_reader import TaskReader
+from ..zip_prompts import ZipVaultManagerDialog
 
 #: 导入任务在调度器 / 任务中心的类型标识（与 ``build_import_handler`` 注册名一致）。
 IMPORT_TASK_TYPE = "import-books"
@@ -227,6 +228,8 @@ class ImportPage(QWidget):
         grant_tasks: Any = None,
         paths: Any = None,
         presentation: object | None = None,
+        zip_password_service: object | None = None,
+        zip_prompt_bridge: object | None = None,
         runtime_mode: str = RUNTIME_PRODUCTION,
         parent: QWidget | None = None,
     ) -> None:
@@ -236,6 +239,8 @@ class ImportPage(QWidget):
         self._grant_tasks = grant_tasks
         self._paths = paths
         self._pres = presentation
+        self._zip_password_service = zip_password_service
+        self._zip_prompt_bridge = zip_prompt_bridge
         self._runtime_mode = runtime_mode
         # 只有显式 trial 形态才走试用提交；production 与非法值一律拒绝。
         # 不以 grant_tasks 是否注入作为试用 / 生产判据。
@@ -277,6 +282,12 @@ class ImportPage(QWidget):
         self.btn_last.setToolTip("回看最近一批导入任务在任务中心保存的真实结果")
         self.btn_last.clicked.connect(self._show_last_result)
         top.addWidget(self.btn_last)
+
+        if self._zip_password_service is not None:
+            self.btn_vault = QPushButton("密码库管理")
+            self.btn_vault.setToolTip("管理 ZIP 解压口令：查看、新增、启用 / 停用、排序、删除")
+            self.btn_vault.clicked.connect(self._open_vault_manager)
+            top.addWidget(self.btn_vault)
         root.addLayout(top)
 
         self.table = QTableWidget(0, len(_COLUMNS))
@@ -324,6 +335,11 @@ class ImportPage(QWidget):
         if self._paths is None:
             return
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._paths.library)))
+
+    def _open_vault_manager(self) -> None:
+        if self._zip_password_service is None:
+            return
+        ZipVaultManagerDialog(self._zip_password_service, parent=self).exec()
 
     def _submit_import(self, paths: list[Path]) -> None:
         resolved = [str(p) for p in paths if str(p).strip()]

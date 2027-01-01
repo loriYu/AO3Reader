@@ -102,6 +102,8 @@ class MainWindow(QMainWindow):
         bus=None,
         registry=None,
         grant_service=None,
+        zip_password_service=None,
+        zip_prompt_bridge=None,
         runtime_mode: str = RUNTIME_PRODUCTION,
         parent: QWidget | None = None,
     ) -> None:
@@ -130,6 +132,8 @@ class MainWindow(QMainWindow):
         self._bus = bus
         self._registry = registry
         self._grant_service = grant_service
+        self._zip_password_service = zip_password_service
+        self._zip_prompt_bridge = zip_prompt_bridge
         self._preview_service = preview_service
         # 诊断服务复用注入的同一词库仓储；未显式传入时由主窗口按 rule_store 构造，
         # 保证诊断预览页与词库管理页读写同一个持久化词库实例。
@@ -224,6 +228,8 @@ class MainWindow(QMainWindow):
             self._task_reader, scheduler=self._scheduler,
             grant_tasks=self._grant_tasks, paths=self._paths,
             presentation=self._pres, runtime_mode=self._runtime_mode,
+            zip_password_service=self._zip_password_service,
+            zip_prompt_bridge=self._zip_prompt_bridge,
         )
         self.archive_page = (
             ArchivePage(

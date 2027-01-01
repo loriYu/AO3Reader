@@ -36,6 +36,7 @@ from ..core.path_guard import PathGuard
 from ..library.ad_clean_service import AdCleanService
 from ..library.archive_probe import ArchiveProbe
 from ..library.ingest import IngestService, build_import_handler
+from ..library.ingest.archive import ZipImportFlow
 from ..library.ingest.source_policy import SourcePolicy
 from ..library.pending_service import PendingService
 from ..library.preview_service import PreviewService
@@ -46,6 +47,7 @@ from ..rules.service import RuleDiagnosisService
 from ..security import LocalModeProvider, PolicyGate
 from ..tasks import TaskActionService, TaskRepository, TaskScheduler
 from .main_window import MainWindow
+from .zip_prompts import ZipPromptBridge
 
 
 @dataclass
@@ -110,16 +112,27 @@ def build_trial_application(
     pending = PendingService(db, audit=audit)
 
     guard = PathGuard([paths.library, paths.archive, paths.temp])
+
+    # E4：先装配凭据 Vault（保持未解锁 fail-closed），再装配 S3-R1 B-4b ZIP 解压
+    # 密码库，复用同一 Vault 与同一隔离库。未解锁时密码库读写 fail-closed，不兜底、
+    # 不自动遍历整库；桥接把后台线程的口令询问投递到主线程对话框。
+    ctx.attach_vault_service(db)
+    zip_password_service = ctx.attach_zip_password_service(db)
+    zip_bridge = ZipPromptBridge(zip_password_service)
+    zip_flow = ZipImportFlow(
+        password_service=zip_password_service,
+        probe=zip_bridge.ask_password,
+        save_probe=zip_bridge.ask_save,
+    )
     ingest_service = IngestService(
         db, guard, paths, hash_service=HashService(),
-        source_read_mode="wide",
+        source_read_mode="wide", zip_flow=zip_flow,
     )
 
-    # E4：隔离试用形态经既有 context 接缝装配凭据 Vault、迁移演练编排、本地清洗与
-    # 人工复核服务。Vault 保持未解锁、不使用真实凭据、不连接真实云端；迁移服务复用
-    # 既有 Vault 与同一隔离库，备份落隔离 Temp。这些服务不向 UI / 任务中心开放云端写
-    # 入口；生产可信链仍受挂账①阻断，本形态不绕过授权 / 确认 / 审计 / fail-closed 机制。
-    ctx.attach_vault_service(db)
+    # E4：隔离试用形态经既有 context 接缝装配迁移演练编排、本地清洗与人工复核服务。
+    # Vault 保持未解锁、不使用真实凭据、不连接真实云端；迁移服务复用既有 Vault 与
+    # 同一隔离库，备份落隔离 Temp。这些服务不向 UI / 任务中心开放云端写入口；生产
+    # 可信链仍受挂账①阻断，本形态不绕过授权 / 确认 / 审计 / fail-closed 机制。
     ctx.attach_vault_migration_service(db)
     ctx.attach_clean_service(db)
     ctx.attach_review_service(db)
@@ -165,6 +178,7 @@ def build_trial_application(
         ad_clean_service=ad_clean_service,
         policy_gate=trial_gate,
         preview_service=preview_service, runtime_mode=RUNTIME_TRIAL,
+        zip_password_service=zip_password_service, zip_prompt_bridge=zip_bridge,
     )
 
     # 试用形态不接生产恢复重检；任务终态以调度器实际结果为准。

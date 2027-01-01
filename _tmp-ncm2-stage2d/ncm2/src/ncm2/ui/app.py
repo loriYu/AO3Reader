@@ -31,6 +31,7 @@ from ..library.completion_scan_service import CompletionScanService
 from ..library.completion_batch_service import CompletionBatchService
 from ..library.identify_service import IdentifyService
 from ..library.ingest import IngestService, build_import_handler
+from ..library.ingest.archive import ZipImportFlow
 from ..cloud.upload_handler import build_upload_handler
 from ..cloud.delete_handler import build_delete_handler
 from ..library.pending_service import PendingService
@@ -43,6 +44,7 @@ from ..library.writer import LibraryWriter
 from ..rules.service import RuleDiagnosisService
 from ..tasks import GrantedTaskService, ModeSwitchService, RecoveryRecheckService, TaskRecovery, TaskRepository, TaskScheduler
 from .main_window import MainWindow
+from .zip_prompts import ZipPromptBridge
 from .theme import ThemeController
 
 
@@ -206,8 +208,19 @@ class Ncm2Application:
         ingest_guard = PathGuard([
             self.context.paths.library, self.context.paths.archive, self.context.paths.temp,
         ])
+        # S3-R1 B-4b：装配 ZIP 解压密码库（复用同一 Vault，未解锁 fail-closed）与
+        # 后台线程→主线程对话框桥接；加密 ZIP 经编排器逐层询问口令，不自动遍历整库。
+        self.context.attach_vault_service(db)
+        self.zip_password_service = self.context.attach_zip_password_service(db)
+        self.zip_bridge = ZipPromptBridge(self.zip_password_service)
+        self.zip_flow = ZipImportFlow(
+            password_service=self.zip_password_service,
+            probe=self.zip_bridge.ask_password,
+            save_probe=self.zip_bridge.ask_save,
+        )
         self.ingest_service = IngestService(
             db, ingest_guard, self.context.paths, hash_service=HashService(),
+            zip_flow=self.zip_flow,
         )
         def _post_ad_diagnosis(book_ids: list[str]) -> None:
             # 导入收尾只读诊断：仅扫描留痕，不调用 confirm / restore 等写回接口。
@@ -276,6 +289,7 @@ class Ncm2Application:
             ad_clean_service=self.ad_clean_service,
             identify_service=self.identify_service,
             completion_batch=self.completion_batch_service,
+            zip_password_service=self.zip_password_service, zip_prompt_bridge=self.zip_bridge,
         )
 
         # 启动恢复：归位未完成任务（PENDING→QUEUED；RUNNING/CANCEL_REQUESTED→

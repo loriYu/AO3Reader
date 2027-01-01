@@ -11,8 +11,8 @@
 | 批次0 | 验收隔离：隔离子目录身份校验 fail-closed、重解析点防护（仅脚本/环境） | 已关闭 | `74023f7…` | `6ae260c…` | 已通过 |
 | 批次1A | Windows 测试平台分支修正：symlink 能力探测 SKIP、NTFS POSIX 位分支、审计 fail-closed 降级断言、file URL 规范化比较 | 已关闭 | `7a5f872ade1c2606407cd825a412a440f7aacdff` | `ca73a04efcb6702761d09988d33c7c01d4ea2514` | 已通过 |
 | 批次1B | FileFallbackSigningStore Windows NTFS ACL/DACL 独占保护（时序收口 + 创建句柄不共享） | **已关闭** | R4 `df2d581a47462d2335ba0a0b889fcbbe9059c3cf`；R5 `3a342b11792ad86434fd9a40ba0700649f0ab51b` | R4 `21f375de12fa9a63664e2e38706abd6c810d145d`；R5 `db62863b43b6978bff0083e8e431ca7d10125bb1` | **PASS，正式关闭** |
-| 批次1C | DPAPI 密封块 ACL、WindowsCredentialStoreAdapter 兜底接缝、装配层后端可信状态 fail-closed 门禁（口径 B） | **已交付，待独立复核** | `b2f836bd3ce331981e3e4ff030d89de9679030d0` | `ecf66224378470c9dd0d8b4efdf2f4aa742e02e3` | 待 ChatGPT 复核 |
-| 批次1C-R1 | 装配门禁先判后端状态后持久化（未验收首选被拒前不 load、零持久化副作用）、Linux Secret Service 兜底一致性（只读探测 / 损坏 fail-closed / 来源不混淆） | **已交付，待独立复核** | `66d4b39245d3e555da91ff700dbd05dc2a6f518e` | `b67fecb4497bc96d96828343fbf0fa0eea2bc340` | 待 ChatGPT 复核 |
+| 批次1C | DPAPI 密封块 ACL、WindowsCredentialStoreAdapter 兜底接缝、装配层后端可信状态 fail-closed 门禁（口径 B） | **已复核通过 / CLOSED** | `b2f836bd3ce331981e3e4ff030d89de9679030d0` | `ecf66224378470c9dd0d8b4efdf2f4aa742e02e3` | **已通过**（随 1C-R1 一并复核关闭） |
+| 批次1C-R1 | 装配门禁先判后端状态后持久化（未验收首选被拒前不 load、零持久化副作用）、Linux Secret Service 兜底一致性（只读探测 / 损坏 fail-closed / 来源不混淆） | **已复核通过 / CLOSED** | `66d4b39245d3e555da91ff700dbd05dc2a6f518e`；三轮补证 `52df6a9`、`3e4fdac`、`7c1f93c` | `b67fecb4497bc96d96828343fbf0fa0eea2bc340`；留证 `9864723`、`53a408a`、`2f0e98b` | **已通过**（三轮 Windows 实机取证：实机定向验收、DPAPI 篡改 fail-closed + 桌面 DACL、默认路径 + ACL 访问位分支） |
 
 ## 二、批次1B 关闭依据（ChatGPT 独立复核结论：PASS）
 
@@ -42,7 +42,7 @@
 - 另一普通 Windows 账户实际 open 读 / 改 / 替换 / 删除秘密文件实测：**BLOCKED**（本机仅 lori 启用，Guest 为内置来宾 S-1-5-32-546 拒绝本地登录）。
 - 口径：不要求第二普通账户实测，不扩展企业级 / 多用户安全模型；ACL 无法收紧时必须 fail-closed，不得伪装成通过。
 
-## 三、批次1C 交付范围与测试留档（待独立复核）
+## 三、批次1C 交付范围与测试留档（已复核通过关闭）
 
 归属：D-WIN 批次1C，独立施工 / 独立测试 / 独立交付；不改动已通过的 1B FileFallback 时序 / 共享代码。
 
@@ -82,4 +82,4 @@
 - 不连接 / 不触碰真实 signing.bin、trial DB、N1 正式库、既有隔离库、真实云端。
 - 不执行真实上传、下载、删除、覆盖、迁移、对账、清理；缤纷 S3 暂停，既有对象原样保留。
 - 不降低 D 链安全要求；不绕过授权、审计、锁定、PathGuard 与 fail-closed。
-- 1C 不顺手重构 1B；不扩大到第二用户或企业级安全模型；完成后停止，等待 ChatGPT 独立复核。
+- 1C 不顺手重构 1B；不扩大到第二用户或企业级安全模型。1C / 1C-R1 已由 ChatGPT 独立复核通过并关闭，不重开；上述边界对后续 D-WIN 项继续生效。

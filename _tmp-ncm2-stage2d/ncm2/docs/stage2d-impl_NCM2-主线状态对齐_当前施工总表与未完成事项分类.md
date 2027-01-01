@@ -50,7 +50,7 @@
 | UV-4 凭据 Vault 加密存取 / 锁定解锁 / 迁移演练 | E4，08 凭据 | E4 Vault 隔离加解密/锁定/迁移接缝 | 真实凭据库与加密后端 | 隔离完成 · 真实环境待验收 |
 | UV-5 / OI-6b 真实磁盘损坏 / 库锁定中断端到端恢复 | F，部署/恢复专题 | F-4a 隔离故障注入回退验证 | 真实介质（坏道/坏块/FS 错误/库锁/强杀） | 隔离完成 · 真实环境待验收 |
 | UV-7 / OI-4 跨进程 / 跨机器分布式调度并发与线性化 | 并发 / 部署专题（挂账 4） | 同进程多线程、双 Service 共享隔离库真并发 | 两独立 Engine / 两进程竞争同一 grant_id、跨机器 | 隔离完成 · 跨进程待验收 |
-| D-WIN 1C / 1C-R1 Windows 装配门禁与后端可信状态 | D-WIN 独立 Windows 专题 | Linux offscreen + Windows 测试分支 skip 覆盖 | Windows 实机复核（见 D-WIN 台账） | 已交付，待独立复核；不并入 UV-6 |
+| D-WIN 1C / 1C-R1 Windows 装配门禁与后端可信状态 | D-WIN 独立 Windows 专题 | Windows 实机三轮定向取证：实机定向验收 `52df6a9`/留证 `9864723`；补充取证 `3e4fdac`/留证 `53a408a`；定向补证 2 `7c1f93c`/留证 `2f0e98b`；被验代码基线 `66d4b39245d3e555da91ff700dbd05dc2a6f518e` | **已由 ChatGPT 独立复核通过 / CLOSED**；其余 Windows junction / reparse point、旧版 crypto 密文兼容挂账保留 | 保留 D-WIN 独立专题归属，**不并入 UV-6**；Linux 结果不替代 Windows 结论；不扩展第二普通账户 / 企业级多用户模型 |
 | Windows junction / reparse point 实机防护 | D-WIN / G1 Windows 实机专题 | Linux symlink 隔离测试（不可替代 Windows 结论） | Windows 实机 junction / 重解析点行为取证 | 挂账保留；Linux 结果不替代 Windows |
 | UV-1 真实历史 Schema 逐列一致性与正式库迁移 | 数据迁移专题 | 隔离现行 SQLite 库 | 真实旧库 DDL / 快照对照 | 未验证，挂账保留 |
 
